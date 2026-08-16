@@ -23,11 +23,11 @@ struct WordGameScreen: View {
     }
     .scrollBounceBehavior(.basedOnSize)
     .background(GamePalette.background)
-    .navigationTitle("LEMMA")
+    .navigationTitle("WORDLE")
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItem(placement: .principal) {
-        Text("LEMMA")
+        Text("WORDLE")
           .font(GameTypography.brand)
           .accessibilityAddTraits(.isHeader)
       }

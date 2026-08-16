@@ -32,7 +32,7 @@ playground.xcworkspace
 .build/
 
 # XcodeGen output
-LemmaSwift.xcodeproj/
+Wordle.xcodeproj/
 DerivedData/
 
 # CocoaPods

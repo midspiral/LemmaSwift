@@ -1,4 +1,4 @@
-name: LemmaSwift
+name: Wordle
 
 options:
   minimumXcodeGenVersion: 2.44.1
@@ -26,7 +26,7 @@ targets:
       - path: Sources/Core
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: org.lemmaswift.core
+        PRODUCT_BUNDLE_IDENTIFIER: org.wordle.core
         GENERATE_INFOPLIST_FILE: true
         DEFINES_MODULE: true
         SKIP_INSTALL: true
@@ -40,25 +40,25 @@ targets:
       - target: Core
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: org.lemmaswift.ui
+        PRODUCT_BUNDLE_IDENTIFIER: org.wordle.ui
         GENERATE_INFOPLIST_FILE: true
         DEFINES_MODULE: true
         SKIP_INSTALL: true
 
-  LemmaSwift:
+  Wordle:
     type: application
     platform: iOS
     sources:
-      - path: Sources/LemmaSwift
+      - path: Sources/Wordle
     dependencies:
       - target: Core
       - target: UI
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: org.lemmaswift.app
-        PRODUCT_NAME: LemmaSwift
+        PRODUCT_BUNDLE_IDENTIFIER: org.wordle.app
+        PRODUCT_NAME: Wordle
         GENERATE_INFOPLIST_FILE: true
-        INFOPLIST_KEY_CFBundleDisplayName: LemmaSwift
+        INFOPLIST_KEY_CFBundleDisplayName: Wordle
         INFOPLIST_KEY_UILaunchScreen_Generation: true
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: true
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
@@ -67,10 +67,10 @@ targets:
         SUPPORTS_MACCATALYST: false
 
 schemes:
-  LemmaSwift:
+  Wordle:
     build:
       targets:
-        LemmaSwift: all
+        Wordle: all
     run:
       config: Debug
     archive:

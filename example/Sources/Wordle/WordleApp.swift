@@ -4,7 +4,7 @@ import UI
 
 @main
 @MainActor
-struct LemmaSwiftApp: App {
+struct WordleApp: App {
   @StateObject private var store: AppStore
 
   init() {
