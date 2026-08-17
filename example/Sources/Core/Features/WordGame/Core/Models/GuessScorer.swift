@@ -1,4 +1,12 @@
 public enum GuessScorer {
+  // @annotation(
+  //   requires: WordRules.normalizedWord(rawGuess) != nil,
+  //   requires: puzzle.answer.count == puzzle.wordLength,
+  //   ensures: result.guess == WordRules.normalizedWord(rawGuess),
+  //   ensures: result.letters.count == puzzle.wordLength,
+  //   ensures: forall(i, result[i].mark == .correct <=> guess[i] == answer[i]),
+  //   ensures: forall(letter, nonAbsentCount(result, letter) <= answerCount(letter))
+  // )
   public static func evaluate(
     guess rawGuess: String,
     against puzzle: WordPuzzle

@@ -3,6 +3,10 @@ public struct AppReducer: Sendable {
 
   public init() {}
 
+  // @annotation(
+  //   invariant: WordGameReducer.invariantsHold(state.wordGame),
+  //   ensures: action.isWordGameAction => WordGameReducer.invariantsHold(state.wordGame)
+  // )
   public func reduce(
     into state: inout AppState,
     action: AppAction

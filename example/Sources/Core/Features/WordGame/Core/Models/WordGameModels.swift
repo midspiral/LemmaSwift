@@ -4,6 +4,10 @@ public enum WordRules {
   public static let wordLength = 5
   public static let maximumAttempts = 6
 
+  // @annotation(
+  //   ensures: result == nil || result.count == wordLength,
+  //   ensures: result == nil || forall(result.unicodeScalars, isASCIIUppercase)
+  // )
   public static func normalizedWord(_ value: String) -> String? {
     let normalized =
       value
@@ -34,6 +38,12 @@ public struct WordPuzzle: Equatable, Sendable {
 
   public var wordLength: Int { answer.count }
 
+  // @annotation(
+  //   ensuresOnReturn: answer.count == WordRules.wordLength,
+  //   ensuresOnReturn: forall(answer.unicodeScalars, isASCIIUppercase),
+  //   ensuresOnReturn: maximumAttempts > 0,
+  //   throws: WordGameError.invalidPuzzle <=> !isValidPuzzleInput
+  // )
   public init(
     id: UUID = UUID(),
     answer: String,
@@ -71,6 +81,9 @@ public struct GuessEvaluation: Equatable, Sendable {
   public let guess: String
   public let letters: [LetterEvaluation]
 
+  // @annotation(
+  //   ensures: result <=> forall(letters, { $0.mark == .correct })
+  // )
   public var isCorrect: Bool {
     letters.allSatisfy { $0.mark == .correct }
   }

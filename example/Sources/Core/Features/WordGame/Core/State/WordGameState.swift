@@ -60,6 +60,12 @@ public struct WordGameState: Equatable, Sendable {
     requestID = 0
   }
 
+  // @annotation(
+  //   ensures: result == maxMark(
+  //     evaluations.flatMap(\.letters).filter { $0.letter == letter }
+  //   ),
+  //   ensures: result never downgrades from .correct to .present or .absent
+  // )
   public func keyboardMark(for letter: String) -> LetterMark? {
     let normalizedLetter = letter.uppercased()
 
