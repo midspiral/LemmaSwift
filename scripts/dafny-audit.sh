@@ -3,7 +3,7 @@
 set -eu
 
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-proofs_dir="$repo_root/Proofs"
+proofs_dir="$repo_root/example/Proofs"
 config_file="$proofs_dir/dfyconfig.toml"
 
 if [ ! -f "$config_file" ]; then
