@@ -3,8 +3,6 @@
 // Purely declarative: the resolver's own type rules live in Resolution/SemanticTypeResolver.
 
 public enum SemanticSupport {
-  public static let milestone = "M2"
-
   public static let initiallySupportedScalarTypes: Set<String> = [
     "Bool",
     "Int",

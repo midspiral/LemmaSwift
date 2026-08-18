@@ -135,12 +135,33 @@ public struct DafnyRunnerConfiguration: Equatable, Sendable {
   public let environment: [String: String]
 
   public init(
-    executableURL: URL = URL(fileURLWithPath: "/usr/local/bin/dafny"),
+    executableURL: URL = DafnyRunnerConfiguration.locateDafny(),
     timeout: TimeInterval = 120,
     environment: [String: String] = [:]
   ) {
     self.executableURL = executableURL
     self.timeout = max(0.001, timeout)
     self.environment = environment
+  }
+
+  /// Where Dafny is, in the order a developer would expect it to be found: an explicit
+  /// `LEMMASWIFT_DAFNY` override, then `PATH`, then the two Homebrew prefixes. Hardcoding a
+  /// single path made the runner work only on Intel Homebrew installs.
+  public static func locateDafny() -> URL {
+    let fileManager = FileManager.default
+    if let override = ProcessInfo.processInfo.environment["LEMMASWIFT_DAFNY"], !override.isEmpty {
+      return URL(fileURLWithPath: override)
+    }
+
+    let searchPath = ProcessInfo.processInfo.environment["PATH"] ?? ""
+    let candidates =
+      searchPath.split(separator: ":").map { URL(fileURLWithPath: String($0)) }
+      + [URL(fileURLWithPath: "/opt/homebrew/bin"), URL(fileURLWithPath: "/usr/local/bin")]
+
+    for directory in candidates {
+      let candidate = directory.appendingPathComponent("dafny")
+      if fileManager.isExecutableFile(atPath: candidate.path) { return candidate }
+    }
+    return URL(fileURLWithPath: "/usr/local/bin/dafny")
   }
 }

@@ -61,6 +61,9 @@ enum LemmaSwiftCommand {
     case "proof-paths":
       return try runProofPaths(inputs)
 
+    case "check":
+      return try CheckCommand.run(inputs, emitOnly: options.emitOnly)
+
     default:
       throw CommandError("Unknown command '\(command)'.")
     }
@@ -110,16 +113,22 @@ enum LemmaSwiftCommand {
       lemmaswift extract [options] <file-or-directory> ...
       lemmaswift info [options] <file-or-directory> ...
       lemmaswift proof-paths [options] <file-or-directory> ...
+      lemmaswift check [options] <file-or-directory> ...
       lemmaswift version
 
     OPTIONS
       --config <path>   Use an explicit lemmaswift.toml.
       --module <name>   Module name when no configuration is loaded.
       --compact         Emit compact JSON instead of pretty JSON.
+      --emit-only       check: write the Dafny proof but do not run Dafny.
 
     When paths are omitted, configured source roots are used. extract and info
     return a nonzero status for malformed or ambiguous annotations while still
     printing inspectable diagnostics in JSON.
+
+    check runs the whole pipeline: it resolves and lowers the annotated Swift,
+    emits Dafny into the configured proof root, and runs Dafny over it. It exits
+    zero only when Dafny proved every obligation.
 
     """
 }

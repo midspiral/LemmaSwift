@@ -69,7 +69,8 @@ public struct ProofWorkspaceFreshnessChecker: Sendable {
   /// Throws only when the manifest itself cannot be read or a proof file cannot be
   /// re-read; everything else a workspace does wrong comes back as an issue.
   public func check() throws -> ProofFreshnessReport {
-    let manifestURL = configuration.baseDirectory.appendingPathComponent(options.manifestRelativePath)
+    let manifestURL = ProofTreeLayout(configuration: configuration)
+      .manifestURL(override: options.manifestRelativePath)
     let manifest = try ProofManifest.load(from: manifestURL)
     let discovered = try FreshnessSourceScanner(configuration: configuration).scan()
     return ProofFreshnessReport(

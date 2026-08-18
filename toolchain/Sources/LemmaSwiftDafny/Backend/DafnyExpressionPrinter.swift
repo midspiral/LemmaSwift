@@ -1,0 +1,165 @@
+// Verification IR expressions as Dafny expression text. Every arithmetic operator that can
+// trap in Swift is routed through a checked prelude function, so the Dafny proof carries the
+// same obligations the Swift runtime would enforce.
+
+import LemmaSwiftCompiler
+
+/// What `\result` refers to, and what a recursive mention of the function looks like.
+/// A Dafny function has no result variable, so `\result` in an `ensures` clause has to be
+/// rendered as a call to the function itself with its own parameters.
+struct DafnyFunctionContext {
+  let name: String
+  let parameterNames: [String]
+
+  var selfApplication: String {
+    "\(name)(\(parameterNames.joined(separator: ", ")))"
+  }
+}
+
+struct DafnyExpressionPrinter {
+  let context: DafnyFunctionContext
+  var requirements = DafnyPreludeRequirements()
+
+  /// Expressions are fully parenthesised rather than emitted at minimum precedence: the text
+  /// is read by a prover, not a person, and a missing parenthesis changes what is proved.
+  mutating func render(_ expression: VerificationExpression) throws -> String {
+    switch expression.kind {
+    case .booleanLiteral(let value):
+      return value ? "true" : "false"
+
+    case .integerLiteral(let value):
+      return value < 0 ? "(\(value))" : "\(value)"
+
+    case .variable(let name):
+      return name
+
+    case .result:
+      return context.selfApplication
+
+    case .unary(let operation, let operand):
+      return try render(operation, operand: operand, resultType: expression.type)
+
+    case .binary(let operation, let left, let right, _, _):
+      return try render(operation, left: left, right: right)
+
+    case .call(let symbolID, let kind, let arguments):
+      return try render(symbolID: symbolID, kind: kind, arguments: arguments, at: expression.span)
+
+    case .nilLiteral, .sequenceLiteral, .sequenceCount, .subscriptAccess:
+      throw DafnyBackendError.unsupportedExpression(
+        description: describe(expression.kind),
+        span: expression.span
+      )
+    }
+  }
+
+  private mutating func render(
+    _ operation: VerificationUnaryOperator,
+    operand: VerificationExpression,
+    resultType: VerificationType
+  ) throws -> String {
+    let inner = try render(operand)
+    switch operation {
+    case .logicalNot:
+      return "(!\(inner))"
+    case .negate:
+      // Negating the minimum value of a signed type overflows in Swift, so this is checked
+      // rather than emitted as a bare `-`.
+      guard let type = DafnyType.integer(resultType) else {
+        throw DafnyBackendError.unsupportedType(
+          description: DafnyType.description(of: resultType),
+          span: operand.span
+        )
+      }
+      let checked = DafnyCheckedOperator(operation: .negate, type: type)
+      requirements.require(checked)
+      return "\(checked.name)(\(inner))"
+    }
+  }
+
+  private mutating func render(
+    _ operation: VerificationBinaryOperator,
+    left: VerificationExpression,
+    right: VerificationExpression
+  ) throws -> String {
+    let lhs = try render(left)
+    let rhs = try render(right)
+
+    if let arithmetic = Self.arithmetic(operation) {
+      // Swift traps on overflow unconditionally, so the checked form is used regardless of
+      // the IR's hint flags: the flags say where the resolver expected a check, not where
+      // Swift performs one.
+      guard let type = DafnyType.integer(left.type) else {
+        throw DafnyBackendError.unsupportedType(
+          description: DafnyType.description(of: left.type),
+          span: left.span
+        )
+      }
+      let checked = DafnyCheckedOperator(operation: arithmetic, type: type)
+      requirements.require(checked)
+      if arithmetic == .remainder {
+        // The remainder function is defined in terms of the truncating quotient.
+        requirements.require(DafnyCheckedOperator(operation: .divide, type: type))
+      }
+      return "\(checked.name)(\(lhs), \(rhs))"
+    }
+
+    return "(\(lhs) \(Self.symbol(operation)) \(rhs))"
+  }
+
+  private mutating func render(
+    symbolID: String,
+    kind: VerificationCallKind,
+    arguments: [VerificationExpression],
+    at span: SourceSpan
+  ) throws -> String {
+    guard kind == .verifiedFunction else {
+      // A trusted contract has no Dafny definition here, so calling it would prove nothing.
+      throw DafnyBackendError.externalContractCall(symbolID: symbolID, span: span)
+    }
+    guard let name = DafnyIdentifier.mangled(symbolID) else {
+      throw DafnyBackendError.unrepresentableName(qualifiedName: symbolID, span: span)
+    }
+    let rendered = try arguments.map { try render($0) }
+    return "\(name)(\(rendered.joined(separator: ", ")))"
+  }
+
+  private static func arithmetic(
+    _ operation: VerificationBinaryOperator
+  ) -> DafnyCheckedOperator.Operation? {
+    switch operation {
+    case .add: .add
+    case .subtract: .subtract
+    case .multiply: .multiply
+    case .divide: .divide
+    case .remainder: .remainder
+    default: nil
+    }
+  }
+
+  private static func symbol(_ operation: VerificationBinaryOperator) -> String {
+    switch operation {
+    case .lessThan: "<"
+    case .lessThanOrEqual: "<="
+    case .greaterThan: ">"
+    case .greaterThanOrEqual: ">="
+    case .equal: "=="
+    case .notEqual: "!="
+    case .logicalAnd: "&&"
+    case .logicalOr: "||"
+    case .implies: "==>"
+    case .equivalent: "<==>"
+    case .add, .subtract, .multiply, .divide, .remainder: ""
+    }
+  }
+
+  private func describe(_ kind: VerificationExpressionKind) -> String {
+    switch kind {
+    case .nilLiteral: "an optional literal"
+    case .sequenceLiteral: "a sequence literal"
+    case .sequenceCount: "a sequence count"
+    case .subscriptAccess: "a subscript"
+    default: "an expression"
+    }
+  }
+}

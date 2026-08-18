@@ -11,7 +11,7 @@ import SwiftSyntax
 public struct SwiftSourceFrontend: SourceFrontend, Sendable {
   /// Stamped into every RawSourceFile and printed by the CLI's `--version`, so a Raw IR bundle
   /// can be traced back to the extractor that produced it.
-  public static let generatorVersion = "0.1.0-dev"
+  public static let generatorVersion = LemmaSwiftVersion.current
 
   /// The annotation dialect this frontend accepts. It is recorded in the bundle so a consumer
   /// can refuse Raw IR written against a spec language it does not understand.

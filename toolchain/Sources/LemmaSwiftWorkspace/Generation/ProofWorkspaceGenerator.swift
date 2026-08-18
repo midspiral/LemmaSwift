@@ -10,13 +10,14 @@ import Foundation
 public struct ProofGenerationOptions: Equatable, Sendable {
   public let toolVersion: String
   public let dafnyVersion: String
-  public let manifestRelativePath: String
+  /// Pins the manifest somewhere explicit; nil places it beside the generated config.
+  public let manifestRelativePath: String?
   public let configFileName: String
 
   public init(
     toolVersion: String = ProofManifestConstants.defaultToolVersion,
     dafnyVersion: String = "4.11.0",
-    manifestRelativePath: String = "Proofs/proof-manifest.json",
+    manifestRelativePath: String? = nil,
     configFileName: String = "dfyconfig.toml"
   ) {
     self.toolVersion = toolVersion
@@ -76,7 +77,8 @@ public struct ProofWorkspaceGenerator: Sendable {
 
   private func generate(regeneration: Bool, write: Bool) throws -> ProofGenerationReport {
     let base = configuration.baseDirectory.standardizedFileURL
-    let manifestURL = base.appendingPathComponent(options.manifestRelativePath)
+    let manifestURL = ProofTreeLayout(configuration: configuration)
+      .manifestURL(override: options.manifestRelativePath)
     // Read before anything is committed: the stale-entry report describes the
     // manifest this run replaces.
     let oldManifest = (try? ProofManifest.load(from: manifestURL))
@@ -125,31 +127,8 @@ public struct ProofWorkspaceGenerator: Sendable {
     )
   }
 
-  /// One shared `Proofs/dfyconfig.toml` when every module keeps its proofs under
-  /// `Proofs/`; otherwise one config per proof root. Dafny reads a config per
-  /// directory tree, so the layout of the workspace decides how many there are.
   private func proofConfigURLs() -> [URL] {
-    let proofRoots = configuration.modules.map {
-      configuration.absoluteURL(for: $0.proofRoot).standardizedFileURL
-    }
-    let base = configuration.baseDirectory.standardizedFileURL
-    let relativeComponents = proofRoots.map { root -> [String] in
-      let path = root.path
-      guard path.hasPrefix(base.path + "/") else { return [] }
-      return String(path.dropFirst(base.path.count + 1)).split(separator: "/").map(String.init)
-    }
-    if sharesOneProofsDirectory(relativeComponents) {
-      return [base.appendingPathComponent("Proofs").appendingPathComponent(options.configFileName)]
-    }
-    return proofRoots.map { $0.appendingPathComponent(options.configFileName) }
-  }
-
-  /// True when every proof root sits inside the workspace's top-level `Proofs/`
-  /// directory — the one layout a single shared config file can cover. A root
-  /// outside the workspace contributes no components and fails the test.
-  private func sharesOneProofsDirectory(_ relativeComponents: [[String]]) -> Bool {
-    guard !relativeComponents.isEmpty else { return false }
-    return relativeComponents.allSatisfy { $0.first == "Proofs" }
+    ProofTreeLayout(configuration: configuration).configURLs(named: options.configFileName)
   }
 
   /// Phase three. The config is rendered here, ahead of the committer, so an

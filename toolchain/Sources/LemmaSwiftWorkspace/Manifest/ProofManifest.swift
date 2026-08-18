@@ -11,7 +11,7 @@ import LemmaSwiftCompiler
 /// the proofs the previous one generated.
 public enum ProofManifestConstants {
   public static let schemaVersion = 1
-  public static let defaultToolVersion = "0.1.0"
+  public static let defaultToolVersion = LemmaSwiftVersion.current
 }
 
 /// A stable, portable description of one source-to-proof mapping. Paths in a

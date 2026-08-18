@@ -34,14 +34,14 @@ extension DeclarationScanner {
       CompilerDiagnostic(
         severity: .error,
         code: "annotation.unsupported-declaration",
-        message: "Only 'contract' may annotate this declaration kind in M1.",
+        message: "Only 'contract' may annotate this declaration kind.",
         span: annotation.span
       )
     )
   }
 
   /// The kinds that carry a callable signature, and therefore the only ones a directive other
-  /// than 'contract' can say anything meaningful about in M1.
+  /// than 'contract' can say anything meaningful about.
   private func isCallableDeclarationKind(_ kind: RawDeclarationKind) -> Bool {
     let callableKinds: Set<RawDeclarationKind> = [
       .freeFunction, .staticMethod, .instanceMethod,
@@ -99,7 +99,7 @@ extension DeclarationScanner {
       CompilerDiagnostic(
         severity: .error,
         code: "annotation.extern-declaration",
-        message: "M1 permits 'extern' only on bodyless protocol requirements.",
+        message: "'extern' is permitted only on bodyless protocol requirements.",
         span: annotation.span
       )
     )
@@ -144,7 +144,7 @@ extension DeclarationScanner {
         CompilerDiagnostic(
           severity: .error,
           code: "annotation.loop-directive-unavailable",
-          message: "Loop and statement directives are planned for the M3 Raw IR schema.",
+          message: "Loop and statement directives are not yet represented in the Raw IR.",
           span: annotation.span
         )
       )

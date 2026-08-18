@@ -76,7 +76,7 @@ struct RawSyntaxBuilder {
     "doStmt": "Error-handling blocks are outside the v0.1 verification subset.",
     "fallThroughStmt": "Switch fallthrough is outside the v0.1 verification subset.",
     "floatLiteralExpr": "Floating-point semantics are outside the v0.1 verification subset.",
-    "forStmt": "Loop lowering is planned for the Wordle-kernel milestone.",
+    "forStmt": "Loops are not yet lowered to verification IR.",
     "forceUnwrapExpr": "Forced optional unwrapping is outside the v0.1 verification subset.",
     "genericSpecializationExpr": "Generics are outside the v0.1 verification subset.",
     "ifConfigDecl": "Conditional compilation cannot be translated deterministically in v0.1.",
@@ -91,14 +91,14 @@ struct RawSyntaxBuilder {
     "postfixIfConfigExpr":
       "Conditional compilation cannot be translated deterministically in v0.1.",
     "regexLiteralExpr": "Regex semantics are outside the v0.1 verification subset.",
-    "repeatStmt": "Loop lowering is planned for the Wordle-kernel milestone.",
+    "repeatStmt": "Loops are not yet lowered to verification IR.",
     "simpleStringLiteralExpr": "String semantics are outside the v0.1 verification subset.",
     "stringLiteralExpr": "String semantics are outside the v0.1 verification subset.",
     "superExpr": "Class inheritance is outside the v0.1 verification subset.",
     "ternaryExpr": "Ternary expressions are outside the initial lowering subset.",
     "throwStmt": "Throwing control flow is outside the v0.1 verification subset.",
     "tryExpr": "Throwing control flow is outside the v0.1 verification subset.",
-    "whileStmt": "Loop lowering is planned for the Wordle-kernel milestone.",
+    "whileStmt": "Loops are not yet lowered to verification IR.",
     "yieldStmt": "Coroutine yields are outside the v0.1 verification subset.",
   ]
 }

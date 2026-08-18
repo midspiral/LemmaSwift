@@ -26,7 +26,7 @@ extension FunctionSignatureResolver {
   private func validateEligibilityIssues(_ declaration: RawDeclaration) -> Bool {
     for issue in declaration.eligibilityIssues {
       sink.diagnostic(
-        code: "semantic.eligibility.\(issue.code)",
+        code: "semantic.\(issue.code)",
         message: issue.message,
         span: issue.span ?? declaration.span
       )

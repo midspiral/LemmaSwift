@@ -50,7 +50,7 @@ struct ContractResolver {
       case .invariant, .decreases, .assert, .assume, .extern:
         sink.diagnostic(
           code: "semantic.contract.unsupported-directive",
-          message: "Contract directive '\(annotation.kind.rawValue)' is outside the M2 semantic subset.",
+          message: "Contract directive '\(annotation.kind.rawValue)' is outside the verified subset.",
           span: annotation.span
         )
       }
@@ -126,7 +126,7 @@ private extension ParsedExpression {
     case .stringLiteral:
       return .unsupported("String literals are outside the scalar/sequence subset.", span)
     case .lambda, .quantifier:
-      return .unsupported("Lambdas and quantifiers are outside the M2 semantic subset.", span)
+      return .unsupported("Lambdas and quantifiers are outside the verified subset.", span)
     }
   }
 }

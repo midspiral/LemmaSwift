@@ -137,7 +137,7 @@ func failsClosedForFrontendEligibilityIssues() throws {
 
   let result = SemanticResolver().resolve(bundle(containing: function))
   #expect(result.module == nil)
-  #expect(result.diagnostics.map(\.code) == ["semantic.eligibility.syntax.deferStmt"])
+  #expect(result.diagnostics.map(\.code) == ["semantic.syntax.deferStmt"])
 }
 
 @Test

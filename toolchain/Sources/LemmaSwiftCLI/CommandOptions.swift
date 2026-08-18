@@ -8,6 +8,8 @@ struct Options {
   var configurationPath: String?
   var moduleName: String?
   var pretty = true
+  /// `check` only: write the Dafny and stop, without invoking the prover.
+  var emitOnly = false
   var paths: [String] = []
 
   static func parse(_ arguments: [String]) throws -> Options {
@@ -31,6 +33,8 @@ struct Options {
         options.moduleName = arguments[index]
       case "--compact":
         options.pretty = false
+      case "--emit-only":
+        options.emitOnly = true
       default:
         if argument.hasPrefix("-") {
           throw CommandError("Unknown option '\(argument)'.")

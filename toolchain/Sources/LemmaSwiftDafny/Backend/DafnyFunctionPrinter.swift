@@ -1,0 +1,151 @@
+// One verification function as one Dafny function: its signature, the obligations Swift's
+// types imply, the contract the author wrote, and a body reduced to a single expression.
+
+import LemmaSwiftCompiler
+
+struct DafnyFunctionPrinter {
+  var requirements = DafnyPreludeRequirements()
+
+  mutating func render(_ function: VerificationFunction) throws -> String {
+    guard let name = DafnyIdentifier.mangled(function.qualifiedName) else {
+      throw DafnyBackendError.unrepresentableName(
+        qualifiedName: function.qualifiedName,
+        span: function.span
+      )
+    }
+    let context = DafnyFunctionContext(
+      name: name,
+      parameterNames: function.parameters.map(\.name)
+    )
+    var printer = DafnyExpressionPrinter(context: context)
+    printer.requirements = requirements
+    defer { requirements = printer.requirements }
+
+    let signature = try renderSignature(function, name: name, printer: &printer)
+    let clauses = try renderClauses(function, context: context, printer: &printer)
+    let body = try renderBody(function.body, printer: &printer, span: function.span)
+
+    return "\(signature)\n\(clauses){\n\(indented(body))\n}\n"
+  }
+
+  private mutating func renderSignature(
+    _ function: VerificationFunction,
+    name: String,
+    printer: inout DafnyExpressionPrinter
+  ) throws -> String {
+    let parameters = try function.parameters.map { parameter -> String in
+      guard let spelling = DafnyType.spelling(of: parameter.type) else {
+        throw DafnyBackendError.unsupportedType(
+          description: DafnyType.description(of: parameter.type),
+          span: parameter.span
+        )
+      }
+      return "\(parameter.name): \(spelling)"
+    }
+    guard let returnSpelling = DafnyType.spelling(of: function.returnType) else {
+      throw DafnyBackendError.unsupportedType(
+        description: DafnyType.description(of: function.returnType),
+        span: function.span
+      )
+    }
+    return "function \(name)(\(parameters.joined(separator: ", "))): \(returnSpelling)"
+  }
+
+  /// Range obligations come first and the author's contract second, so a reader sees what
+  /// the Swift type system guaranteed before what the author claimed on top of it.
+  private mutating func renderClauses(
+    _ function: VerificationFunction,
+    context: DafnyFunctionContext,
+    printer: inout DafnyExpressionPrinter
+  ) throws -> String {
+    var clauses = ""
+
+    for parameter in function.parameters {
+      guard let type = DafnyType.integer(parameter.type) else { continue }
+      printer.requirements.require(type)
+      clauses += "  requires In\(type.name)(\(parameter.name))\n"
+    }
+    for requirement in function.contract.requires {
+      clauses += "  requires \(try printer.render(requirement))\n"
+    }
+    if let type = DafnyType.integer(function.returnType) {
+      printer.requirements.require(type)
+      clauses += "  ensures In\(type.name)(\(context.selfApplication))\n"
+    }
+    for guarantee in function.contract.ensures {
+      clauses += "  ensures \(try printer.render(guarantee))\n"
+    }
+
+    return clauses
+  }
+
+  /// A Dafny function body is one expression, so the statement list has to reduce to one.
+  /// Anything that cannot — an assignment, a bare expression statement, a branch that is not
+  /// in tail position — is refused rather than approximated.
+  private mutating func renderBody(
+    _ statements: [VerificationStatement],
+    printer: inout DafnyExpressionPrinter,
+    span: SourceSpan
+  ) throws -> String {
+    guard let first = statements.first else {
+      throw DafnyBackendError.unsupportedStatement(description: "an empty body", span: span)
+    }
+    let rest = Array(statements.dropFirst())
+
+    switch first {
+    case .return(let value, let returnSpan):
+      guard let value else {
+        throw DafnyBackendError.unsupportedStatement(
+          description: "a return with no value",
+          span: returnSpan
+        )
+      }
+      guard rest.isEmpty else {
+        throw DafnyBackendError.unsupportedStatement(
+          description: "a statement after a return",
+          span: returnSpan
+        )
+      }
+      return try printer.render(value)
+
+    case .local(let name, _, _, let initializer, _):
+      let bound = try printer.render(initializer)
+      let remainder = try renderBody(rest, printer: &printer, span: span)
+      return "var \(name) := \(bound);\n\(remainder)"
+
+    case .ifElse(let condition, let thenBody, let elseBody, let branchSpan):
+      guard rest.isEmpty else {
+        throw DafnyBackendError.unsupportedStatement(
+          description: "a statement after an if/else",
+          span: branchSpan
+        )
+      }
+      guard !thenBody.isEmpty, !elseBody.isEmpty else {
+        throw DafnyBackendError.unsupportedStatement(
+          description: "an if without an else",
+          span: branchSpan
+        )
+      }
+      let test = try printer.render(condition)
+      let thenText = try renderBody(thenBody, printer: &printer, span: branchSpan)
+      let elseText = try renderBody(elseBody, printer: &printer, span: branchSpan)
+      return "if \(test) then\n\(indented(thenText))\nelse\n\(indented(elseText))"
+
+    case .assignment(_, _, let assignmentSpan):
+      throw DafnyBackendError.unsupportedStatement(
+        description: "an assignment", span: assignmentSpan
+      )
+
+    case .expression(let expression):
+      throw DafnyBackendError.unsupportedStatement(
+        description: "a discarded expression", span: expression.span
+      )
+    }
+  }
+
+  private func indented(_ text: String) -> String {
+    text.split(separator: "\n", omittingEmptySubsequences: false)
+      .map { $0.isEmpty ? "" : "  \($0)" }
+      .joined(separator: "\n")
+  }
+}
