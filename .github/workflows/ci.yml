@@ -34,6 +34,17 @@ jobs:
       - name: Build example app
         run: ./scripts/build-example.sh
 
+      - name: Ensure Dafny 4.11.0 is available
+        run: |
+          if ! command -v dafny >/dev/null 2>&1; then
+            brew install dafny
+          fi
+          installed=$(dafny --version | head -1 | tr -d '[:space:]')
+          if [ "$installed" != "4.11.0" ]; then
+            echo "LemmaSwift pins Dafny 4.11.0; found $installed" >&2
+            exit 1
+          fi
+
       - name: Dafny verify
         run: ./scripts/dafny-verify.sh
 

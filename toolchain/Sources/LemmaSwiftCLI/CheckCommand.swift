@@ -52,7 +52,12 @@ enum CheckCommand {
         dafnyVersion: DafnyBackend.supportedDafnyVersion
       )
     )
-    return try generator.generate()
+    // regenerate(), not generate(): generate() preserves an existing .dfy verbatim, which is
+    // right for "do not clobber" but wrong for "check the current source" — a changed contract
+    // would leave the old obligations in the file Dafny reads, and check would certify a proof
+    // of the previous contract. regenerate() merges the new generated text forward while still
+    // carrying a human's additions across.
+    return try generator.regenerate()
   }
 
   /// One source's worth of the pipeline. Runs per file rather than per module so a proof
