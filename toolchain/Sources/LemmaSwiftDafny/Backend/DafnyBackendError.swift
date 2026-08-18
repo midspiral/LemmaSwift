@@ -11,6 +11,7 @@ public enum DafnyBackendError: Error, Equatable, CustomStringConvertible {
   case unsupportedStatement(description: String, span: SourceSpan)
   case unsupportedExpression(description: String, span: SourceSpan)
   case externalContractCall(symbolID: String, span: SourceSpan)
+  case calleeOutsideModule(symbolID: String, span: SourceSpan)
   case unrepresentableName(qualifiedName: String, span: SourceSpan)
   case duplicateFunctionName(qualifiedName: String, other: String)
 
@@ -25,6 +26,9 @@ public enum DafnyBackendError: Error, Equatable, CustomStringConvertible {
     case .externalContractCall(let symbolID, let span):
       "\(location(span)): '\(symbolID)' is trusted through its contract, so it cannot be "
         + "called from verified code without inlining an unproved assumption."
+    case .calleeOutsideModule(let symbolID, let span):
+      "\(location(span)): '\(symbolID)' is verified in another file, and each proof file is its "
+        + "own Dafny module, so it cannot be called from here yet."
     case .unrepresentableName(let qualifiedName, let span):
       "\(location(span)): '\(qualifiedName)' cannot be spelled as a Dafny identifier."
     case .duplicateFunctionName(let qualifiedName, let other):

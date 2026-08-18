@@ -2,6 +2,13 @@
 // verification subset of Swift, with source syntax already discarded.
 // It is the only thing the body grammar hands to semantic resolution.
 
+/// One argument at a call site. Swift argument labels are part of what a call means, so they
+/// are carried rather than discarded: the resolver checks them against the callee's parameters.
+struct ParsedArgument: Sendable {
+  let label: String?
+  let value: ParsedExpression
+}
+
 indirect enum ParsedExpression: Sendable {
   case boolean(Bool, SourceSpan)
   case integer(Int64, SourceSpan)
@@ -14,7 +21,7 @@ indirect enum ParsedExpression: Sendable {
   case binary(String, ParsedExpression, ParsedExpression, SourceSpan)
   case member(ParsedExpression, String, SourceSpan)
   case subscriptAccess(ParsedExpression, ParsedExpression, SourceSpan)
-  case call(ParsedExpression, [ParsedExpression], SourceSpan)
+  case call(ParsedExpression, [ParsedArgument], SourceSpan)
 
   var span: SourceSpan {
     switch self {

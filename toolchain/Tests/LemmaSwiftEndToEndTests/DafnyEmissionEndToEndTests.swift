@@ -133,3 +133,84 @@ func twoVerifiedFilesDoNotCollideInOneDafnyProgram() throws {
     #expect(topLevel.isEmpty, "declarations must be nested in a module, found: \(topLevel)")
   }
 }
+
+@Test
+func emitsCallsBetweenVerifiedFunctions() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Clamps a count to a maximum.
+        //@ pure
+        //@ verify
+        //@ requires value >= 0
+        //@ requires limit >= 0
+        //@ ensures \\result <= limit
+        public static func clamped(value: Int, limit: Int) -> Int {
+          if value >= limit {
+            return limit
+          } else {
+            return value
+          }
+        }
+
+        //@ contract Delegates to the clamp rule.
+        //@ pure
+        //@ verify
+        //@ requires completed >= 0
+        //@ requires maximum >= 1
+        //@ ensures \\result <= maximum
+        public static func attemptNumber(completed: Int, maximum: Int) -> Int {
+          return Rules.clamped(value: completed, limit: maximum)
+        }
+      }
+      """
+  )
+  // The call is emitted by the callee's Dafny name, not its symbol ID, which is not an identifier.
+  #expect(dafny.contains("Rules_clamped(completed, maximum)"))
+  #expect(!dafny.contains("Core::"))
+}
+
+@Test
+func refusesCallsItCannotName() throws {
+  // An unknown callee is refused at resolution rather than emitted as a name that would not
+  // resolve in Dafny — the tool must not produce a proof about a function it never saw.
+  let source = """
+    public enum Rules {
+      //@ contract Calls something that does not exist.
+      //@ pure
+      //@ verify
+      //@ requires value >= 0
+      //@ ensures \\result >= 0
+      public static func broken(value: Int) -> Int {
+        return Rules.missing(value: value)
+      }
+    }
+    """
+  #expect(throws: (any Error).self) { try emitDafny(for: source) }
+}
+
+@Test
+func rejectsAMisspelledArgumentLabel() throws {
+  let source = """
+    public enum Rules {
+      //@ contract Identity.
+      //@ pure
+      //@ verify
+      //@ requires value >= 0
+      //@ ensures \\result >= 0
+      public static func identity(value: Int) -> Int {
+        return value
+      }
+
+      //@ contract Calls with the wrong label.
+      //@ pure
+      //@ verify
+      //@ requires value >= 0
+      //@ ensures \\result >= 0
+      public static func caller(value: Int) -> Int {
+        return Rules.identity(amount: value)
+      }
+    }
+    """
+  #expect(throws: (any Error).self) { try emitDafny(for: source) }
+}

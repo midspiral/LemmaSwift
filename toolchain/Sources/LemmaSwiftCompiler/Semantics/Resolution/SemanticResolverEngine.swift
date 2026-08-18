@@ -8,14 +8,17 @@ struct SemanticResolverEngine {
   private let sink: DiagnosticSink
   private let signatureResolver: FunctionSignatureResolver
   private let functionResolver: FunctionResolver
+  private let callables: CallableTable
 
   init(rawBundle: RawExtractionBundle, defaultModuleName: String?) {
     let sink = DiagnosticSink()
     let types = SemanticTypeResolver(sink: sink)
-    let expressions = ExpressionResolver(sink: sink, types: types)
+    let callables = CallableTable()
+    let expressions = ExpressionResolver(sink: sink, types: types, callables: callables)
     self.rawBundle = rawBundle
     self.defaultModuleName = defaultModuleName
     self.sink = sink
+    self.callables = callables
     self.signatureResolver = FunctionSignatureResolver(sink: sink, types: types)
     self.functionResolver = FunctionResolver(
       sink: sink,
@@ -29,6 +32,18 @@ struct SemanticResolverEngine {
     appendRawDiagnostics()
     let moduleName = resolveModuleName()
     let signatures = signatureResolver.predeclareSelectedFunctions(in: rawBundle)
+    // Registered before any body is resolved, so a function may call one declared later in the
+    // file — declaration order in Swift does not constrain call order.
+    callables.register(
+      signatures.map {
+        Callable(
+          symbolID: $0.declaration.symbolID,
+          qualifiedName: $0.declaration.qualifiedName,
+          parameters: $0.parameters,
+          returnType: $0.returnType
+        )
+      }
+    )
     let duplicateIDs = Set(
       signatures.map(\.declaration.symbolID).filter { id in
         signatures.filter { $0.declaration.symbolID == id }.count > 1

@@ -120,7 +120,10 @@ private extension ParsedExpression {
       }
       return .call(
         fromSpecification(callee, span: span),
-        expression.children.dropFirst().map { fromSpecification($0, span: span) },
+        expression.children.dropFirst().map {
+          // The specification grammar has no argument labels, so a contract call is positional.
+          ParsedArgument(label: nil, value: fromSpecification($0, span: span))
+        },
         span
       )
     case .stringLiteral:

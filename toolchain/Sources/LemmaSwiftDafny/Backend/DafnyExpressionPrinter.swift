@@ -18,6 +18,9 @@ struct DafnyFunctionContext {
 
 struct DafnyExpressionPrinter {
   let context: DafnyFunctionContext
+  /// Maps a callee's stable symbol ID to the Dafny name its function was emitted under. A symbol
+  /// ID is not an identifier — `Core::Rules.f(x:Int)` — so it can never be mangled directly.
+  let callableNames: [String: String]
   var requirements = DafnyPreludeRequirements()
 
   /// Expressions are fully parenthesised rather than emitted at minimum precedence: the text
@@ -117,8 +120,10 @@ struct DafnyExpressionPrinter {
       // A trusted contract has no Dafny definition here, so calling it would prove nothing.
       throw DafnyBackendError.externalContractCall(symbolID: symbolID, span: span)
     }
-    guard let name = DafnyIdentifier.mangled(symbolID) else {
-      throw DafnyBackendError.unrepresentableName(qualifiedName: symbolID, span: span)
+    guard let name = callableNames[symbolID] else {
+      // Emission is per file, and each file is its own Dafny module, so a callee outside this
+      // module has no name here. Refusing beats emitting a call that would not resolve.
+      throw DafnyBackendError.calleeOutsideModule(symbolID: symbolID, span: span)
     }
     let rendered = try arguments.map { try render($0) }
     return "\(name)(\(rendered.joined(separator: ", ")))"

@@ -4,6 +4,7 @@
 import LemmaSwiftCompiler
 
 struct DafnyFunctionPrinter {
+  let callableNames: [String: String]
   var requirements = DafnyPreludeRequirements()
 
   mutating func render(_ function: VerificationFunction) throws -> String {
@@ -17,7 +18,7 @@ struct DafnyFunctionPrinter {
       name: name,
       parameterNames: function.parameters.map(\.name)
     )
-    var printer = DafnyExpressionPrinter(context: context)
+    var printer = DafnyExpressionPrinter(context: context, callableNames: callableNames)
     printer.requirements = requirements
     defer { requirements = printer.requirements }
 

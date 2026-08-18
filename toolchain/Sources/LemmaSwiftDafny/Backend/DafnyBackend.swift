@@ -18,7 +18,13 @@ public struct DafnyBackend: Sendable {
   /// represent. Failing closed matters more here than elsewhere: emitting an approximation
   /// would produce a proof about something other than the Swift it came from.
   public func emit(_ module: VerificationModule) throws -> String {
-    var printer = DafnyFunctionPrinter()
+    var callableNames: [String: String] = [:]
+    for function in module.functions {
+      if let name = DafnyIdentifier.mangled(function.qualifiedName) {
+        callableNames[function.symbolID] = name
+      }
+    }
+    var printer = DafnyFunctionPrinter(callableNames: callableNames)
     var bodies: [String] = []
     var namesSeen: [String: String] = [:]
 

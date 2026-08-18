@@ -97,7 +97,7 @@ func failsClosedForUnresolvedNamesAndUnsupportedCalls() throws {
   )
   #expect(result.module == nil)
   #expect(result.diagnostics.map(\.code) == [
-    "semantic.call.unsupported",
+    "semantic.call.unknown",
     "semantic.name.unresolved",
   ])
   #expect(throws: SemanticResolutionError.self) {

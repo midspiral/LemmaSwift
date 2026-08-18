@@ -6,6 +6,7 @@
 struct ExpressionResolver {
   let sink: DiagnosticSink
   let types: SemanticTypeResolver
+  let callables: CallableTable
 
   /// `expected` is the type context flowing down from the caller. It is what lets an integer
   /// literal adopt a UInt8 parameter's type, and what makes a bare `nil` an error.
@@ -46,13 +47,9 @@ struct ExpressionResolver {
     case .subscriptAccess(let sequence, let index, let span):
       return resolveSubscriptAccess(
         sequence: sequence, index: index, span: span, expected: expected, context: &context)
-    case .call(_, _, let span):
-      sink.diagnostic(
-        code: "semantic.call.unsupported",
-        message: "Function calls are deferred until dependency and termination semantics are available.",
-        span: span
-      )
-      return nil
+    case .call(let callee, let arguments, let span):
+      return resolveCall(
+        callee: callee, arguments: arguments, span: span, expected: expected, context: &context)
     }
   }
 
@@ -103,5 +100,111 @@ struct ExpressionResolver {
       return nil
     }
     return TypedExpression(kind: .result, type: context.returnType, span: span)
+  }
+}
+
+
+// MARK: - Calls
+
+extension ExpressionResolver {
+  /// A call to another verified function. The callee must already have a signature, its labels
+  /// must match, and each argument is resolved against its parameter's type rather than inferred
+  /// on its own — which is what lets a bare literal adopt a UInt8 parameter.
+  fileprivate func resolveCall(
+    callee: ParsedExpression,
+    arguments: [ParsedArgument],
+    span: SourceSpan,
+    expected: SemanticType?,
+    context: inout ExpressionContext
+  ) -> TypedExpression? {
+    guard let name = Self.dottedName(of: callee) else {
+      sink.diagnostic(
+        code: "semantic.call.unsupported-callee",
+        message: "Only calls to a named function are supported.",
+        span: span
+      )
+      return nil
+    }
+
+    let callable: Callable
+    switch callables.lookup(name) {
+    case .found(let match):
+      callable = match
+    case .unknown:
+      sink.diagnostic(
+        code: "semantic.call.unknown",
+        message: "'\(name)' is not a verified function in this compilation.",
+        span: span
+      )
+      return nil
+    case .ambiguous(let candidates):
+      sink.diagnostic(
+        code: "semantic.call.ambiguous",
+        message: "'\(name)' could mean \(candidates.joined(separator: " or ")).",
+        span: span
+      )
+      return nil
+    }
+
+    guard callable.parameters.count == arguments.count else {
+      sink.diagnostic(
+        code: "semantic.call.arity",
+        message:
+          "'\(callable.qualifiedName)' takes \(callable.parameters.count) argument(s), "
+          + "not \(arguments.count).",
+        span: span
+      )
+      return nil
+    }
+
+    var typedArguments: [TypedExpression] = []
+    for (parameter, argument) in zip(callable.parameters, arguments) {
+      guard argument.label == parameter.externalName else {
+        sink.diagnostic(
+          code: "semantic.call.argument-label",
+          message: labelMismatch(expected: parameter.externalName, found: argument.label),
+          span: argument.value.span
+        )
+        return nil
+      }
+      guard
+        let typed = resolveExpression(argument.value, expected: parameter.type, context: &context)
+      else { return nil }
+      typedArguments.append(typed)
+    }
+
+    guard types.requireExpected(callable.returnType, expected: expected, span: span) else {
+      return nil
+    }
+    return TypedExpression(
+      kind: .call(
+        TypedCall(
+          calleeSymbolID: callable.symbolID,
+          classification: .verifiedPure,
+          arguments: typedArguments
+        )
+      ),
+      type: callable.returnType,
+      span: span
+    )
+  }
+
+  private func labelMismatch(expected: String?, found: String?) -> String {
+    switch (expected, found) {
+    case (let expected?, let found?): "Argument label '\(found)' should be '\(expected)'."
+    case (let expected?, nil): "Missing argument label '\(expected)'."
+    case (nil, let found?): "Extraneous argument label '\(found)'."
+    case (nil, nil): "Argument labels do not match."
+    }
+  }
+
+  /// `WordRules.attemptNumber` from nested member access; nil for anything that is not a plain
+  /// dotted name, such as calling the result of another expression.
+  private static func dottedName(of expression: ParsedExpression) -> String? {
+    switch expression {
+    case .identifier(let name, _): name
+    case .member(let base, let member, _): dottedName(of: base).map { "\($0).\(member)" }
+    default: nil
+    }
   }
 }

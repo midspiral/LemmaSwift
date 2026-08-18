@@ -130,11 +130,22 @@ extension RawBodyParser {
   }
 
   /// Called with '(' already consumed.
+  /// `label: value` when the next two tokens look like a Swift argument label, otherwise a bare
+  /// expression. The lookahead is what distinguishes `f(x: 1)` from a bare identifier argument.
+  private mutating func parseArgument() throws -> ParsedArgument {
+    if let token = current, ASCII.isIdentifier(token.text), peekText == ":" {
+      advance()
+      advance()
+      return ParsedArgument(label: token.text, value: try parseExpression())
+    }
+    return ParsedArgument(label: nil, value: try parseExpression())
+  }
+
   private mutating func parseCallSuffix(of callee: ParsedExpression) throws -> ParsedExpression {
-    var arguments: [ParsedExpression] = []
+    var arguments: [ParsedArgument] = []
     if !consumeIf(")") {
       repeat {
-        arguments.append(try parseExpression())
+        arguments.append(try parseArgument())
       } while consumeIf(",")
       guard consumeIf(")") else {
         throw error(
