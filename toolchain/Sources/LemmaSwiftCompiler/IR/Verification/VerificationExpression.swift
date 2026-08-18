@@ -35,9 +35,16 @@ public indirect enum VerificationExpressionKind: Codable, Equatable, Sendable {
   case sequenceCount(VerificationExpression)
   case subscriptAccess(sequence: VerificationExpression, index: VerificationExpression)
   case call(symbolID: String, kind: VerificationCallKind, arguments: [VerificationExpression])
+  case quantifier(VerificationQuantifier, binder: String, body: VerificationExpression)
 }
 
 /// Case names are the on-disk spelling: renaming one changes the emitted JSON.
+/// Which way a quantifier ranges. Case names are the on-disk spelling.
+public enum VerificationQuantifier: String, Codable, Equatable, Sendable {
+  case forAll
+  case exists
+}
+
 public enum VerificationUnaryOperator: String, Codable, Equatable, Sendable {
   case logicalNot
   case negate

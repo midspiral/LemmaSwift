@@ -18,6 +18,12 @@ public struct TypedExpression: Codable, Equatable, Sendable {
 /// The shapes a resolved expression can take. `requiresOverflowCheck` and
 /// `requiresNonZeroCheck` are decided here, at resolution time, and are the only
 /// record of why the backend emits a proof obligation for an arithmetic operator.
+/// Which way a quantifier ranges. Case names are the on-disk spelling.
+public enum TypedQuantifier: String, Codable, Equatable, Sendable {
+  case forAll
+  case exists
+}
+
 public indirect enum TypedExpressionKind: Codable, Equatable, Sendable {
   case booleanLiteral(Bool)
   case integerLiteral(Int64)
@@ -36,6 +42,8 @@ public indirect enum TypedExpressionKind: Codable, Equatable, Sendable {
   case sequenceCount(TypedExpression)
   case subscriptAccess(sequence: TypedExpression, index: TypedExpression)
   case call(TypedCall)
+  /// Quantification over one integer binder, which exists only inside a contract.
+  case quantifier(TypedQuantifier, binder: String, body: TypedExpression)
 }
 
 public enum TypedUnaryOperator: String, Codable, Equatable, Sendable {

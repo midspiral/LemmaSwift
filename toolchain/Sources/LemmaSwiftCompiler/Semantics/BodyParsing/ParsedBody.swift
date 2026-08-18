@@ -4,6 +4,11 @@
 
 /// One argument at a call site. Swift argument labels are part of what a call means, so they
 /// are carried rather than discarded: the resolver checks them against the callee's parameters.
+enum ParsedQuantifier: String, Sendable {
+  case forAll = "forall"
+  case exists
+}
+
 struct ParsedArgument: Sendable {
   let label: String?
   let value: ParsedExpression
@@ -22,6 +27,8 @@ indirect enum ParsedExpression: Sendable {
   case member(ParsedExpression, String, SourceSpan)
   case subscriptAccess(ParsedExpression, ParsedExpression, SourceSpan)
   case call(ParsedExpression, [ParsedArgument], SourceSpan)
+  /// `forall`/`exists` over one integer binder. Contract-only: the body grammar never builds one.
+  case quantifier(ParsedQuantifier, String, ParsedExpression, SourceSpan)
 
   var span: SourceSpan {
     switch self {
@@ -29,7 +36,7 @@ indirect enum ParsedExpression: Sendable {
       .identifier(_, let span), .result(let span), .unsupported(_, let span),
       .sequence(_, let span), .unary(_, _, let span),
       .binary(_, _, _, let span), .member(_, _, let span), .subscriptAccess(_, _, let span),
-      .call(_, _, let span):
+      .call(_, _, let span), .quantifier(_, _, _, let span):
       span
     }
   }

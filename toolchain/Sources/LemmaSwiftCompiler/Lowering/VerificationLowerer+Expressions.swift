@@ -64,6 +64,13 @@ extension VerificationLowerer {
       return .sequenceCount(loweredSequence)
     case .subscriptAccess(let sequence, let index):
       return lowerSubscriptAccess(sequence: sequence, index: index, diagnostics: &diagnostics)
+    case .quantifier(let quantifier, let binder, let body):
+      guard let loweredBody = lower(body, diagnostics: &diagnostics) else { return nil }
+      return .quantifier(
+        quantifier == .forAll ? .forAll : .exists,
+        binder: binder,
+        body: loweredBody
+      )
     case .call(let call):
       return lowerCall(call, diagnostics: &diagnostics)
     }

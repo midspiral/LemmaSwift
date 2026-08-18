@@ -231,3 +231,45 @@ func rejectsAMisspelledArgumentLabel() throws {
     """
   #expect(throws: (any Error).self) { try emitDafny(for: source) }
 }
+
+@Test
+func emitsQuantifiedContractsOverSequenceContents() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract The first value, when every value is non-negative.
+        //@ pure
+        //@ verify
+        //@ requires values.length >= 1
+        //@ requires forall(i, 0 <= i && i < values.length ==> values[i] >= 0)
+        //@ ensures \\result >= 0
+        public static func head(values: [Int]) -> Int {
+          return values[0]
+        }
+      }
+      """
+  )
+  // The binder is an unbounded int — a quantified index is not a value the program holds — and
+  // the whole quantifier is parenthesised so Dafny's `::` cannot swallow a following conjunct.
+  #expect(dafny.contains("(forall i: int :: "))
+  #expect(dafny.contains("SeqIndex(values, i) >= 0"))
+}
+
+@Test
+func refusesQuantifiersOutsideAContract() throws {
+  // A quantifier is a specification form. Allowing one in a body would imply the program can
+  // evaluate it, which Swift cannot.
+  let source = """
+    public enum Rules {
+      //@ contract Tries to quantify in a body.
+      //@ pure
+      //@ verify
+      //@ requires value >= 0
+      //@ ensures \\result >= 0
+      public static func broken(value: Int) -> Int {
+        return forall(i, i >= 0)
+      }
+    }
+    """
+  #expect(throws: (any Error).self) { try emitDafny(for: source) }
+}

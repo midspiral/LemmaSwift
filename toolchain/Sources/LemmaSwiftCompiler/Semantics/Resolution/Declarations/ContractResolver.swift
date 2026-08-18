@@ -128,8 +128,16 @@ private extension ParsedExpression {
       )
     case .stringLiteral:
       return .unsupported("String literals are outside the scalar/sequence subset.", span)
-    case .lambda, .quantifier:
-      return .unsupported("Lambdas and quantifiers are outside the verified subset.", span)
+    case .quantifier:
+      guard let quantifier = ParsedQuantifier(rawValue: expression.value ?? ""),
+        let binder = expression.names.first,
+        let body = expression.children.first
+      else {
+        return .unsupported("A quantifier needs one binder and one body.", span)
+      }
+      return .quantifier(quantifier, binder, fromSpecification(body, span: span), span)
+    case .lambda:
+      return .unsupported("Lambdas are outside the verified subset.", span)
     }
   }
 }

@@ -47,6 +47,9 @@ struct ExpressionResolver {
     case .subscriptAccess(let sequence, let index, let span):
       return resolveSubscriptAccess(
         sequence: sequence, index: index, span: span, expected: expected, context: &context)
+    case .quantifier(let quantifier, let binder, let body, let span):
+      return resolveQuantifier(
+        quantifier, binder: binder, body: body, span: span, expected: expected, context: &context)
     case .call(let callee, let arguments, let span):
       return resolveCall(
         callee: callee, arguments: arguments, span: span, expected: expected, context: &context)
@@ -206,5 +209,51 @@ extension ExpressionResolver {
     case .member(let base, let member, _): dottedName(of: base).map { "\($0).\(member)" }
     default: nil
     }
+  }
+}
+
+
+// MARK: - Quantifiers
+
+extension ExpressionResolver {
+  /// `forall(i, ...)` / `exists(i, ...)`. The binder ranges over the mathematical integers rather
+  /// than a bounded Swift type: a quantified index is not a value the program holds, and the body
+  /// is expected to bound it itself, exactly as it reads.
+  ///
+  /// The binding is visible only while the body resolves, and shadows nothing permanently.
+  fileprivate func resolveQuantifier(
+    _ quantifier: ParsedQuantifier,
+    binder: String,
+    body: ParsedExpression,
+    span: SourceSpan,
+    expected: SemanticType?,
+    context: inout ExpressionContext
+  ) -> TypedExpression? {
+    guard context.inContract else {
+      sink.diagnostic(
+        code: "semantic.quantifier.outside-contract",
+        message: "Quantifiers may appear only in a contract.",
+        span: span
+      )
+      return nil
+    }
+    guard types.requireExpected(.boolean, expected: expected, span: span) else { return nil }
+
+    let shadowed = context.bindings[binder]
+    context.bindings[binder] = LocalBinding(type: .swiftInt, isMutable: false, span: span)
+    defer { context.bindings[binder] = shadowed }
+
+    guard let typedBody = resolveExpression(body, expected: .boolean, context: &context) else {
+      return nil
+    }
+    return TypedExpression(
+      kind: .quantifier(
+        quantifier == .forAll ? .forAll : .exists,
+        binder: binder,
+        body: typedBody
+      ),
+      type: .boolean,
+      span: span
+    )
   }
 }
