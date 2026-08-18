@@ -1,11 +1,11 @@
 public struct WordGameReducer: Sendable {
   public init() {}
 
+  //@ contract Applies one action, ignores stale responses, and preserves reachable-state invariants.
   public func reduce(
     into state: inout WordGameState,
     action: WordGameAction
   ) -> WordGameEffect? {
-    //@ contract Applies one action, ignores stale responses, and preserves reachable-state invariants.
     switch action {
     case .appeared:
       guard state.phase == .idle, state.puzzle == nil else {
