@@ -302,3 +302,27 @@ func emitsTheEarlyReturnShapeSwiftIsActuallyWrittenIn() throws {
   #expect(dafny.contains("if (value < low) then"))
   #expect(dafny.contains("if (value > high) then"))
 }
+
+@Test
+func emitsGuardAsItsNegatedBranch() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Guards a floor, then returns the value.
+        //@ pure
+        //@ verify
+        //@ requires low >= 0
+        //@ ensures \\result >= low
+        public static func atLeast(value: Int, low: Int) -> Int {
+          guard value >= low else {
+            return low
+          }
+          return value
+        }
+      }
+      """
+  )
+  // `guard c else { ... }` is `if !c { ... }` with the same proof, so it is desugared in the
+  // parser rather than carried through every later stage as its own form.
+  #expect(dafny.contains("if (!(value >= low)) then"))
+}

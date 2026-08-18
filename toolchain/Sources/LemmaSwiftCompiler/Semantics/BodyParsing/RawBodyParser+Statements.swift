@@ -33,6 +33,8 @@ extension RawBodyParser {
       return try parseReturn(keyword: token)
     case "if":
       return try parseIfElse(keyword: token)
+    case "guard":
+      return try parseGuard(keyword: token)
     default:
       if isAssignmentTarget(token) { return try parseAssignment(target: token) }
       return .expression(try parseExpression())
@@ -70,6 +72,29 @@ extension RawBodyParser {
   private var isStatementBoundary: Bool {
     guard let text = currentText else { return true }
     return text == "}" || text == ";" || text == "else"
+  }
+
+  /// `guard c else { ... }` is `if !c { ... }` with the same meaning and the same proof, so it is
+  /// desugared here rather than carried through every later stage as its own form. Swift requires
+  /// the else block to leave the scope, which is exactly the early-return shape the emitter
+  /// already rewrites into an if/else expression.
+  private mutating func parseGuard(keyword: ParsedToken) throws -> ParsedStatement {
+    advance()
+    let condition = try parseExpression()
+    guard consumeIf("else") else {
+      throw error(
+        code: "semantic.body.guard-without-else",
+        message: "A 'guard' must be followed by 'else'."
+      )
+    }
+    let elseBody = try parseElseBlock()
+    let endSpan = elseBody.last?.span ?? condition.span
+    return .ifElse(
+      condition: .unary("!", condition, condition.span),
+      thenBody: elseBody,
+      elseBody: [],
+      span: joined(keyword.span, endSpan)
+    )
   }
 
   private mutating func parseIfElse(keyword: ParsedToken) throws -> ParsedStatement {
