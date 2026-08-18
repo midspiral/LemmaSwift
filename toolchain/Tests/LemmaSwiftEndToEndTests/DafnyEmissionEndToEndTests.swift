@@ -326,3 +326,63 @@ func emitsGuardAsItsNegatedBranch() throws {
   // parser rather than carried through every later stage as its own form.
   #expect(dafny.contains("if (!(value >= low)) then"))
 }
+
+@Test
+func emitsAMethodWhenTheBodyReassignsALocal() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Adds a bonus when the score clears the bar.
+        //@ pure
+        //@ verify
+        //@ requires score >= 0
+        //@ requires score <= 1000
+        //@ ensures \\result >= score
+        public static func awarded(score: Int) -> Int {
+          var total = score
+          if score >= 100 {
+            total = score + 10
+          }
+          return total
+        }
+      }
+      """
+  )
+  // Dafny functions are expressions, so reassignment forces a method — and `\result` becomes
+  // the named out-parameter rather than the function applied to itself.
+  #expect(dafny.contains("method Rules_awarded(score: int) returns (lemmaResult: int)"))
+  #expect(dafny.contains("ensures (lemmaResult >= score)"))
+  #expect(dafny.contains("total := AddInt64(score, 10);"))
+}
+
+@Test
+func refusesToCallAFunctionThatHadToBecomeAMethod() throws {
+  // A Dafny method cannot appear in an expression. Refusing names the cause; emitting would
+  // produce Dafny that does not resolve.
+  let source = """
+    public enum Rules {
+      //@ contract Reassigns, so it becomes a method.
+      //@ pure
+      //@ verify
+      //@ requires value >= 0
+      //@ ensures \\result >= 0
+      public static func bumped(value: Int) -> Int {
+        var total = value
+        if value >= 1 {
+          total = value
+        }
+        return total
+      }
+
+      //@ contract Tries to call it.
+      //@ pure
+      //@ verify
+      //@ requires value >= 0
+      //@ ensures \\result >= 0
+      public static func caller(value: Int) -> Int {
+        return Rules.bumped(value: value)
+      }
+    }
+    """
+  #expect(throws: (any Error).self) { try emitDafny(for: source) }
+}

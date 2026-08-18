@@ -10,9 +10,14 @@ import LemmaSwiftCompiler
 struct DafnyFunctionContext {
   let name: String
   let parameterNames: [String]
+  /// Methods name their result; functions have none and refer to themselves instead.
+  let resultName: String?
 
+  /// How `\result` is spelled. A Dafny function has no result variable, so a postcondition has
+  /// to name the function applied to its own parameters; a method names its out-parameter.
   var selfApplication: String {
-    "\(name)(\(parameterNames.joined(separator: ", ")))"
+    if let resultName { return resultName }
+    return "\(name)(\(parameterNames.joined(separator: ", ")))"
   }
 }
 
@@ -21,6 +26,9 @@ struct DafnyExpressionPrinter {
   /// Maps a callee's stable symbol ID to the Dafny name its function was emitted under. A symbol
   /// ID is not an identifier — `Core::Rules.f(x:Int)` — so it can never be mangled directly.
   let callableNames: [String: String]
+  /// Callees emitted as methods. A Dafny method cannot appear in an expression, so calling one
+  /// is refused here rather than emitted as Dafny that would not resolve.
+  let statementFormCallees: Set<String>
   var requirements = DafnyPreludeRequirements()
 
   /// Expressions are fully parenthesised rather than emitted at minimum precedence: the text
@@ -137,6 +145,9 @@ struct DafnyExpressionPrinter {
     guard kind == .verifiedFunction else {
       // A trusted contract has no Dafny definition here, so calling it would prove nothing.
       throw DafnyBackendError.externalContractCall(symbolID: symbolID, span: span)
+    }
+    guard !statementFormCallees.contains(symbolID) else {
+      throw DafnyBackendError.calleeIsStatementForm(symbolID: symbolID, span: span)
     }
     guard let name = callableNames[symbolID] else {
       // Emission is per file, and each file is its own Dafny module, so a callee outside this

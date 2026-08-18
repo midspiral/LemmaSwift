@@ -1,0 +1,82 @@
+// Bodies that cannot be one expression: reassignment, and later loops. Dafny functions are
+// expressions, so these become methods instead — which costs the function its callability from
+// a contract, and is why the emitter prefers a function whenever the body allows one.
+
+import LemmaSwiftCompiler
+
+struct DafnyMethodPrinter {
+  let resultName: String
+  var printer: DafnyExpressionPrinter
+
+  /// Renders a statement list as Dafny statements. Unlike the function form there is no
+  /// tail-position restriction: statements run in order, exactly as the Swift did.
+  mutating func render(_ statements: [VerificationStatement], indent: String) throws -> String {
+    var output = ""
+    for statement in statements {
+      output += try render(statement, indent: indent)
+    }
+    return output
+  }
+
+  private mutating func render(
+    _ statement: VerificationStatement,
+    indent: String
+  ) throws -> String {
+    switch statement {
+    case .local(let name, let type, _, let initializer, let span):
+      guard let spelling = DafnyType.spelling(of: type) else {
+        throw DafnyBackendError.unsupportedType(
+          description: DafnyType.description(of: type), span: span
+        )
+      }
+      return "\(indent)var \(name): \(spelling) := \(try printer.render(initializer));\n"
+
+    case .assignment(let name, let value, _):
+      return "\(indent)\(name) := \(try printer.render(value));\n"
+
+    case .ifElse(let condition, let thenBody, let elseBody, _):
+      var output = "\(indent)if \(try printer.render(condition)) {\n"
+      output += try render(thenBody, indent: indent + "  ")
+      if elseBody.isEmpty {
+        output += "\(indent)}\n"
+      } else {
+        output += "\(indent)} else {\n"
+        output += try render(elseBody, indent: indent + "  ")
+        output += "\(indent)}\n"
+      }
+      return output
+
+    case .return(let value, let span):
+      guard let value else {
+        throw DafnyBackendError.unsupportedStatement(
+          description: "a return with no value", span: span
+        )
+      }
+      // Assign then return, so the postcondition — which is written about the result — is
+      // established by the same statement that leaves the method.
+      return "\(indent)\(resultName) := \(try printer.render(value));\n\(indent)return;\n"
+
+    case .expression(let expression):
+      throw DafnyBackendError.unsupportedStatement(
+        description: "a discarded expression", span: expression.span
+      )
+    }
+  }
+}
+
+extension Array where Element == VerificationStatement {
+  /// Whether anything here needs statements rather than one expression. Reassignment is the
+  /// current trigger; loops will be the other once the Raw IR can carry their invariants.
+  var requiresStatementForm: Bool {
+    contains { statement in
+      switch statement {
+      case .assignment:
+        true
+      case .ifElse(_, let thenBody, let elseBody, _):
+        thenBody.requiresStatementForm || elseBody.requiresStatementForm
+      case .local, .return, .expression:
+        false
+      }
+    }
+  }
+}

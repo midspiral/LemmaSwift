@@ -5,6 +5,7 @@ import LemmaSwiftCompiler
 
 struct DafnyFunctionPrinter {
   let callableNames: [String: String]
+  let statementFormCallees: Set<String>
   var requirements = DafnyPreludeRequirements()
 
   mutating func render(_ function: VerificationFunction) throws -> String {
@@ -14,24 +15,41 @@ struct DafnyFunctionPrinter {
         span: function.span
       )
     }
+    // A function whenever the body allows one: only a function may be named in a contract, so
+    // dropping to a method costs the caller something and is never done by preference.
+    let needsStatements = function.body.requiresStatementForm
+    let resultName = needsStatements ? "lemmaResult" : nil
     let context = DafnyFunctionContext(
       name: name,
-      parameterNames: function.parameters.map(\.name)
+      parameterNames: function.parameters.map(\.name),
+      resultName: resultName
     )
-    var printer = DafnyExpressionPrinter(context: context, callableNames: callableNames)
+    var printer = DafnyExpressionPrinter(
+      context: context,
+      callableNames: callableNames,
+      statementFormCallees: statementFormCallees
+    )
     printer.requirements = requirements
     defer { requirements = printer.requirements }
 
-    let signature = try renderSignature(function, name: name, printer: &printer)
+    let signature = try renderSignature(
+      function, name: name, resultName: resultName, printer: &printer)
     let clauses = try renderClauses(function, context: context, printer: &printer)
-    let body = try renderBody(function.body, printer: &printer, span: function.span)
 
-    return "\(signature)\n\(clauses){\n\(indented(body))\n}\n"
+    guard let resultName else {
+      let body = try renderBody(function.body, printer: &printer, span: function.span)
+      return "\(signature)\n\(clauses){\n\(indented(body))\n}\n"
+    }
+    var methodPrinter = DafnyMethodPrinter(resultName: resultName, printer: printer)
+    let body = try methodPrinter.render(function.body, indent: "  ")
+    printer = methodPrinter.printer
+    return "\(signature)\n\(clauses){\n\(body)}\n"
   }
 
   private mutating func renderSignature(
     _ function: VerificationFunction,
     name: String,
+    resultName: String?,
     printer: inout DafnyExpressionPrinter
   ) throws -> String {
     let parameters = try function.parameters.map { parameter -> String in
@@ -49,7 +67,11 @@ struct DafnyFunctionPrinter {
         span: function.span
       )
     }
-    return "function \(name)(\(parameters.joined(separator: ", "))): \(returnSpelling)"
+    let arguments = parameters.joined(separator: ", ")
+    guard let resultName else {
+      return "function \(name)(\(arguments)): \(returnSpelling)"
+    }
+    return "method \(name)(\(arguments)) returns (\(resultName): \(returnSpelling))"
   }
 
   /// Range obligations come first and the author's contract second, so a reader sees what

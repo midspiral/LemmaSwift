@@ -12,6 +12,7 @@ public enum DafnyBackendError: Error, Equatable, CustomStringConvertible {
   case unsupportedExpression(description: String, span: SourceSpan)
   case externalContractCall(symbolID: String, span: SourceSpan)
   case calleeOutsideModule(symbolID: String, span: SourceSpan)
+  case calleeIsStatementForm(symbolID: String, span: SourceSpan)
   case unrepresentableName(qualifiedName: String, span: SourceSpan)
   case duplicateFunctionName(qualifiedName: String, other: String)
 
@@ -29,6 +30,10 @@ public enum DafnyBackendError: Error, Equatable, CustomStringConvertible {
     case .calleeOutsideModule(let symbolID, let span):
       "\(location(span)): '\(symbolID)' is verified in another file, and each proof file is its "
         + "own Dafny module, so it cannot be called from here yet."
+    case .calleeIsStatementForm(let symbolID, let span):
+      "\(location(span)): '\(symbolID)' reassigns a local, so it is emitted as a Dafny method, "
+        + "and a method cannot be used inside an expression. Rewrite it without reassignment to "
+        + "call it from here."
     case .unrepresentableName(let qualifiedName, let span):
       "\(location(span)): '\(qualifiedName)' cannot be spelled as a Dafny identifier."
     case .duplicateFunctionName(let qualifiedName, let other):

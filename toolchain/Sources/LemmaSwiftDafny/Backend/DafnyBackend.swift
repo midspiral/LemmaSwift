@@ -24,7 +24,13 @@ public struct DafnyBackend: Sendable {
         callableNames[function.symbolID] = name
       }
     }
-    var printer = DafnyFunctionPrinter(callableNames: callableNames)
+    let statementFormCallees = Set(
+      module.functions.filter(\.body.requiresStatementForm).map(\.symbolID)
+    )
+    var printer = DafnyFunctionPrinter(
+      callableNames: callableNames,
+      statementFormCallees: statementFormCallees
+    )
     var bodies: [String] = []
     var namesSeen: [String: String] = [:]
 
