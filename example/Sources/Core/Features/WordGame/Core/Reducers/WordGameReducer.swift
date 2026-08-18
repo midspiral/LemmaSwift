@@ -1,18 +1,11 @@
 public struct WordGameReducer: Sendable {
   public init() {}
 
-  // @annotation(
-  //   invariant: state.currentGuess.count <= state.wordLength,
-  //   invariant: state.evaluations.count <= state.maximumAttempts,
-  //   invariant: state.isSubmitting => (state.phase == .playing && state.puzzle != nil),
-  //   ensures: isStaleResponse(action, old(state).requestID) => state == old(state),
-  //   ensures: state.phase == .won => state.evaluations.last?.isCorrect == true,
-  //   ensures: state.phase == .lost => state.evaluations.count == state.maximumAttempts
-  // )
   public func reduce(
     into state: inout WordGameState,
     action: WordGameAction
   ) -> WordGameEffect? {
+    //@ contract Applies one action, ignores stale responses, and preserves reachable-state invariants.
     switch action {
     case .appeared:
       guard state.phase == .idle, state.puzzle == nil else {

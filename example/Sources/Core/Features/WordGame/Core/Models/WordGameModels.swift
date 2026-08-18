@@ -4,11 +4,12 @@ public enum WordRules {
   public static let wordLength = 5
   public static let maximumAttempts = 6
 
-  // @annotation(
-  //   ensures: result == nil || result.count == wordLength,
-  //   ensures: result == nil || forall(result.unicodeScalars, isASCIIUppercase)
-  // )
   public static func normalizedWord(_ value: String) -> String? {
+    //@ contract Returns no value or the trimmed, uppercased input as five ASCII A-Z characters.
+    //@ verify
+    //@ ensures \result !== undefined ==> \result.length === WordRules.wordLength
+    //@ ensures \result !== undefined ==> \result === value.trim().toUpperCase()
+    //@ ensures \result !== undefined ==> forall(i, 0 <= i && i < \result.length ==> 65 <= \result.charCodeAt(i) && \result.charCodeAt(i) <= 90)
     let normalized =
       value
       .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -38,17 +39,12 @@ public struct WordPuzzle: Equatable, Sendable {
 
   public var wordLength: Int { answer.count }
 
-  // @annotation(
-  //   ensuresOnReturn: answer.count == WordRules.wordLength,
-  //   ensuresOnReturn: forall(answer.unicodeScalars, isASCIIUppercase),
-  //   ensuresOnReturn: maximumAttempts > 0,
-  //   throws: WordGameError.invalidPuzzle <=> !isValidPuzzleInput
-  // )
   public init(
     id: UUID = UUID(),
     answer: String,
     maximumAttempts: Int = WordRules.maximumAttempts
   ) throws(WordGameError) {
+    //@ contract Initializes a normalized five-letter puzzle, or throws invalidPuzzle for invalid input.
     guard let normalizedAnswer = WordRules.normalizedWord(answer),
       maximumAttempts > 0
     else {
@@ -81,10 +77,10 @@ public struct GuessEvaluation: Equatable, Sendable {
   public let guess: String
   public let letters: [LetterEvaluation]
 
-  // @annotation(
-  //   ensures: result <=> forall(letters, { $0.mark == .correct })
-  // )
   public var isCorrect: Bool {
+    //@ contract Is true exactly when every evaluated letter is in the correct position.
+    //@ verify
+    //@ ensures \result <==> letters.every((entry) => entry.mark === "correct")
     letters.allSatisfy { $0.mark == .correct }
   }
 

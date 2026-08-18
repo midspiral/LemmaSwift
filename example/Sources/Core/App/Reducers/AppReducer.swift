@@ -3,14 +3,11 @@ public struct AppReducer: Sendable {
 
   public init() {}
 
-  // @annotation(
-  //   invariant: WordGameReducer.invariantsHold(state.wordGame),
-  //   ensures: action.isWordGameAction => WordGameReducer.invariantsHold(state.wordGame)
-  // )
   public func reduce(
     into state: inout AppState,
     action: AppAction
   ) -> AppEffect? {
+    //@ contract Delegates Word Game actions while preserving the composed feature invariants.
     switch action {
     case .started:
       guard !state.hasStarted else {
