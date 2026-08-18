@@ -1,4 +1,7 @@
-import Foundation
+// The entry point of the `parse` stage: Swift source text in, Raw IR out.
+// It owns nothing but sequencing — parsing, declaration collection and the three diagnostic
+// sources are combined here so the rest of the frontend never has to think about ordering.
+
 import LemmaSwiftCompiler
 import SwiftDiagnostics
 import SwiftParser
@@ -6,40 +9,31 @@ import SwiftParserDiagnostics
 import SwiftSyntax
 
 public struct SwiftSourceFrontend: SourceFrontend, Sendable {
+  /// Stamped into every RawSourceFile and printed by the CLI's `--version`, so a Raw IR bundle
+  /// can be traced back to the extractor that produced it.
   public static let generatorVersion = "0.1.0-dev"
+
+  /// The annotation dialect this frontend accepts. It is recorded in the bundle so a consumer
+  /// can refuse Raw IR written against a spec language it does not understand.
   public static let specificationLanguageVersion = "lemmaswift-spec-0.1"
 
   public init() {}
 
+  /// Never throws and never returns partially: a file that fails to parse still yields a
+  /// RawSourceFile, carrying the parse diagnostics and whatever declarations survived, so the
+  /// rest of the pipeline can report on it instead of stopping.
   public func parse(source: String, sourcePath: String, moduleName: String?) -> RawSourceFile {
     let tree = Parser.parse(source: source)
-    let converter = SourceLocationConverter(fileName: sourcePath, tree: tree)
-    let sourceMapper = SourceMapper(file: sourcePath, converter: converter)
-
-    var diagnostics = ParseDiagnosticsGenerator.diagnostics(for: tree).map { diagnostic in
-      CompilerDiagnostic(
-        severity: severity(diagnostic.diagMessage.severity),
-        code: "swift.parse",
-        message: diagnostic.message,
-        span: sourceMapper.point(at: diagnostic.position)
-      )
-    }
+    let sourceMapper = SourceMapper(
+      file: sourcePath,
+      converter: SourceLocationConverter(fileName: sourcePath, tree: tree)
+    )
 
     let collector = DeclarationCollector(moduleName: moduleName, sourceMapper: sourceMapper)
     collector.walk(tree)
-    let result = collector.result
-    diagnostics += result.diagnostics
-    diagnostics += detachedAnnotationDiagnostics(
-      source: source,
-      sourceMapper: sourceMapper,
-      attachedOffsets: result.attachedAnnotationOffsets
-    )
-    diagnostics.sort {
-      let left = $0.span?.start.utf8Offset ?? Int.max
-      let right = $1.span?.start.utf8Offset ?? Int.max
-      if left == right { return $0.code < $1.code }
-      return left < right
-    }
+    let collected = collector.result
+    let diagnostics = sortedDiagnostics(
+      source: source, tree: tree, sourceMapper: sourceMapper, collected: collected)
 
     return RawSourceFile(
       generatorVersion: Self.generatorVersion,
@@ -47,10 +41,44 @@ public struct SwiftSourceFrontend: SourceFrontend, Sendable {
       moduleName: moduleName,
       sourcePath: sourcePath,
       sourceHash: SourceDigest.sha256(source),
-      imports: result.imports,
-      declarations: result.declarations,
+      imports: collected.imports,
+      declarations: collected.declarations,
       diagnostics: diagnostics
     )
+  }
+
+  /// Gathers parse, declaration and detached-annotation diagnostics in exactly that order and
+  /// then sorts them. `Array.sort` is not stable, so the gathering order is part of the
+  /// observable output and must not be rearranged.
+  private func sortedDiagnostics(
+    source: String,
+    tree: SourceFileSyntax,
+    sourceMapper: SourceMapper,
+    collected: CollectedDeclarations
+  ) -> [CompilerDiagnostic] {
+    var diagnostics = parseDiagnostics(in: tree, sourceMapper: sourceMapper)
+    diagnostics += collected.diagnostics
+    diagnostics += DetachedAnnotationScanner.diagnostics(
+      source: source,
+      sourceMapper: sourceMapper,
+      attachedOffsets: collected.attachedAnnotationOffsets
+    )
+    diagnostics.sort(by: Self.isOrderedBefore)
+    return diagnostics
+  }
+
+  private func parseDiagnostics(
+    in tree: SourceFileSyntax,
+    sourceMapper: SourceMapper
+  ) -> [CompilerDiagnostic] {
+    ParseDiagnosticsGenerator.diagnostics(for: tree).map { diagnostic in
+      CompilerDiagnostic(
+        severity: severity(diagnostic.diagMessage.severity),
+        code: "swift.parse",
+        message: diagnostic.message,
+        span: sourceMapper.point(at: diagnostic.position)
+      )
+    }
   }
 
   private func severity(
@@ -63,54 +91,16 @@ public struct SwiftSourceFrontend: SourceFrontend, Sendable {
     }
   }
 
-  private func detachedAnnotationDiagnostics(
-    source: String,
-    sourceMapper: SourceMapper,
-    attachedOffsets: Set<Int>
-  ) -> [CompilerDiagnostic] {
-    let bytes = Array(source.utf8)
-    var diagnostics: [CompilerDiagnostic] = []
-    var lineStart = 0
-
-    while lineStart <= bytes.count {
-      let lineEnd = bytes[lineStart...].firstIndex(of: 10) ?? bytes.count
-      var commentStart = lineStart
-      while commentStart < lineEnd, bytes[commentStart] == 32 || bytes[commentStart] == 9 {
-        commentStart += 1
-      }
-
-      if commentStart + 3 <= lineEnd,
-        bytes[commentStart] == 47,
-        bytes[commentStart + 1] == 47,
-        bytes[commentStart + 2] == 64,
-        !attachedOffsets.contains(commentStart)
-      {
-        let text = String(decoding: bytes[commentStart..<lineEnd], as: UTF8.self)
-        let keyword =
-          text.dropFirst(3).split(whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
-        let span = sourceMapper.span(
-          from: AbsolutePosition(utf8Offset: commentStart),
-          to: AbsolutePosition(utf8Offset: lineEnd)
-        )
-        let isLoopDirective = keyword == "invariant" || keyword == "done_with"
-        diagnostics.append(
-          CompilerDiagnostic(
-            severity: .error,
-            code: isLoopDirective
-              ? "annotation.loop-directive-unavailable"
-              : "annotation.detached",
-            message: isLoopDirective
-              ? "Loop directives are planned for a later Raw IR schema."
-              : "Annotation is not directly attached to a supported declaration or body prefix.",
-            span: span
-          )
-        )
-      }
-
-      if lineEnd == bytes.count { break }
-      lineStart = lineEnd + 1
-    }
-
-    return diagnostics
+  /// Frontend diagnostics are ordered by source offset, then by code. Spanless diagnostics sort
+  /// last via an `Int.max` sentinel. This is deliberately NOT the compiler's
+  /// `[CompilerDiagnostic].sortedForDeterminism()`; the two orderings must not be unified.
+  private static func isOrderedBefore(
+    _ left: CompilerDiagnostic,
+    _ right: CompilerDiagnostic
+  ) -> Bool {
+    let leftOffset = left.span?.start.utf8Offset ?? Int.max
+    let rightOffset = right.span?.start.utf8Offset ?? Int.max
+    if leftOffset == rightOffset { return left.code < right.code }
+    return leftOffset < rightOffset
   }
 }

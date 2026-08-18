@@ -1,0 +1,99 @@
+// The expression half of the lower stage: one typed expression becomes one verification
+// expression, including the expressions of a function's requires/ensures contract.
+// A nil result means some nested step refused; it is propagated, never swallowed.
+// The `lower` overloads taking a type or an operator are the leaf maps in
+// VerificationLowerer+TypeAndOperatorMapping.swift.
+
+extension VerificationLowerer {
+  /// Refuses the whole list as soon as one element refuses, so a contract clause is never
+  /// lowered to fewer conjuncts than the source declared.
+  func lowerExpressions(
+    _ expressions: [TypedExpression],
+    diagnostics: inout [CompilerDiagnostic]
+  ) -> [VerificationExpression]? {
+    var results: [VerificationExpression] = []
+    for expression in expressions {
+      guard let lowered = lower(expression, diagnostics: &diagnostics) else { return nil }
+      results.append(lowered)
+    }
+    return results
+  }
+
+  /// The span is carried over verbatim rather than recomputed: it is the only thing that ties a
+  /// prover complaint back to the Swift the reader wrote.
+  func lower(
+    _ expression: TypedExpression,
+    diagnostics: inout [CompilerDiagnostic]
+  ) -> VerificationExpression? {
+    guard let kind = lower(expression.kind, diagnostics: &diagnostics) else { return nil }
+    return VerificationExpression(kind: kind, type: lower(expression.type), span: expression.span)
+  }
+
+  // One exhaustive dispatch over the closed set of expression shapes, kept whole: every arm is
+  // the construction of the one IR node that matches it, and the arms that carry a decision of
+  // their own are the methods below. There is no `default`, so a new shape fails the build.
+  private func lower(
+    _ kind: TypedExpressionKind,
+    diagnostics: inout [CompilerDiagnostic]
+  ) -> VerificationExpressionKind? {
+    switch kind {
+    case .booleanLiteral(let value): return .booleanLiteral(value)
+    case .integerLiteral(let value): return .integerLiteral(value)
+    case .nilLiteral: return .nilLiteral
+    case .identifier(let name): return .variable(name)
+    case .result: return .result
+    case .sequenceLiteral(let elements):
+      guard let lowered = lowerExpressions(elements, diagnostics: &diagnostics) else { return nil }
+      return .sequenceLiteral(lowered)
+    case .unary(let operation, let operand):
+      guard let loweredOperand = lower(operand, diagnostics: &diagnostics) else { return nil }
+      return .unary(operator: lower(operation), operand: loweredOperand)
+    case .binary(let operation, let left, let right, let requiresOverflow, let requiresNonZero):
+      guard let loweredLeft = lower(left, diagnostics: &diagnostics),
+        let loweredRight = lower(right, diagnostics: &diagnostics)
+      else { return nil }
+      return .binary(
+        operator: lower(operation),
+        left: loweredLeft,
+        right: loweredRight,
+        requiresOverflowCheck: requiresOverflow,
+        requiresNonZeroCheck: requiresNonZero
+      )
+    case .sequenceCount(let sequence):
+      guard let loweredSequence = lower(sequence, diagnostics: &diagnostics) else { return nil }
+      return .sequenceCount(loweredSequence)
+    case .subscriptAccess(let sequence, let index):
+      return lowerSubscriptAccess(sequence: sequence, index: index, diagnostics: &diagnostics)
+    case .call(let call):
+      return lowerCall(call, diagnostics: &diagnostics)
+    }
+  }
+
+  /// The sequence is lowered before the index, matching the order the source reads in, so a
+  /// refusal in the sequence hides any later refusal in the index.
+  private func lowerSubscriptAccess(
+    sequence: TypedExpression,
+    index: TypedExpression,
+    diagnostics: inout [CompilerDiagnostic]
+  ) -> VerificationExpressionKind? {
+    guard let loweredSequence = lower(sequence, diagnostics: &diagnostics),
+      let loweredIndex = lower(index, diagnostics: &diagnostics)
+    else { return nil }
+    return .subscriptAccess(sequence: loweredSequence, index: loweredIndex)
+  }
+
+  /// The callee's resolved classification decides what the prover is allowed to look at: a
+  /// verified function may be unfolded to its body, anything else is only its contract.
+  private func lowerCall(
+    _ call: TypedCall,
+    diagnostics: inout [CompilerDiagnostic]
+  ) -> VerificationExpressionKind? {
+    guard let arguments = lowerExpressions(call.arguments, diagnostics: &diagnostics)
+    else { return nil }
+    return .call(
+      symbolID: call.calleeSymbolID,
+      kind: call.classification == .verifiedPure ? .verifiedFunction : .externalContract,
+      arguments: arguments
+    )
+  }
+}

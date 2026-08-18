@@ -1,0 +1,69 @@
+// The two ways the verification subset reads into a sequence: `s.count` and `s[i]`. They share a
+// file because they share a shape — each must first prove its base really is a sequence, and each
+// deliberately adds its own diagnostic on top of whatever the base expression already reported, so
+// a failure always names the access rule that rejected it and not just the inner mismatch.
+
+extension ExpressionResolver {
+  /// `.count` is the only member the subset understands, so an unknown member is rejected before
+  /// the base is resolved at all — there is no point type-checking a receiver we will not use.
+  func resolveMemberAccess(
+    base: ParsedExpression,
+    member: String,
+    span: SourceSpan,
+    expected: SemanticType?,
+    context: inout ExpressionContext
+  ) -> TypedExpression? {
+    guard member == "count" else {
+      sink.diagnostic(
+        code: "semantic.member.unsupported",
+        message: "Member '\(member)' is outside the scalar/sequence subset.",
+        span: span
+      )
+      return nil
+    }
+    guard let typedBase = resolveExpression(base, expected: nil, context: &context),
+      case .sequence = typedBase.type,
+      types.requireExpected(.swiftInt, expected: expected, span: span)
+    else {
+      // Emitted alongside whatever the base reported, so `.count` on a non-sequence always
+      // names the member rule that failed.
+      sink.diagnostic(
+        code: "semantic.member.invalid-base",
+        message: "'.count' is available only on immutable sequences.",
+        span: span
+      )
+      return nil
+    }
+    return TypedExpression(kind: .sequenceCount(typedBase), type: .swiftInt, span: span)
+  }
+
+  /// A subscript yields the sequence's element type, so the index is checked against `Int` rather
+  /// than against the expected type — the expected type belongs to the element that comes out.
+  func resolveSubscriptAccess(
+    sequence: ParsedExpression,
+    index: ParsedExpression,
+    span: SourceSpan,
+    expected: SemanticType?,
+    context: inout ExpressionContext
+  ) -> TypedExpression? {
+    guard let typedSequence = resolveExpression(sequence, expected: nil, context: &context),
+      case .sequence(let elementType) = typedSequence.type,
+      let typedIndex = resolveExpression(index, expected: .swiftInt, context: &context),
+      types.requireType(typedIndex.type, equals: .swiftInt, span: typedIndex.span),
+      types.requireExpected(elementType, expected: expected, span: span)
+    else {
+      // As above: added to any diagnostic the sequence or index already produced.
+      sink.diagnostic(
+        code: "semantic.subscript.invalid",
+        message: "Subscripts require a sequence and an Int index.",
+        span: span
+      )
+      return nil
+    }
+    return TypedExpression(
+      kind: .subscriptAccess(sequence: typedSequence, index: typedIndex),
+      type: elementType,
+      span: span
+    )
+  }
+}

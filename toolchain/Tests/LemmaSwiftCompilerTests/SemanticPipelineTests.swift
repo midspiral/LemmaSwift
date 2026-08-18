@@ -1,3 +1,7 @@
+// The resolve and lower stages read end to end: raw declarations become typed IR and
+// then verification IR, together with the fail-closed paths that stop unusable input.
+// The raw input is assembled by the builders in RawExtractionFixtures.swift.
+
 import LemmaSwiftCompiler
 import Testing
 
@@ -166,114 +170,4 @@ func producesDeterministicSourceAndFunctionOrdering() throws {
   let verification = try VerificationLowerer().lowerOrThrow(typed)
   #expect(verification.sourceFiles.map(\.sourcePath) == ["Alpha.swift", "Zeta.swift"])
   #expect(verification.functions.map(\.symbolID) == ["Core::alpha(_:Int)", "Core::zeta(_:Int)"])
-}
-
-private func bundle(containing declaration: RawDeclaration) -> RawExtractionBundle {
-  RawExtractionBundle(files: [sourceFile(path: "Example.swift", declarations: [declaration])])
-}
-
-private func sourceFile(path: String, declarations: [RawDeclaration]) -> RawSourceFile {
-  RawSourceFile(
-    generatorVersion: "test",
-    specificationLanguageVersion: "test",
-    moduleName: "Core",
-    sourcePath: path,
-    sourceHash: SourceDigest.sha256(path),
-    imports: [],
-    declarations: declarations,
-    diagnostics: []
-  )
-}
-
-private func makeFunction(
-  symbolID: String,
-  name: String,
-  parameters: [RawParameter],
-  returnType: RawTypeReference,
-  annotations: [RawAnnotation],
-  bodyTokens: [String]
-) -> RawDeclaration {
-  let span = testSpan()
-  return RawDeclaration(
-    symbolID: symbolID,
-    kind: .freeFunction,
-    name: name,
-    qualifiedName: name,
-    parentSymbolID: nil,
-    callableSignature: RawCallableSignature(
-      parameters: parameters,
-      returnType: returnType,
-      effects: RawCallableEffects(
-        isStatic: false,
-        isMutating: false,
-        isAsync: false,
-        throwsKind: .none,
-        thrownType: nil
-      )
-    ),
-    annotations: annotations,
-    selection: .selected,
-    body: RawBody(
-      status: .syntaxPreserved,
-      syntax: syntax(for: bodyTokens),
-      unsupportedSyntax: []
-    ),
-    span: span
-  )
-}
-
-private func parameter(_ name: String, type: RawTypeReference) -> RawParameter {
-  RawParameter(
-    externalName: nil,
-    localName: name,
-    type: type,
-    isInOut: false,
-    isVariadic: false,
-    hasDefaultValue: false,
-    span: testSpan()
-  )
-}
-
-private func namedType(_ name: String) -> RawTypeReference {
-  RawTypeReference(kind: .named, spelling: name, name: name)
-}
-
-private func arrayType(_ element: RawTypeReference) -> RawTypeReference {
-  RawTypeReference(kind: .array, spelling: "[\(element.spelling)]", children: [element])
-}
-
-private func annotations(_ lines: String...) throws -> [RawAnnotation] {
-  let parser = AnnotationParser()
-  return try lines.compactMap { line in
-    try parser.parse(line: line, placement: .declarationLeading, span: testSpan())
-  }
-}
-
-private func syntax(for tokens: [String]) -> RawSyntaxNode {
-  RawSyntaxNode(
-    kind: "codeBlock",
-    token: nil,
-    children: tokens.enumerated().map { index, text in
-      let span = SourceSpan(
-        file: "Example.swift",
-        start: SourcePosition(utf8Offset: index, line: 1, column: index + 1),
-        end: SourcePosition(utf8Offset: index + text.utf8.count, line: 1, column: index + text.utf8.count + 1)
-      )
-      return RawSyntaxNode(
-        kind: "token",
-        token: RawSyntaxToken(kind: "token", text: text, isMissing: false),
-        children: [],
-        span: span
-      )
-    },
-    span: testSpan()
-  )
-}
-
-private func testSpan() -> SourceSpan {
-  SourceSpan(
-    file: "Example.swift",
-    start: SourcePosition(utf8Offset: 0, line: 1, column: 1),
-    end: SourcePosition(utf8Offset: 1, line: 1, column: 2)
-  )
 }

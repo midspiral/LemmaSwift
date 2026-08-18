@@ -1,19 +1,8 @@
-public enum SpecificationExpressionKind: String, Codable, Equatable, Sendable {
-  case identifier
-  case integerLiteral
-  case stringLiteral
-  case booleanLiteral
-  case undefinedLiteral
-  case result
-  case unary
-  case binary
-  case memberAccess
-  case subscriptAccess
-  case call
-  case lambda
-  case quantifier
-}
+// The expression tree a specification annotation parses into, plus the failure it can
+// produce. This is the hand-off from the parse stage to semantic resolution: offsets are
+// relative to the annotation text, not the file, so a span survives being re-anchored.
 
+/// One node of a parsed specification. Property order is the encoded key order.
 public struct SpecificationExpression: Codable, Equatable, Sendable {
   public let kind: SpecificationExpressionKind
   public let value: String?
@@ -35,11 +24,32 @@ public struct SpecificationExpression: Codable, Equatable, Sendable {
     self.span = span
   }
 
+  /// True when `\result` appears anywhere in the subtree, which only `ensures` may do.
   public var containsResult: Bool {
     kind == .result || children.contains(where: \.containsResult)
   }
 }
 
+/// The node kinds of a specification expression. The raw values are part of the emitted
+/// JSON, so renaming a case changes published output.
+public enum SpecificationExpressionKind: String, Codable, Equatable, Sendable {
+  case identifier
+  case integerLiteral
+  case stringLiteral
+  case booleanLiteral
+  case undefinedLiteral
+  case result
+  case unary
+  case binary
+  case memberAccess
+  case subscriptAccess
+  case call
+  case lambda
+  case quantifier
+}
+
+/// A specification that could not be parsed. The offset is a byte offset into the
+/// annotation's argument text, so the frontend can re-anchor it onto the source line.
 public struct SpecificationParseError: Error, Equatable, Sendable, CustomStringConvertible {
   public let message: String
   public let utf8Offset: Int

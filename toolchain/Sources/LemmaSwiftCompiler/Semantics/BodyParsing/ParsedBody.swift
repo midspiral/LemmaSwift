@@ -1,0 +1,62 @@
+// The tree RawBodyParser produces from a preserved Swift function body: the
+// verification subset of Swift, with source syntax already discarded.
+// It is the only thing the body grammar hands to semantic resolution.
+
+indirect enum ParsedExpression: Sendable {
+  case boolean(Bool, SourceSpan)
+  case integer(Int64, SourceSpan)
+  case nilLiteral(SourceSpan)
+  case identifier(String, SourceSpan)
+  case result(SourceSpan)
+  case unsupported(String, SourceSpan)
+  case sequence([ParsedExpression], SourceSpan)
+  case unary(String, ParsedExpression, SourceSpan)
+  case binary(String, ParsedExpression, ParsedExpression, SourceSpan)
+  case member(ParsedExpression, String, SourceSpan)
+  case subscriptAccess(ParsedExpression, ParsedExpression, SourceSpan)
+  case call(ParsedExpression, [ParsedExpression], SourceSpan)
+
+  var span: SourceSpan {
+    switch self {
+    case .boolean(_, let span), .integer(_, let span), .nilLiteral(let span),
+      .identifier(_, let span), .result(let span), .unsupported(_, let span),
+      .sequence(_, let span), .unary(_, _, let span),
+      .binary(_, _, _, let span), .member(_, _, let span), .subscriptAccess(_, _, let span),
+      .call(_, _, let span):
+      span
+    }
+  }
+
+  var isIntegerLiteral: Bool {
+    if case .integer = self { return true }
+    return false
+  }
+}
+
+indirect enum ParsedStatement: Sendable {
+  case local(
+    name: String,
+    isMutable: Bool,
+    annotation: RawTypeReference?,
+    initializer: ParsedExpression,
+    span: SourceSpan
+  )
+  case assignment(name: String, value: ParsedExpression, span: SourceSpan)
+  case ifElse(
+    condition: ParsedExpression,
+    thenBody: [ParsedStatement],
+    elseBody: [ParsedStatement],
+    span: SourceSpan
+  )
+  case `return`(ParsedExpression?, SourceSpan)
+  case expression(ParsedExpression)
+
+  var span: SourceSpan {
+    switch self {
+    case .local(_, _, _, _, let span), .assignment(_, _, let span),
+      .ifElse(_, _, _, let span), .return(_, let span):
+      span
+    case .expression(let expression): expression.span
+    }
+  }
+}

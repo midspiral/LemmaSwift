@@ -1,0 +1,177 @@
+// The record of what was generated from what: one row per verified source, each
+// carrying the hashes that let a later run decide whether anything moved. This is
+// the workspace's memory between runs — the freshness check reads nothing else,
+// and its JSON is committed, so the encoding must stay stable byte for byte.
+
+import Foundation
+import LemmaSwiftCompiler
+
+/// Values stamped into every manifest. `schemaVersion` moves only when the on-disk
+/// shape changes; `defaultToolVersion` moves whenever a release should invalidate
+/// the proofs the previous one generated.
+public enum ProofManifestConstants {
+  public static let schemaVersion = 1
+  public static let defaultToolVersion = "0.1.0"
+}
+
+/// A stable, portable description of one source-to-proof mapping. Paths in a
+/// manifest are relative to the workspace root; absolute paths are accepted by
+/// the initializer for callers but are normalized by the store before writing.
+public struct ProofManifestEntry: Codable, Equatable, Sendable {
+  public let moduleName: String
+  public let sourcePath: String
+  public let generatedPath: String
+  public let proofPath: String
+  public let sourceHash: String
+  public let contractHash: String
+  public let dependencyHash: String
+  public let generatedHash: String
+  public let proofHash: String?
+
+  public init(
+    moduleName: String,
+    sourcePath: String,
+    generatedPath: String,
+    proofPath: String,
+    sourceHash: String,
+    contractHash: String = "",
+    dependencyHash: String = "",
+    generatedHash: String,
+    proofHash: String? = nil
+  ) {
+    self.moduleName = moduleName
+    self.sourcePath = sourcePath
+    self.generatedPath = generatedPath
+    self.proofPath = proofPath
+    self.sourceHash = sourceHash
+    self.contractHash = contractHash
+    self.dependencyHash = dependencyHash
+    self.generatedHash = generatedHash
+    self.proofHash = proofHash
+  }
+
+  /// Longer spellings of the two stored hashes. Nothing in this target reads them;
+  /// they are public API and stay so external callers keep compiling.
+  public var generatedFileHash: String { generatedHash }
+  public var manualProofHash: String? { proofHash }
+}
+
+public struct ProofManifest: Codable, Equatable, Sendable {
+  public let schemaVersion: Int
+  public let toolVersion: String
+  public let dafnyVersion: String
+  public let entries: [ProofManifestEntry]
+
+  /// Entries are sorted on the way in so two runs that discovered the same
+  /// sources in a different order still produce the same file.
+  public init(
+    toolVersion: String = ProofManifestConstants.defaultToolVersion,
+    dafnyVersion: String = "4.11.0",
+    entries: [ProofManifestEntry] = []
+  ) {
+    self.schemaVersion = ProofManifestConstants.schemaVersion
+    self.toolVersion = toolVersion
+    self.dafnyVersion = dafnyVersion
+    self.entries = entries.sorted { lhs, rhs in
+      if lhs.moduleName != rhs.moduleName { return lhs.moduleName < rhs.moduleName }
+      return lhs.sourcePath < rhs.sourcePath
+    }
+  }
+
+  /// Sorted keys and the trailing newline make the manifest diff-friendly and
+  /// byte-stable; slashes stay unescaped so paths read as paths. Changing any of
+  /// these flags rewrites every committed manifest.
+  public func encoded() throws -> Data {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    return try encoder.encode(self) + Data("\n".utf8)
+  }
+
+  public func write(to url: URL) throws {
+    try AtomicFileWriter.write(try encoded(), to: url)
+  }
+
+  public static func load(from url: URL) throws -> ProofManifest {
+    try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+  }
+
+  public func entry(moduleName: String, sourcePath: String) -> ProofManifestEntry? {
+    entries.first { $0.moduleName == moduleName && $0.sourcePath == sourcePath }
+  }
+}
+
+/// The manifest's file operations as an injectable value, for callers that hold a
+/// store rather than reach for `ProofManifest`'s own static members. `save` and
+/// `load` forward unchanged; `validateUnique` exists only here.
+public struct ProofManifestStore: Sendable {
+  public init() {}
+
+  public func save(_ manifest: ProofManifest, to url: URL) throws {
+    try manifest.write(to: url)
+  }
+
+  public func load(from url: URL) throws -> ProofManifest {
+    try ProofManifest.load(from: url)
+  }
+
+  /// A module plus a source path identifies a row. Two rows sharing one is a
+  /// corrupt manifest, not a merge to resolve.
+  public func validateUnique(_ entries: [ProofManifestEntry]) throws {
+    var seen = Set<String>()
+    for entry in entries {
+      let key = "\(entry.moduleName)\u{1f}\(entry.sourcePath)"
+      guard seen.insert(key).inserted else {
+        throw ProofManifestError.duplicateEntry(
+          moduleName: entry.moduleName,
+          sourcePath: entry.sourcePath
+        )
+      }
+    }
+  }
+}
+
+public enum ProofManifestError: Error, Equatable, CustomStringConvertible {
+  case malformed(String)
+  case duplicateEntry(moduleName: String, sourcePath: String)
+  case missingEntry(moduleName: String, sourcePath: String)
+  case additionsOnlyViolation(path: String, issues: [String])
+  case staleWorkspace(ProofFreshnessReport)
+
+  public var description: String {
+    switch self {
+    case .malformed(let message): return message
+    case .duplicateEntry(let module, let source):
+      return "Duplicate proof manifest entry for \(module):\(source)."
+    case .missingEntry(let module, let source):
+      return "Missing proof manifest entry for \(module):\(source)."
+    case .additionsOnlyViolation(let path, let issues):
+      return "Manual proof is not additions-only at \(path): \(issues.joined(separator: "; "))."
+    case .staleWorkspace(let report):
+      return "Proof workspace is stale (\(report.staleEntries.count) entries)."
+    }
+  }
+}
+
+/// The hashes a manifest row is made of. A thin domain wrapper over the compiler's
+/// digest so every stage names the same thing the same way.
+public enum ProofHashing {
+  public static func file(_ url: URL) throws -> String {
+    SourceDigest.sha256(bytes: Array(try Data(contentsOf: url)))
+  }
+
+  public static func text(_ value: String) -> String {
+    SourceDigest.sha256(value)
+  }
+
+  /// Hashes only the `//@` contract lines, so reformatting a function body does
+  /// not invalidate a proof while editing a contract does.
+  public static func contractText(in source: String) -> String {
+    let lines = source.split(whereSeparator: \.isNewline).map(String.init)
+      .filter { line in
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasPrefix("//@")
+      }
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    return text(lines.joined(separator: "\n"))
+  }
+}

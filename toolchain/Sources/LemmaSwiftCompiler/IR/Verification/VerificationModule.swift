@@ -1,0 +1,150 @@
+// The backend-facing shape of one lowered module: its functions, their contracts, and the
+// statements a prover has to discharge. Produced by `lower` from the typed IR and read by
+// `render`, so stored property order here is observable JSON key order.
+
+/// One lowering run's whole program. Source files and functions are sorted on construction
+/// so the rendered proof text is byte-identical across runs that discovered them in a
+/// different order.
+public struct VerificationModule: Codable, Equatable, Sendable {
+  public static let schemaVersion = 2
+
+  public let schemaVersion: Int
+  public let name: String
+  public let sourceHashes: [String]
+  public let sourceFiles: [VerificationSourceFile]
+  public let functions: [VerificationFunction]
+
+  /// For callers that kept only hashes and lost the paths they came from. Each hash gets a
+  /// synthesised placeholder path so the sort in the designated initialiser stays total.
+  public init(
+    name: String,
+    sourceHashes: [String],
+    functions: [VerificationFunction] = []
+  ) {
+    self.init(
+      name: name,
+      sourceFiles: sourceHashes.sorted().enumerated().map { index, hash in
+        VerificationSourceFile(sourcePath: "<unknown-\(index)>", sourceHash: hash)
+      },
+      functions: functions
+    )
+  }
+
+  /// `sourceHashes` is derived from the sorted `sourceFiles` rather than accepted from the
+  /// caller, so the two views of provenance can never drift apart.
+  public init(
+    name: String,
+    sourceFiles: [VerificationSourceFile],
+    functions: [VerificationFunction] = []
+  ) {
+    schemaVersion = Self.schemaVersion
+    self.name = name
+    self.sourceFiles = sourceFiles.sorted { left, right in
+      left.sourcePath == right.sourcePath
+        ? left.sourceHash < right.sourceHash
+        : left.sourcePath < right.sourcePath
+    }
+    sourceHashes = self.sourceFiles.map(\.sourceHash)
+    self.functions = functions.sorted { left, right in
+      left.symbolID == right.symbolID
+        ? left.qualifiedName < right.qualifiedName
+        : left.symbolID < right.symbolID
+    }
+  }
+}
+
+/// One proof obligation: a callable, the contract it claims, and the body that must satisfy
+/// it. `sourcePath` and `sourceHash` travel with it so a generated proof can be shown stale
+/// without re-reading the Swift source.
+public struct VerificationFunction: Codable, Equatable, Sendable {
+  public let symbolID: String
+  public let qualifiedName: String
+  public let parameters: [VerificationParameter]
+  public let returnType: VerificationType
+  public let contract: VerificationContract
+  public let body: [VerificationStatement]
+  public let sourcePath: String
+  public let sourceHash: String
+  public let span: SourceSpan
+
+  public init(
+    symbolID: String,
+    qualifiedName: String,
+    parameters: [VerificationParameter],
+    returnType: VerificationType,
+    contract: VerificationContract,
+    body: [VerificationStatement],
+    sourcePath: String,
+    sourceHash: String,
+    span: SourceSpan
+  ) {
+    self.symbolID = symbolID
+    self.qualifiedName = qualifiedName
+    self.parameters = parameters
+    self.returnType = returnType
+    self.contract = contract
+    self.body = body
+    self.sourcePath = sourcePath
+    self.sourceHash = sourceHash
+    self.span = span
+  }
+}
+
+/// What a function assumes and what it promises. An empty list means `true`, not "unstated":
+/// a function with no `requires` is verified for every input.
+public struct VerificationContract: Codable, Equatable, Sendable {
+  public let requires: [VerificationExpression]
+  public let ensures: [VerificationExpression]
+
+  public init(requires: [VerificationExpression], ensures: [VerificationExpression]) {
+    self.requires = requires
+    self.ensures = ensures
+  }
+}
+
+/// A parameter as the backend binds it. `lower` has already dropped the Swift external
+/// label, because an argument label has no meaning to a prover.
+public struct VerificationParameter: Codable, Equatable, Sendable {
+  public let name: String
+  public let type: VerificationType
+  public let span: SourceSpan
+
+  public init(name: String, type: VerificationType, span: SourceSpan) {
+    self.name = name
+    self.type = type
+    self.span = span
+  }
+}
+
+/// The statement forms the renderer can emit. Loops are absent by construction: the resolver
+/// rejected them long before `lower` ran, so there is no failure case to carry here.
+public indirect enum VerificationStatement: Codable, Equatable, Sendable {
+  case local(
+    name: String,
+    type: VerificationType,
+    isMutable: Bool,
+    initializer: VerificationExpression,
+    span: SourceSpan
+  )
+  case assignment(name: String, value: VerificationExpression, span: SourceSpan)
+  case ifElse(
+    condition: VerificationExpression,
+    thenBody: [VerificationStatement],
+    elseBody: [VerificationStatement],
+    span: SourceSpan
+  )
+  case `return`(VerificationExpression?, span: SourceSpan)
+  case expression(VerificationExpression)
+}
+
+/// Where a function came from. The hash is what lets a proof result be reused across runs,
+/// so it is stored beside the path rather than recomputed on demand.
+public struct VerificationSourceFile: Codable, Equatable, Sendable {
+  public let sourcePath: String
+  public let sourceHash: String
+
+  public init(sourcePath: String, sourceHash: String) {
+    self.sourcePath = sourcePath
+    self.sourceHash = sourceHash
+  }
+}

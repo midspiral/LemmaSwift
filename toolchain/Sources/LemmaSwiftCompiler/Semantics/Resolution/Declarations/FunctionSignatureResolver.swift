@@ -1,0 +1,134 @@
+// The first resolve pass: decides which selected declarations are verifiable at all and
+// gives each survivor a fully typed signature. Running it before any body is resolved is
+// what lets the engine report every ineligible declaration instead of stopping at the first.
+// The rules that reject a declaration live next door, in DeclarationEligibilityRules.swift.
+
+struct FunctionSignatureResolver {
+  let sink: DiagnosticSink
+  let types: SemanticTypeResolver
+
+  /// Files and declarations are visited in a total, content-derived order so that the
+  /// diagnostics of an unordered bundle still come out the same way every run.
+  func predeclareSelectedFunctions(in rawBundle: RawExtractionBundle) -> [ResolvedFunctionSignature] {
+    var results: [ResolvedFunctionSignature] = []
+    for file in filesInDeterministicOrder(rawBundle) {
+      for declaration in selectedDeclarationsInDeterministicOrder(file) {
+        guard let signature = predeclare(declaration, in: file) else { continue }
+        results.append(signature)
+      }
+    }
+    return results
+  }
+
+  private func filesInDeterministicOrder(_ rawBundle: RawExtractionBundle) -> [RawSourceFile] {
+    rawBundle.files.sorted { left, right in
+      left.sourcePath == right.sourcePath
+        ? left.sourceHash < right.sourceHash
+        : left.sourcePath < right.sourcePath
+    }
+  }
+
+  private func selectedDeclarationsInDeterministicOrder(_ file: RawSourceFile) -> [RawDeclaration] {
+    file.declarations
+      .sorted { left, right in
+        left.symbolID == right.symbolID
+          ? left.span.start.utf8Offset < right.span.start.utf8Offset
+          : left.symbolID < right.symbolID
+      }
+      .filter { $0.selection == .selected }
+  }
+
+  /// Nil means the declaration cannot carry a typed signature; every reason it failed has
+  /// already been reported, including the reasons found after the first one.
+  private func predeclare(
+    _ declaration: RawDeclaration,
+    in file: RawSourceFile
+  ) -> ResolvedFunctionSignature? {
+    guard let signature = verifiableSignature(of: declaration) else { return nil }
+    guard validateDeclaration(declaration, signature: signature) else { return nil }
+    // The parameter list is resolved before the return type so that both report, even when
+    // the parameters have already failed.
+    let parameters = resolveParameters(signature.parameters)
+    guard let returnType = types.resolveType(signature.returnType, span: declaration.span) else { return nil }
+    guard parameters.isComplete else { return nil }
+    return ResolvedFunctionSignature(
+      file: file,
+      declaration: declaration,
+      parameters: parameters.resolved,
+      returnType: returnType
+    )
+  }
+
+  /// Nil when the declaration is not a shape the subset can verify at all: a kind outside
+  /// free functions and static methods, or a declaration carrying no callable signature.
+  private func verifiableSignature(of declaration: RawDeclaration) -> RawCallableSignature? {
+    guard isSupportedCallableKind(declaration.kind) else {
+      sink.diagnostic(
+        code: "semantic.declaration.unsupported-kind",
+        message: "Selected declaration kind '\(declaration.kind.rawValue)' is outside the pure scalar/sequence subset.",
+        span: declaration.span
+      )
+      return nil
+    }
+    guard let signature = declaration.callableSignature else {
+      sink.diagnostic(
+        code: "semantic.signature.missing",
+        message: "Selected declaration '\(declaration.qualifiedName)' has no callable signature.",
+        span: declaration.span
+      )
+      return nil
+    }
+    return signature
+  }
+
+  private func isSupportedCallableKind(_ kind: RawDeclarationKind) -> Bool {
+    kind == .freeFunction || kind == .staticMethod
+  }
+
+  /// Every parameter is visited even after one fails, so a declaration with several bad
+  /// parameters reports all of them in one run.
+  private func resolveParameters(_ parameters: [RawParameter]) -> ResolvedParameterList {
+    var result = ResolvedParameterList()
+    var names: Set<String> = []
+    for parameter in parameters {
+      guard names.insert(parameter.localName).inserted else {
+        sink.diagnostic(
+          code: "semantic.parameter.duplicate-name",
+          message: "Parameter '\(parameter.localName)' appears more than once.",
+          span: parameter.span
+        )
+        result.isComplete = false
+        continue
+      }
+      guard let type = types.resolveType(parameter.type, span: parameter.span) else {
+        result.isComplete = false
+        continue
+      }
+      result.resolved.append(
+        TypedParameter(
+          externalName: parameter.externalName,
+          localName: parameter.localName,
+          type: type,
+          span: parameter.span
+        )
+      )
+    }
+    return result
+  }
+}
+
+/// A selected declaration that survived predeclaration, paired with the file it came from
+/// so later stages can attribute the typed function to a source path and hash.
+struct ResolvedFunctionSignature: Sendable {
+  let file: RawSourceFile
+  let declaration: RawDeclaration
+  let parameters: [TypedParameter]
+  let returnType: SemanticType
+}
+
+/// The outcome of typing a parameter list. `resolved` deliberately omits the parameters that
+/// failed, so `isComplete` — not the count — is what says whether a signature can be built.
+struct ResolvedParameterList {
+  var resolved: [TypedParameter] = []
+  var isComplete = true
+}

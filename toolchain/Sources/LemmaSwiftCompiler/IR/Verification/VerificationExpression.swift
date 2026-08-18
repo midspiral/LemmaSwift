@@ -1,0 +1,71 @@
+// The expression language the prover backends read, and the operators it is spelled in.
+// Lowered from `TypedExpression`; the overflow and non-zero flags survive the trip because
+// `render` turns each one it finds into a separate proof obligation.
+
+/// An expression carrying the type `lower` already settled on, so no backend re-infers it.
+public struct VerificationExpression: Codable, Equatable, Sendable {
+  public let kind: VerificationExpressionKind
+  public let type: VerificationType
+  public let span: SourceSpan
+
+  public init(kind: VerificationExpressionKind, type: VerificationType, span: SourceSpan) {
+    self.kind = kind
+    self.type = type
+    self.span = span
+  }
+}
+
+/// The expression forms a backend must handle. The two `binary` check flags are decided
+/// during `lower`; each one that is `true` becomes its own proof obligation in `render`.
+public indirect enum VerificationExpressionKind: Codable, Equatable, Sendable {
+  case booleanLiteral(Bool)
+  case integerLiteral(Int64)
+  case nilLiteral
+  case variable(String)
+  case result
+  case sequenceLiteral([VerificationExpression])
+  case unary(operator: VerificationUnaryOperator, operand: VerificationExpression)
+  case binary(
+    operator: VerificationBinaryOperator,
+    left: VerificationExpression,
+    right: VerificationExpression,
+    requiresOverflowCheck: Bool,
+    requiresNonZeroCheck: Bool
+  )
+  case sequenceCount(VerificationExpression)
+  case subscriptAccess(sequence: VerificationExpression, index: VerificationExpression)
+  case call(symbolID: String, kind: VerificationCallKind, arguments: [VerificationExpression])
+}
+
+/// Case names are the on-disk spelling: renaming one changes the emitted JSON.
+public enum VerificationUnaryOperator: String, Codable, Equatable, Sendable {
+  case logicalNot
+  case negate
+}
+
+/// Case names are the on-disk spelling. `implies` and `equivalent` have no Swift operator
+/// and reach here only from contract annotations.
+public enum VerificationBinaryOperator: String, Codable, Equatable, Sendable {
+  case add
+  case subtract
+  case multiply
+  case divide
+  case remainder
+  case lessThan
+  case lessThanOrEqual
+  case greaterThan
+  case greaterThanOrEqual
+  case equal
+  case notEqual
+  case logicalAnd
+  case logicalOr
+  case implies
+  case equivalent
+}
+
+/// Whether a callee is verified alongside this module or merely trusted through its
+/// contract. A backend must not inline the body of an `externalContract` call.
+public enum VerificationCallKind: String, Codable, Equatable, Sendable {
+  case verifiedFunction
+  case externalContract
+}

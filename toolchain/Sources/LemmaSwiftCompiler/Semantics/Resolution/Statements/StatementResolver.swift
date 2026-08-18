@@ -1,0 +1,182 @@
+// Resolves a parsed function body into typed statements, threading the lexical scope through
+// so each local declaration is visible to the statements that follow it.
+// The return shape of the finished body is decided separately, in BodyReturnRules.swift.
+
+struct StatementResolver {
+  let sink: DiagnosticSink
+  let types: SemanticTypeResolver
+  let expressions: ExpressionResolver
+
+  /// A statement that fails to resolve is skipped rather than aborting the block, so one
+  /// broken line does not hide the rest of the body's errors.
+  func resolveStatements(
+    _ statements: [ParsedStatement],
+    context: inout ExpressionContext
+  ) -> [TypedStatement] {
+    var results: [TypedStatement] = []
+    for statement in statements {
+      guard let resolved = resolveStatement(statement, context: &context) else { continue }
+      results.append(resolved)
+    }
+    return results
+  }
+
+  /// Returns nil for a statement that failed to resolve; the failing arm has already
+  /// reported why.
+  private func resolveStatement(
+    _ statement: ParsedStatement,
+    context: inout ExpressionContext
+  ) -> TypedStatement? {
+    switch statement {
+    case .local(let name, let isMutable, let annotation, let initializer, let span):
+      return resolveLocalDeclaration(
+        name: name, isMutable: isMutable, annotation: annotation,
+        initializer: initializer, span: span, context: &context
+      )
+    case .assignment(let name, let value, let span):
+      return resolveAssignment(name: name, value: value, span: span, context: &context)
+    case .ifElse(let condition, let thenBody, let elseBody, let span):
+      return resolveIfElse(
+        condition: condition, thenBody: thenBody, elseBody: elseBody, span: span, context: &context
+      )
+    case .return(let expression, let span):
+      return resolveReturn(expression, span: span, context: &context)
+    case .expression(let expression):
+      return resolveBareExpression(expression, context: &context)
+    }
+  }
+
+  /// An annotated type wins over the initializer's; without an annotation the initializer's
+  /// type becomes the local's, and the equality check is then trivially satisfied.
+  private func resolveLocalDeclaration(
+    name: String,
+    isMutable: Bool,
+    annotation: RawTypeReference?,
+    initializer: ParsedExpression,
+    span: SourceSpan,
+    context: inout ExpressionContext
+  ) -> TypedStatement? {
+    guard context.bindings[name] == nil else {
+      sink.diagnostic(
+        code: "semantic.local.duplicate-name",
+        message: "Local name '\(name)' is already in scope.",
+        span: span
+      )
+      return nil
+    }
+    let annotatedType = annotation.flatMap { types.resolveType($0, span: span) }
+    guard let typedInitializer = expressions.resolveExpression(
+      initializer,
+      expected: annotatedType,
+      context: &context
+    ) else { return nil }
+    let type = annotatedType ?? typedInitializer.type
+    guard types.requireType(typedInitializer.type, equals: type, span: typedInitializer.span) else { return nil }
+    context.bindings[name] = LocalBinding(type: type, isMutable: isMutable, span: span)
+    let local = TypedLocalDeclaration(
+      name: name, type: type, isMutable: isMutable, initializer: typedInitializer, span: span
+    )
+    return .local(local)
+  }
+
+  private func resolveAssignment(
+    name: String,
+    value: ParsedExpression,
+    span: SourceSpan,
+    context: inout ExpressionContext
+  ) -> TypedStatement? {
+    guard let binding = context.bindings[name] else {
+      sink.diagnostic(
+        code: "semantic.assignment.unknown-name",
+        message: "Cannot assign to unknown name '\(name)'.",
+        span: span
+      )
+      return nil
+    }
+    guard binding.isMutable else {
+      sink.diagnostic(
+        code: "semantic.assignment.immutable",
+        message: "Cannot assign to immutable binding '\(name)'.",
+        span: span
+      )
+      return nil
+    }
+    guard let typedValue = expressions.resolveExpression(value, expected: binding.type, context: &context),
+      types.requireType(typedValue.type, equals: binding.type, span: typedValue.span)
+    else { return nil }
+    return .assignment(name: name, value: typedValue, span: span)
+  }
+
+  private func resolveIfElse(
+    condition: ParsedExpression,
+    thenBody: [ParsedStatement],
+    elseBody: [ParsedStatement],
+    span: SourceSpan,
+    context: inout ExpressionContext
+  ) -> TypedStatement? {
+    guard let typedCondition = expressions.resolveExpression(
+      condition,
+      expected: .boolean,
+      context: &context
+    ), types.requireType(typedCondition.type, equals: .boolean, span: typedCondition.span)
+    else { return nil }
+    // Each branch resolves against its own copy of the scope so a binding declared in
+    // one branch cannot leak into the other, or out past the `if`.
+    var thenContext = context
+    var elseContext = context
+    let typedThen = resolveStatements(thenBody, context: &thenContext)
+    let typedElse = resolveStatements(elseBody, context: &elseContext)
+    return .ifElse(
+      condition: typedCondition,
+      thenBody: typedThen,
+      elseBody: typedElse,
+      span: span
+    )
+  }
+
+  /// Kept whole: the arms are precedence-ordered, and the two wildcard arms only mean
+  /// "non-Void" because the `.void` arms are matched first. Splitting or reordering them
+  /// would silently change which diagnostic a return statement gets.
+  private func resolveReturn(
+    _ expression: ParsedExpression?,
+    span: SourceSpan,
+    context: inout ExpressionContext
+  ) -> TypedStatement? {
+    switch (context.returnType, expression) {
+    case (.void, nil):
+      return .return(nil, span: span)
+    case (.void, .some):
+      sink.diagnostic(
+        code: "semantic.return.unexpected-value",
+        message: "A Void function cannot return a value.",
+        span: span
+      )
+      return nil
+    case (_, nil):
+      sink.diagnostic(
+        code: "semantic.return.missing-value",
+        message: "A non-Void function must return a value.",
+        span: span
+      )
+      return nil
+    case (_, .some(let expression)):
+      guard let typedExpression = expressions.resolveExpression(
+        expression,
+        expected: context.returnType,
+        context: &context
+      ), types.requireType(typedExpression.type, equals: context.returnType, span: typedExpression.span)
+      else { return nil }
+      return .return(typedExpression, span: span)
+    }
+  }
+
+  private func resolveBareExpression(
+    _ expression: ParsedExpression,
+    context: inout ExpressionContext
+  ) -> TypedStatement? {
+    guard let typedExpression = expressions.resolveExpression(expression, expected: nil, context: &context) else {
+      return nil
+    }
+    return .expression(typedExpression)
+  }
+}
