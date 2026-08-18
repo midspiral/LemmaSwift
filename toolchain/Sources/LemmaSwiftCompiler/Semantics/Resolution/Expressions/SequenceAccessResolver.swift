@@ -4,8 +4,10 @@
 // a failure always names the access rule that rejected it and not just the inner mismatch.
 
 extension ExpressionResolver {
-  /// `.count` is the only member the subset understands, so an unknown member is rejected before
-  /// the base is resolved at all — there is no point type-checking a receiver we will not use.
+  /// Two spellings of one member: `.count` as Swift writes it, and `.length` as the
+  /// specification dialect does — contracts are written in LemmaScript's vocabulary, and a
+  /// contract ported from there must keep meaning what it meant. Anything else is rejected
+  /// before the base is resolved at all, since there is no point typing a receiver we discard.
   func resolveMemberAccess(
     base: ParsedExpression,
     member: String,
@@ -13,7 +15,7 @@ extension ExpressionResolver {
     expected: SemanticType?,
     context: inout ExpressionContext
   ) -> TypedExpression? {
-    guard member == "count" else {
+    guard member == "count" || member == "length" else {
       sink.diagnostic(
         code: "semantic.member.unsupported",
         message: "Member '\(member)' is outside the scalar/sequence subset.",
@@ -29,7 +31,7 @@ extension ExpressionResolver {
       // names the member rule that failed.
       sink.diagnostic(
         code: "semantic.member.invalid-base",
-        message: "'.count' is available only on immutable sequences.",
+        message: "'.\(member)' is available only on immutable sequences.",
         span: span
       )
       return nil

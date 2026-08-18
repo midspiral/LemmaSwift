@@ -62,16 +62,21 @@ struct DafnyFunctionPrinter {
     var clauses = ""
 
     for parameter in function.parameters {
-      guard let type = DafnyType.integer(parameter.type) else { continue }
-      printer.requirements.require(type)
-      clauses += "  requires In\(type.name)(\(parameter.name))\n"
+      register(parameter.type, in: &printer.requirements)
+      // A sequence of bounded integers constrains every element, so this is a quantified
+      // formula rather than a single predicate call.
+      if let obligation = DafnyType.rangeObligation(for: parameter.type, about: parameter.name) {
+        clauses += "  requires \(obligation)\n"
+      }
     }
     for requirement in function.contract.requires {
       clauses += "  requires \(try printer.render(requirement))\n"
     }
-    if let type = DafnyType.integer(function.returnType) {
-      printer.requirements.require(type)
-      clauses += "  ensures In\(type.name)(\(context.selfApplication))\n"
+    register(function.returnType, in: &printer.requirements)
+    if let obligation = DafnyType.rangeObligation(
+      for: function.returnType, about: context.selfApplication
+    ) {
+      clauses += "  ensures \(obligation)\n"
     }
     for guarantee in function.contract.ensures {
       clauses += "  ensures \(try printer.render(guarantee))\n"
@@ -142,6 +147,12 @@ struct DafnyFunctionPrinter {
         description: "a discarded expression", span: expression.span
       )
     }
+  }
+
+  /// Declares whatever the prelude must define for a type to be spelled and constrained.
+  private func register(_ type: VerificationType, in requirements: inout DafnyPreludeRequirements) {
+    for integer in DafnyType.integerTypes(in: type) { requirements.require(integer) }
+    if DafnyType.mentionsOptional(type) { requirements.requireOptional() }
   }
 
   private func indented(_ text: String) -> String {

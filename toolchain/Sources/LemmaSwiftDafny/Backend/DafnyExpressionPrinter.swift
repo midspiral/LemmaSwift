@@ -48,11 +48,22 @@ struct DafnyExpressionPrinter {
     case .call(let symbolID, let kind, let arguments):
       return try render(symbolID: symbolID, kind: kind, arguments: arguments, at: expression.span)
 
-    case .nilLiteral, .sequenceLiteral, .sequenceCount, .subscriptAccess:
-      throw DafnyBackendError.unsupportedExpression(
-        description: describe(expression.kind),
-        span: expression.span
-      )
+    case .nilLiteral:
+      requirements.requireOptional()
+      return "None"
+
+    case .sequenceLiteral(let elements):
+      let rendered = try elements.map { try render($0) }
+      return "[\(rendered.joined(separator: ", "))]"
+
+    case .sequenceCount(let sequence):
+      return "|\(try render(sequence))|"
+
+    case .subscriptAccess(let sequence, let index):
+      // Routed through the checked helper so the in-range obligation is discharged at each use,
+      // matching Swift's trap on an out-of-range subscript.
+      requirements.requireSequenceIndex()
+      return "SeqIndex(\(try render(sequence)), \(try render(index)))"
     }
   }
 
@@ -158,13 +169,4 @@ struct DafnyExpressionPrinter {
     }
   }
 
-  private func describe(_ kind: VerificationExpressionKind) -> String {
-    switch kind {
-    case .nilLiteral: "an optional literal"
-    case .sequenceLiteral: "a sequence literal"
-    case .sequenceCount: "a sequence count"
-    case .subscriptAccess: "a subscript"
-    default: "an expression"
-    }
-  }
 }

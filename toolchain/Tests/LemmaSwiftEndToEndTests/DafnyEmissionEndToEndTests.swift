@@ -76,22 +76,39 @@ func emissionIsDeterministic() throws {
 }
 
 @Test
-func refusesToEmitConstructsItCannotProveFaithfully() throws {
-  // A sequence has no verified Dafny representation yet. Emitting an approximation would
-  // produce a proof about a different program, so emission refuses instead.
-  let source = """
-    public enum Rules {
-      //@ contract Counts elements.
-      //@ pure
-      //@ verify
-      //@ requires values.length >= 0
-      //@ ensures \\result >= 0
-      public static func total(values: [Int]) -> Int {
-        return values.count
+func emitsSequencesWithLengthAndElementObligations() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract How many values there are.
+        //@ pure
+        //@ verify
+        //@ ensures \\result >= 0
+        public static func total(values: [Int]) -> Int {
+          return values.count
+        }
+
+        //@ contract The first value.
+        //@ pure
+        //@ verify
+        //@ requires values.length >= 1
+        //@ ensures \\result == values[0]
+        public static func head(values: [Int]) -> Int {
+          return values[0]
+        }
       }
-    }
-    """
-  #expect(throws: (any Error).self) { try emitDafny(for: source) }
+      """
+  )
+  #expect(dafny.contains("values: seq<int>"))
+  // A Swift array's count is an Int, so its length is bounded; Dafny's |s| is an unbounded nat
+  // and `count` would otherwise be unrepresentable.
+  #expect(dafny.contains("requires InInt64(|values|)"))
+  // Every element carries its element type's obligation.
+  #expect(dafny.contains("forall lemmaIndex :: 0 <= lemmaIndex < |values| ==> InInt64(values[lemmaIndex])"))
+  // Indexing goes through the checked helper, so Swift's trap becomes a proof obligation.
+  #expect(dafny.contains("function SeqIndex<T>(elements: seq<T>, index: int): T"))
+  #expect(dafny.contains("SeqIndex(values, 0)"))
+  #expect(dafny.contains("|values|"))
 }
 
 @Test

@@ -8,6 +8,13 @@
 struct DafnyPreludeRequirements {
   private(set) var integerTypes: Set<DafnyIntegerType> = []
   private(set) var checkedOperators: Set<DafnyCheckedOperator> = []
+  /// Swift's optionals have no Dafny equivalent, so one is defined when a program uses them.
+  private(set) var needsOptional = false
+  /// Swift traps on an out-of-range index, so indexing goes through a checked helper.
+  private(set) var needsSequenceIndex = false
+
+  mutating func requireOptional() { needsOptional = true }
+  mutating func requireSequenceIndex() { needsSequenceIndex = true }
 
   mutating func require(_ type: DafnyIntegerType) {
     integerTypes.insert(type)
@@ -18,7 +25,9 @@ struct DafnyPreludeRequirements {
     integerTypes.insert(operation.type)
   }
 
-  var isEmpty: Bool { integerTypes.isEmpty && checkedOperators.isEmpty }
+  var isEmpty: Bool {
+    integerTypes.isEmpty && checkedOperators.isEmpty && !needsOptional && !needsSequenceIndex
+  }
 }
 
 /// One checked arithmetic operator, specialised to the integer type it works on.
@@ -48,6 +57,18 @@ enum DafnyPrelude {
   static func render(_ requirements: DafnyPreludeRequirements) -> String {
     guard !requirements.isEmpty else { return "" }
     var output = ""
+
+    if requirements.needsOptional {
+      output += "datatype Option<T> = None | Some(value: T)\n\n"
+    }
+    if requirements.needsSequenceIndex {
+      // Swift traps on an out-of-range subscript, so the bound is a proof obligation at every
+      // use rather than an assumption.
+      output += "function SeqIndex<T>(elements: seq<T>, index: int): T\n"
+      output += "  requires 0 <= index < |elements|\n"
+      output += "{\n  elements[index]\n}\n\n"
+    }
+
 
     for type in requirements.integerTypes.sorted() {
       output += "const \(type.name)Min: int := \(type.minimum)\n"

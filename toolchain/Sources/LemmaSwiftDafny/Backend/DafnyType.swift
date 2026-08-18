@@ -38,7 +38,37 @@ enum DafnyType {
     switch type {
     case .boolean: "bool"
     case .boundedInteger: "int"
-    case .void, .optional, .sequence, .named: nil
+    case .sequence(let element): spelling(of: element).map { "seq<\($0)>" }
+    case .optional(let wrapped): spelling(of: wrapped).map { "Option<\($0)>" }
+    case .void, .named: nil
+    }
+  }
+
+  /// The range obligation a value of this type carries, expressed about `subject`, or nil when the
+  /// type constrains nothing. A sequence of bounded integers constrains every element, which is
+  /// why this returns a quantified formula rather than a simple predicate call.
+  static func rangeObligation(for type: VerificationType, about subject: String) -> String? {
+    switch type {
+    case .boundedInteger(let bits, let signed):
+      "In\(DafnyIntegerType(bits: bits, isSigned: signed).name)(\(subject))"
+    case .sequence(let element):
+      // Two obligations. A Swift array's `count` is an `Int`, so its length is bounded — Dafny's
+      // `|s|` is an unbounded nat and would otherwise make `count` unrepresentable. And every
+      // element carries its own type's obligation.
+      [
+        "InInt64(|\(subject)|)",
+        rangeObligation(for: element, about: "\(subject)[lemmaIndex]").map {
+          "forall lemmaIndex :: 0 <= lemmaIndex < |\(subject)| ==> \($0)"
+        },
+      ]
+      .compactMap { $0 }
+      .joined(separator: " && ")
+    case .optional(let wrapped):
+      rangeObligation(for: wrapped, about: "\(subject).value").map {
+        "\(subject).Some? ==> \($0)"
+      }
+    case .boolean, .void, .named:
+      nil
     }
   }
 
@@ -57,6 +87,32 @@ enum DafnyType {
     case .optional(let wrapped): "\(description(of: wrapped))?"
     case .sequence(let element): "[\(description(of: element))]"
     case .named(let name): name
+    }
+  }
+}
+
+extension DafnyType {
+  /// Every bounded integer type mentioned anywhere inside a type, so the prelude can define the
+  /// range predicates a signature's obligations will refer to.
+  static func integerTypes(in type: VerificationType) -> Set<DafnyIntegerType> {
+    switch type {
+    case .boundedInteger(let bits, let signed):
+      [DafnyIntegerType(bits: bits, isSigned: signed)]
+    case .sequence(let element):
+      // Int64 is always needed for the length bound, whatever the elements are.
+      integerTypes(in: element).union([DafnyIntegerType(bits: 64, isSigned: true)])
+    case .optional(let element):
+      integerTypes(in: element)
+    case .boolean, .void, .named:
+      []
+    }
+  }
+
+  static func mentionsOptional(_ type: VerificationType) -> Bool {
+    switch type {
+    case .optional: true
+    case .sequence(let element): mentionsOptional(element)
+    case .boolean, .boundedInteger, .void, .named: false
     }
   }
 }
