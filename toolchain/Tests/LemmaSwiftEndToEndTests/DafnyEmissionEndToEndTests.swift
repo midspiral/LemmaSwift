@@ -93,3 +93,43 @@ func refusesToEmitConstructsItCannotProveFaithfully() throws {
     """
   #expect(throws: (any Error).self) { try emitDafny(for: source) }
 }
+
+@Test
+func twoVerifiedFilesDoNotCollideInOneDafnyProgram() throws {
+  // dfyconfig globs the whole proof tree into a single Dafny program, and every file carries
+  // its own integer prelude. Without per-file modules the second file fails to resolve with
+  // "Duplicate member name: AddInt64" — so the toolchain worked only for exactly one source.
+  func emit(named name: String) throws -> String {
+    let source = """
+      public enum Rules {
+        //@ contract Adds one to a bounded count.
+        //@ pure
+        //@ verify
+        //@ requires value >= 0
+        //@ requires value <= 100
+        //@ ensures \\result >= value
+        public static func bumped(value: Int) -> Int {
+          return value + 1
+        }
+      }
+      """
+    let raw = SwiftSourceFrontend().parse(source: source, sourcePath: name, moduleName: "Core")
+    let typed = try SemanticResolver(defaultModuleName: "Core")
+      .resolveOrThrow(RawExtractionBundle(files: [raw]))
+    return try DafnyBackend().emit(try VerificationLowerer().lowerOrThrow(typed))
+  }
+
+  let first = try emit(named: "Alpha.swift")
+  let second = try emit(named: "Beta.swift")
+
+  #expect(first.contains("module Core_Alpha {"))
+  #expect(second.contains("module Core_Beta {"))
+
+  // The prelude may repeat, but only inside a module — never at top level, where it would
+  // collide with the other file's copy.
+  for text in [first, second] {
+    let topLevel = text.split(separator: "\n", omittingEmptySubsequences: false)
+      .filter { $0.hasPrefix("function ") || $0.hasPrefix("const ") || $0.hasPrefix("ghost ") }
+    #expect(topLevel.isEmpty, "declarations must be nested in a module, found: \(topLevel)")
+  }
+}
