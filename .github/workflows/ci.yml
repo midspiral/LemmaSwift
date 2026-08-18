@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-14
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure XcodeGen is available
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Build Swift toolchain
+        run: ./scripts/swift-toolchain-build.sh
+
+      - name: Test Swift toolchain
+        run: ./scripts/swift-toolchain-test.sh
+
+      - name: Check generated project drift
+        run: ./scripts/check-generation-drift.sh
+
+      - name: Build example app
+        run: ./scripts/build-example.sh
+
+      - name: Dafny verify
+        run: ./scripts/dafny-verify.sh
+
+      - name: Dafny audit
+        run: ./scripts/dafny-audit.sh
