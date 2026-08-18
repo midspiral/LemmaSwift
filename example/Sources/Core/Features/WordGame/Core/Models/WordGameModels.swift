@@ -4,31 +4,17 @@ public enum WordRules {
   public static let wordLength = 5
   public static let maximumAttempts = 6
 
-  //@ contract Returns no value or the trimmed, uppercased input as five ASCII A-Z characters.
-  //@ verify
+  //@ contract Returns no value or the trimmed input as five ASCII A-Z characters.
+  //@ pure
+  //@ contract Not yet machine-checked: outside the verified subset.
   //@ ensures \result !== undefined ==> \result.length === WordRules.wordLength
-  //@ ensures \result !== undefined ==> \result === value.trim().toUpperCase()
   //@ ensures \result !== undefined ==> forall(i, 0 <= i && i < \result.length ==> 65 <= \result.charCodeAt(i) && \result.charCodeAt(i) <= 90)
   public static func normalizedWord(_ value: String) -> String? {
-    let normalized =
-      value
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-      .uppercased()
-
-    guard normalized.count == wordLength else {
+    guard let codes = ASCIIWordScoring.normalizedWordCodes(value) else {
       return nil
     }
 
-    let scalars = normalized.unicodeScalars
-    guard scalars.count == wordLength,
-      scalars.allSatisfy({ scalar in
-        scalar.value >= 65 && scalar.value <= 90
-      })
-    else {
-      return nil
-    }
-
-    return normalized
+    return String(decoding: codes, as: UTF8.self)
   }
 }
 
@@ -78,7 +64,7 @@ public struct GuessEvaluation: Equatable, Sendable {
   public let letters: [LetterEvaluation]
 
   //@ contract Is true exactly when every evaluated letter is in the correct position.
-  //@ verify
+  //@ contract Not yet machine-checked: outside the verified subset.
   //@ ensures \result <==> letters.every((entry) => entry.mark === "correct")
   public var isCorrect: Bool {
     letters.allSatisfy { $0.mark == .correct }

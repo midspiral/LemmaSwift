@@ -55,6 +55,6 @@ struct ResultView: View {
       return "Solved in \(result.attempts) of \(result.maximumAttempts) guesses"
     }
 
-    return "The answer is ready for your next round"
+    return "Out of guesses after \(result.attempts) of \(result.maximumAttempts) tries"
   }
 }

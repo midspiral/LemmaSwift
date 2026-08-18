@@ -113,7 +113,7 @@ struct WordGameScreen: View {
       statusPill(title: "Solved", systemImage: "checkmark.circle.fill")
 
     case .lost:
-      statusPill(title: "Puzzle complete", systemImage: "flag.checkered")
+      statusPill(title: "Out of guesses", systemImage: "flag.checkered")
     }
   }
 
