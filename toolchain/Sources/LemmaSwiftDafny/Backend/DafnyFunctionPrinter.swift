@@ -120,9 +120,18 @@ struct DafnyFunctionPrinter {
       return "var \(name) := \(bound);\n\(remainder)"
 
     case .ifElse(let condition, let thenBody, let elseBody, let branchSpan):
+      // Early return: `if c { return a }` followed by more statements is the guard shape Swift
+      // is written in. It is the same value as `if c then a else <the rest>`, provided the
+      // taken branch really does return — so the remaining statements become the else.
+      if rest.isEmpty == false, elseBody.isEmpty, thenBody.returnsOnEveryPath {
+        let test = try printer.render(condition)
+        let taken = try renderBody(thenBody, printer: &printer, span: branchSpan)
+        let remainder = try renderBody(rest, printer: &printer, span: span)
+        return "if \(test) then\n\(indented(taken))\nelse\n\(indented(remainder))"
+      }
       guard rest.isEmpty else {
         throw DafnyBackendError.unsupportedStatement(
-          description: "a statement after an if/else",
+          description: "a statement after an if/else that does not return",
           span: branchSpan
         )
       }

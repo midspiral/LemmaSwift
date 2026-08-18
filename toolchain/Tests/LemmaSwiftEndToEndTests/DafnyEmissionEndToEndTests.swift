@@ -273,3 +273,32 @@ func refusesQuantifiersOutsideAContract() throws {
     """
   #expect(throws: (any Error).self) { try emitDafny(for: source) }
 }
+
+@Test
+func emitsTheEarlyReturnShapeSwiftIsActuallyWrittenIn() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Clamps into a range.
+        //@ pure
+        //@ verify
+        //@ requires low <= high
+        //@ ensures \\result >= low
+        //@ ensures \\result <= high
+        public static func clamp(value: Int, low: Int, high: Int) -> Int {
+          if value < low {
+            return low
+          }
+          if value > high {
+            return high
+          }
+          return value
+        }
+      }
+      """
+  )
+  // Two sequential early returns become nested if/else: the branch that returns leaves nothing
+  // to fall through to, so the statements after it are exactly the other branch.
+  #expect(dafny.contains("if (value < low) then"))
+  #expect(dafny.contains("if (value > high) then"))
+}
