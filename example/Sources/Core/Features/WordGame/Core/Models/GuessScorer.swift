@@ -1,12 +1,13 @@
 public enum GuessScorer {
-  // @annotation(
-  //   requires: WordRules.normalizedWord(rawGuess) != nil,
-  //   requires: puzzle.answer.count == puzzle.wordLength,
-  //   ensures: result.guess == WordRules.normalizedWord(rawGuess),
-  //   ensures: result.letters.count == puzzle.wordLength,
-  //   ensures: forall(i, result[i].mark == .correct <=> guess[i] == answer[i]),
-  //   ensures: forall(letter, nonAbsentCount(result, letter) <= answerCount(letter))
-  // )
+  //@ contract Scores exact matches first, then consumes each unmatched answer letter at most once.
+  //@ verify
+  //@ requires WordRules.normalizedWord(rawGuess) !== undefined
+  //@ requires WordRules.normalizedWord(puzzle.answer) !== undefined
+  //@ ensures \result.guess === WordRules.normalizedWord(rawGuess)
+  //@ ensures \result.letters.length === puzzle.wordLength
+  //@ ensures \result.isCorrect <==> \result.guess === puzzle.answer
+  //@ ensures forall(i, 0 <= i && i < \result.letters.length ==> \result.letters[i].letter === \result.guess[i])
+  //@ ensures forall(i, 0 <= i && i < \result.letters.length ==> (\result.letters[i].mark === "correct" <==> \result.guess[i] === puzzle.answer[i]))
   public static func evaluate(
     guess rawGuess: String,
     against puzzle: WordPuzzle

@@ -60,12 +60,12 @@ public struct WordGameState: Equatable, Sendable {
     requestID = 0
   }
 
-  // @annotation(
-  //   ensures: result == maxMark(
-  //     evaluations.flatMap(\.letters).filter { $0.letter == letter }
-  //   ),
-  //   ensures: result never downgrades from .correct to .present or .absent
-  // )
+  //@ contract Returns the strongest mark previously assigned to the normalized letter.
+  //@ verify
+  //@ ensures \result === "correct" <==> evaluations.some((evaluation) => evaluation.letters.some((entry) => entry.letter === letter.toUpperCase() && entry.mark === "correct"))
+  //@ ensures \result === "present" <==> !evaluations.some((evaluation) => evaluation.letters.some((entry) => entry.letter === letter.toUpperCase() && entry.mark === "correct")) && evaluations.some((evaluation) => evaluation.letters.some((entry) => entry.letter === letter.toUpperCase() && entry.mark === "present"))
+  //@ ensures \result === "absent" <==> !evaluations.some((evaluation) => evaluation.letters.some((entry) => entry.letter === letter.toUpperCase() && (entry.mark === "correct" || entry.mark === "present"))) && evaluations.some((evaluation) => evaluation.letters.some((entry) => entry.letter === letter.toUpperCase() && entry.mark === "absent"))
+  //@ ensures \result === undefined <==> !evaluations.some((evaluation) => evaluation.letters.some((item) => item.letter === letter.toUpperCase()))
   public func keyboardMark(for letter: String) -> LetterMark? {
     let normalizedLetter = letter.uppercased()
 
