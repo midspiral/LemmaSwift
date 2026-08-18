@@ -71,7 +71,9 @@ struct ContractResolver {
 /// span, because specification offsets are relative to the annotation text and would point
 /// into the wrong place if used as file spans. Malformed nodes become `.unsupported` so the
 /// expression resolver reports them with its normal diagnostics rather than trapping here.
-private extension ParsedExpression {
+// Internal rather than private: the body parser converts a loop's  from the same
+// specification grammar, and both must produce the same tree from the same text.
+extension ParsedExpression {
   static func fromSpecification(_ expression: SpecificationExpression, span: SourceSpan) -> ParsedExpression {
     switch expression.kind {
     case .identifier:

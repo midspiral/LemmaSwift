@@ -28,6 +28,23 @@ extension VerificationLowerer {
     switch statement {
     case .local(let local):
       return lowerLocal(local, diagnostics: &diagnostics)
+    case .whileLoop(let condition, let invariants, let decreases, let body, let span):
+      guard let loweredCondition = lower(condition, diagnostics: &diagnostics),
+        let loweredInvariants = lowerExpressions(invariants, diagnostics: &diagnostics),
+        let loweredBody = lowerStatements(body, diagnostics: &diagnostics)
+      else { return nil }
+      var loweredDecreases: VerificationExpression?
+      if let decreases {
+        guard let measure = lower(decreases, diagnostics: &diagnostics) else { return nil }
+        loweredDecreases = measure
+      }
+      return .whileLoop(
+        condition: loweredCondition,
+        invariants: loweredInvariants,
+        decreases: loweredDecreases,
+        body: loweredBody,
+        span: span
+      )
     case .assignment(let name, let value, let span):
       guard let loweredValue = lower(value, diagnostics: &diagnostics) else { return nil }
       return .assignment(name: name, value: loweredValue, span: span)

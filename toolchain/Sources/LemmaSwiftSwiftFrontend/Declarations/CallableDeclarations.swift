@@ -74,7 +74,8 @@ extension DeclarationScanner {
   /// A missing body is recorded as `.absent` rather than as an empty one, so a protocol
   /// requirement is distinguishable from a function whose body happens to be empty.
   private func rawBody(of body: CodeBlockSyntax?) -> RawBody {
-    body.map(syntaxBuilder.rawBody) ?? RawBody(status: .absent, syntax: nil)
+    guard let body else { return RawBody(status: .absent, syntax: nil) }
+    return adopt(syntaxBuilder.rawBody(body))
   }
 
   private func collectCallable(_ parts: CallableDeclarationParts) {

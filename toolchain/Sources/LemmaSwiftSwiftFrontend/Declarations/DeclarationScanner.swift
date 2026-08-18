@@ -28,6 +28,15 @@ final class DeclarationScanner {
     annotationAttachment = AnnotationAttachment(sourceMapper: sourceMapper)
   }
 
+  /// Takes a body scan's findings into the scanner's own state. Statement annotations are parsed
+  /// while the body is preserved, so their diagnostics and attached offsets arrive here rather
+  /// than through the declaration-level attachment path.
+  func adopt(_ scan: RawBodyScan) -> RawBody {
+    collectedDiagnostics += scan.diagnostics
+    attachedAnnotationOffsets.formUnion(scan.attachedOffsets)
+    return scan.body
+  }
+
   /// Imports and declarations are ordered by source offset here rather than as they are walked,
   /// so the bundle does not depend on the order swift-syntax happens to visit nodes in.
   /// Diagnostics are left alone: SwiftSourceFrontend orders them by a different rule.

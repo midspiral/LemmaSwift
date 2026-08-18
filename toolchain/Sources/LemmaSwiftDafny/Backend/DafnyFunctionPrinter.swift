@@ -168,6 +168,9 @@ struct DafnyFunctionPrinter {
       let elseText = try renderBody(elseBody, printer: &printer, span: branchSpan)
       return "if \(test) then\n\(indented(thenText))\nelse\n\(indented(elseText))"
 
+    case .whileLoop(_, _, _, _, let loopSpan):
+      throw DafnyBackendError.unsupportedStatement(description: "a loop", span: loopSpan)
+
     case .assignment(_, _, let assignmentSpan):
       throw DafnyBackendError.unsupportedStatement(
         description: "an assignment", span: assignmentSpan

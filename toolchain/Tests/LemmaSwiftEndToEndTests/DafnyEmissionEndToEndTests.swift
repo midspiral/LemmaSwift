@@ -386,3 +386,42 @@ func refusesToCallAFunctionThatHadToBecomeAMethod() throws {
     """
   #expect(throws: (any Error).self) { try emitDafny(for: source) }
 }
+
+@Test
+func emitsLoopsWithTheInvariantsWrittenAboveThem() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Counts how many values clear the bar.
+        //@ pure
+        //@ verify
+        //@ requires bar >= 0
+        //@ ensures \\result >= 0
+        //@ ensures \\result <= values.length
+        public static func countAtLeast(values: [Int], bar: Int) -> Int {
+          var index = 0
+          var count = 0
+          //@ invariant 0 <= index && index <= values.length
+          //@ invariant 0 <= count && count <= index
+          //@ decreases values.length - index
+          while index < values.count {
+            if values[index] >= bar {
+              count = count + 1
+            }
+            index = index + 1
+          }
+          return count
+        }
+      }
+      """
+  )
+  // The directives live in comments inside the body, which swift-syntax carries as trivia — the
+  // Raw IR records them on the statement so they can reach here at all.
+  #expect(dafny.contains("while (index < |values|)"))
+  #expect(dafny.contains("invariant ((0 <= index) && (index <= |values|))"))
+  #expect(dafny.contains("invariant ((0 <= count) && (count <= index))"))
+  #expect(dafny.contains("decreases "))
+  // A loop forces the statement form, and indexing inside it still goes through the checked helper.
+  #expect(dafny.contains("method Rules_countAtLeast"))
+  #expect(dafny.contains("SeqIndex(values, index)"))
+}

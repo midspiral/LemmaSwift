@@ -116,8 +116,7 @@ public struct VerificationParameter: Codable, Equatable, Sendable {
   }
 }
 
-/// The statement forms the renderer can emit. Loops are absent by construction: the resolver
-/// rejected them long before `lower` ran, so there is no failure case to carry here.
+/// The statement forms the renderer can emit.
 public indirect enum VerificationStatement: Codable, Equatable, Sendable {
   case local(
     name: String,
@@ -127,6 +126,16 @@ public indirect enum VerificationStatement: Codable, Equatable, Sendable {
     span: SourceSpan
   )
   case assignment(name: String, value: VerificationExpression, span: SourceSpan)
+  /// A loop, with the `//@ invariant` and `//@ decreases` written above it. Both travel with the
+  /// loop rather than being inferred: an invariant is a claim the author makes, and a decreases
+  /// measure is what makes termination provable.
+  case whileLoop(
+    condition: VerificationExpression,
+    invariants: [VerificationExpression],
+    decreases: VerificationExpression?,
+    body: [VerificationStatement],
+    span: SourceSpan
+  )
   case ifElse(
     condition: VerificationExpression,
     thenBody: [VerificationStatement],

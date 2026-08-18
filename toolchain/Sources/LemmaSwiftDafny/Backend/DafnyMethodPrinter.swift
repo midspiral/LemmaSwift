@@ -56,6 +56,22 @@ struct DafnyMethodPrinter {
       // established by the same statement that leaves the method.
       return "\(indent)\(resultName) := \(try printer.render(value));\n\(indent)return;\n"
 
+    case .whileLoop(let condition, let invariants, let decreases, let body, _):
+      var output = "\(indent)while \(try printer.render(condition))\n"
+      for invariant in invariants {
+        output += "\(indent)  invariant \(try printer.render(invariant))\n"
+      }
+      // Emitted only when the author wrote one. Dafny infers a measure for many loops — it does
+      // for a simple index walk — so a missing `//@ decreases` is not forced to be an error here;
+      // where inference fails, Dafny says so itself, which is a better message than a guess.
+      if let decreases {
+        output += "\(indent)  decreases \(try printer.render(decreases))\n"
+      }
+      output += "\(indent){\n"
+      output += try render(body, indent: indent + "  ")
+      output += "\(indent)}\n"
+      return output
+
     case .expression(let expression):
       throw DafnyBackendError.unsupportedStatement(
         description: "a discarded expression", span: expression.span
@@ -70,7 +86,7 @@ extension Array where Element == VerificationStatement {
   var requiresStatementForm: Bool {
     contains { statement in
       switch statement {
-      case .assignment:
+      case .assignment, .whileLoop:
         true
       case .ifElse(_, let thenBody, let elseBody, _):
         thenBody.requiresStatementForm || elseBody.requiresStatementForm

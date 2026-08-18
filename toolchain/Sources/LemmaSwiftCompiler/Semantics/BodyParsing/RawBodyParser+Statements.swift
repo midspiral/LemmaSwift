@@ -35,6 +35,8 @@ extension RawBodyParser {
       return try parseIfElse(keyword: token)
     case "guard":
       return try parseGuard(keyword: token)
+    case "while":
+      return try parseWhile(keyword: token)
     default:
       if isAssignmentTarget(token) { return try parseAssignment(target: token) }
       return .expression(try parseExpression())
@@ -72,6 +74,42 @@ extension RawBodyParser {
   private var isStatementBoundary: Bool {
     guard let text = currentText else { return true }
     return text == "}" || text == ";" || text == "else"
+  }
+
+  /// A loop, with the `//@ invariant` and `//@ decreases` written above it. Those directives are
+  /// carried on the `while` token by the flattener, because the parser reads a token stream and
+  /// this is where the statement begins.
+  private mutating func parseWhile(keyword: ParsedToken) throws -> ParsedStatement {
+    let directives = keyword.annotations
+    advance()
+    let condition = try parseExpression()
+    let body = try parseThenBlock()
+
+    var invariants: [ParsedExpression] = []
+    var decreases: ParsedExpression?
+    for directive in directives {
+      guard let expression = directive.expression else { continue }
+      let converted = ParsedExpression.fromSpecification(expression, span: directive.span)
+      switch directive.kind {
+      case .invariant:
+        invariants.append(converted)
+      case .decreases:
+        decreases = converted
+      default:
+        throw error(
+          code: "semantic.body.unsupported-loop-directive",
+          message: "'\(directive.kind.rawValue)' cannot be attached to a loop."
+        )
+      }
+    }
+
+    return .whileLoop(
+      condition: condition,
+      invariants: invariants,
+      decreases: decreases,
+      body: body,
+      span: joined(keyword.span, body.last?.span ?? condition.span)
+    )
   }
 
   /// `guard c else { ... }` is `if !c { ... }` with the same meaning and the same proof, so it is

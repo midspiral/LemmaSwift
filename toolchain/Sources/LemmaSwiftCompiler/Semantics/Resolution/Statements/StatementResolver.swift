@@ -28,6 +28,15 @@ struct StatementResolver {
     context: inout ExpressionContext
   ) -> TypedStatement? {
     switch statement {
+    case .whileLoop(let condition, let invariants, let decreases, let body, let span):
+      return resolveWhileLoop(
+        condition: condition,
+        invariants: invariants,
+        decreases: decreases,
+        body: body,
+        span: span,
+        context: &context
+      )
     case .local(let name, let isMutable, let annotation, let initializer, let span):
       return resolveLocalDeclaration(
         name: name, isMutable: isMutable, annotation: annotation,
@@ -178,5 +187,67 @@ struct StatementResolver {
       return nil
     }
     return .expression(typedExpression)
+  }
+}
+
+
+// MARK: - Loops
+
+extension StatementResolver {
+  /// A loop's invariants and decreases measure are resolved in the loop's own scope, so they may
+  /// mention the variables the loop moves. Invariants are claims, so they are checked as Bool; a
+  /// decreases measure has to be an integer for Dafny to compare it across iterations.
+  ///
+  /// The invariants resolve in a contract context: `\result` is still out of reach, but
+  /// quantifiers are exactly what an invariant about a sequence needs.
+  /// Resolves one expression as a specification rather than as running code, restoring the
+  /// surrounding context afterwards so the loop's body is still ordinary Swift.
+  private func resolveAsSpecification(
+    _ expression: ParsedExpression,
+    context: inout ExpressionContext
+  ) -> TypedExpression? {
+    let wasInContract = context.inContract
+    context.inContract = true
+    defer { context.inContract = wasInContract }
+    return expressions.resolveExpression(expression, expected: .boolean, context: &context)
+  }
+
+  fileprivate func resolveWhileLoop(
+    condition: ParsedExpression,
+    invariants: [ParsedExpression],
+    decreases: ParsedExpression?,
+    body: [ParsedStatement],
+    span: SourceSpan,
+    context: inout ExpressionContext
+  ) -> TypedStatement? {
+    guard let typedCondition = expressions.resolveExpression(
+      condition, expected: .boolean, context: &context)
+    else { return nil }
+
+    var typedInvariants: [TypedExpression] = []
+    for invariant in invariants {
+      guard let typed = resolveAsSpecification(invariant, context: &context) else { return nil }
+      typedInvariants.append(typed)
+    }
+
+    var typedDecreases: TypedExpression?
+    if let decreases {
+      guard let measure = expressions.resolveExpression(
+        decreases, expected: .swiftInt, context: &context)
+      else { return nil }
+      typedDecreases = measure
+    }
+
+    // The body may rebind and reassign in its own scope; bindings it introduces do not escape.
+    var bodyContext = context
+    let typedBody = resolveStatements(body, context: &bodyContext)
+
+    return .whileLoop(
+      condition: typedCondition,
+      invariants: typedInvariants,
+      decreases: typedDecreases,
+      body: typedBody,
+      span: span
+    )
   }
 }

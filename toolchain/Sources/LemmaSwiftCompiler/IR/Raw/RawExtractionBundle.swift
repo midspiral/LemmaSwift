@@ -16,7 +16,9 @@ public struct RawExtractionBundle: Codable, Equatable, Sendable {
 /// One extracted source file, stamped with the versions and content hash a consumer
 /// needs to decide whether downstream artefacts are still current.
 public struct RawSourceFile: Codable, Equatable, Sendable {
-  public static let schemaVersion = 1
+  /// v2 added statement-level annotations to preserved body syntax, which is what lets a
+  /// loop's `invariant` and `decreases` reach the resolver.
+  public static let schemaVersion = 2
 
   public let schemaVersion: Int
   public let generatorVersion: String

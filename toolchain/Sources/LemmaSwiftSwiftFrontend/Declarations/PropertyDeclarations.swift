@@ -79,7 +79,7 @@ extension DeclarationScanner {
       kind: .computedProperty,
       symbolIDSuffix: "get",
       signature: signatureBuilder.propertySignature(type: type, modifiers: modifiers),
-      body: syntaxBuilder.rawBody(accessorBlock)
+      body: adopt(syntaxBuilder.rawBody(accessorBlock))
     )
   }
 }

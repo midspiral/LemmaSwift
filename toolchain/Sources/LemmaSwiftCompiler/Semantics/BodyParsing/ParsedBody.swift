@@ -56,6 +56,16 @@ indirect enum ParsedStatement: Sendable {
     span: SourceSpan
   )
   case assignment(name: String, value: ParsedExpression, span: SourceSpan)
+  /// A loop, with the `//@ invariant` and `//@ decreases` written above it. Both travel with the
+  /// loop rather than being inferred: an invariant is a claim the author makes, and a decreases
+  /// measure is what makes termination provable.
+  case whileLoop(
+    condition: ParsedExpression,
+    invariants: [ParsedExpression],
+    decreases: ParsedExpression?,
+    body: [ParsedStatement],
+    span: SourceSpan
+  )
   case ifElse(
     condition: ParsedExpression,
     thenBody: [ParsedStatement],
@@ -68,7 +78,8 @@ indirect enum ParsedStatement: Sendable {
   var span: SourceSpan {
     switch self {
     case .local(_, _, _, _, let span), .assignment(_, _, let span),
-      .ifElse(_, _, _, let span), .return(_, let span):
+      .ifElse(_, _, _, let span), .return(_, let span),
+      .whileLoop(_, _, _, _, let span):
       span
     case .expression(let expression): expression.span
     }

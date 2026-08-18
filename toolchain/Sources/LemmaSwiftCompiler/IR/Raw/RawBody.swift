@@ -33,12 +33,23 @@ public struct RawSyntaxNode: Codable, Equatable, Sendable {
   public let token: RawSyntaxToken?
   public let children: [RawSyntaxNode]
   public let span: SourceSpan
+  /// The `//@` directives written directly above this node. Loop invariants live in comments
+  /// inside a body, and swift-syntax carries comments as trivia, so preserving the tree alone
+  /// would drop them — they are recorded here instead, on the statement they govern.
+  public let annotations: [RawAnnotation]
 
-  public init(kind: String, token: RawSyntaxToken?, children: [RawSyntaxNode], span: SourceSpan) {
+  public init(
+    kind: String,
+    token: RawSyntaxToken?,
+    children: [RawSyntaxNode],
+    span: SourceSpan,
+    annotations: [RawAnnotation] = []
+  ) {
     self.kind = kind
     self.token = token
     self.children = children
     self.span = span
+    self.annotations = annotations
   }
 }
 

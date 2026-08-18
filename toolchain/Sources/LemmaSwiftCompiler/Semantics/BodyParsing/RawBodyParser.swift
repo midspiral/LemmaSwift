@@ -129,7 +129,13 @@ struct RawBodyParser {
     let own = node.token.map {
       [ParsedToken(text: $0.text, span: node.span, isMissing: $0.isMissing)]
     } ?? []
-    return own + node.children.flatMap(tokens)
+    var flattened = own + node.children.flatMap(tokens)
+    // A statement's annotations sit on the node, but the parser reads tokens — so they move to
+    // the first token of the statement they govern, which is where the parser looks for them.
+    if !node.annotations.isEmpty, !flattened.isEmpty {
+      flattened[0].annotations = node.annotations + flattened[0].annotations
+    }
+    return flattened
   }
 }
 
@@ -145,4 +151,7 @@ struct ParsedToken: Sendable {
   let text: String
   let span: SourceSpan
   let isMissing: Bool
+  /// The `//@` directives written above the statement this token begins. Carried on the token
+  /// because the parser reads a flat token stream, and this is where a statement starts.
+  var annotations: [RawAnnotation] = []
 }

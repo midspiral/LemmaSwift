@@ -49,4 +49,6 @@ public enum AnnotationKind: String, Codable, CaseIterable, Equatable, Hashable, 
 public enum AnnotationPlacement: String, Codable, Equatable, Sendable {
   case declarationLeading
   case bodyPrefix
+  /// Directly above a statement inside a body — where a loop's `invariant` and `decreases` live.
+  case statementLeading
 }

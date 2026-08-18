@@ -6,23 +6,47 @@
 import LemmaSwiftCompiler
 import SwiftSyntax
 
+/// A body's preserved syntax together with what scanning its statement annotations produced.
+/// Returned rather than accumulated into shared state so the builder stays a value.
+struct RawBodyScan {
+  let body: RawBody
+  let diagnostics: [CompilerDiagnostic]
+  let attachedOffsets: Set<Int>
+}
+
 struct RawSyntaxBuilder {
   let sourceMapper: SourceMapper
 
-  /// A declaration body: the preserved syntax plus everything in it the subset cannot verify.
-  func rawBody(_ body: some SyntaxProtocol) -> RawBody {
-    RawBody(
-      status: .syntaxPreserved,
-      syntax: build(body),
-      unsupportedSyntax: unsupportedSyntax(in: body)
+  private var comments: AnnotationAttachment { AnnotationAttachment(sourceMapper: sourceMapper) }
+
+  /// A declaration body: the preserved syntax, the statement annotations written inside it, and
+  /// everything in it the subset cannot verify.
+  func rawBody(_ body: some SyntaxProtocol) -> RawBodyScan {
+    var diagnostics: [CompilerDiagnostic] = []
+    var attachedOffsets: Set<Int> = []
+    let syntax = build(Syntax(body), diagnostics: &diagnostics, attachedOffsets: &attachedOffsets)
+    return RawBodyScan(
+      body: RawBody(
+        status: .syntaxPreserved,
+        syntax: syntax,
+        unsupportedSyntax: unsupportedSyntax(in: body)
+      ),
+      diagnostics: diagnostics,
+      attachedOffsets: attachedOffsets
     )
   }
 
   func build(_ node: some SyntaxProtocol) -> RawSyntaxNode {
-    build(Syntax(node))
+    var diagnostics: [CompilerDiagnostic] = []
+    var attachedOffsets: Set<Int> = []
+    return build(Syntax(node), diagnostics: &diagnostics, attachedOffsets: &attachedOffsets)
   }
 
-  func build(_ syntax: Syntax) -> RawSyntaxNode {
+  func build(
+    _ syntax: Syntax,
+    diagnostics: inout [CompilerDiagnostic],
+    attachedOffsets: inout Set<Int>
+  ) -> RawSyntaxNode {
     let token = syntax.as(TokenSyntax.self).map { token in
       RawSyntaxToken(
         kind: String(describing: token.tokenKind),
@@ -30,12 +54,36 @@ struct RawSyntaxBuilder {
         isMissing: token.presence == .missing
       )
     }
-    let children = syntax.children(viewMode: .sourceAccurate).map(build)
+    let children = syntax.children(viewMode: .sourceAccurate).map {
+      build($0, diagnostics: &diagnostics, attachedOffsets: &attachedOffsets)
+    }
     return RawSyntaxNode(
       kind: String(describing: syntax.kind),
       token: token,
       children: children,
-      span: sourceMapper.span(of: syntax)
+      span: sourceMapper.span(of: syntax),
+      annotations: statementAnnotations(
+        of: syntax, diagnostics: &diagnostics, attachedOffsets: &attachedOffsets)
+    )
+  }
+
+  /// One statement in a block is a `CodeBlockItem`, and its first token is where the `//@`
+  /// comments above the statement attach. Scanning anywhere else would either miss them or
+  /// attach the same comment to several nested nodes.
+  private func statementAnnotations(
+    of syntax: Syntax,
+    diagnostics: inout [CompilerDiagnostic],
+    attachedOffsets: inout Set<Int>
+  ) -> [RawAnnotation] {
+    guard syntax.is(CodeBlockItemSyntax.self) else { return [] }
+    let scanner = comments
+    let found = scanner.comments(preceding: syntax.firstToken(viewMode: .sourceAccurate))
+    guard !found.isEmpty else { return [] }
+    return scanner.parse(
+      comments: found,
+      placement: .statementLeading,
+      diagnostics: &diagnostics,
+      attachedOffsets: &attachedOffsets
     )
   }
 
@@ -98,7 +146,6 @@ struct RawSyntaxBuilder {
     "ternaryExpr": "Ternary expressions are outside the initial lowering subset.",
     "throwStmt": "Throwing control flow is outside the v0.1 verification subset.",
     "tryExpr": "Throwing control flow is outside the v0.1 verification subset.",
-    "whileStmt": "Loops are not yet lowered to verification IR.",
     "yieldStmt": "Coroutine yields are outside the v0.1 verification subset.",
   ]
 }

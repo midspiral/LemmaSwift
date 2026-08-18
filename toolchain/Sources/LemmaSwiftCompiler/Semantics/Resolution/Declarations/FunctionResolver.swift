@@ -114,5 +114,7 @@ struct ExpressionContext: Sendable {
   var bindings: [String: LocalBinding]
   let returnType: SemanticType
   let permitsResult: Bool
-  let inContract: Bool
+  /// True while resolving a specification — a contract clause or a loop invariant. Quantifiers
+  /// are allowed here and nowhere else.
+  var inContract: Bool
 }
