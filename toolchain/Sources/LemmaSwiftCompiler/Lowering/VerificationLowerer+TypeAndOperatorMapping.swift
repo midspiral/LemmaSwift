@@ -12,6 +12,7 @@ extension VerificationLowerer {
     case .sequence(let element): .sequence(lower(element))
     // A symbol ID is not a name anything can spell — `Core::Point.structure` — so the module's
     // own declaration is what supplies the qualified name a backend can print.
+    case .string: .string
     case .nominal(let symbolID): .named(nominalNames[symbolID] ?? symbolID)
     }
   }

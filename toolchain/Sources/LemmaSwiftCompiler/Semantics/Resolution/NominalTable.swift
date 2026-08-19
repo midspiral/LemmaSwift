@@ -29,6 +29,12 @@ final class NominalTable: @unchecked Sendable {
     return matches.count == 1 ? matches[0] : nil
   }
 
+  /// The qualified name a symbol ID stands for, so a receiver's type can be turned back into the
+  /// prefix its methods are declared under.
+  func qualifiedName(of symbolID: String) -> String? {
+    bySymbolID[symbolID]?.qualifiedName
+  }
+
   func field(_ name: String, of symbolID: String) -> TypedParameter? {
     bySymbolID[symbolID]?.fields.first { $0.localName == name }
   }

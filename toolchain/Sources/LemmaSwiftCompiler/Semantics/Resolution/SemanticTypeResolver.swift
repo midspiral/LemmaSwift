@@ -23,6 +23,7 @@ struct SemanticTypeResolver {
     case "Int", "Swift.Int": return .swiftInt
     case "UInt8", "Swift.UInt8": return .swiftUInt8
     case "Void", "Swift.Void", "()": return .void
+    case "String", "Swift.String": return .string
     default:
       // A user-defined type is admitted once the module declares it; anything else is refused.
       guard let nominal = nominals.lookup(rawType.name ?? rawType.spelling) else {

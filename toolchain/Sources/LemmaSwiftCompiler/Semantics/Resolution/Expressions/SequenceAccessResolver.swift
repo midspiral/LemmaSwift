@@ -29,6 +29,21 @@ extension ExpressionResolver {
       )
     }
 
+    // A computed property is written like a field and is a call on the receiver. Tried after a
+    // stored property, so a struct that declares both spellings resolves to its own storage.
+    if case .identifier(let receiverName, _) = base,
+      let binding = context.bindings[receiverName],
+      case .nominal(let ownerID) = binding.type,
+      let owner = nominals.qualifiedName(of: ownerID),
+      case .found(let callable) = callables.lookup("\(owner).\(member)")
+    {
+      let receiver = TypedExpression(
+        kind: .identifier(receiverName), type: binding.type, span: base.span)
+      return applyCallable(
+        callable, receiver: receiver, arguments: [], span: span,
+        expected: expected, context: &context)
+    }
+
     guard member == "count" || member == "length" else {
       sink.diagnostic(
         code: "semantic.member.unsupported",
@@ -38,14 +53,14 @@ extension ExpressionResolver {
       return nil
     }
     guard let typedBase = resolveExpression(base, expected: nil, context: &context),
-      case .sequence = typedBase.type,
+      typedBase.type.isCountable,
       types.requireExpected(.swiftInt, expected: expected, span: span)
     else {
       // Emitted alongside whatever the base reported, so `.count` on a non-sequence always
       // names the member rule that failed.
       sink.diagnostic(
         code: "semantic.member.invalid-base",
-        message: "'.\(member)' is available only on immutable sequences.",
+        message: "'.\(member)' is available only on sequences and strings.",
         span: span
       )
       return nil

@@ -44,11 +44,10 @@ enum EligibilityRules {
     return issues
   }
 
-  /// An instance method is verifiable: its receiver becomes an ordinary first parameter typed as
-  /// the enclosing struct. A computed property is not yet — it is a getter with no parameter list,
-  /// so nothing carries its receiver.
+  /// Instance members are verifiable: the receiver becomes an ordinary first parameter typed as
+  /// the enclosing struct, for a method and for a computed property alike.
   private static func isInstanceMember(_ kind: RawDeclarationKind) -> Bool {
-    kind == .computedProperty
+    false
   }
 
   private static func instanceMemberIssue(span: SourceSpan?) -> RawEligibilityIssue {
@@ -129,7 +128,9 @@ enum EligibilityRules {
     in typeSpellings: [String],
     span: SourceSpan?
   ) -> [RawEligibilityIssue] {
-    let unsupportedTypes = ["String", "Character", "UUID", "Dictionary"]
+    // `String` is admitted over ASCII; the backend states that restriction as an
+    // obligation. `Character` still is not: a grapheme cluster has no faithful Dafny value.
+    let unsupportedTypes = ["Character", "UUID", "Dictionary"]
     var issues: [RawEligibilityIssue] = []
     for unsupportedType in unsupportedTypes
     where typeSpellings.contains(where: { $0.contains(unsupportedType) }) {

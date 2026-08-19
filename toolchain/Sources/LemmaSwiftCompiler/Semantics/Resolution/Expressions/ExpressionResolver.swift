@@ -121,6 +121,18 @@ extension ExpressionResolver {
     expected: SemanticType?,
     context: inout ExpressionContext
   ) -> TypedExpression? {
+    // An instance method is dispatched on its receiver, and the receiver becomes the leading
+    // argument. This is tried before the dotted-name path because `score.remaining` would
+    // otherwise match `Score.remaining` by suffix and then fail on arity, with a confusing
+    // message about a missing argument the author never had to write.
+    if case .member(let base, let member, _) = callee,
+      let dispatched = resolveInstanceCall(
+        receiver: base, member: member, arguments: arguments, span: span,
+        expected: expected, context: &context)
+    {
+      return dispatched
+    }
+
     guard let name = Self.dottedName(of: callee) else {
       sink.diagnostic(
         code: "semantic.call.unsupported-callee",
@@ -150,19 +162,41 @@ extension ExpressionResolver {
       return nil
     }
 
-    guard callable.parameters.count == arguments.count else {
+    return applyCallable(
+      callable,
+      receiver: nil,
+      arguments: arguments,
+      span: span,
+      expected: expected,
+      context: &context
+    )
+  }
+
+  /// Checks one call against a signature and builds the typed node. A receiver, when present,
+  /// fills the leading `self` parameter and is not something the author wrote an argument for —
+  /// so it is excluded from arity and label checking.
+  func applyCallable(
+    _ callable: Callable,
+    receiver: TypedExpression?,
+    arguments: [ParsedArgument],
+    span: SourceSpan,
+    expected: SemanticType?,
+    context: inout ExpressionContext
+  ) -> TypedExpression? {
+    let declared = receiver == nil ? callable.parameters : Array(callable.parameters.dropFirst())
+    guard declared.count == arguments.count else {
       sink.diagnostic(
         code: "semantic.call.arity",
         message:
-          "'\(callable.qualifiedName)' takes \(callable.parameters.count) argument(s), "
+          "'\(callable.qualifiedName)' takes \(declared.count) argument(s), "
           + "not \(arguments.count).",
         span: span
       )
       return nil
     }
 
-    var typedArguments: [TypedExpression] = []
-    for (parameter, argument) in zip(callable.parameters, arguments) {
+    var typedArguments: [TypedExpression] = receiver.map { [$0] } ?? []
+    for (parameter, argument) in zip(declared, arguments) {
       guard argument.label == parameter.externalName else {
         sink.diagnostic(
           code: "semantic.call.argument-label",
@@ -256,5 +290,53 @@ extension ExpressionResolver {
       type: .boolean,
       span: span
     )
+  }
+}
+
+
+// MARK: - Instance dispatch
+
+extension ExpressionResolver {
+  /// `receiver.member(...)` where the receiver is a value of a verified struct. Nil — with no
+  /// diagnostic — when this is not that shape, so the caller can still try the qualified-name
+  /// path; a genuine failure inside the call is reported and returns a resolved-but-nil result.
+  fileprivate func resolveInstanceCall(
+    receiver: ParsedExpression,
+    member: String,
+    arguments: [ParsedArgument],
+    span: SourceSpan,
+    expected: SemanticType?,
+    context: inout ExpressionContext
+  ) -> TypedExpression?? {
+    var probe = context
+    guard let typedReceiver = expressionIfNominal(receiver, context: &probe),
+      case .nominal(let symbolID) = typedReceiver.type,
+      let owner = nominals.qualifiedName(of: symbolID),
+      case .found(let callable) = callables.lookup("\(owner).\(member)")
+    else { return nil }
+
+    context = probe
+    return applyCallable(
+      callable,
+      receiver: typedReceiver,
+      arguments: arguments,
+      span: span,
+      expected: expected,
+      context: &context
+    )
+  }
+
+  /// Resolves an expression only to learn whether it names a struct value. Diagnostics are
+  /// discarded: failing here just means this was not an instance call, and the caller reports
+  /// whatever the real problem turns out to be.
+  private func expressionIfNominal(
+    _ expression: ParsedExpression,
+    context: inout ExpressionContext
+  ) -> TypedExpression? {
+    guard case .identifier(let name, _) = expression,
+      let binding = context.bindings[name],
+      case .nominal = binding.type
+    else { return nil }
+    return TypedExpression(kind: .identifier(name), type: binding.type, span: expression.span)
   }
 }

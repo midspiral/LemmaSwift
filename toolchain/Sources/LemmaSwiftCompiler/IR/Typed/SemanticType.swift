@@ -10,6 +10,8 @@ public indirect enum SemanticType: Codable, Equatable, Sendable {
   case boundedInteger(bits: Int, signed: Bool)
   case optional(SemanticType)
   case sequence(SemanticType)
+  /// Swift's `String`, admitted only over ASCII — see the backend's obligation for why.
+  case string
   case nominal(symbolID: String)
 
   public static let swiftInt = SemanticType.boundedInteger(bits: 64, signed: true)
@@ -20,6 +22,7 @@ public indirect enum SemanticType: Codable, Equatable, Sendable {
   public var displayName: String {
     switch self {
     case .void: "Void"
+    case .string: "String"
     case .boolean: "Bool"
     case .boundedInteger(bits: 64, signed: true): "Int"
     case .boundedInteger(bits: 8, signed: false): "UInt8"
@@ -33,5 +36,16 @@ public indirect enum SemanticType: Codable, Equatable, Sendable {
   public var isInteger: Bool {
     if case .boundedInteger = self { return true }
     return false
+  }
+}
+
+extension SemanticType {
+  /// Whether `.count` means something here. A string qualifies because the subset admits only
+  /// ASCII strings, where grapheme count and code-unit count are the same number.
+  var isCountable: Bool {
+    switch self {
+    case .sequence, .string: true
+    case .void, .boolean, .boundedInteger, .optional, .nominal: false
+    }
   }
 }

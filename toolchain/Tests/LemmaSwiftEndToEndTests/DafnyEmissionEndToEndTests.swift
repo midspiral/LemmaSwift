@@ -507,15 +507,15 @@ func emitsUserDefinedStructsAsDatatypesCarryingTheirFieldsObligations() throws {
 
 @Test
 func refusesNamedTypesTheModuleDoesNotDeclare() throws {
-  // `String` has no datatype to refer to. Spelling it as a Dafny type would claim Swift's string
-  // semantics for something else entirely.
+  // An undeclared type has no datatype to refer to. Spelling it would claim a meaning nothing
+  // in this module established.
   let source = """
     public enum Rules {
       //@ contract Takes text.
       //@ pure
       //@ verify
       //@ ensures \\result >= 0
-      public static func length(text: String) -> Int {
+      public static func length(puzzle: Puzzle) -> Int {
         return 0
       }
     }
@@ -548,4 +548,86 @@ func emitsInstanceMethodsAsFunctionsOfTheirReceiver() throws {
   #expect(dafny.contains("function Score_remaining(self: Score): int"))
   #expect(dafny.contains("requires InInt64(self.made) && InInt64(self.total)"))
   #expect(dafny.contains("SubtractInt64(self.total, self.made)"))
+}
+
+@Test
+func dispatchesInstanceMethodsAndComputedPropertiesOnTheirReceiver() throws {
+  let dafny = try emitDafny(
+    for: """
+      public struct Score {
+        public let made: Int
+        public let total: Int
+
+        //@ contract Guesses still available.
+        //@ pure
+        //@ verify
+        //@ requires self.made >= 0
+        //@ requires self.made <= self.total
+        //@ ensures \\result >= 0
+        public func remaining() -> Int {
+          return self.total - self.made
+        }
+
+        //@ contract Guesses still available, as a property.
+        //@ pure
+        //@ verify
+        //@ requires self.made >= 0
+        //@ requires self.made <= self.total
+        //@ ensures \\result >= 0
+        public var left: Int {
+          return self.total - self.made
+        }
+      }
+
+      public enum Rules {
+        //@ contract Calls the method.
+        //@ pure
+        //@ verify
+        //@ requires score.made >= 0
+        //@ requires score.made <= score.total
+        //@ ensures \\result >= 0
+        public static func viaMethod(score: Score) -> Int {
+          return score.remaining()
+        }
+
+        //@ contract Reads the property.
+        //@ pure
+        //@ verify
+        //@ requires score.made >= 0
+        //@ requires score.made <= score.total
+        //@ ensures \\result >= 0
+        public static func viaProperty(score: Score) -> Int {
+          return score.left
+        }
+      }
+      """
+  )
+  // The receiver becomes the leading argument in both spellings.
+  #expect(dafny.contains("Score_remaining(score)"))
+  #expect(dafny.contains("Score_left(score)"))
+  #expect(dafny.contains("function Score_remaining(self: Score): int"))
+  #expect(dafny.contains("function Score_left(self: Score): int"))
+}
+
+@Test
+func admitsStringsOnlyOverASCIIAndSaysSo() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract A guess is complete when it is as long as the answer.
+        //@ pure
+        //@ verify
+        //@ ensures \\result <==> guess.length == answer.length
+        public static func isComplete(guess: String, answer: String) -> Bool {
+          return guess.count == answer.count
+        }
+      }
+      """
+  )
+  #expect(dafny.contains("guess: string"))
+  // Dafny's `string` compares code units; Swift's `String` compares canonical equivalence. Those
+  // agree exactly on ASCII, so the restriction is an obligation the caller discharges, not an
+  // assumption made quietly — and over ASCII `|s|` really is Swift's `count`.
+  #expect(dafny.contains("guess[lemmaIndex] as int < 128"))
+  #expect(dafny.contains("(|guess| == |answer|)"))
 }

@@ -1,0 +1,97 @@
+// The invariant behind three bugs Dafny caught while this backend was written: wherever a Swift
+// bound exists inside a value, the emitted Dafny has to restate it. These pin the traversal that
+// now derives every obligation, including through the nestings that were never exercised.
+
+import LemmaSwiftCompiler
+@testable import LemmaSwiftDafny
+import Testing
+
+private let span = SourceSpan(
+  file: "T.swift",
+  start: SourcePosition(utf8Offset: 0, line: 1, column: 1),
+  end: SourcePosition(utf8Offset: 1, line: 1, column: 2)
+)
+
+private func field(_ name: String, _ type: VerificationType) -> VerificationParameter {
+  VerificationParameter(name: name, type: type, span: span)
+}
+
+/// A struct with one Int field and one field that is a sequence of Int.
+private let datatypes: [String: [VerificationParameter]] = [
+  "Row": [field("value", .boundedInteger(bits: 64, signed: true))],
+  "Bag": [field("items", .sequence(.boundedInteger(bits: 8, signed: false)))],
+]
+
+private func positions(_ type: VerificationType) -> [String] {
+  DafnyType.integerPositions(of: type, about: "subject", datatypes: datatypes)
+}
+
+@Test
+func aBoundedIntegerCarriesItsOwnRange() {
+  #expect(positions(.boundedInteger(bits: 64, signed: true)) == ["InInt64(subject)"])
+  #expect(positions(.boundedInteger(bits: 8, signed: false)) == ["InUInt8(subject)"])
+}
+
+@Test
+func typesWithNoBoundsCarryNoObligation() {
+  #expect(positions(.boolean).isEmpty)
+  #expect(positions(.void).isEmpty)
+  // A named type the module does not declare contributes nothing rather than silently claiming
+  // the value is unconstrained — the emitter refuses to spell it at all.
+  #expect(positions(.named("String")).isEmpty)
+}
+
+@Test
+func aSequenceBoundsItsLengthAndEveryElement() {
+  let result = positions(.sequence(.boundedInteger(bits: 64, signed: true)))
+  #expect(result.contains("InInt64(|subject|)"))
+  #expect(result.contains("forall lemmaIndex :: 0 <= lemmaIndex < |subject| ==> InInt64(subject[lemmaIndex])"))
+}
+
+@Test
+func aStructBoundsEveryField() {
+  #expect(positions(.named("Row")) == ["InInt64(subject.value)"])
+}
+
+@Test
+func boundsReachThroughEveryNesting() {
+  // Sequence of struct: the element's field must still be bounded, under the quantifier.
+  let sequenceOfStructs = positions(.sequence(.named("Row")))
+  #expect(sequenceOfStructs.contains("InInt64(|subject|)"))
+  #expect(sequenceOfStructs.contains(
+    "forall lemmaIndex :: 0 <= lemmaIndex < |subject| ==> InInt64(subject[lemmaIndex].value)"))
+
+  // Struct holding a sequence: the field's length and elements both.
+  let structOfSequence = positions(.named("Bag"))
+  #expect(structOfSequence.contains("InInt64(|subject.items|)"))
+  #expect(structOfSequence.contains(
+    "forall lemmaIndex :: 0 <= lemmaIndex < |subject.items| ==> InUInt8(subject.items[lemmaIndex])"))
+
+  // Optional of struct: guarded by the discriminator rather than asserted unconditionally.
+  let optionalStruct = positions(.optional(.named("Row")))
+  #expect(optionalStruct == ["subject.Some? ==> InInt64(subject.value.value)"])
+}
+
+@Test
+func everyTypeThatCanHoldAnIntegerProducesAnObligation() {
+  // The guard against the bug returning: if a form can reach a bounded integer, it must say so.
+  // A new type form fails to compile in the traversal, and lands here if it forgets its bounds.
+  let integer = VerificationType.boundedInteger(bits: 64, signed: true)
+  let carriers: [VerificationType] = [
+    integer,
+    .sequence(integer),
+    .optional(integer),
+    .named("Row"),
+    .sequence(.named("Row")),
+    .optional(.named("Row")),
+    .named("Bag"),
+    .sequence(.sequence(integer)),
+    .optional(.sequence(integer)),
+  ]
+  for type in carriers {
+    #expect(
+      !positions(type).isEmpty,
+      "a value of \(DafnyType.description(of: type)) can hold a bounded integer and must be constrained"
+    )
+  }
+}

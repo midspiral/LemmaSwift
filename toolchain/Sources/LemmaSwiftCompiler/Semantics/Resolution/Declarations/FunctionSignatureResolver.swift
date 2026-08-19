@@ -68,7 +68,11 @@ struct FunctionSignatureResolver {
   /// Returns an empty list for anything that is not an instance method, and nil when the
   /// enclosing type is not one the module declares, since then `self` could not be typed.
   private func receiverParameter(for declaration: RawDeclaration) -> [TypedParameter]? {
-    guard declaration.kind == .instanceMethod else { return [] }
+    let carriesReceiver =
+      declaration.kind == .instanceMethod
+      || (declaration.kind == .computedProperty
+        && declaration.callableSignature?.effects.isStatic == false)
+    guard carriesReceiver else { return [] }
     let owner = declaration.qualifiedName.split(separator: ".").dropLast().joined(separator: ".")
     guard let nominal = nominals.lookup(owner) else {
       sink.diagnostic(
@@ -112,6 +116,7 @@ struct FunctionSignatureResolver {
 
   private func isSupportedCallableKind(_ kind: RawDeclarationKind) -> Bool {
     kind == .freeFunction || kind == .staticMethod || kind == .instanceMethod
+      || kind == .computedProperty
   }
 
   /// Every parameter is visited even after one fails, so a declaration with several bad

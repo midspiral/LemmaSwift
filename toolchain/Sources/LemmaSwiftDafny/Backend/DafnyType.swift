@@ -43,6 +43,7 @@ enum DafnyType {
     case .boundedInteger: "int"
     case .sequence(let element): spelling(of: element, known: known).map { "seq<\($0)>" }
     case .optional(let wrapped): spelling(of: wrapped, known: known).map { "Option<\($0)>" }
+    case .string: "string"
     case .named(let name): known.contains(name) ? DafnyIdentifier.mangled(name) : nil
     case .void: nil
     }
@@ -51,42 +52,73 @@ enum DafnyType {
   /// The range obligation a value of this type carries, expressed about `subject`, or nil when the
   /// type constrains nothing. A sequence of bounded integers constrains every element, which is
   /// why this returns a quantified formula rather than a simple predicate call.
+  /// Every place inside a value where a Swift bound has to be restated in Dafny, as the Dafny
+  /// expression that reaches it.
+  ///
+  /// This exists as one enumeration rather than as a formula built per type form, because the
+  /// same gap appeared three times while this backend was written: a sequence's length, a
+  /// struct's fields, and elements reached through both. Each time the obligation simply
+  /// vanished at a type boundary and Dafny — not review — caught it. Deriving the formula from
+  /// this one traversal means there is no second place to forget.
+  ///
+  /// The switch is exhaustive on purpose: a new type form will not compile until it says what
+  /// bounds, if any, a value of it carries.
+  static func integerPositions(
+    of type: VerificationType,
+    about subject: String,
+    datatypes: [String: [VerificationParameter]] = [:]
+  ) -> [String] {
+    switch type {
+    case .boundedInteger(let bits, let signed):
+      return ["In\(DafnyIntegerType(bits: bits, isSigned: signed).name)(\(subject))"]
+
+    case .sequence(let element):
+      // A Swift array's `count` is an `Int`, so its length is bounded; Dafny's `|s|` is an
+      // unbounded nat and `count` would otherwise be unrepresentable.
+      let elementPositions = integerPositions(
+        of: element, about: "\(subject)[lemmaIndex]", datatypes: datatypes
+      )
+      let quantified = elementPositions.map {
+        "forall lemmaIndex :: 0 <= lemmaIndex < |\(subject)| ==> \($0)"
+      }
+      return ["InInt64(|\(subject)|)"] + quantified
+
+    case .optional(let wrapped):
+      return integerPositions(of: wrapped, about: "\(subject).value", datatypes: datatypes)
+        .map { "\(subject).Some? ==> \($0)" }
+
+    case .named(let name):
+      // A Dafny datatype's fields are unbounded while a Swift struct's are not, so the bounds
+      // have to cross the type boundary explicitly.
+      return (datatypes[name] ?? []).flatMap {
+        integerPositions(of: $0.type, about: "\(subject).\($0.name)", datatypes: datatypes)
+      }
+
+    case .string:
+      // Dafny's `string` is a sequence of characters; Swift's `String` is a sequence of grapheme
+      // clusters compared by canonical equivalence. Those agree exactly on ASCII, so the model is
+      // faithful there and nowhere else — and that restriction is stated as an obligation the
+      // caller must discharge rather than assumed silently. Over ASCII, `count`, scalar count and
+      // code-unit count all coincide, which is what makes `|s|` the right meaning for `.count`.
+      return [
+        "InInt64(|\(subject)|)",
+        "forall lemmaIndex :: 0 <= lemmaIndex < |\(subject)| ==> \(subject)[lemmaIndex] as int < 128",
+      ]
+
+    case .boolean, .void:
+      return []
+    }
+  }
+
+  /// The obligations of `integerPositions`, as one Dafny formula. Nil when a value of this type
+  /// carries no bounds at all.
   static func rangeObligation(
     for type: VerificationType,
     about subject: String,
     datatypes: [String: [VerificationParameter]] = [:]
   ) -> String? {
-    switch type {
-    case .boundedInteger(let bits, let signed):
-      return "In\(DafnyIntegerType(bits: bits, isSigned: signed).name)(\(subject))"
-
-    case .sequence(let element):
-      // Two obligations. A Swift array's `count` is an `Int`, so its length is bounded — Dafny's
-      // `|s|` is an unbounded nat and would otherwise make `count` unrepresentable. And every
-      // element carries its own type's obligation.
-      let elementRange = rangeObligation(
-        for: element, about: "\(subject)[lemmaIndex]", datatypes: datatypes
-      ).map { "forall lemmaIndex :: 0 <= lemmaIndex < |\(subject)| ==> \($0)" }
-      return (["InInt64(|\(subject)|)"] + [elementRange].compactMap { $0 })
-        .joined(separator: " && ")
-
-    case .optional(let wrapped):
-      return rangeObligation(for: wrapped, about: "\(subject).value", datatypes: datatypes).map {
-        "\(subject).Some? ==> \($0)"
-      }
-
-    case .named(let name):
-      // A struct's fields hold Swift values with Swift's bounds, but a Dafny datatype's fields
-      // are unbounded. Without carrying the obligations across the type boundary, arithmetic on
-      // a field could not be shown to stay in range — Dafny reports exactly that.
-      let obligations = (datatypes[name] ?? []).compactMap {
-        rangeObligation(for: $0.type, about: "\(subject).\($0.name)", datatypes: datatypes)
-      }
-      return obligations.isEmpty ? nil : obligations.joined(separator: " && ")
-
-    case .boolean, .void:
-      return nil
-    }
+    let positions = integerPositions(of: type, about: subject, datatypes: datatypes)
+    return positions.isEmpty ? nil : positions.joined(separator: " && ")
   }
 
   /// Non-nil exactly when values of this type carry a range obligation.
@@ -103,6 +135,7 @@ enum DafnyType {
     case .boundedInteger(let bits, let signed): "\(signed ? "Int" : "UInt")\(bits)"
     case .optional(let wrapped): "\(description(of: wrapped))?"
     case .sequence(let element): "[\(description(of: element))]"
+    case .string: "String"
     case .named(let name): name
     }
   }
@@ -120,6 +153,9 @@ extension DafnyType {
       integerTypes(in: element).union([DafnyIntegerType(bits: 64, isSigned: true)])
     case .optional(let element):
       integerTypes(in: element)
+    case .string:
+      // The length bound is an Int64 obligation, so that predicate has to exist.
+      [DafnyIntegerType(bits: 64, isSigned: true)]
     case .boolean, .void, .named:
       []
     }
@@ -129,7 +165,7 @@ extension DafnyType {
     switch type {
     case .optional: true
     case .sequence(let element): mentionsOptional(element)
-    case .boolean, .boundedInteger, .void, .named: false
+    case .boolean, .boundedInteger, .void, .named, .string: false
     }
   }
 }
