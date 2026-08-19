@@ -61,6 +61,10 @@ public struct TypedFunction: Codable, Equatable, Sendable {
   public let returnType: SemanticType
   public let contract: TypedContract
   public let body: [TypedStatement]
+  /// Whether this callable is verified or merely trusted. A trusted callable has no body: its
+  /// contract is taken as an axiom, so every caller must still discharge its preconditions while
+  /// nothing ever checks that the implementation honours its postconditions.
+  public let isTrusted: Bool
   public let sourcePath: String
   public let sourceHash: String
   public let span: SourceSpan
@@ -72,6 +76,7 @@ public struct TypedFunction: Codable, Equatable, Sendable {
     returnType: SemanticType,
     contract: TypedContract,
     body: [TypedStatement],
+    isTrusted: Bool = false,
     sourcePath: String,
     sourceHash: String,
     span: SourceSpan
@@ -82,6 +87,7 @@ public struct TypedFunction: Codable, Equatable, Sendable {
     self.returnType = returnType
     self.contract = contract
     self.body = body
+    self.isTrusted = isTrusted
     self.sourcePath = sourcePath
     self.sourceHash = sourceHash
     self.span = span

@@ -147,10 +147,10 @@ struct DafnyExpressionPrinter {
     arguments: [VerificationExpression],
     at span: SourceSpan
   ) throws -> String {
-    guard kind == .verifiedFunction else {
-      // A trusted contract has no Dafny definition here, so calling it would prove nothing.
-      throw DafnyBackendError.externalContractCall(symbolID: symbolID, span: span)
-    }
+    // Both kinds are callable. A trusted callee is emitted as an axiom carrying its contract, so
+    // the caller still has to discharge its preconditions — what is not checked is whether the
+    // Swift implementation honours the postconditions it claims.
+
     guard !statementFormCallees.contains(symbolID) else {
       throw DafnyBackendError.calleeIsStatementForm(symbolID: symbolID, span: span)
     }

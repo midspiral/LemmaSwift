@@ -47,7 +47,11 @@ struct ContractResolver {
         } else {
           ensures.append(typed)
         }
-      case .invariant, .decreases, .assert, .assume, .extern:
+      case .extern:
+        // Not a clause. It marks the declaration as trusted, which the signature resolver has
+        // already acted on, so there is nothing left to resolve here.
+        continue
+      case .invariant, .decreases, .assert, .assume:
         sink.diagnostic(
           code: "semantic.contract.unsupported-directive",
           message: "Contract directive '\(annotation.kind.rawValue)' is outside the verified subset.",

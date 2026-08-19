@@ -89,6 +89,10 @@ public struct VerificationFunction: Codable, Equatable, Sendable {
   public let returnType: VerificationType
   public let contract: VerificationContract
   public let body: [VerificationStatement]
+  /// Whether this callable is verified or merely trusted. A trusted callable has no body: its
+  /// contract is taken as an axiom, so every caller must still discharge its preconditions while
+  /// nothing ever checks that the implementation honours its postconditions.
+  public let isTrusted: Bool
   public let sourcePath: String
   public let sourceHash: String
   public let span: SourceSpan
@@ -100,6 +104,7 @@ public struct VerificationFunction: Codable, Equatable, Sendable {
     returnType: VerificationType,
     contract: VerificationContract,
     body: [VerificationStatement],
+    isTrusted: Bool = false,
     sourcePath: String,
     sourceHash: String,
     span: SourceSpan
@@ -110,6 +115,7 @@ public struct VerificationFunction: Codable, Equatable, Sendable {
     self.returnType = returnType
     self.contract = contract
     self.body = body
+    self.isTrusted = isTrusted
     self.sourcePath = sourcePath
     self.sourceHash = sourceHash
     self.span = span

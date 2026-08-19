@@ -117,6 +117,14 @@ public struct DafnyBackend: Sendable {
     for file in module.sourceFiles {
       output += "// Source: \(file.sourcePath) (\(file.sourceHash))\n"
     }
+
+    // A proof is only as good as what it assumed. Trusted callables are listed in the artifact
+    // itself so a reader sees the holes without consulting anything else.
+    let trusted = module.functions.filter(\.isTrusted).map(\.qualifiedName).sorted()
+    if !trusted.isEmpty {
+      output += "//\n// TRUSTED, NOT PROVED — contracts taken as axioms:\n"
+      for name in trusted { output += "//   \(name)\n" }
+    }
     output += "\n"
     return output
   }

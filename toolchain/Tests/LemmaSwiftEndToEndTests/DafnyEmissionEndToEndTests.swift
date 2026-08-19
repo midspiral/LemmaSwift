@@ -631,3 +631,35 @@ func admitsStringsOnlyOverASCIIAndSaysSo() throws {
   #expect(dafny.contains("guess[lemmaIndex] as int < 128"))
   #expect(dafny.contains("(|guess| == |answer|)"))
 }
+
+@Test
+func emitsTrustedDeclarationsAsAxiomsAndRecordsThem() throws {
+  let dafny = try emitDafny(
+    for: """
+      public protocol Clock {
+        //@ extern
+        //@ contract The current tick, never negative.
+        //@ ensures \\result >= 0
+        func tick() -> Int
+      }
+
+      public enum Rules {
+        //@ contract Passes a bound through.
+        //@ pure
+        //@ verify
+        //@ requires bound >= 1
+        //@ ensures \\result >= 0
+        public static func next(bound: Int) -> Int {
+          return bound
+        }
+      }
+      """
+  )
+  // `//@ extern` used to parse and then do nothing at all: no axiom, no record, a contract that
+  // constrained no caller. It is now the one place a generated proof asserts without checking.
+  #expect(dafny.contains("function {:axiom} Clock_tick(): int"))
+  #expect(dafny.contains("ensures (Clock_tick() >= 0)"))
+  // And the artifact says so, so a reader sees the hole without consulting anything else.
+  #expect(dafny.contains("TRUSTED, NOT PROVED"))
+  #expect(dafny.contains("//   Clock.tick"))
+}

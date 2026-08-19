@@ -36,7 +36,9 @@ struct FunctionSignatureResolver {
           ? left.span.start.utf8Offset < right.span.start.utf8Offset
           : left.symbolID < right.symbolID
       }
-      .filter { $0.selection == .selected }
+      // Trusted declarations are predeclared alongside verified ones: a caller has to see
+      // an extern's contract to discharge its preconditions.
+      .filter { $0.selection == .selected || $0.selection == .external }
   }
 
   /// Nil means the declaration cannot carry a typed signature; every reason it failed has
@@ -68,6 +70,9 @@ struct FunctionSignatureResolver {
   /// Returns an empty list for anything that is not an instance method, and nil when the
   /// enclosing type is not one the module declares, since then `self` could not be typed.
   private func receiverParameter(for declaration: RawDeclaration) -> [TypedParameter]? {
+    // A protocol requirement is modelled as an abstract function of its parameters. It has no
+    // verified struct to be a receiver, and its contract is about its arguments and result.
+    guard declaration.kind != .protocolRequirement else { return [] }
     let carriesReceiver =
       declaration.kind == .instanceMethod
       || (declaration.kind == .computedProperty
@@ -117,6 +122,9 @@ struct FunctionSignatureResolver {
   private func isSupportedCallableKind(_ kind: RawDeclarationKind) -> Bool {
     kind == .freeFunction || kind == .staticMethod || kind == .instanceMethod
       || kind == .computedProperty
+      // A protocol requirement is where a trusted declaration lives: it has a contract and no
+      // body by construction, which is exactly the shape `//@ extern` describes.
+      || kind == .protocolRequirement
   }
 
   /// Every parameter is visited even after one fails, so a declaration with several bad

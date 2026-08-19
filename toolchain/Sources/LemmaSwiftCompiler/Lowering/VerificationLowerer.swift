@@ -85,6 +85,7 @@ public struct VerificationLowerer: Sendable {
       returnType: lower(function.returnType),
       contract: VerificationContract(requires: requires, ensures: ensures),
       body: body,
+      isTrusted: function.isTrusted,
       sourcePath: function.sourcePath,
       sourceHash: function.sourceHash,
       span: function.span

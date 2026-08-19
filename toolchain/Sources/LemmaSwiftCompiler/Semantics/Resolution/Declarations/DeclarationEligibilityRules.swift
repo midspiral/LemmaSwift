@@ -34,7 +34,10 @@ extension FunctionSignatureResolver {
     return declaration.eligibilityIssues.isEmpty
   }
 
+  /// A verified declaration needs an implementation to check. A trusted one must not have any:
+  /// `//@ extern` says the contract is taken on faith precisely because nothing here implements it.
   private func validateBodyIsPreserved(_ declaration: RawDeclaration) -> Bool {
+    guard declaration.selection != .external else { return true }
     guard !hasPreservedBody(declaration) else { return true }
     sink.diagnostic(
       code: "semantic.body.absent",

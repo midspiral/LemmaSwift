@@ -39,6 +39,13 @@ struct DafnyFunctionPrinter {
       function, name: name, resultName: resultName, printer: &printer)
     let clauses = try renderClauses(function, context: context, printer: &printer)
 
+    // A trusted callable is emitted as an axiom: signature and contract, no body. `{:axiom}` is
+    // what tells Dafny the absence is deliberate rather than an oversight, and it is the only
+    // place in a generated proof where something is asserted without being checked.
+    if function.isTrusted {
+      return "function {:axiom} \(signature.dropFirst("function ".count))\n\(clauses)"
+    }
+
     guard let resultName else {
       let body = try renderBody(function.body, printer: &printer, span: function.span)
       return "\(signature)\n\(clauses){\n\(indented(body))\n}\n"

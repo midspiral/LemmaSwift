@@ -9,9 +9,19 @@ struct FunctionResolver {
 
   func resolve(_ signature: ResolvedFunctionSignature) -> TypedFunction? {
     let declaration = signature.declaration
-    guard let parsedStatements = parseBody(of: declaration) else { return nil }
+    let isTrusted = declaration.selection == .external
     let parameterScope = parameterBindings(for: signature)
-    let typedBody = resolveBody(parsedStatements, signature: signature, parameterScope: parameterScope)
+
+    // A trusted callable has no body to resolve — that is what makes it trusted. Its contract
+    // still resolves against the same parameter scope, because that contract is the whole of
+    // what callers are allowed to assume.
+    var typedBody: [TypedStatement] = []
+    if !isTrusted {
+      guard let parsedStatements = parseBody(of: declaration) else { return nil }
+      typedBody = resolveBody(
+        parsedStatements, signature: signature, parameterScope: parameterScope)
+    }
+
     guard let contract = resolveContract(of: declaration, signature: signature, parameterScope: parameterScope)
     else { return nil }
     return TypedFunction(
@@ -21,6 +31,7 @@ struct FunctionResolver {
       returnType: signature.returnType,
       contract: contract,
       body: typedBody,
+      isTrusted: isTrusted,
       sourcePath: signature.file.sourcePath,
       sourceHash: signature.file.sourceHash,
       span: declaration.span
