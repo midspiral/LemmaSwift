@@ -117,6 +117,12 @@ public struct VerificationParameter: Codable, Equatable, Sendable {
 }
 
 /// The statement forms the renderer can emit.
+/// Case names are the on-disk spelling.
+public enum VerificationProofStep: String, Codable, Equatable, Sendable {
+  case assert
+  case assume
+}
+
 public indirect enum VerificationStatement: Codable, Equatable, Sendable {
   case local(
     name: String,
@@ -126,6 +132,10 @@ public indirect enum VerificationStatement: Codable, Equatable, Sendable {
     span: SourceSpan
   )
   case assignment(name: String, value: VerificationExpression, span: SourceSpan)
+  /// An `assert` or `assume` written above a statement. Both are proof steps rather than program
+  /// steps: Swift runs neither. `assert` is a claim the prover must discharge; `assume` is an
+  /// unproved assumption the author is taking on deliberately.
+  case proofStep(VerificationProofStep, VerificationExpression, SourceSpan)
   /// A loop, with the `//@ invariant` and `//@ decreases` written above it. Both travel with the
   /// loop rather than being inferred: an invariant is a claim the author makes, and a decreases
   /// measure is what makes termination provable.

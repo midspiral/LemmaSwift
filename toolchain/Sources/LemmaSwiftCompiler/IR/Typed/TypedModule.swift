@@ -81,9 +81,19 @@ public struct TypedContract: Codable, Equatable, Sendable {
 
 /// The statement forms a verifiable body may use. Loops are deliberately absent: the
 /// resolver rejects them rather than representing them here.
+/// Case names are the on-disk spelling.
+public enum TypedProofStep: String, Codable, Equatable, Sendable {
+  case assert
+  case assume
+}
+
 public indirect enum TypedStatement: Codable, Equatable, Sendable {
   case local(TypedLocalDeclaration)
   case assignment(name: String, value: TypedExpression, span: SourceSpan)
+  /// An `assert` or `assume` written above a statement. Both are proof steps rather than program
+  /// steps: Swift runs neither. `assert` is a claim the prover must discharge; `assume` is an
+  /// unproved assumption the author is taking on deliberately.
+  case proofStep(TypedProofStep, TypedExpression, SourceSpan)
   /// A loop, with the `//@ invariant` and `//@ decreases` written above it. Both travel with the
   /// loop rather than being inferred: an invariant is a claim the author makes, and a decreases
   /// measure is what makes termination provable.
@@ -109,7 +119,7 @@ extension TypedStatement {
     switch self {
     case .local(let local): local.span
     case .assignment(_, _, let span), .ifElse(_, _, _, let span), .return(_, let span),
-      .whileLoop(_, _, _, _, let span):
+      .whileLoop(_, _, _, _, let span), .proofStep(_, _, let span):
       span
     case .expression(let expression): expression.span
     }

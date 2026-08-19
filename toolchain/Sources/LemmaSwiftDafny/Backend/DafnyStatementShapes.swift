@@ -14,7 +14,7 @@ extension Array where Element == VerificationStatement {
       return true
     case .ifElse(_, let thenBody, let elseBody, _):
       return thenBody.returnsOnEveryPath && elseBody.returnsOnEveryPath
-    case .local, .assignment, .expression, .whileLoop:
+    case .local, .assignment, .expression, .whileLoop, .proofStep:
       return false
     }
   }

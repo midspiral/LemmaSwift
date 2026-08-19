@@ -4,6 +4,12 @@
 
 /// One argument at a call site. Swift argument labels are part of what a call means, so they
 /// are carried rather than discarded: the resolver checks them against the callee's parameters.
+/// Which kind of proof step, in the order of trust: one is checked, the other is granted.
+enum ProofStep: String, Sendable {
+  case assert
+  case assume
+}
+
 enum ParsedQuantifier: String, Sendable {
   case forAll = "forall"
   case exists
@@ -56,6 +62,10 @@ indirect enum ParsedStatement: Sendable {
     span: SourceSpan
   )
   case assignment(name: String, value: ParsedExpression, span: SourceSpan)
+  /// An `assert` or `assume` written above a statement. Both are proof steps rather than program
+  /// steps: Swift runs neither. `assert` is a claim the prover must discharge; `assume` is an
+  /// unproved assumption the author is taking on deliberately.
+  case proofStep(ProofStep, ParsedExpression, SourceSpan)
   /// A loop, with the `//@ invariant` and `//@ decreases` written above it. Both travel with the
   /// loop rather than being inferred: an invariant is a claim the author makes, and a decreases
   /// measure is what makes termination provable.
@@ -79,7 +89,7 @@ indirect enum ParsedStatement: Sendable {
     switch self {
     case .local(_, _, _, _, let span), .assignment(_, _, let span),
       .ifElse(_, _, _, let span), .return(_, let span),
-      .whileLoop(_, _, _, _, let span):
+      .whileLoop(_, _, _, _, let span), .proofStep(_, _, let span):
       span
     case .expression(let expression): expression.span
     }

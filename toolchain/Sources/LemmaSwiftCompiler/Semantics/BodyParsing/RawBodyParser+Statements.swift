@@ -7,6 +7,9 @@ extension RawBodyParser {
   mutating func parseBlockContents() throws -> [ParsedStatement] {
     var statements: [ParsedStatement] = []
     while !isAtEnd, currentText != "}" {
+      // A proof step written above a statement runs before it, so it becomes its own statement
+      // rather than something the following statement has to carry.
+      statements += proofSteps(above: current?.annotations ?? [])
       statements.append(try parseStatement())
       _ = consumeIf(";")
     }
@@ -76,6 +79,25 @@ extension RawBodyParser {
     return text == "}" || text == ";" || text == "else"
   }
 
+  /// `assert` and `assume` directives above a statement, as statements in their own right.
+  /// Anything else on the token belongs to the statement itself and is left alone.
+  private func proofSteps(above directives: [RawAnnotation]) -> [ParsedStatement] {
+    directives.compactMap { directive in
+      guard let expression = directive.expression else { return nil }
+      let step: ProofStep
+      switch directive.kind {
+      case .assert: step = .assert
+      case .assume: step = .assume
+      default: return nil
+      }
+      return .proofStep(
+        step,
+        ParsedExpression.fromSpecification(expression, span: directive.span),
+        directive.span
+      )
+    }
+  }
+
   /// A loop, with the `//@ invariant` and `//@ decreases` written above it. Those directives are
   /// carried on the `while` token by the flattener, because the parser reads a token stream and
   /// this is where the statement begins.
@@ -96,10 +118,8 @@ extension RawBodyParser {
       case .decreases:
         decreases = converted
       default:
-        throw error(
-          code: "semantic.body.unsupported-loop-directive",
-          message: "'\(directive.kind.rawValue)' cannot be attached to a loop."
-        )
+        // Proof steps above the loop were already turned into statements by the enclosing block.
+        continue
       }
     }
 

@@ -425,3 +425,53 @@ func emitsLoopsWithTheInvariantsWrittenAboveThem() throws {
   #expect(dafny.contains("method Rules_countAtLeast"))
   #expect(dafny.contains("SeqIndex(values, index)"))
 }
+
+@Test
+func emitsProofStepsWrittenInsideABody() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Doubles a bounded count, stepping through the proof.
+        //@ pure
+        //@ verify
+        //@ requires value >= 0
+        //@ requires value <= 100
+        //@ ensures \\result >= value
+        public static func doubled(value: Int) -> Int {
+          var total = value
+          //@ assert total >= 0
+          total = total + value
+          //@ assert total >= value
+          return total
+        }
+      }
+      """
+  )
+  // A proof step written above a statement runs before it, so it becomes a statement of its own.
+  #expect(dafny.contains("assert (total >= 0);"))
+  #expect(dafny.contains("assert (total >= value);"))
+}
+
+@Test
+func marksAssumptionsAsDeliberateAxioms() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Takes a bound on trust.
+        //@ pure
+        //@ verify
+        //@ requires value >= 0
+        //@ ensures \\result >= 0
+        public static func trusted(value: Int) -> Int {
+          var total = value
+          //@ assume total <= 100
+          total = total
+          return total
+        }
+      }
+      """
+  )
+  // `{:axiom}` records the assumption as deliberate. Without it Dafny warns, and the workspace
+  // treats warnings as errors — the attribute is what keeps `assume` usable and explicit.
+  #expect(dafny.contains("assume {:axiom} (total <= 100);"))
+}

@@ -28,6 +28,10 @@ struct StatementResolver {
     context: inout ExpressionContext
   ) -> TypedStatement? {
     switch statement {
+    case .proofStep(let step, let claim, let span):
+      guard let typedClaim = resolveAsSpecification(claim, context: &context) else { return nil }
+      return .proofStep(step == .assert ? .assert : .assume, typedClaim, span)
+
     case .whileLoop(let condition, let invariants, let decreases, let body, let span):
       return resolveWhileLoop(
         condition: condition,

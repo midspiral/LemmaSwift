@@ -72,6 +72,17 @@ struct DafnyMethodPrinter {
       output += "\(indent)}\n"
       return output
 
+    case .proofStep(let step, let claim, _):
+      switch step {
+      case .assert:
+        return "\(indent)assert \(try printer.render(claim));\n"
+      case .assume:
+        // `{:axiom}` marks this as a deliberate, unproved assumption. Without it Dafny warns,
+        // and the workspace runs with warnings as errors — so the attribute is what makes the
+        // author's choice explicit rather than making `assume` unusable.
+        return "\(indent)assume {:axiom} \(try printer.render(claim));\n"
+      }
+
     case .expression(let expression):
       throw DafnyBackendError.unsupportedStatement(
         description: "a discarded expression", span: expression.span
@@ -86,7 +97,7 @@ extension Array where Element == VerificationStatement {
   var requiresStatementForm: Bool {
     contains { statement in
       switch statement {
-      case .assignment, .whileLoop:
+      case .assignment, .whileLoop, .proofStep:
         true
       case .ifElse(_, let thenBody, let elseBody, _):
         thenBody.requiresStatementForm || elseBody.requiresStatementForm
