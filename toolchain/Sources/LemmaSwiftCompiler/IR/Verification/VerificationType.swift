@@ -12,5 +12,8 @@ public indirect enum VerificationType: Codable, Equatable, Sendable {
   /// Swift's `String`. Modelled as a character sequence, which is faithful only over ASCII —
   /// the backend states that restriction as an obligation rather than assuming it.
   case string
+  case character
+  case dictionary(key: VerificationType, value: VerificationType)
+  case set(element: VerificationType)
   case named(String)
 }

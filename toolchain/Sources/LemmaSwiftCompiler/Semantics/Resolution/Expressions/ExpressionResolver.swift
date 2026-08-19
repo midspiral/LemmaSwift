@@ -48,6 +48,15 @@ struct ExpressionResolver {
     case .subscriptAccess(let sequence, let index, let span):
       return resolveSubscriptAccess(
         sequence: sequence, index: index, span: span, expected: expected, context: &context)
+    case .string(_, let span):
+      return unimplemented("A string literal", span: span)
+    case .implicitMember(_, let span):
+      return unimplemented("A leading-dot member", span: span)
+    case .closure(_, _, let span):
+      return unimplemented("A closure", span: span)
+    case .dictionaryLiteral(_, let span):
+      return unimplemented("A dictionary literal", span: span)
+
     case .quantifier(let quantifier, let binder, let body, let span):
       return resolveQuantifier(
         quantifier, binder: binder, body: body, span: span, expected: expected, context: &context)
@@ -338,5 +347,18 @@ extension ExpressionResolver {
       case .nominal = binding.type
     else { return nil }
     return TypedExpression(kind: .identifier(name), type: binding.type, span: expression.span)
+  }
+}
+
+
+extension ExpressionResolver {
+  /// A form the IR can carry and this stage cannot yet resolve.
+  fileprivate func unimplemented(_ description: String, span: SourceSpan) -> TypedExpression? {
+    sink.diagnostic(
+      code: "semantic.expression.unimplemented",
+      message: "\(description) is not supported yet.",
+      span: span
+    )
+    return nil
   }
 }

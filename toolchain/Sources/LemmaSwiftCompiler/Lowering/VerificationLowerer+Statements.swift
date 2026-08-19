@@ -28,6 +28,22 @@ extension VerificationLowerer {
     switch statement {
     case .local(let local):
       return lowerLocal(local, diagnostics: &diagnostics)
+    case .forLoop(_, _, _, _, _, let span), .repeatLoop(_, _, _, _, let span),
+      .match(_, _, let span), .throwStatement(let span), .havoc(_, _, _, _, let span),
+      .ghostBinding(_, _, _, _, let span), .ghostAssignment(_, _, let span),
+      .reveal(_, let span), .lemmaCall(_, let span):
+      // Unreachable until the matching resolver arm lands. Reported so a half-applied feature
+      // fails loudly rather than silently dropping a statement from the proof.
+      diagnostics.append(
+        CompilerDiagnostic(
+          severity: .error,
+          code: "lowering.statement.unimplemented",
+          message: "This statement form has no lowering yet.",
+          span: span
+        )
+      )
+      return nil
+
     case .proofStep(let step, let claim, let span):
       guard let loweredClaim = lower(claim, diagnostics: &diagnostics) else { return nil }
       return .proofStep(step == .assert ? .assert : .assume, loweredClaim, span)

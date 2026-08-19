@@ -84,6 +84,14 @@ struct DafnyMethodPrinter {
         return "\(indent)assume {:axiom} \(try printer.render(claim));\n"
       }
 
+    case .countedLoop(_, _, _, _, _, _, _, _, let span),
+      .repeatLoop(_, _, _, _, let span), .match(_, _, let span), .unreachableThrow(let span),
+      .havoc(_, _, _, let span), .ghostBinding(_, _, _, _, let span),
+      .ghostAssignment(_, _, let span), .reveal(_, let span), .lemmaCall(_, _, let span):
+      throw DafnyBackendError.unsupportedStatement(
+        description: "this statement form has no Dafny emission yet", span: span
+      )
+
     case .expression(let expression):
       throw DafnyBackendError.unsupportedStatement(
         description: "a discarded expression", span: expression.span
@@ -98,8 +106,18 @@ extension Array where Element == VerificationStatement {
   var requiresStatementForm: Bool {
     contains { statement in
       switch statement {
-      case .assignment, .whileLoop:
+      // Anything that assigns, or loops, needs statements. `havoc` assigns an arbitrary value and
+      // `ghostAssignment` assigns to an existing binding, so both do too.
+      case .assignment, .whileLoop, .countedLoop, .repeatLoop, .havoc, .ghostAssignment:
         true
+
+      case .match(_, let arms, _):
+        arms.contains { $0.body.requiresStatementForm }
+
+      // Dafny admits these inside a function body, so none of them costs the declaration its
+      // callability from a contract.
+      case .unreachableThrow, .ghostBinding, .reveal, .lemmaCall:
+        false
       // Not a proof step: Dafny admits assert and assume inside a function body, and demoting to
       // a method costs the declaration its callability from every contract.
       case .proofStep:

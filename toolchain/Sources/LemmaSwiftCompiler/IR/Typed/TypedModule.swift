@@ -65,6 +65,12 @@ public struct TypedFunction: Codable, Equatable, Sendable {
   /// contract is taken as an axiom, so every caller must still discharge its preconditions while
   /// nothing ever checks that the implementation honours its postconditions.
   public let isTrusted: Bool
+  /// Declared effects, kept so the backend can prove them discharged rather than assume them away.
+  public let declaredThrows: Bool
+  public let declaredAsync: Bool
+  public let role: TypedCallableRole
+  /// Hidden from the prover unless revealed, so a proof controls what it unfolds.
+  public let isOpaque: Bool
   public let sourcePath: String
   public let sourceHash: String
   public let span: SourceSpan
@@ -77,6 +83,10 @@ public struct TypedFunction: Codable, Equatable, Sendable {
     contract: TypedContract,
     body: [TypedStatement],
     isTrusted: Bool = false,
+    declaredThrows: Bool = false,
+    declaredAsync: Bool = false,
+    role: TypedCallableRole = .verified,
+    isOpaque: Bool = false,
     sourcePath: String,
     sourceHash: String,
     span: SourceSpan
@@ -88,6 +98,10 @@ public struct TypedFunction: Codable, Equatable, Sendable {
     self.contract = contract
     self.body = body
     self.isTrusted = isTrusted
+    self.declaredThrows = declaredThrows
+    self.declaredAsync = declaredAsync
+    self.role = role
+    self.isOpaque = isOpaque
     self.sourcePath = sourcePath
     self.sourceHash = sourceHash
     self.span = span
@@ -107,6 +121,51 @@ public struct TypedContract: Codable, Equatable, Sendable {
 
 /// The statement forms a verifiable body may use. Loops are deliberately absent: the
 /// resolver rejects them rather than representing them here.
+/// What a callable is for. A lemma has no runtime meaning: it exists to be proved and invoked
+/// from other proofs.
+public enum TypedCallableRole: String, Codable, Equatable, Sendable {
+  case verified
+  case lemma
+}
+
+/// One arm of a match. An empty `constructorQualifiedNames` is the wildcard arm.
+public struct TypedMatchArm: Codable, Equatable, Sendable {
+  public let constructorQualifiedNames: [String]
+  public let bindings: [TypedCaseBinding]
+  public let body: [TypedStatement]
+  public let span: SourceSpan
+
+  public init(
+    constructorQualifiedNames: [String],
+    bindings: [TypedCaseBinding],
+    body: [TypedStatement],
+    span: SourceSpan
+  ) {
+    self.constructorQualifiedNames = constructorQualifiedNames
+    self.bindings = bindings
+    self.body = body
+    self.span = span
+  }
+}
+
+public struct TypedCaseBinding: Codable, Equatable, Sendable {
+  public let name: String
+  public let fieldIndex: Int
+  public let type: SemanticType
+
+  public init(name: String, fieldIndex: Int, type: SemanticType) {
+    self.name = name
+    self.fieldIndex = fieldIndex
+    self.type = type
+  }
+}
+
+/// What a `for` loop walks, once resolved.
+public indirect enum TypedLoopHead: Codable, Equatable, Sendable {
+  case range(lower: TypedExpression, upper: TypedExpression, isClosed: Bool)
+  case elements(TypedExpression)
+}
+
 /// Case names are the on-disk spelling.
 public enum TypedProofStep: String, Codable, Equatable, Sendable {
   case assert
@@ -120,6 +179,32 @@ public indirect enum TypedStatement: Codable, Equatable, Sendable {
   /// steps: Swift runs neither. `assert` is a claim the prover must discharge; `assume` is an
   /// unproved assumption the author is taking on deliberately.
   case proofStep(TypedProofStep, TypedExpression, SourceSpan)
+  /// A `for` loop. There is no decreases field: the measure is the range, and a `for` carrying an
+  /// explicit one is refused at resolution rather than represented here.
+  case forLoop(
+    binder: String?,
+    binderType: SemanticType,
+    head: TypedLoopHead,
+    invariants: [TypedExpression],
+    body: [TypedStatement],
+    span: SourceSpan
+  )
+  /// A `repeat` loop. The measure is required: the body runs before the condition is first read,
+  /// so nothing about the guard bounds the iteration count.
+  case repeatLoop(
+    body: [TypedStatement],
+    condition: TypedExpression,
+    invariants: [TypedExpression],
+    decreases: TypedExpression,
+    span: SourceSpan
+  )
+  case match(subject: TypedExpression, arms: [TypedMatchArm], span: SourceSpan)
+  case throwStatement(span: SourceSpan)
+  case havoc(name: String, type: SemanticType, isDeclaration: Bool, isMutable: Bool, span: SourceSpan)
+  case ghostBinding(name: String, type: SemanticType, isMutable: Bool, value: TypedExpression, span: SourceSpan)
+  case ghostAssignment(name: String, value: TypedExpression, span: SourceSpan)
+  case reveal(symbolID: String, span: SourceSpan)
+  case lemmaCall(TypedCall, span: SourceSpan)
   /// A loop, with the `//@ invariant` and `//@ decreases` written above it. Both travel with the
   /// loop rather than being inferred: an invariant is a claim the author makes, and a decreases
   /// measure is what makes termination provable.
@@ -145,7 +230,11 @@ extension TypedStatement {
     switch self {
     case .local(let local): local.span
     case .assignment(_, _, let span), .ifElse(_, _, _, let span), .return(_, let span),
-      .whileLoop(_, _, _, _, let span), .proofStep(_, _, let span):
+      .whileLoop(_, _, _, _, let span), .proofStep(_, _, let span),
+      .forLoop(_, _, _, _, _, let span), .repeatLoop(_, _, _, _, let span),
+      .match(_, _, let span), .throwStatement(let span), .havoc(_, _, _, _, let span),
+      .ghostBinding(_, _, _, _, let span), .ghostAssignment(_, _, let span),
+      .reveal(_, let span), .lemmaCall(_, let span):
       span
     case .expression(let expression): expression.span
     }

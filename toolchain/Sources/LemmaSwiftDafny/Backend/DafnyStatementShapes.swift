@@ -14,7 +14,21 @@ extension Array where Element == VerificationStatement {
       return true
     case .ifElse(_, let thenBody, let elseBody, _):
       return thenBody.returnsOnEveryPath && elseBody.returnsOnEveryPath
-    case .local, .assignment, .expression, .whileLoop, .proofStep:
+
+    case .match(_, let arms, _):
+      // A match returns on every path exactly when every arm does. An empty arm list would mean
+      // there is no path at all, which is not something the resolver produces.
+      return !arms.isEmpty && arms.allSatisfy { $0.body.returnsOnEveryPath }
+
+    case .unreachableThrow:
+      // Control cannot continue past a throw. Answering false would make the statements after an
+      // early `throw` look reachable and lose the early-return rewrite.
+      return true
+
+    // A loop may run zero times, so neither bounds what follows it. The rest do not transfer
+    // control at all. Each answered deliberately: a wrong answer here is silent.
+    case .local, .assignment, .expression, .whileLoop, .proofStep, .countedLoop, .repeatLoop,
+      .havoc, .ghostBinding, .ghostAssignment, .reveal, .lemmaCall:
       return false
     }
   }

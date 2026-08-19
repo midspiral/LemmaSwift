@@ -65,6 +65,15 @@ struct DafnyExpressionPrinter {
       // that constructor's destructors and are read with the same dot.
       return "\(try render(base)).\(field)"
 
+    case .stringLiteral, .characterLiteral, .text, .sequenceQuantifier, .constructor,
+      .dictionaryLiteral, .setLiteral, .dictionaryLookup, .dictionaryKeys, .collectionContains:
+      // Unreachable in a correct pipeline: nothing constructs these until their feature lands.
+      // Present so a feature applied halfway fails loudly rather than emitting nothing.
+      throw DafnyBackendError.unsupportedExpression(
+        description: "this expression form has no Dafny emission yet",
+        span: expression.span
+      )
+
     case .call(let symbolID, let kind, let arguments):
       return try render(symbolID: symbolID, kind: kind, arguments: arguments, at: expression.span)
 

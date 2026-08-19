@@ -12,6 +12,11 @@ public indirect enum SemanticType: Codable, Equatable, Sendable {
   case sequence(SemanticType)
   /// Swift's `String`, admitted only over ASCII — see the backend's obligation for why.
   case string
+  /// A single ASCII character. Distinct from a bounded integer: it carries the admission
+  /// predicate for text, not an integer range.
+  case character
+  case dictionary(key: SemanticType, value: SemanticType)
+  case set(element: SemanticType)
   case nominal(symbolID: String)
 
   public static let swiftInt = SemanticType.boundedInteger(bits: 64, signed: true)
@@ -23,6 +28,9 @@ public indirect enum SemanticType: Codable, Equatable, Sendable {
     switch self {
     case .void: "Void"
     case .string: "String"
+    case .character: "Character"
+    case .dictionary(let key, let value): "[\(key.displayName): \(value.displayName)]"
+    case .set(let element): "Set<\(element.displayName)>"
     case .boolean: "Bool"
     case .boundedInteger(bits: 64, signed: true): "Int"
     case .boundedInteger(bits: 8, signed: false): "UInt8"
@@ -45,7 +53,10 @@ extension SemanticType {
   var isCountable: Bool {
     switch self {
     case .sequence, .string: true
-    case .void, .boolean, .boundedInteger, .optional, .nominal: false
+    // A dictionary and a set have a count in Swift, but neither is admitted yet; they answer
+    // false until their feature lands rather than claiming an operation nothing emits.
+    case .void, .boolean, .boundedInteger, .optional, .nominal, .character, .dictionary, .set:
+      false
     }
   }
 }

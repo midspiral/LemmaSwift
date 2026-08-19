@@ -752,3 +752,23 @@ func aProofStepKeepsTheDeclarationCallableFromContracts() throws {
   #expect(dafny.contains("assert (total >= value);"))
   #expect(dafny.contains("Rules_doubled(value)"))
 }
+
+@Test
+func refusesSwiftNamesTheEmitterWouldCollideWith() throws {
+  // The backend introduces `lemmaResult` and `lemmaIndex0`. A Swift parameter of the same name
+  // would be captured by the generated one and the proof would be about the wrong value, with
+  // nothing to show for it.
+  let source = """
+    public enum Rules {
+      //@ contract Uses a reserved name.
+      //@ pure
+      //@ verify
+      //@ requires lemmaResult >= 0
+      //@ ensures \\result >= 0
+      public static func broken(lemmaResult: Int) -> Int {
+        return lemmaResult
+      }
+    }
+    """
+  #expect(throws: (any Error).self) { try emitDafny(for: source) }
+}

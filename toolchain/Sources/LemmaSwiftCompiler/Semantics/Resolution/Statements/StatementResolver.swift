@@ -28,6 +28,23 @@ struct StatementResolver {
     context: inout ExpressionContext
   ) -> TypedStatement? {
     switch statement {
+    case .forLoop(_, _, _, _, _, let span):
+      return unimplemented("A 'for' loop", span: span)
+    case .repeatLoop(_, _, _, _, let span):
+      return unimplemented("A 'repeat' loop", span: span)
+    case .switchStatement(_, _, _, _, let span):
+      return unimplemented("A 'switch'", span: span)
+    case .throwStatement(let span):
+      return unimplemented("A 'throw'", span: span)
+    case .havoc(_, _, _, _, let span):
+      return unimplemented("'//@ havoc'", span: span)
+    case .ghostBinding(_, _, _, _, let span):
+      return unimplemented("A ghost binding", span: span)
+    case .ghostAssignment(_, _, let span):
+      return unimplemented("A ghost assignment", span: span)
+    case .reveal(_, let span):
+      return unimplemented("'//@ reveal'", span: span)
+
     case .proofStep(let step, let claim, let span):
       guard let typedClaim = resolveAsSpecification(claim, context: &context) else { return nil }
       return .proofStep(step == .assert ? .assert : .assume, typedClaim, span)
@@ -41,6 +58,11 @@ struct StatementResolver {
         span: span,
         context: &context
       )
+    case .local(let name, _, _, _, let span) where ReservedNames.isReserved(name):
+      sink.diagnostic(
+        code: "semantic.name.reserved", message: ReservedNames.message(for: name), span: span)
+      return nil
+
     case .local(let name, let isMutable, let annotation, let initializer, let span):
       return resolveLocalDeclaration(
         name: name, isMutable: isMutable, annotation: annotation,
@@ -253,5 +275,19 @@ extension StatementResolver {
       body: typedBody,
       span: span
     )
+  }
+}
+
+
+extension StatementResolver {
+  /// A form the IR can carry and this stage cannot yet resolve. Reported rather than ignored, so
+  /// a feature applied halfway fails loudly instead of emitting nothing.
+  fileprivate func unimplemented(_ description: String, span: SourceSpan) -> TypedStatement? {
+    sink.diagnostic(
+      code: "semantic.statement.unimplemented",
+      message: "\(description) is not supported yet.",
+      span: span
+    )
+    return nil
   }
 }

@@ -13,6 +13,9 @@ extension VerificationLowerer {
     // A symbol ID is not a name anything can spell — `Core::Point.structure` — so the module's
     // own declaration is what supplies the qualified name a backend can print.
     case .string: .string
+    case .character: .character
+    case .dictionary(let key, let value): .dictionary(key: lower(key), value: lower(value))
+    case .set(let element): .set(element: lower(element))
     case .nominal(let symbolID): .named(nominalNames[symbolID] ?? symbolID)
     }
   }

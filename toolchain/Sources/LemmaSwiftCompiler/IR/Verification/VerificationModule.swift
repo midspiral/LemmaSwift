@@ -93,6 +93,10 @@ public struct VerificationFunction: Codable, Equatable, Sendable {
   /// contract is taken as an axiom, so every caller must still discharge its preconditions while
   /// nothing ever checks that the implementation honours its postconditions.
   public let isTrusted: Bool
+  public let declaredThrows: Bool
+  public let declaredAsync: Bool
+  public let role: VerificationCallableRole
+  public let isOpaque: Bool
   public let sourcePath: String
   public let sourceHash: String
   public let span: SourceSpan
@@ -105,6 +109,10 @@ public struct VerificationFunction: Codable, Equatable, Sendable {
     contract: VerificationContract,
     body: [VerificationStatement],
     isTrusted: Bool = false,
+    declaredThrows: Bool = false,
+    declaredAsync: Bool = false,
+    role: VerificationCallableRole = .verified,
+    isOpaque: Bool = false,
     sourcePath: String,
     sourceHash: String,
     span: SourceSpan
@@ -116,6 +124,10 @@ public struct VerificationFunction: Codable, Equatable, Sendable {
     self.contract = contract
     self.body = body
     self.isTrusted = isTrusted
+    self.declaredThrows = declaredThrows
+    self.declaredAsync = declaredAsync
+    self.role = role
+    self.isOpaque = isOpaque
     self.sourcePath = sourcePath
     self.sourceHash = sourceHash
     self.span = span
@@ -149,6 +161,43 @@ public struct VerificationParameter: Codable, Equatable, Sendable {
 }
 
 /// The statement forms the renderer can emit.
+public enum VerificationCallableRole: String, Codable, Equatable, Sendable {
+  case verified
+  case lemma
+}
+
+/// One arm of a match. An empty `constructorNames` is the wildcard arm. When more than one name is
+/// listed every binder is nil: Dafny forbids binding inside a disjunctive pattern.
+public struct VerificationMatchArm: Codable, Equatable, Sendable {
+  public let constructorNames: [String]
+  public let binders: [String?]
+  public let body: [VerificationStatement]
+  public let span: SourceSpan
+
+  public init(
+    constructorNames: [String], binders: [String?], body: [VerificationStatement], span: SourceSpan
+  ) {
+    self.constructorNames = constructorNames
+    self.binders = binders
+    self.body = body
+    self.span = span
+  }
+}
+
+/// The element a counted loop reads each iteration, when it walks a sequence rather than a range.
+/// `sequence` always names a snapshot local, never the original expression: Swift iterates a copy.
+public struct VerificationLoopElement: Codable, Equatable, Sendable {
+  public let name: String
+  public let type: VerificationType
+  public let sequence: VerificationExpression
+
+  public init(name: String, type: VerificationType, sequence: VerificationExpression) {
+    self.name = name
+    self.type = type
+    self.sequence = sequence
+  }
+}
+
 /// Case names are the on-disk spelling.
 public enum VerificationProofStep: String, Codable, Equatable, Sendable {
   case assert
@@ -168,6 +217,39 @@ public indirect enum VerificationStatement: Codable, Equatable, Sendable {
   /// steps: Swift runs neither. `assert` is a claim the prover must discharge; `assume` is an
   /// unproved assumption the author is taking on deliberately.
   case proofStep(VerificationProofStep, VerificationExpression, SourceSpan)
+  /// Every `for` shape normalises here: a range walk with an optional element binding.
+  case countedLoop(
+    index: String,
+    indexType: VerificationType,
+    lower: VerificationExpression,
+    upper: VerificationExpression,
+    upperIsInclusive: Bool,
+    element: VerificationLoopElement?,
+    invariants: [VerificationExpression],
+    body: [VerificationStatement],
+    span: SourceSpan
+  )
+  case repeatLoop(
+    body: [VerificationStatement],
+    condition: VerificationExpression,
+    invariants: [VerificationExpression],
+    decreases: VerificationExpression,
+    span: SourceSpan
+  )
+  case match(subject: VerificationExpression, arms: [VerificationMatchArm], span: SourceSpan)
+  /// Named for what it means by this layer: control cannot reach here, and that is what is proved.
+  case unreachableThrow(span: SourceSpan)
+  case havoc(name: String, type: VerificationType, isDeclaration: Bool, span: SourceSpan)
+  case ghostBinding(
+    name: String,
+    type: VerificationType,
+    isMutable: Bool,
+    initializer: VerificationExpression,
+    span: SourceSpan
+  )
+  case ghostAssignment(name: String, value: VerificationExpression, span: SourceSpan)
+  case reveal(symbolID: String, span: SourceSpan)
+  case lemmaCall(symbolID: String, arguments: [VerificationExpression], span: SourceSpan)
   /// A loop, with the `//@ invariant` and `//@ decreases` written above it. Both travel with the
   /// loop rather than being inferred: an invariant is a claim the author makes, and a decreases
   /// measure is what makes termination provable.

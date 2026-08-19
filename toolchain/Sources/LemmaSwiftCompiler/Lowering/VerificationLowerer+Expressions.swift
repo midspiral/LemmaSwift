@@ -64,6 +64,22 @@ extension VerificationLowerer {
       return .sequenceCount(loweredSequence)
     case .subscriptAccess(let sequence, let index):
       return lowerSubscriptAccess(sequence: sequence, index: index, diagnostics: &diagnostics)
+    case .stringLiteral, .characterLiteral, .text, .sequenceQuantifier, .enumCase,
+      .dictionaryLiteral, .setLiteral, .dictionaryLookup, .dictionaryKeys, .collectionContains:
+      // Reachable only if a resolver arm lands before its lowering arm does. Reported rather than
+      // dropped so a half-applied feature fails loudly.
+      diagnostics.append(
+        CompilerDiagnostic(
+          severity: .error,
+          code: "lowering.expression.unimplemented",
+          message: "This expression form has no lowering yet.",
+          // This dispatch sees a kind, not a node, so it has no span to offer. Reachable only
+          // through a half-applied feature, where the missing arm is the thing to fix.
+          span: nil
+        )
+      )
+      return nil
+
     case .quantifier(let quantifier, let binder, let body):
       guard let loweredBody = lower(body, diagnostics: &diagnostics) else { return nil }
       return .quantifier(

@@ -44,6 +44,8 @@ enum DafnyType {
     case .sequence(let element): spelling(of: element, known: known).map { "seq<\($0)>" }
     case .optional(let wrapped): spelling(of: wrapped, known: known).map { "Option<\($0)>" }
     case .string: "string"
+    case .character: "char"
+    case .dictionary, .set: nil
     case .named(let name): known.contains(name) ? DafnyIdentifier.mangled(name) : nil
     case .void: nil
     }
@@ -119,6 +121,15 @@ enum DafnyType {
           + "\(subject)[\(binder)] as int < 128 && \(subject)[\(binder)] as int != 13",
       ]
 
+    case .character:
+      // The same ASCII-and-not-CR restriction a string's elements carry, stated about the value.
+      return ["\(subject) as int < 128 && \(subject) as int != 13"]
+
+    case .dictionary, .set:
+      // No obligation yet, because nothing can construct one. When the feature lands this must
+      // reach the keys, the values and the count — the compiler will ask again here.
+      return []
+
     case .boolean, .void:
       return []
     }
@@ -150,6 +161,9 @@ enum DafnyType {
     case .optional(let wrapped): "\(description(of: wrapped))?"
     case .sequence(let element): "[\(description(of: element))]"
     case .string: "String"
+    case .character: "Character"
+    case .dictionary: "Dictionary"
+    case .set: "Set"
     case .named(let name): name
     }
   }
@@ -174,6 +188,8 @@ extension DafnyType {
     case .string:
       // The length bound is an Int64 obligation, so that predicate has to exist.
       [DafnyIntegerType(bits: 64, isSigned: true)]
+    case .character, .dictionary, .set:
+      []
     case .named(let name):
       // A struct's fields need their predicates defined too. `integerPositions` recurses here, so
       // without the same recursion a signature could name a predicate the prelude never emitted.
@@ -189,7 +205,8 @@ extension DafnyType {
     switch type {
     case .optional: true
     case .sequence(let element): mentionsOptional(element)
-    case .boolean, .boundedInteger, .void, .named, .string: false
+    case .boolean, .boundedInteger, .void, .named, .string, .character, .dictionary, .set:
+      false
     }
   }
 }

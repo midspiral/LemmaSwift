@@ -194,6 +194,14 @@ struct DafnyFunctionPrinter {
     case .whileLoop(_, _, _, _, let loopSpan):
       throw DafnyBackendError.unsupportedStatement(description: "a loop", span: loopSpan)
 
+    case .countedLoop(_, _, _, _, _, _, _, _, let span),
+      .repeatLoop(_, _, _, _, let span), .match(_, _, let span), .unreachableThrow(let span),
+      .havoc(_, _, _, let span), .ghostBinding(_, _, _, _, let span),
+      .ghostAssignment(_, _, let span), .reveal(_, let span), .lemmaCall(_, _, let span):
+      throw DafnyBackendError.unsupportedStatement(
+        description: "this statement form has no Dafny emission yet", span: span
+      )
+
     case .assignment(_, _, let assignmentSpan):
       throw DafnyBackendError.unsupportedStatement(
         description: "an assignment", span: assignmentSpan

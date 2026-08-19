@@ -37,9 +37,53 @@ public indirect enum VerificationExpressionKind: Codable, Equatable, Sendable {
   case call(symbolID: String, kind: VerificationCallKind, arguments: [VerificationExpression])
   case quantifier(VerificationQuantifier, binder: String, body: VerificationExpression)
   case fieldAccess(base: VerificationExpression, field: String)
+  case stringLiteral(String)
+  case characterLiteral(UInt8)
+  case text(VerificationTextOperation, operands: [VerificationExpression])
+  case sequenceQuantifier(
+    VerificationQuantifier,
+    sequence: VerificationExpression,
+    binder: String,
+    body: VerificationExpression
+  )
+  case constructor(name: String, arguments: [VerificationExpression])
+  case dictionaryLiteral([VerificationDictionaryEntry])
+  case setLiteral([VerificationExpression])
+  case dictionaryLookup(
+    dictionary: VerificationExpression,
+    key: VerificationExpression,
+    default: VerificationExpression?
+  )
+  case dictionaryKeys(VerificationExpression)
+  case collectionContains(
+    collection: VerificationExpression,
+    element: VerificationExpression
+  )
 }
 
 /// Case names are the on-disk spelling: renaming one changes the emitted JSON.
+/// Case names are the on-disk spelling.
+public enum VerificationTextOperation: String, Codable, Equatable, Sendable {
+  case concat
+  case less
+  case lessOrEqual
+  case greater
+  case greaterOrEqual
+  case isEmpty
+  case hasPrefix
+  case hasSuffix
+}
+
+public struct VerificationDictionaryEntry: Codable, Equatable, Sendable {
+  public let key: VerificationExpression
+  public let value: VerificationExpression
+
+  public init(key: VerificationExpression, value: VerificationExpression) {
+    self.key = key
+    self.value = value
+  }
+}
+
 /// Which way a quantifier ranges. Case names are the on-disk spelling.
 public enum VerificationQuantifier: String, Codable, Equatable, Sendable {
   case forAll
