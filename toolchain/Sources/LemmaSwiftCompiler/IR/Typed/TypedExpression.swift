@@ -42,6 +42,8 @@ public indirect enum TypedExpressionKind: Codable, Equatable, Sendable {
   case sequenceCount(TypedExpression)
   case subscriptAccess(sequence: TypedExpression, index: TypedExpression)
   case call(TypedCall)
+  /// Reading a stored property of a user-defined type.
+  case fieldAccess(base: TypedExpression, field: String)
   /// Quantification over one integer binder, which exists only inside a contract.
   case quantifier(TypedQuantifier, binder: String, body: TypedExpression)
 }

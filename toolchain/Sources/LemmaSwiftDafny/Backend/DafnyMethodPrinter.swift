@@ -6,6 +6,7 @@ import LemmaSwiftCompiler
 
 struct DafnyMethodPrinter {
   let resultName: String
+  let knownDatatypes: Set<String>
   var printer: DafnyExpressionPrinter
 
   /// Renders a statement list as Dafny statements. Unlike the function form there is no
@@ -24,7 +25,7 @@ struct DafnyMethodPrinter {
   ) throws -> String {
     switch statement {
     case .local(let name, let type, _, let initializer, let span):
-      guard let spelling = DafnyType.spelling(of: type) else {
+      guard let spelling = DafnyType.spelling(of: type, known: knownDatatypes) else {
         throw DafnyBackendError.unsupportedType(
           description: DafnyType.description(of: type), span: span
         )

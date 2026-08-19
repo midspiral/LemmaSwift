@@ -4,6 +4,7 @@
 
 struct SemanticTypeResolver {
   let sink: DiagnosticSink
+  let nominals: NominalTable
 
   func resolveType(_ rawType: RawTypeReference, span: SourceSpan) -> SemanticType? {
     switch rawType.kind {
@@ -22,7 +23,12 @@ struct SemanticTypeResolver {
     case "Int", "Swift.Int": return .swiftInt
     case "UInt8", "Swift.UInt8": return .swiftUInt8
     case "Void", "Swift.Void", "()": return .void
-    default: return reportUnsupportedType(rawType, span: span)
+    default:
+      // A user-defined type is admitted once the module declares it; anything else is refused.
+      guard let nominal = nominals.lookup(rawType.name ?? rawType.spelling) else {
+        return reportUnsupportedType(rawType, span: span)
+      }
+      return .nominal(symbolID: nominal.symbolID)
     }
   }
 

@@ -71,6 +71,9 @@ extension VerificationLowerer {
         binder: binder,
         body: loweredBody
       )
+    case .fieldAccess(let base, let field):
+      guard let loweredBase = lower(base, diagnostics: &diagnostics) else { return nil }
+      return .fieldAccess(base: loweredBase, field: field)
     case .call(let call):
       return lowerCall(call, diagnostics: &diagnostics)
     }

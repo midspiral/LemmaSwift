@@ -12,6 +12,7 @@ public struct VerificationModule: Codable, Equatable, Sendable {
   public let name: String
   public let sourceHashes: [String]
   public let sourceFiles: [VerificationSourceFile]
+  public let datatypes: [VerificationDatatype]
   public let functions: [VerificationFunction]
 
   /// For callers that kept only hashes and lost the paths they came from. Each hash gets a
@@ -26,6 +27,7 @@ public struct VerificationModule: Codable, Equatable, Sendable {
       sourceFiles: sourceHashes.sorted().enumerated().map { index, hash in
         VerificationSourceFile(sourcePath: "<unknown-\(index)>", sourceHash: hash)
       },
+      datatypes: [],
       functions: functions
     )
   }
@@ -35,6 +37,7 @@ public struct VerificationModule: Codable, Equatable, Sendable {
   public init(
     name: String,
     sourceFiles: [VerificationSourceFile],
+    datatypes: [VerificationDatatype] = [],
     functions: [VerificationFunction] = []
   ) {
     schemaVersion = Self.schemaVersion
@@ -45,11 +48,34 @@ public struct VerificationModule: Codable, Equatable, Sendable {
         : left.sourcePath < right.sourcePath
     }
     sourceHashes = self.sourceFiles.map(\.sourceHash)
+    self.datatypes = datatypes.sorted { $0.symbolID < $1.symbolID }
     self.functions = functions.sorted { left, right in
       left.symbolID == right.symbolID
         ? left.qualifiedName < right.qualifiedName
         : left.symbolID < right.symbolID
     }
+  }
+}
+
+/// A user-defined type the prover must know about, as one datatype with one constructor.
+/// Only the shape matters here: a field is a name and a type, and nothing about Swift's storage
+/// or mutability survives, because a prover has no use for either.
+public struct VerificationDatatype: Codable, Equatable, Sendable {
+  public let symbolID: String
+  public let qualifiedName: String
+  public let fields: [VerificationParameter]
+  public let span: SourceSpan
+
+  public init(
+    symbolID: String,
+    qualifiedName: String,
+    fields: [VerificationParameter],
+    span: SourceSpan
+  ) {
+    self.symbolID = symbolID
+    self.qualifiedName = qualifiedName
+    self.fields = fields
+    self.span = span
   }
 }
 

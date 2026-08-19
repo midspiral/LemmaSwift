@@ -475,3 +475,50 @@ func marksAssumptionsAsDeliberateAxioms() throws {
   // treats warnings as errors — the attribute is what keeps `assume` usable and explicit.
   #expect(dafny.contains("assume {:axiom} (total <= 100);"))
 }
+
+@Test
+func emitsUserDefinedStructsAsDatatypesCarryingTheirFieldsObligations() throws {
+  let dafny = try emitDafny(
+    for: """
+      public struct Score {
+        public let made: Int
+        public let total: Int
+      }
+
+      public enum Rules {
+        //@ contract How many guesses are still available.
+        //@ pure
+        //@ verify
+        //@ requires score.made >= 0
+        //@ requires score.made <= score.total
+        //@ ensures \\result >= 0
+        public static func remaining(score: Score) -> Int {
+          return score.total - score.made
+        }
+      }
+      """
+  )
+  #expect(dafny.contains("datatype Score = Score(made: int, total: int)"))
+  #expect(dafny.contains("score.total"))
+  // A Dafny datatype's fields are unbounded, so Swift's bounds have to cross the type boundary
+  // explicitly — without this, arithmetic on a field cannot be shown to stay in range.
+  #expect(dafny.contains("requires InInt64(score.made) && InInt64(score.total)"))
+}
+
+@Test
+func refusesNamedTypesTheModuleDoesNotDeclare() throws {
+  // `String` has no datatype to refer to. Spelling it as a Dafny type would claim Swift's string
+  // semantics for something else entirely.
+  let source = """
+    public enum Rules {
+      //@ contract Takes text.
+      //@ pure
+      //@ verify
+      //@ ensures \\result >= 0
+      public static func length(text: String) -> Int {
+        return 0
+      }
+    }
+    """
+  #expect(throws: (any Error).self) { try emitDafny(for: source) }
+}

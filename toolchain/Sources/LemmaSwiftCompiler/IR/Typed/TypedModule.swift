@@ -4,21 +4,41 @@
 
 /// Every function one resolution run produced. Source files and functions are sorted
 /// on construction so the module serialises deterministically.
+/// A user-defined type as the resolver settled it: a name and the fields it holds.
+public struct TypedDatatype: Codable, Equatable, Sendable {
+  public let symbolID: String
+  public let qualifiedName: String
+  public let fields: [TypedParameter]
+  public let span: SourceSpan
+
+  public init(
+    symbolID: String, qualifiedName: String, fields: [TypedParameter], span: SourceSpan
+  ) {
+    self.symbolID = symbolID
+    self.qualifiedName = qualifiedName
+    self.fields = fields
+    self.span = span
+  }
+}
+
 public struct TypedModule: Codable, Equatable, Sendable {
   public static let schemaVersion = 2
 
   public let schemaVersion: Int
   public let name: String
   public let sourceFiles: [TypedSourceFile]
+  public let datatypes: [TypedDatatype]
   public let functions: [TypedFunction]
 
   public init(
     name: String,
     sourceFiles: [TypedSourceFile] = [],
+    datatypes: [TypedDatatype] = [],
     functions: [TypedFunction] = []
   ) {
     schemaVersion = Self.schemaVersion
     self.name = name
+    self.datatypes = datatypes.sorted { $0.symbolID < $1.symbolID }
     self.sourceFiles = sourceFiles.sorted { left, right in
       left.sourcePath == right.sourcePath
         ? left.sourceHash < right.sourceHash

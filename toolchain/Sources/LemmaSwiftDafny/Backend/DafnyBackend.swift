@@ -27,8 +27,14 @@ public struct DafnyBackend: Sendable {
     let statementFormCallees = Set(
       module.functions.filter(\.body.requiresStatementForm).map(\.symbolID)
     )
+    let knownDatatypes = Set(module.datatypes.map(\.qualifiedName))
     var printer = DafnyFunctionPrinter(
       callableNames: callableNames,
+      knownDatatypes: knownDatatypes,
+      datatypeFields: Dictionary(
+        module.datatypes.map { ($0.qualifiedName, $0.fields) },
+        uniquingKeysWith: { first, _ in first }
+      ),
       statementFormCallees: statementFormCallees
     )
     var bodies: [String] = []
@@ -51,7 +57,10 @@ public struct DafnyBackend: Sendable {
     // Dafny program, so the preludes would collide on `AddInt64` and friends the moment a
     // second file is verified. Wrapping each file in its own Dafny module keeps the names
     // file-local, which also means a proof file stands alone when read.
-    let contents = DafnyPrelude.render(printer.requirements) + bodies.joined(separator: "\n")
+    let contents =
+      DafnyPrelude.render(printer.requirements)
+      + (try datatypeDeclarations(of: module))
+      + bodies.joined(separator: "\n")
     return header(for: module)
       + "module \(moduleName(for: module)) {\n"
       + indented(contents)
@@ -60,6 +69,30 @@ public struct DafnyBackend: Sendable {
 
   /// Names the sources the module was built from, so a proof file can be traced back without
   /// consulting the manifest. Hashes rather than timestamps, so the text stays reproducible.
+  /// One Dafny datatype per user-defined type, with a single constructor named after the type —
+  /// which is how a Swift struct's memberwise shape reads once storage and mutability are gone.
+  private func datatypeDeclarations(of module: VerificationModule) throws -> String {
+    let knownDatatypes = Set(module.datatypes.map(\.qualifiedName))
+    var output = ""
+    for datatype in module.datatypes {
+      guard let name = DafnyIdentifier.mangled(datatype.qualifiedName) else {
+        throw DafnyBackendError.unrepresentableName(
+          qualifiedName: datatype.qualifiedName, span: datatype.span
+        )
+      }
+      let fields = try datatype.fields.map { field -> String in
+        guard let spelling = DafnyType.spelling(of: field.type, known: knownDatatypes) else {
+          throw DafnyBackendError.unsupportedType(
+            description: DafnyType.description(of: field.type), span: field.span
+          )
+        }
+        return "\(field.name): \(spelling)"
+      }
+      output += "datatype \(name) = \(name)(\(fields.joined(separator: ", ")))\n\n"
+    }
+    return output
+  }
+
   /// Named after the Swift module and the source file, so a reader can map a Dafny module
   /// back to the file it came from, and two files never claim the same name.
   private func moduleName(for module: VerificationModule) -> String {

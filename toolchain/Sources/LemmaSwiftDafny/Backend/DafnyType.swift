@@ -34,41 +34,58 @@ struct DafnyIntegerType: Hashable, Comparable {
 enum DafnyType {
   /// The Dafny type a value is declared with. Bounded integers are all `int`; their bounds
   /// live in predicates instead, because Dafny's `int` is the type the arithmetic is in.
-  static func spelling(of type: VerificationType) -> String? {
+  /// `known` is the set of user-defined types this module declares. A named type outside it has
+  /// no datatype to refer to — `String` is the common case — and is refused rather than spelled
+  /// as a Dafny type that would mean something else.
+  static func spelling(of type: VerificationType, known: Set<String> = []) -> String? {
     switch type {
     case .boolean: "bool"
     case .boundedInteger: "int"
-    case .sequence(let element): spelling(of: element).map { "seq<\($0)>" }
-    case .optional(let wrapped): spelling(of: wrapped).map { "Option<\($0)>" }
-    case .void, .named: nil
+    case .sequence(let element): spelling(of: element, known: known).map { "seq<\($0)>" }
+    case .optional(let wrapped): spelling(of: wrapped, known: known).map { "Option<\($0)>" }
+    case .named(let name): known.contains(name) ? DafnyIdentifier.mangled(name) : nil
+    case .void: nil
     }
   }
 
   /// The range obligation a value of this type carries, expressed about `subject`, or nil when the
   /// type constrains nothing. A sequence of bounded integers constrains every element, which is
   /// why this returns a quantified formula rather than a simple predicate call.
-  static func rangeObligation(for type: VerificationType, about subject: String) -> String? {
+  static func rangeObligation(
+    for type: VerificationType,
+    about subject: String,
+    datatypes: [String: [VerificationParameter]] = [:]
+  ) -> String? {
     switch type {
     case .boundedInteger(let bits, let signed):
-      "In\(DafnyIntegerType(bits: bits, isSigned: signed).name)(\(subject))"
+      return "In\(DafnyIntegerType(bits: bits, isSigned: signed).name)(\(subject))"
+
     case .sequence(let element):
       // Two obligations. A Swift array's `count` is an `Int`, so its length is bounded — Dafny's
       // `|s|` is an unbounded nat and would otherwise make `count` unrepresentable. And every
       // element carries its own type's obligation.
-      [
-        "InInt64(|\(subject)|)",
-        rangeObligation(for: element, about: "\(subject)[lemmaIndex]").map {
-          "forall lemmaIndex :: 0 <= lemmaIndex < |\(subject)| ==> \($0)"
-        },
-      ]
-      .compactMap { $0 }
-      .joined(separator: " && ")
+      let elementRange = rangeObligation(
+        for: element, about: "\(subject)[lemmaIndex]", datatypes: datatypes
+      ).map { "forall lemmaIndex :: 0 <= lemmaIndex < |\(subject)| ==> \($0)" }
+      return (["InInt64(|\(subject)|)"] + [elementRange].compactMap { $0 })
+        .joined(separator: " && ")
+
     case .optional(let wrapped):
-      rangeObligation(for: wrapped, about: "\(subject).value").map {
+      return rangeObligation(for: wrapped, about: "\(subject).value", datatypes: datatypes).map {
         "\(subject).Some? ==> \($0)"
       }
-    case .boolean, .void, .named:
-      nil
+
+    case .named(let name):
+      // A struct's fields hold Swift values with Swift's bounds, but a Dafny datatype's fields
+      // are unbounded. Without carrying the obligations across the type boundary, arithmetic on
+      // a field could not be shown to stay in range — Dafny reports exactly that.
+      let obligations = (datatypes[name] ?? []).compactMap {
+        rangeObligation(for: $0.type, about: "\(subject).\($0.name)", datatypes: datatypes)
+      }
+      return obligations.isEmpty ? nil : obligations.joined(separator: " && ")
+
+    case .boolean, .void:
+      return nil
     }
   }
 

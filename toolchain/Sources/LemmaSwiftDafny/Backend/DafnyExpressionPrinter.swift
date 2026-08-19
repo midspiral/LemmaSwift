@@ -60,6 +60,11 @@ struct DafnyExpressionPrinter {
       let keyword = quantifier == .forAll ? "forall" : "exists"
       return "(\(keyword) \(binder): int :: \(try render(body)))"
 
+    case .fieldAccess(let base, let field):
+      // A Swift struct becomes a datatype with one constructor, so its stored properties are
+      // that constructor's destructors and are read with the same dot.
+      return "\(try render(base)).\(field)"
+
     case .call(let symbolID, let kind, let arguments):
       return try render(symbolID: symbolID, kind: kind, arguments: arguments, at: expression.span)
 

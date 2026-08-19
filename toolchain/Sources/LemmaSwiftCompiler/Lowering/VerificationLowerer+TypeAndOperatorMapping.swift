@@ -10,7 +10,9 @@ extension VerificationLowerer {
     case .boundedInteger(let bits, let signed): .boundedInteger(bits: bits, signed: signed)
     case .optional(let wrapped): .optional(lower(wrapped))
     case .sequence(let element): .sequence(lower(element))
-    case .nominal(let symbolID): .named(symbolID)
+    // A symbol ID is not a name anything can spell — `Core::Point.structure` — so the module's
+    // own declaration is what supplies the qualified name a backend can print.
+    case .nominal(let symbolID): .named(nominalNames[symbolID] ?? symbolID)
     }
   }
 

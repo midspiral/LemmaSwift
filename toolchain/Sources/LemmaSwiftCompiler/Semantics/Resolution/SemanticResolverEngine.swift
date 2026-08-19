@@ -9,16 +9,22 @@ struct SemanticResolverEngine {
   private let signatureResolver: FunctionSignatureResolver
   private let functionResolver: FunctionResolver
   private let callables: CallableTable
+  private let nominals: NominalTable
+  private let types: SemanticTypeResolver
 
   init(rawBundle: RawExtractionBundle, defaultModuleName: String?) {
     let sink = DiagnosticSink()
-    let types = SemanticTypeResolver(sink: sink)
+    let nominals = NominalTable()
+    let types = SemanticTypeResolver(sink: sink, nominals: nominals)
     let callables = CallableTable()
-    let expressions = ExpressionResolver(sink: sink, types: types, callables: callables)
+    let expressions = ExpressionResolver(
+      sink: sink, types: types, callables: callables, nominals: nominals)
     self.rawBundle = rawBundle
     self.defaultModuleName = defaultModuleName
     self.sink = sink
     self.callables = callables
+    self.nominals = nominals
+    self.types = types
     self.signatureResolver = FunctionSignatureResolver(sink: sink, types: types)
     self.functionResolver = FunctionResolver(
       sink: sink,
@@ -31,6 +37,8 @@ struct SemanticResolverEngine {
     validateBundleSchema()
     appendRawDiagnostics()
     let moduleName = resolveModuleName()
+    // User-defined types are registered before signatures, because a signature may name one.
+    nominals.register(nominalTypes(in: rawBundle))
     let signatures = signatureResolver.predeclareSelectedFunctions(in: rawBundle)
     // Registered before any body is resolved, so a function may call one declared later in the
     // file — declaration order in Swift does not constrain call order.
@@ -73,8 +81,21 @@ struct SemanticResolverEngine {
     let sourceFiles = rawBundle.files.map {
       TypedSourceFile(sourcePath: $0.sourcePath, sourceHash: $0.sourceHash)
     }
+    let datatypes = nominals.all.map {
+      TypedDatatype(
+        symbolID: $0.symbolID,
+        qualifiedName: $0.qualifiedName,
+        fields: $0.fields,
+        span: $0.fields[0].span
+      )
+    }
     return SemanticResolutionResult(
-      module: TypedModule(name: moduleName, sourceFiles: sourceFiles, functions: functions),
+      module: TypedModule(
+        name: moduleName,
+        sourceFiles: sourceFiles,
+        datatypes: datatypes,
+        functions: functions
+      ),
       diagnostics: orderedDiagnostics
     )
   }
@@ -123,5 +144,43 @@ struct SemanticResolverEngine {
     left.declaration.symbolID == right.declaration.symbolID
       ? left.file.sourcePath < right.file.sourcePath
       : left.declaration.symbolID < right.declaration.symbolID
+  }
+}
+
+
+// MARK: - User-defined types
+
+extension SemanticResolverEngine {
+  /// Structs, paired with the stored properties declared inside them. The frontend collects a
+  /// stored property as its own declaration named `Type.field`, so a struct's fields are the
+  /// properties whose qualified name is the struct's plus one component.
+  ///
+  /// A field whose type the subset does not admit — or which was written without an annotation,
+  /// since there is no type checker here to infer one — drops the whole type rather than
+  /// producing a datatype missing a field a body could still mention.
+  fileprivate func nominalTypes(in bundle: RawExtractionBundle) -> [NominalType] {
+    let declarations = bundle.files.flatMap(\.declarations)
+    let structures = declarations.filter { $0.kind == .structure }
+    let properties = declarations.filter { $0.kind == .storedProperty }
+
+    return structures.compactMap { structure in
+      let owned = properties.filter { $0.qualifiedName.hasPrefix(structure.qualifiedName + ".") }
+      var fields: [TypedParameter] = []
+      for property in owned.sorted(by: { $0.span.start.utf8Offset < $1.span.start.utf8Offset }) {
+        guard let rawType = property.callableSignature?.returnType,
+          let type = types.resolveType(rawType, span: property.span)
+        else { return nil }
+        let name = String(property.qualifiedName.dropFirst(structure.qualifiedName.count + 1))
+        fields.append(
+          TypedParameter(externalName: name, localName: name, type: type, span: property.span)
+        )
+      }
+      guard !fields.isEmpty else { return nil }
+      return NominalType(
+        symbolID: structure.symbolID,
+        qualifiedName: structure.qualifiedName,
+        fields: fields
+      )
+    }
   }
 }

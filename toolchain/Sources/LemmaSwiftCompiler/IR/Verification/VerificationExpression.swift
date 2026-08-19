@@ -36,6 +36,7 @@ public indirect enum VerificationExpressionKind: Codable, Equatable, Sendable {
   case subscriptAccess(sequence: VerificationExpression, index: VerificationExpression)
   case call(symbolID: String, kind: VerificationCallKind, arguments: [VerificationExpression])
   case quantifier(VerificationQuantifier, binder: String, body: VerificationExpression)
+  case fieldAccess(base: VerificationExpression, field: String)
 }
 
 /// Case names are the on-disk spelling: renaming one changes the emitted JSON.

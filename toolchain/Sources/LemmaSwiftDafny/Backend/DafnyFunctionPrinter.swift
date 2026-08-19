@@ -5,6 +5,9 @@ import LemmaSwiftCompiler
 
 struct DafnyFunctionPrinter {
   let callableNames: [String: String]
+  let knownDatatypes: Set<String>
+  /// A datatype's fields, so a value of that type carries its fields' range obligations.
+  let datatypeFields: [String: [VerificationParameter]]
   let statementFormCallees: Set<String>
   var requirements = DafnyPreludeRequirements()
 
@@ -40,7 +43,11 @@ struct DafnyFunctionPrinter {
       let body = try renderBody(function.body, printer: &printer, span: function.span)
       return "\(signature)\n\(clauses){\n\(indented(body))\n}\n"
     }
-    var methodPrinter = DafnyMethodPrinter(resultName: resultName, printer: printer)
+    var methodPrinter = DafnyMethodPrinter(
+      resultName: resultName,
+      knownDatatypes: knownDatatypes,
+      printer: printer
+    )
     let body = try methodPrinter.render(function.body, indent: "  ")
     printer = methodPrinter.printer
     return "\(signature)\n\(clauses){\n\(body)}\n"
@@ -53,7 +60,7 @@ struct DafnyFunctionPrinter {
     printer: inout DafnyExpressionPrinter
   ) throws -> String {
     let parameters = try function.parameters.map { parameter -> String in
-      guard let spelling = DafnyType.spelling(of: parameter.type) else {
+      guard let spelling = DafnyType.spelling(of: parameter.type, known: knownDatatypes) else {
         throw DafnyBackendError.unsupportedType(
           description: DafnyType.description(of: parameter.type),
           span: parameter.span
@@ -61,7 +68,7 @@ struct DafnyFunctionPrinter {
       }
       return "\(parameter.name): \(spelling)"
     }
-    guard let returnSpelling = DafnyType.spelling(of: function.returnType) else {
+    guard let returnSpelling = DafnyType.spelling(of: function.returnType, known: knownDatatypes) else {
       throw DafnyBackendError.unsupportedType(
         description: DafnyType.description(of: function.returnType),
         span: function.span
@@ -87,7 +94,8 @@ struct DafnyFunctionPrinter {
       register(parameter.type, in: &printer.requirements)
       // A sequence of bounded integers constrains every element, so this is a quantified
       // formula rather than a single predicate call.
-      if let obligation = DafnyType.rangeObligation(for: parameter.type, about: parameter.name) {
+      if let obligation = DafnyType.rangeObligation(
+        for: parameter.type, about: parameter.name, datatypes: datatypeFields) {
         clauses += "  requires \(obligation)\n"
       }
     }
@@ -96,7 +104,7 @@ struct DafnyFunctionPrinter {
     }
     register(function.returnType, in: &printer.requirements)
     if let obligation = DafnyType.rangeObligation(
-      for: function.returnType, about: context.selfApplication
+      for: function.returnType, about: context.selfApplication, datatypes: datatypeFields
     ) {
       clauses += "  ensures \(obligation)\n"
     }

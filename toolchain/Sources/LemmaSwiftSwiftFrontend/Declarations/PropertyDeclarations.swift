@@ -66,15 +66,18 @@ extension DeclarationScanner {
     from binding: PatternBindingSyntax,
     modifiers: [String]
   ) -> PropertyBinding {
+    let type = binding.typeAnnotation.map { typeBuilder.build($0.type) } ?? typeBuilder.inferred
     guard let accessorBlock = binding.accessorBlock else {
+      // A stored property's type is what a struct's fields are made of, so it is recorded even
+      // though a stored property has no body. Without an annotation the type is `<inferred>`,
+      // which later stages refuse — there is no type checker here to infer it from the value.
       return PropertyBinding(
         kind: .storedProperty,
         symbolIDSuffix: "property",
-        signature: nil,
+        signature: signatureBuilder.propertySignature(type: type, modifiers: modifiers),
         body: RawBody(status: .absent, syntax: nil)
       )
     }
-    let type = binding.typeAnnotation.map { typeBuilder.build($0.type) } ?? typeBuilder.inferred
     return PropertyBinding(
       kind: .computedProperty,
       symbolIDSuffix: "get",

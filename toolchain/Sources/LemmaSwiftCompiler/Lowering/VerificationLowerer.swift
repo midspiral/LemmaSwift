@@ -8,10 +8,27 @@
 /// anything unrepresentable — but each step threads `diagnostics` so a step that later
 /// learns to refuse something does not force six signatures to change.
 public struct VerificationLowerer: Sendable {
+  /// Symbol ID to qualified name for the module being lowered, filled in before the descent
+  /// starts so a nominal type can be lowered to a name rather than to an identifier nothing
+  /// downstream could print.
+  var nominalNames: [String: String] = [:]
+
   public init() {}
 
   /// Lowers every function in the module, keeping the module only when no error survived.
   public func lower(_ typedModule: TypedModule) -> VerificationLoweringResult {
+    guard nominalNames.isEmpty, !typedModule.datatypes.isEmpty else {
+      return lowerConfigured(typedModule)
+    }
+    var configured = self
+    configured.nominalNames = Dictionary(
+      typedModule.datatypes.map { ($0.symbolID, $0.qualifiedName) },
+      uniquingKeysWith: { first, _ in first }
+    )
+    return configured.lowerConfigured(typedModule)
+  }
+
+  private func lowerConfigured(_ typedModule: TypedModule) -> VerificationLoweringResult {
     var diagnostics: [CompilerDiagnostic] = []
     let functions = typedModule.functions.compactMap { function in
       lower(function, diagnostics: &diagnostics)
@@ -25,6 +42,16 @@ public struct VerificationLowerer: Sendable {
         name: typedModule.name,
         sourceFiles: typedModule.sourceFiles.map {
           VerificationSourceFile(sourcePath: $0.sourcePath, sourceHash: $0.sourceHash)
+        },
+        datatypes: typedModule.datatypes.map { datatype in
+          VerificationDatatype(
+            symbolID: datatype.symbolID,
+            qualifiedName: datatype.qualifiedName,
+            fields: datatype.fields.map {
+              VerificationParameter(name: $0.localName, type: lower($0.type), span: $0.span)
+            },
+            span: datatype.span
+          )
         },
         functions: functions
       ),

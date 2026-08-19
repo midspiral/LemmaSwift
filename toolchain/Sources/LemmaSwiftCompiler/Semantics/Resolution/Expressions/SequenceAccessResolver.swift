@@ -15,6 +15,20 @@ extension ExpressionResolver {
     expected: SemanticType?,
     context: inout ExpressionContext
   ) -> TypedExpression? {
+    // A user-defined type's stored property is read by the same syntax, so that is tried first:
+    // `.count` on a struct that declares one must mean the struct's field, not a sequence count.
+    if let typedBase = resolveExpression(base, expected: nil, context: &context),
+      case .nominal(let symbolID) = typedBase.type,
+      let field = nominals.field(member, of: symbolID)
+    {
+      guard types.requireExpected(field.type, expected: expected, span: span) else { return nil }
+      return TypedExpression(
+        kind: .fieldAccess(base: typedBase, field: member),
+        type: field.type,
+        span: span
+      )
+    }
+
     guard member == "count" || member == "length" else {
       sink.diagnostic(
         code: "semantic.member.unsupported",

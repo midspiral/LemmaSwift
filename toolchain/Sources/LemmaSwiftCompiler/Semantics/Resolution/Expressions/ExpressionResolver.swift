@@ -7,6 +7,7 @@ struct ExpressionResolver {
   let sink: DiagnosticSink
   let types: SemanticTypeResolver
   let callables: CallableTable
+  let nominals: NominalTable
 
   /// `expected` is the type context flowing down from the caller. It is what lets an integer
   /// literal adopt a UInt8 parameter's type, and what makes a bare `nil` an error.
