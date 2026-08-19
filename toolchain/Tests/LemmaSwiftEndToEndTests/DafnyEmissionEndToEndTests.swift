@@ -772,3 +772,63 @@ func refusesSwiftNamesTheEmitterWouldCollideWith() throws {
     """
   #expect(throws: (any Error).self) { try emitDafny(for: source) }
 }
+
+@Test
+func emitsRangeForLoopsAsCountedLoops() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Counts values at or above the bar.
+        //@ pure
+        //@ verify
+        //@ requires bar >= 0
+        //@ ensures \\result >= 0
+        //@ ensures \\result <= values.length
+        public static func countAtLeast(values: [Int], bar: Int) -> Int {
+          var count = 0
+          //@ invariant 0 <= count && count <= index
+          for index in 0..<values.count {
+            if values[index] >= bar {
+              count = count + 1
+            }
+          }
+          return count
+        }
+      }
+      """
+  )
+  #expect(dafny.contains("for index := 0 to |values|"))
+  #expect(dafny.contains("invariant ((0 <= count) && (count <= index))"))
+  // A half-open range needs no extra guard: Dafny's own `for` requires lower <= upper, which is
+  // exactly what Swift traps on.
+  #expect(!dafny.contains("assert 0 <= |values|;"))
+}
+
+@Test
+func guardsTheTrapAClosedRangeCanHitAndDafnyWouldNotCatch() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Counts the steps from low to high inclusive.
+        //@ pure
+        //@ verify
+        //@ requires low >= 0
+        //@ requires high >= low
+        //@ requires high <= 100
+        //@ ensures \\result >= 0
+        public static func steps(low: Int, high: Int) -> Int {
+          var count = 0
+          //@ invariant count == step - low
+          for step in low...high {
+            count = count + 1
+          }
+          return count
+        }
+      }
+      """
+  )
+  // `5...4` traps in Swift. Lowered as `for i := 5 to 4 + 1` Dafny needs only 5 <= 5, which
+  // holds — it verifies clean and the program crashes. The stricter bound is asserted.
+  #expect(dafny.contains("assert low <= high;"))
+  #expect(dafny.contains("for step := low to high + 1"))
+}

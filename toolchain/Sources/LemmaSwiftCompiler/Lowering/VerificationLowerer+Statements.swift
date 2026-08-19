@@ -28,7 +28,12 @@ extension VerificationLowerer {
     switch statement {
     case .local(let local):
       return lowerLocal(local, diagnostics: &diagnostics)
-    case .forLoop(_, _, _, _, _, let span), .repeatLoop(_, _, _, _, let span),
+    case .forLoop(let binder, let binderType, let head, let invariants, let body, let span):
+      return lowerForLoop(
+        binder: binder, binderType: binderType, head: head, invariants: invariants,
+        body: body, span: span, diagnostics: &diagnostics)
+
+    case .repeatLoop(_, _, _, _, let span),
       .match(_, _, let span), .throwStatement(let span), .havoc(_, _, _, _, let span),
       .ghostBinding(_, _, _, _, let span), .ghostAssignment(_, _, let span),
       .reveal(_, let span), .lemmaCall(_, let span):
@@ -121,5 +126,63 @@ extension VerificationLowerer {
       elseBody: loweredElse,
       span: span
     )
+  }
+}
+
+
+// MARK: - For loops
+
+extension VerificationLowerer {
+  /// Every `for` shape becomes one counted loop. A sequence walk gets a synthetic index and an
+  /// element binding; a range walk has no element. Both carry the bounds the backend needs to
+  /// state Swift's trap as an obligation.
+  fileprivate func lowerForLoop(
+    binder: String?,
+    binderType: SemanticType,
+    head: TypedLoopHead,
+    invariants: [TypedExpression],
+    body: [TypedStatement],
+    span: SourceSpan,
+    diagnostics: inout [CompilerDiagnostic]
+  ) -> VerificationStatement? {
+    guard let loweredInvariants = lowerExpressions(invariants, diagnostics: &diagnostics),
+      let loweredBody = lowerStatements(body, diagnostics: &diagnostics)
+    else { return nil }
+
+    switch head {
+    case .range(let lowerBound, let upperBound, let isClosed):
+      guard let loweredLower = lower(lowerBound, diagnostics: &diagnostics),
+        let loweredUpper = lower(upperBound, diagnostics: &diagnostics)
+      else { return nil }
+      return .countedLoop(
+        index: binder ?? "lemmaIndex",
+        indexType: lower(binderType),
+        lower: loweredLower,
+        upper: loweredUpper,
+        upperIsInclusive: isClosed,
+        element: nil,
+        invariants: loweredInvariants,
+        body: loweredBody,
+        span: span
+      )
+
+    case .elements(let sequence):
+      guard let loweredSequence = lower(sequence, diagnostics: &diagnostics) else { return nil }
+      // The index is generated, so it cannot collide: `lemma` names are reserved.
+      let index = "lemmaWalk"
+      return .countedLoop(
+        index: index,
+        indexType: .boundedInteger(bits: 64, signed: true),
+        lower: VerificationExpression(kind: .integerLiteral(0), type: .boundedInteger(bits: 64, signed: true), span: span),
+        upper: VerificationExpression(kind: .sequenceCount(loweredSequence), type: .boundedInteger(bits: 64, signed: true), span: span),
+        upperIsInclusive: false,
+        element: binder.map {
+          VerificationLoopElement(name: $0, type: lower(binderType), sequence: loweredSequence)
+        },
+        invariants: loweredInvariants,
+        body: loweredBody,
+        span: span
+      )
+    }
   }
 }

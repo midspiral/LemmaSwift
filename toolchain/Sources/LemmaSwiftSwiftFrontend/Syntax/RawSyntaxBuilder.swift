@@ -124,7 +124,6 @@ struct RawSyntaxBuilder {
     "doStmt": "Error-handling blocks are outside the v0.1 verification subset.",
     "fallThroughStmt": "Switch fallthrough is outside the v0.1 verification subset.",
     "floatLiteralExpr": "Floating-point semantics are outside the v0.1 verification subset.",
-    "forStmt": "Loops are not yet lowered to verification IR.",
     "forceUnwrapExpr": "Forced optional unwrapping is outside the v0.1 verification subset.",
     "genericSpecializationExpr": "Generics are outside the v0.1 verification subset.",
     "ifConfigDecl": "Conditional compilation cannot be translated deterministically in v0.1.",

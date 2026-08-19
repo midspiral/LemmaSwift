@@ -28,8 +28,10 @@ struct StatementResolver {
     context: inout ExpressionContext
   ) -> TypedStatement? {
     switch statement {
-    case .forLoop(_, _, _, _, _, let span):
-      return unimplemented("A 'for' loop", span: span)
+    case .forLoop(let binder, let head, let invariants, let decreases, let body, let span):
+      return resolveForLoop(
+        binder: binder, head: head, invariants: invariants, decreases: decreases,
+        body: body, span: span, context: &context)
     case .repeatLoop(_, _, _, _, let span):
       return unimplemented("A 'repeat' loop", span: span)
     case .switchStatement(_, _, _, _, let span):
@@ -289,5 +291,96 @@ extension StatementResolver {
       span: span
     )
     return nil
+  }
+}
+
+
+// MARK: - For loops
+
+extension StatementResolver {
+  /// A `for` loop. The measure is the range itself, so an explicit `//@ decreases` is refused
+  /// rather than ignored: writing one suggests it is doing something, and it is not.
+  fileprivate func resolveForLoop(
+    binder: String?,
+    head: ParsedLoopHead,
+    invariants: [ParsedExpression],
+    decreases: ParsedExpression?,
+    body: [ParsedStatement],
+    span: SourceSpan,
+    context: inout ExpressionContext
+  ) -> TypedStatement? {
+    if let decreases {
+      sink.diagnostic(
+        code: "semantic.loop.for-with-decreases",
+        message: "A 'for' loop terminates by its range, so it takes no '//@ decreases'.",
+        span: decreases.span
+      )
+      return nil
+    }
+    if let binder, ReservedNames.isReserved(binder) {
+      sink.diagnostic(
+        code: "semantic.name.reserved", message: ReservedNames.message(for: binder), span: span)
+      return nil
+    }
+
+    guard let resolved = resolveLoopHead(head, span: span, context: &context) else { return nil }
+
+    // The binder is visible only inside the loop, and to the invariants, which are about it.
+    var loopContext = context
+    if let binder {
+      loopContext.bindings[binder] = LocalBinding(
+        type: resolved.binderType, isMutable: false, span: span)
+    }
+
+    var typedInvariants: [TypedExpression] = []
+    for invariant in invariants {
+      guard let typed = resolveAsSpecification(invariant, context: &loopContext) else {
+        return nil
+      }
+      typedInvariants.append(typed)
+    }
+
+    var bodyContext = loopContext
+    let typedBody = resolveStatements(body, context: &bodyContext)
+
+    return .forLoop(
+      binder: binder,
+      binderType: resolved.binderType,
+      head: resolved.head,
+      invariants: typedInvariants,
+      body: typedBody,
+      span: span
+    )
+  }
+
+  /// A range binds an Int; a sequence binds its element type.
+  private func resolveLoopHead(
+    _ head: ParsedLoopHead,
+    span: SourceSpan,
+    context: inout ExpressionContext
+  ) -> (head: TypedLoopHead, binderType: SemanticType)? {
+    switch head {
+    case .range(let lower, let upper, let isClosed):
+      guard let typedLower = expressions.resolveExpression(
+        lower, expected: .swiftInt, context: &context),
+        let typedUpper = expressions.resolveExpression(
+          upper, expected: .swiftInt, context: &context)
+      else { return nil }
+      return (.range(lower: typedLower, upper: typedUpper, isClosed: isClosed), .swiftInt)
+
+    case .elements(let sequence):
+      guard let typedSequence = expressions.resolveExpression(
+        sequence, expected: nil, context: &context)
+      else { return nil }
+      guard case .sequence(let element) = typedSequence.type else {
+        sink.diagnostic(
+          code: "semantic.loop.not-a-sequence",
+          message: "A 'for' loop walks a range or a sequence, and this is neither.",
+          span: sequence.span
+        )
+        return nil
+      }
+      return (.elements(typedSequence), element)
+    }
   }
 }

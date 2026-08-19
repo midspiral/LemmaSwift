@@ -84,8 +84,40 @@ struct DafnyMethodPrinter {
         return "\(indent)assume {:axiom} \(try printer.render(claim));\n"
       }
 
-    case .countedLoop(_, _, _, _, _, _, _, _, let span),
-      .repeatLoop(_, _, _, _, let span), .match(_, _, let span), .unreachableThrow(let span),
+    case .countedLoop(
+      let index, _, let lowerBound, let upperBound, let upperIsInclusive, let element,
+      let invariants, let body, _
+    ):
+      var output = ""
+      let lowerText = try printer.render(lowerBound)
+      let upperText = try printer.render(upperBound)
+
+      // Swift's `a...b` traps when a > b. Dafny's `for i := a to b + 1` only needs a <= b + 1,
+      // which `5...4` satisfies — it verifies clean there and traps in Swift. The stricter bound
+      // is asserted so the trap stays a proof obligation.
+      if upperIsInclusive {
+        output += "\(indent)assert \(lowerText) <= \(upperText);\n"
+      }
+
+      // Swift iterates a snapshot: the sequence is read once, before the first iteration.
+      if let element {
+        output += "\(indent)var \(element.name)Source := \(try printer.render(element.sequence));\n"
+      }
+
+      let upperExpression = upperIsInclusive ? "\(upperText) + 1" : upperText
+      output += "\(indent)for \(index) := \(lowerText) to \(upperExpression)\n"
+      for invariant in invariants {
+        output += "\(indent)  invariant \(try printer.render(invariant))\n"
+      }
+      output += "\(indent){\n"
+      if let element {
+        output += "\(indent)  var \(element.name) := \(element.name)Source[\(index)];\n"
+      }
+      output += try render(body, indent: indent + "  ")
+      output += "\(indent)}\n"
+      return output
+
+    case .repeatLoop(_, _, _, _, let span), .match(_, _, let span), .unreachableThrow(let span),
       .havoc(_, _, _, let span), .ghostBinding(_, _, _, _, let span),
       .ghostAssignment(_, _, let span), .reveal(_, let span), .lemmaCall(_, _, let span):
       throw DafnyBackendError.unsupportedStatement(

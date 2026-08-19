@@ -43,6 +43,8 @@ extension RawBodyParser {
       return try parseGuard(keyword: token)
     case "while":
       return try parseWhile(keyword: token)
+    case "for":
+      return try parseFor(keyword: token)
     default:
       if isAssignmentTarget(token) { return try parseAssignment(target: token) }
       return .expression(try parseExpression())
@@ -88,7 +90,10 @@ extension RawBodyParser {
     _ directives: [RawAnnotation],
     statement: ParsedStatement
   ) throws {
-    if case .whileLoop = statement { return }
+    switch statement {
+    case .whileLoop, .forLoop, .repeatLoop: return
+    default: break
+    }
     guard let stray = directives.first(where: { $0.kind == .invariant || $0.kind == .decreases })
     else { return }
     throw RawBodyParseError(
@@ -117,6 +122,67 @@ extension RawBodyParser {
     }
   }
 
+  /// `for binder in head { }`. The head is a range or a sequence; which one is decided by the
+  /// operator after the lower bound, since a range is not a value in this subset.
+  private mutating func parseFor(keyword: ParsedToken) throws -> ParsedStatement {
+    let directives = keyword.annotations
+    advance()
+    let binder = try parseLoopBinder()
+    guard consumeIf("in") else {
+      throw error(
+        code: "semantic.body.for-without-in",
+        message: "A 'for' loop needs 'in' after its binding."
+      )
+    }
+    let head = try parseLoopHead()
+    let body = try parseThenBlock()
+    let clauses = loopClauses(from: directives)
+    return .forLoop(
+      binder: binder,
+      head: head,
+      invariants: clauses.invariants,
+      decreases: clauses.decreases,
+      body: body,
+      span: joined(keyword.span, body.last?.span ?? keyword.span)
+    )
+  }
+
+  /// `_` binds nothing, which Swift writes for a loop that only counts.
+  private mutating func parseLoopBinder() throws -> String? {
+    if consumeIf("_") { return nil }
+    return try consumeIdentifier("Expected a loop variable after 'for'.").text
+  }
+
+  private mutating func parseLoopHead() throws -> ParsedLoopHead {
+    let lower = try parseExpression()
+    if consumeIf("..<") {
+      return .range(lower: lower, upper: try parseExpression(), isClosed: false)
+    }
+    if consumeIf("...") {
+      return .range(lower: lower, upper: try parseExpression(), isClosed: true)
+    }
+    return .elements(lower)
+  }
+
+  /// The invariants and measure a loop's directives carry. Shared by every loop form so they all
+  /// read the same directives the same way.
+  private func loopClauses(
+    from directives: [RawAnnotation]
+  ) -> (invariants: [ParsedExpression], decreases: ParsedExpression?) {
+    var invariants: [ParsedExpression] = []
+    var decreases: ParsedExpression?
+    for directive in directives {
+      guard let expression = directive.expression else { continue }
+      let converted = ParsedExpression.fromSpecification(expression, span: directive.span)
+      switch directive.kind {
+      case .invariant: invariants.append(converted)
+      case .decreases: decreases = converted
+      default: continue
+      }
+    }
+    return (invariants, decreases)
+  }
+
   /// A loop, with the `//@ invariant` and `//@ decreases` written above it. Those directives are
   /// carried on the `while` token by the flattener, because the parser reads a token stream and
   /// this is where the statement begins.
@@ -126,26 +192,12 @@ extension RawBodyParser {
     let condition = try parseExpression()
     let body = try parseThenBlock()
 
-    var invariants: [ParsedExpression] = []
-    var decreases: ParsedExpression?
-    for directive in directives {
-      guard let expression = directive.expression else { continue }
-      let converted = ParsedExpression.fromSpecification(expression, span: directive.span)
-      switch directive.kind {
-      case .invariant:
-        invariants.append(converted)
-      case .decreases:
-        decreases = converted
-      default:
-        // Proof steps above the loop were already turned into statements by the enclosing block.
-        continue
-      }
-    }
+    let clauses = loopClauses(from: directives)
 
     return .whileLoop(
       condition: condition,
-      invariants: invariants,
-      decreases: decreases,
+      invariants: clauses.invariants,
+      decreases: clauses.decreases,
       body: body,
       span: joined(keyword.span, body.last?.span ?? condition.span)
     )

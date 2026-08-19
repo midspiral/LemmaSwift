@@ -50,9 +50,16 @@ was a model that is quietly wrong on any non-ASCII text.
 | verified | not yet |
 |---|---|
 | `let` / `var` bindings, reassignment | `defer`, `switch`, labelled break/continue |
-| `if` / `else if` / `else` | `for`, `repeat` |
+| `if` / `else if` / `else` | `repeat` |
 | early `return`, `guard` | `throw`, `try` |
 | `while`, with `//@ invariant` and `//@ decreases` | |
+| `for x in a..<b`, `for x in a...b`, `for x in sequence` | `for` over anything else |
+
+A `for` loop terminates by its range, so it takes no `//@ decreases`; writing one is an error
+rather than being ignored. A closed range `a...b` carries an extra obligation that `a <= b`,
+because Swift traps there while the lowered Dafny — `for i := a to b + 1` — would not.
+In a `for x in sequence`, the index is generated and cannot be named in an invariant; walk
+`0..<sequence.count` when the invariant needs to mention progress.
 
 A body that reassigns a local or loops is emitted as a Dafny `method` rather than a `function`.
 Only a `function` can be named in a contract, so such a declaration is verified but cannot be
