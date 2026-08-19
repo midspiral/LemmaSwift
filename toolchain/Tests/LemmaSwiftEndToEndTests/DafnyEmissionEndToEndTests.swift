@@ -663,3 +663,55 @@ func emitsTrustedDeclarationsAsAxiomsAndRecordsThem() throws {
   #expect(dafny.contains("TRUSTED, NOT PROVED"))
   #expect(dafny.contains("//   Clock.tick"))
 }
+
+@Test
+func refusesEqualityOnATypeThatDefinesItsOwn() throws {
+  // Dafny compares datatypes structurally. This `Point` compares only `x`, so two points
+  // differing in `tag` are equal in Swift and different in Dafny — and `a == b ==> a.tag == b.tag`
+  // would be provable here and false in the program.
+  let source = """
+    public struct Point: Equatable {
+      public let x: Int
+      public let tag: Int
+
+      public static func == (lhs: Point, rhs: Point) -> Bool {
+        return lhs.x == rhs.x
+      }
+    }
+
+    public enum Rules {
+      //@ contract Compares two points.
+      //@ pure
+      //@ verify
+      //@ ensures \\result <==> a == b
+      public static func same(a: Point, b: Point) -> Bool {
+        return a == b
+      }
+    }
+    """
+  #expect(throws: (any Error).self) { try emitDafny(for: source) }
+}
+
+@Test
+func comparesStructsWhoseEqualityIsSynthesised() throws {
+  // Synthesised conformance IS structural, so Dafny's `==` models it exactly.
+  let dafny = try emitDafny(
+    for: """
+      public struct Point: Equatable {
+        public let x: Int
+        public let y: Int
+      }
+
+      public enum Rules {
+        //@ contract Two points are the same when both fields match.
+        //@ pure
+        //@ verify
+        //@ ensures \\result <==> a == b
+        public static func same(a: Point, b: Point) -> Bool {
+          return a == b
+        }
+      }
+      """
+  )
+  #expect(dafny.contains("(a == b)"))
+}

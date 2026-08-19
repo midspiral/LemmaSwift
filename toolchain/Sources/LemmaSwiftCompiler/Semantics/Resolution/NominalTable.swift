@@ -7,6 +7,9 @@ struct NominalType: Sendable {
   let symbolID: String
   let qualifiedName: String
   let fields: [TypedParameter]
+  /// Whether the type declares its own `==`. A custom conformance can compare anything at all,
+  /// so structural equality stops being a faithful model of the program's.
+  let declaresCustomEquality: Bool
 }
 
 final class NominalTable: @unchecked Sendable {
@@ -33,6 +36,10 @@ final class NominalTable: @unchecked Sendable {
   /// prefix its methods are declared under.
   func qualifiedName(of symbolID: String) -> String? {
     bySymbolID[symbolID]?.qualifiedName
+  }
+
+  func type(of symbolID: String) -> NominalType? {
+    bySymbolID[symbolID]
   }
 
   func field(_ name: String, of symbolID: String) -> TypedParameter? {

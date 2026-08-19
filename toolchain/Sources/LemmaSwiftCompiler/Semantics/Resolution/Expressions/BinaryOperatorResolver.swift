@@ -82,6 +82,7 @@ extension ExpressionResolver {
       return nil
     }
     guard let pair = resolveComparablePair(node.left, node.right, context: &context),
+      isFaithfullyComparable(pair.left.type, span: node.span),
       types.requireExpected(.boolean, expected: expected, span: node.span)
     else { return nil }
     let typedOperator: TypedBinaryOperator = isNegatedEquality(node.operation) ? .notEqual : .equal
@@ -189,4 +190,23 @@ struct ParsedBinaryExpression {
   let left: ParsedExpression
   let right: ParsedExpression
   let span: SourceSpan
+}
+
+
+extension ExpressionResolver {
+  /// Dafny compares structurally; Swift compares with whatever `Equatable` conformance the author
+  /// wrote. Where those can disagree the comparison is refused, because emitting `==` anyway would
+  /// prove things about the program that are not true of it.
+  fileprivate func isFaithfullyComparable(_ type: SemanticType, span: SourceSpan) -> Bool {
+    guard case .unfaithful(let reason) = StructuralEquality.verdict(for: type, nominals: nominals)
+    else { return true }
+    sink.diagnostic(
+      code: "semantic.equality.unfaithful",
+      message:
+        "'\(type.displayName)' cannot be compared here: \(reason). Compare the fields that "
+        + "matter instead.",
+      span: span
+    )
+    return false
+  }
 }

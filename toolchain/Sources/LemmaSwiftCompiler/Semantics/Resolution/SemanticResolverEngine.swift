@@ -179,7 +179,10 @@ extension SemanticResolverEngine {
       return NominalType(
         symbolID: structure.symbolID,
         qualifiedName: structure.qualifiedName,
-        fields: fields
+        fields: fields,
+        declaresCustomEquality: declarations.contains {
+          $0.qualifiedName == structure.qualifiedName + ".=="
+        }
       )
     }
   }
