@@ -13,17 +13,23 @@ public struct ProofGenerationOptions: Equatable, Sendable {
   /// Pins the manifest somewhere explicit; nil places it beside the generated config.
   public let manifestRelativePath: String?
   public let configFileName: String
+  /// When non-empty, only these sources are rendered — matched against a source's path as the
+  /// workspace records it, so a caller can pass what it read off the command line. Everything
+  /// else in the workspace is left exactly as it was, including its manifest rows.
+  public let onlySourcePaths: Set<String>
 
   public init(
     toolVersion: String = ProofManifestConstants.defaultToolVersion,
     dafnyVersion: String = "4.11.0",
     manifestRelativePath: String? = nil,
-    configFileName: String = "dfyconfig.toml"
+    configFileName: String = "dfyconfig.toml",
+    onlySourcePaths: Set<String> = []
   ) {
     self.toolVersion = toolVersion
     self.dafnyVersion = dafnyVersion
     self.manifestRelativePath = manifestRelativePath
     self.configFileName = configFileName
+    self.onlySourcePaths = onlySourcePaths
   }
 }
 
@@ -110,7 +116,10 @@ public struct ProofWorkspaceGenerator: Sendable {
     regeneration: Bool,
     workspaceRoot: URL
   ) throws -> [PlannedProofArtifact] {
-    let records = try ProofSourceCollector(configuration: configuration).collect()
+    let collected = try ProofSourceCollector(configuration: configuration).collect()
+    // Narrowing happens after collection, not during it, so a path that matches nothing is
+    // reported as such rather than silently verifying an empty workspace.
+    let records = try narrowed(collected)
     let planner = ProofArtifactPlanner(
       renderer: renderer,
       workspaceRoot: workspaceRoot,
@@ -125,6 +134,27 @@ public struct ProofWorkspaceGenerator: Sendable {
       dafnyVersion: options.dafnyVersion,
       entries: plans.map(\.manifestEntry)
     )
+  }
+
+  /// The records a run should render, given `onlySourcePaths`. A requested path that matches no
+  /// verified source is an error: silently proving nothing would report success.
+  private func narrowed(_ records: [ProofSourceRecord]) throws -> [ProofSourceRecord] {
+    guard !options.onlySourcePaths.isEmpty else { return records }
+    let selected = records.filter { record in
+      options.onlySourcePaths.contains { requested in
+        record.unit.relativeSourcePath == requested
+          || record.paths.sourcePath == requested
+          || record.paths.sourcePath.hasSuffix("/" + requested)
+      }
+    }
+    guard !selected.isEmpty else {
+      throw ProofGenerationError.unsupportedConfiguration(
+        "No verified source matches "
+          + options.onlySourcePaths.sorted().joined(separator: ", ")
+          + ". A source must carry '//@ verify' to be verified."
+      )
+    }
+    return selected
   }
 
   private func proofConfigURLs() -> [URL] {

@@ -28,6 +28,7 @@ public struct DafnyRunner: Sendable {
       throw DafnyRunnerError.invalidConfiguration(configURL)
     }
     let arguments = operation.arguments(configurationURL: configURL)
+      + configuration.extraArguments
     let execution = try launch(arguments: arguments)
     try throwIfTimedOut(operation, execution: execution)
     return DafnyProcessResult(
@@ -133,15 +134,20 @@ public struct DafnyRunnerConfiguration: Equatable, Sendable {
   public let executableURL: URL
   public let timeout: TimeInterval
   public let environment: [String: String]
+  /// Extra arguments appended after the ones the operation builds, so a caller can pass a Dafny
+  /// flag through without this type having to know what flags exist.
+  public let extraArguments: [String]
 
   public init(
     executableURL: URL = DafnyRunnerConfiguration.locateDafny(),
     timeout: TimeInterval = 120,
-    environment: [String: String] = [:]
+    environment: [String: String] = [:],
+    extraArguments: [String] = []
   ) {
     self.executableURL = executableURL
     self.timeout = max(0.001, timeout)
     self.environment = environment
+    self.extraArguments = extraArguments
   }
 
   /// Where Dafny is, in the order a developer would expect it to be found: an explicit

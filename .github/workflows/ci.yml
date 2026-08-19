@@ -45,6 +45,9 @@ jobs:
             exit 1
           fi
 
+      - name: LemmaSwift check
+        run: ./scripts/lemmaswift-check.sh
+
       - name: Dafny verify
         run: ./scripts/dafny-verify.sh
 

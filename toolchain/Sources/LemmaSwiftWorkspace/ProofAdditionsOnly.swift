@@ -93,11 +93,16 @@ public enum ProofAdditionsOnly {
     return result.joined(separator: "\n") + "\n"
   }
 
+  /// The text as lines, with the empty element a final newline would otherwise produce dropped.
+  ///
+  /// Keeping it made regeneration non-idempotent: that phantom line was re-emitted and a newline
+  /// appended after it, so every run grew the proof by one blank line and a workspace could never
+  /// be clean twice in a row.
   private static func lines(_ value: String) -> [String] {
-    value.replacingOccurrences(of: "\r\n", with: "\n")
+    var normalized = value.replacingOccurrences(of: "\r\n", with: "\n")
       .replacingOccurrences(of: "\r", with: "\n")
-      .split(separator: "\n", omittingEmptySubsequences: false)
-      .map(String.init)
+    if normalized.hasSuffix("\n") { normalized.removeLast() }
+    return normalized.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
   }
 }
 

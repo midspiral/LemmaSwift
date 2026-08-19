@@ -1,3 +1,5 @@
+import Foundation
+
 // The flags every subcommand shares, read straight from argv — this target has no
 // argument-parsing dependency and must not gain one. Also holds the error type that
 // every rejected invocation is reported as, since argument validity is what raises it.
@@ -10,6 +12,11 @@ struct Options {
   var pretty = true
   /// `check` only: write the Dafny and stop, without invoking the prover.
   var emitOnly = false
+  /// How long the prover may run before the result is discarded. A partial transcript must never
+  /// be mistaken for a completed verification, so a timeout is a failure rather than a verdict.
+  var timeout: TimeInterval?
+  /// Extra arguments passed through to Dafny, in the order written.
+  var dafnyArguments: [String] = []
   var paths: [String] = []
 
   static func parse(_ arguments: [String]) throws -> Options {
@@ -35,6 +42,19 @@ struct Options {
         options.pretty = false
       case "--emit-only":
         options.emitOnly = true
+      case "--timeout":
+        index += 1
+        guard index < arguments.count, let seconds = TimeInterval(arguments[index]), seconds > 0
+        else {
+          throw CommandError("--timeout requires a positive number of seconds.")
+        }
+        options.timeout = seconds
+      case "--dafny-arg":
+        index += 1
+        guard index < arguments.count else {
+          throw CommandError("--dafny-arg requires a value.")
+        }
+        options.dafnyArguments.append(arguments[index])
       default:
         if argument.hasPrefix("-") {
           throw CommandError("Unknown option '\(argument)'.")

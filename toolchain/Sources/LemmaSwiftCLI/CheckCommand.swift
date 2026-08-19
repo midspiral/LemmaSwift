@@ -20,15 +20,7 @@ enum CheckCommand {
     guard let configuration = inputs.configuration else {
       throw CommandError("check requires lemmaswift.toml or --config <path>.")
     }
-    // The proof workspace is defined by the configuration, not by argv: Dafny verifies a
-    // tree, and proving a subset of one would not establish the tree verifies.
-    guard inputs.options.paths.isEmpty else {
-      throw CommandError(
-        "check verifies the whole configured proof workspace and takes no path arguments."
-      )
-    }
-
-    let report = try generate(configuration: configuration)
+    let report = try generate(configuration: configuration, options: inputs.options)
     guard !report.artifacts.isEmpty else {
       LemmaSwiftCommand.writeError(
         "check: no source carries a '//@ verify' annotation, so there is nothing to prove.\n"
@@ -38,18 +30,23 @@ enum CheckCommand {
     describe(report)
     if emitOnly { return 0 }
 
-    return try verify(report.configURLs)
+    return try verify(report.configURLs, options: inputs.options)
   }
 
+  /// Paths narrow which sources are rendered. Verification still runs over the whole tree,
+  /// because Dafny verifies a directory and a subset of one proves nothing about the rest —
+  /// narrowing shortens the edit loop, it does not shrink the claim.
   private static func generate(
-    configuration: LemmaSwiftConfiguration
+    configuration: LemmaSwiftConfiguration,
+    options: Options
   ) throws -> ProofGenerationReport {
     let generator = ProofWorkspaceGenerator(
       configuration: configuration,
       renderer: ClosureDafnyArtifactRenderer(render),
       options: ProofGenerationOptions(
         toolVersion: LemmaSwiftVersion.current,
-        dafnyVersion: DafnyBackend.supportedDafnyVersion
+        dafnyVersion: DafnyBackend.supportedDafnyVersion,
+        onlySourcePaths: Set(options.paths)
       )
     )
     // regenerate(), not generate(): generate() preserves an existing .dfy verbatim, which is
@@ -86,10 +83,16 @@ enum CheckCommand {
 
   /// Dafny's own transcript is passed through untouched: when a proof fails, its message is
   /// the useful one, and paraphrasing it would hide which obligation went unproved.
-  private static func verify(_ configURLs: [URL]) throws -> Int {
+  private static func verify(_ configURLs: [URL], options: Options) throws -> Int {
+    let runner = DafnyRunner(
+      configuration: DafnyRunnerConfiguration(
+        timeout: options.timeout ?? 120,
+        extraArguments: options.dafnyArguments
+      )
+    )
     var failed = false
     for configURL in configURLs {
-      let result = try DafnyRunner().verify(configurationURL: configURL)
+      let result = try runner.verify(configurationURL: configURL)
       let transcript = result.stdout.isEmpty ? result.stderr : result.stdout
       LemmaSwiftCommand.writeOutput(transcript.hasSuffix("\n") ? transcript : transcript + "\n")
       if !result.succeeded { failed = true }

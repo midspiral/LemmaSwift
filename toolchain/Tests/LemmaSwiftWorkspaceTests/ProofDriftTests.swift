@@ -76,3 +76,41 @@ func generateLeavesAnExistingProofAloneSoCheckMustRegenerate() throws {
   let proof = try String(contentsOf: workspace.proofURL, encoding: .utf8)
   #expect(!proof.contains("ensures 1 <= 2"))
 }
+
+@Test
+func regeneratingTwiceChangesNothingTheSecondTime() throws {
+  let workspace = try Workspace()
+  defer { try? FileManager.default.removeItem(at: workspace.root) }
+  let generator = workspace.generator(emitting: "lemma Score()\n  ensures true\n{\n}\n")
+
+  _ = try generator.generate()
+  let seeded = try String(contentsOf: workspace.proofURL, encoding: .utf8)
+
+  // A trailing newline used to survive splitting as an empty line, be re-emitted, and gain another
+  // newline after it — so every run grew the proof and a workspace could never be clean twice.
+  _ = try generator.regenerate()
+  let once = try String(contentsOf: workspace.proofURL, encoding: .utf8)
+  _ = try generator.regenerate()
+  let twice = try String(contentsOf: workspace.proofURL, encoding: .utf8)
+
+  #expect(seeded == once)
+  #expect(once == twice)
+}
+
+@Test
+func aHandWrittenAdditionSurvivesRepeatedRegenerationExactlyOnce() throws {
+  let workspace = try Workspace()
+  defer { try? FileManager.default.removeItem(at: workspace.root) }
+  let generator = workspace.generator(emitting: "lemma Score()\n  ensures true\n{\n}\n")
+  _ = try generator.generate()
+
+  let withAddition = try String(contentsOf: workspace.proofURL, encoding: .utf8)
+    + "\nlemma Hand() {}\n"
+  try withAddition.write(to: workspace.proofURL, atomically: true, encoding: .utf8)
+
+  _ = try generator.regenerate()
+  _ = try generator.regenerate()
+
+  let proof = try String(contentsOf: workspace.proofURL, encoding: .utf8)
+  #expect(proof.components(separatedBy: "lemma Hand()").count - 1 == 1)
+}

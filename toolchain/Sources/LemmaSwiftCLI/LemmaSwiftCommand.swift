@@ -64,6 +64,14 @@ enum LemmaSwiftCommand {
     case "check":
       return try CheckCommand.run(inputs, emitOnly: options.emitOnly)
 
+    case "regen":
+      // Regeneration without proving: the same rendering `check` does, for callers that want the
+      // artifacts refreshed without waiting for a prover.
+      return try CheckCommand.run(inputs, emitOnly: true)
+
+    case "freshness":
+      return try FreshnessCommand.run(inputs)
+
     default:
       throw CommandError("Unknown command '\(command)'.")
     }
@@ -113,7 +121,9 @@ enum LemmaSwiftCommand {
       lemmaswift extract [options] <file-or-directory> ...
       lemmaswift info [options] <file-or-directory> ...
       lemmaswift proof-paths [options] <file-or-directory> ...
-      lemmaswift check [options] <file-or-directory> ...
+      lemmaswift check [options] [file] ...
+      lemmaswift regen [options] [file] ...
+      lemmaswift freshness [options]
       lemmaswift version
 
     OPTIONS
@@ -121,6 +131,8 @@ enum LemmaSwiftCommand {
       --module <name>   Module name when no configuration is loaded.
       --compact         Emit compact JSON instead of pretty JSON.
       --emit-only       check: write the Dafny proof but do not run Dafny.
+      --timeout <secs>  check: how long Dafny may run before the run fails.
+      --dafny-arg <arg> check: pass an argument through to Dafny; repeatable.
 
     When paths are omitted, configured source roots are used. extract and info
     return a nonzero status for malformed or ambiguous annotations while still
@@ -128,7 +140,12 @@ enum LemmaSwiftCommand {
 
     check runs the whole pipeline: it resolves and lowers the annotated Swift,
     emits Dafny into the configured proof root, and runs Dafny over it. It exits
-    zero only when Dafny proved every obligation.
+    zero only when Dafny proved every obligation. Naming files narrows what is
+    rendered, which shortens the edit loop; Dafny still verifies the whole tree,
+    because proving part of one says nothing about the rest.
+
+    regen renders without proving. freshness asks whether the committed proofs
+    still match their sources, and is what a build gates on.
 
     """
 }
