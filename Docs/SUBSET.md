@@ -38,9 +38,11 @@ zero, so `-7 / 2` is `-3` here and `-4` there. The emitted operators are built f
 ### Strings are ASCII-only, and say so
 
 Dafny's `string` compares code units. Swift's `String` compares canonical equivalence and counts
-grapheme clusters. Those agree **exactly on ASCII** and nowhere else, so every `String` parameter
-carries an obligation that each character is ASCII, which the caller must discharge. Over that
-restriction `.count` really is `|s|`. This is narrower than Swift, deliberately: the alternative
+grapheme clusters. Those agree **exactly on ASCII with carriage return excluded**, so every `String` parameter
+carries an obligation that each character is ASCII and is not CR, which the caller must discharge.
+CR has to go specifically: `"\r\n"` is one Swift `Character` and two Dafny `char`s while both
+scalars are ASCII, so admitting it would make `s.count == |s|` false for a string the obligation
+accepted. Under the restriction as stated, `.count` really is `|s|`. This is narrower than Swift, deliberately: the alternative
 was a model that is quietly wrong on any non-ASCII text.
 
 ## Statements

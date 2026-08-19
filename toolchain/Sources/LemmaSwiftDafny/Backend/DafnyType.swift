@@ -66,7 +66,8 @@ enum DafnyType {
   static func integerPositions(
     of type: VerificationType,
     about subject: String,
-    datatypes: [String: [VerificationParameter]] = [:]
+    datatypes: [String: [VerificationParameter]] = [:],
+    depth: Int = 0
   ) -> [String] {
     switch type {
     case .boundedInteger(let bits, let signed):
@@ -75,23 +76,30 @@ enum DafnyType {
     case .sequence(let element):
       // A Swift array's `count` is an `Int`, so its length is bounded; Dafny's `|s|` is an
       // unbounded nat and `count` would otherwise be unrepresentable.
+      //
+      // The binder is numbered by depth. Sharing one name let an inner quantifier shadow an outer
+      // one, so `[[Int]]` constrained `rows[i][i]` — the diagonal — and left every other element
+      // unbounded.
+      let binder = "lemmaIndex\(depth)"
       let elementPositions = integerPositions(
-        of: element, about: "\(subject)[lemmaIndex]", datatypes: datatypes
+        of: element, about: "\(subject)[\(binder)]", datatypes: datatypes, depth: depth + 1
       )
       let quantified = elementPositions.map {
-        "forall lemmaIndex :: 0 <= lemmaIndex < |\(subject)| ==> \($0)"
+        "forall \(binder) :: 0 <= \(binder) < |\(subject)| ==> \($0)"
       }
       return ["InInt64(|\(subject)|)"] + quantified
 
     case .optional(let wrapped):
-      return integerPositions(of: wrapped, about: "\(subject).value", datatypes: datatypes)
+      return integerPositions(
+        of: wrapped, about: "\(subject).value", datatypes: datatypes, depth: depth)
         .map { "\(subject).Some? ==> \($0)" }
 
     case .named(let name):
       // A Dafny datatype's fields are unbounded while a Swift struct's are not, so the bounds
       // have to cross the type boundary explicitly.
       return (datatypes[name] ?? []).flatMap {
-        integerPositions(of: $0.type, about: "\(subject).\($0.name)", datatypes: datatypes)
+        integerPositions(
+          of: $0.type, about: "\(subject).\($0.name)", datatypes: datatypes, depth: depth)
       }
 
     case .string:
@@ -100,9 +108,15 @@ enum DafnyType {
       // faithful there and nowhere else — and that restriction is stated as an obligation the
       // caller must discharge rather than assumed silently. Over ASCII, `count`, scalar count and
       // code-unit count all coincide, which is what makes `|s|` the right meaning for `.count`.
+      //
+      // Carriage return is excluded, not merely non-ASCII characters. CR-LF is ONE Swift
+      // Character and TWO Dafny chars while both scalars are ASCII, so admitting it would make
+      // `s.count == |s|` false for a string the obligation accepted.
+      let binder = "lemmaIndex\(depth)"
       return [
         "InInt64(|\(subject)|)",
-        "forall lemmaIndex :: 0 <= lemmaIndex < |\(subject)| ==> \(subject)[lemmaIndex] as int < 128",
+        "forall \(binder) :: 0 <= \(binder) < |\(subject)| ==> "
+          + "\(subject)[\(binder)] as int < 128 && \(subject)[\(binder)] as int != 13",
       ]
 
     case .boolean, .void:
@@ -144,19 +158,29 @@ enum DafnyType {
 extension DafnyType {
   /// Every bounded integer type mentioned anywhere inside a type, so the prelude can define the
   /// range predicates a signature's obligations will refer to.
-  static func integerTypes(in type: VerificationType) -> Set<DafnyIntegerType> {
+  static func integerTypes(
+    in type: VerificationType,
+    datatypes: [String: [VerificationParameter]] = [:]
+  ) -> Set<DafnyIntegerType> {
     switch type {
     case .boundedInteger(let bits, let signed):
       [DafnyIntegerType(bits: bits, isSigned: signed)]
     case .sequence(let element):
       // Int64 is always needed for the length bound, whatever the elements are.
-      integerTypes(in: element).union([DafnyIntegerType(bits: 64, isSigned: true)])
+      integerTypes(in: element, datatypes: datatypes)
+        .union([DafnyIntegerType(bits: 64, isSigned: true)])
     case .optional(let element):
-      integerTypes(in: element)
+      integerTypes(in: element, datatypes: datatypes)
     case .string:
       // The length bound is an Int64 obligation, so that predicate has to exist.
       [DafnyIntegerType(bits: 64, isSigned: true)]
-    case .boolean, .void, .named:
+    case .named(let name):
+      // A struct's fields need their predicates defined too. `integerPositions` recurses here, so
+      // without the same recursion a signature could name a predicate the prelude never emitted.
+      (datatypes[name] ?? []).reduce(into: Set<DafnyIntegerType>()) {
+        $0.formUnion(integerTypes(in: $1.type, datatypes: datatypes))
+      }
+    case .boolean, .void:
       []
     }
   }

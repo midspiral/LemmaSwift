@@ -45,7 +45,7 @@ func typesWithNoBoundsCarryNoObligation() {
 func aSequenceBoundsItsLengthAndEveryElement() {
   let result = positions(.sequence(.boundedInteger(bits: 64, signed: true)))
   #expect(result.contains("InInt64(|subject|)"))
-  #expect(result.contains("forall lemmaIndex :: 0 <= lemmaIndex < |subject| ==> InInt64(subject[lemmaIndex])"))
+  #expect(result.contains("forall lemmaIndex0 :: 0 <= lemmaIndex0 < |subject| ==> InInt64(subject[lemmaIndex0])"))
 }
 
 @Test
@@ -59,13 +59,13 @@ func boundsReachThroughEveryNesting() {
   let sequenceOfStructs = positions(.sequence(.named("Row")))
   #expect(sequenceOfStructs.contains("InInt64(|subject|)"))
   #expect(sequenceOfStructs.contains(
-    "forall lemmaIndex :: 0 <= lemmaIndex < |subject| ==> InInt64(subject[lemmaIndex].value)"))
+    "forall lemmaIndex0 :: 0 <= lemmaIndex0 < |subject| ==> InInt64(subject[lemmaIndex0].value)"))
 
   // Struct holding a sequence: the field's length and elements both.
   let structOfSequence = positions(.named("Bag"))
   #expect(structOfSequence.contains("InInt64(|subject.items|)"))
   #expect(structOfSequence.contains(
-    "forall lemmaIndex :: 0 <= lemmaIndex < |subject.items| ==> InUInt8(subject.items[lemmaIndex])"))
+    "forall lemmaIndex0 :: 0 <= lemmaIndex0 < |subject.items| ==> InUInt8(subject.items[lemmaIndex0])"))
 
   // Optional of struct: guarded by the discriminator rather than asserted unconditionally.
   let optionalStruct = positions(.optional(.named("Row")))
@@ -94,4 +94,37 @@ func everyTypeThatCanHoldAnIntegerProducesAnObligation() {
       "a value of \(DafnyType.description(of: type)) can hold a bounded integer and must be constrained"
     )
   }
+}
+
+@Test
+func nestedSequencesBindADistinctIndexAtEachDepth() {
+  // One shared binder let the inner quantifier shadow the outer, so `[[Int]]` constrained only
+  // `rows[i][i]` — the diagonal — and left every other element unbounded. Silent, and exactly the
+  // class of gap this traversal exists to prevent.
+  let nested = VerificationType.sequence(.sequence(.boundedInteger(bits: 64, signed: true)))
+  let result = DafnyType.integerPositions(of: nested, about: "rows")
+  let innermost = result.last ?? ""
+
+  #expect(innermost.contains("lemmaIndex0"))
+  #expect(innermost.contains("lemmaIndex1"))
+  #expect(!innermost.contains("rows[lemmaIndex0][lemmaIndex0]"))
+  #expect(innermost.contains("rows[lemmaIndex0][lemmaIndex1]"))
+}
+
+@Test
+func stringsExcludeCarriageReturnNotJustNonASCII() {
+  // "a\r\nb" is 3 Swift Characters and 4 Dafny chars, and every scalar is ASCII — so admitting CR
+  // would make `s.count == |s|` false for a string the obligation accepted.
+  let positions = DafnyType.integerPositions(of: .string, about: "text")
+  let elementBound = positions.last ?? ""
+  #expect(elementBound.contains("< 128"))
+  #expect(elementBound.contains("!= 13"))
+}
+
+@Test
+func predicatesAreDeclaredForIntegersReachedThroughAStruct() {
+  // `integerPositions` recurses into a datatype's fields. Without the same recursion here, a
+  // signature could require `InInt64(p.value)` while the prelude never defined `InInt64`.
+  let types = DafnyType.integerTypes(in: .named("Row"), datatypes: datatypes)
+  #expect(types.contains(DafnyIntegerType(bits: 64, isSigned: true)))
 }

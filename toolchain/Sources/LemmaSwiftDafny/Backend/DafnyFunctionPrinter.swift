@@ -205,7 +205,9 @@ struct DafnyFunctionPrinter {
 
   /// Declares whatever the prelude must define for a type to be spelled and constrained.
   private func register(_ type: VerificationType, in requirements: inout DafnyPreludeRequirements) {
-    for integer in DafnyType.integerTypes(in: type) { requirements.require(integer) }
+    for integer in DafnyType.integerTypes(in: type, datatypes: datatypeFields) {
+      requirements.require(integer)
+    }
     if DafnyType.mentionsOptional(type) { requirements.requireOptional() }
   }
 

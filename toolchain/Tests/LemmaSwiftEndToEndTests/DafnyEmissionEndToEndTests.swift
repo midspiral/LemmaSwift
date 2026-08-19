@@ -104,7 +104,7 @@ func emitsSequencesWithLengthAndElementObligations() throws {
   // and `count` would otherwise be unrepresentable.
   #expect(dafny.contains("requires InInt64(|values|)"))
   // Every element carries its element type's obligation.
-  #expect(dafny.contains("forall lemmaIndex :: 0 <= lemmaIndex < |values| ==> InInt64(values[lemmaIndex])"))
+  #expect(dafny.contains("forall lemmaIndex0 :: 0 <= lemmaIndex0 < |values| ==> InInt64(values[lemmaIndex0])"))
   // Indexing goes through the checked helper, so Swift's trap becomes a proof obligation.
   #expect(dafny.contains("function SeqIndex<T>(elements: seq<T>, index: int): T"))
   #expect(dafny.contains("SeqIndex(values, 0)"))
@@ -628,7 +628,7 @@ func admitsStringsOnlyOverASCIIAndSaysSo() throws {
   // Dafny's `string` compares code units; Swift's `String` compares canonical equivalence. Those
   // agree exactly on ASCII, so the restriction is an obligation the caller discharges, not an
   // assumption made quietly — and over ASCII `|s|` really is Swift's `count`.
-  #expect(dafny.contains("guess[lemmaIndex] as int < 128"))
+  #expect(dafny.contains("guess[lemmaIndex0] as int < 128"))
   #expect(dafny.contains("(|guess| == |answer|)"))
 }
 
