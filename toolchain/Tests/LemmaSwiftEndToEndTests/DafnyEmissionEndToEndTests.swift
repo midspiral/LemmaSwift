@@ -522,3 +522,30 @@ func refusesNamedTypesTheModuleDoesNotDeclare() throws {
     """
   #expect(throws: (any Error).self) { try emitDafny(for: source) }
 }
+
+@Test
+func emitsInstanceMethodsAsFunctionsOfTheirReceiver() throws {
+  let dafny = try emitDafny(
+    for: """
+      public struct Score {
+        public let made: Int
+        public let total: Int
+
+        //@ contract How many guesses are still available.
+        //@ pure
+        //@ verify
+        //@ requires self.made >= 0
+        //@ requires self.made <= self.total
+        //@ ensures \\result >= 0
+        public func remaining() -> Int {
+          return self.total - self.made
+        }
+      }
+      """
+  )
+  // A prover has no notion of a receiver, so the method is verified as a function of the value it
+  // is called on — sound precisely because the subset admits only immutable structs.
+  #expect(dafny.contains("function Score_remaining(self: Score): int"))
+  #expect(dafny.contains("requires InInt64(self.made) && InInt64(self.total)"))
+  #expect(dafny.contains("SubtractInt64(self.total, self.made)"))
+}

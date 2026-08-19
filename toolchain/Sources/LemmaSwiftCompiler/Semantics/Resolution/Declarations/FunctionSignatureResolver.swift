@@ -5,6 +5,7 @@
 
 struct FunctionSignatureResolver {
   let sink: DiagnosticSink
+  let nominals: NominalTable
   let types: SemanticTypeResolver
 
   /// Files and declarations are visited in a total, content-derived order so that the
@@ -51,12 +52,40 @@ struct FunctionSignatureResolver {
     let parameters = resolveParameters(signature.parameters)
     guard let returnType = types.resolveType(signature.returnType, span: declaration.span) else { return nil }
     guard parameters.isComplete else { return nil }
+    guard let receiver = receiverParameter(for: declaration) else { return nil }
     return ResolvedFunctionSignature(
       file: file,
       declaration: declaration,
-      parameters: parameters.resolved,
+      parameters: receiver + parameters.resolved,
       returnType: returnType
     )
+  }
+
+  /// An instance method's receiver, as an ordinary leading parameter named `self`. A prover has
+  /// no notion of a receiver, so the method is verified as a function of the value it is called
+  /// on — which is sound precisely because the subset admits only immutable structs.
+  ///
+  /// Returns an empty list for anything that is not an instance method, and nil when the
+  /// enclosing type is not one the module declares, since then `self` could not be typed.
+  private func receiverParameter(for declaration: RawDeclaration) -> [TypedParameter]? {
+    guard declaration.kind == .instanceMethod else { return [] }
+    let owner = declaration.qualifiedName.split(separator: ".").dropLast().joined(separator: ".")
+    guard let nominal = nominals.lookup(owner) else {
+      sink.diagnostic(
+        code: "semantic.receiver.unsupported-type",
+        message: "'\(owner)' is not a verified struct, so 'self' cannot be typed.",
+        span: declaration.span
+      )
+      return nil
+    }
+    return [
+      TypedParameter(
+        externalName: nil,
+        localName: "self",
+        type: .nominal(symbolID: nominal.symbolID),
+        span: declaration.span
+      )
+    ]
   }
 
   /// Nil when the declaration is not a shape the subset can verify at all: a kind outside
@@ -82,7 +111,7 @@ struct FunctionSignatureResolver {
   }
 
   private func isSupportedCallableKind(_ kind: RawDeclarationKind) -> Bool {
-    kind == .freeFunction || kind == .staticMethod
+    kind == .freeFunction || kind == .staticMethod || kind == .instanceMethod
   }
 
   /// Every parameter is visited even after one fails, so a declaration with several bad

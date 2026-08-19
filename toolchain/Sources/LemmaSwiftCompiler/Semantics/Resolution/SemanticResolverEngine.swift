@@ -25,7 +25,7 @@ struct SemanticResolverEngine {
     self.callables = callables
     self.nominals = nominals
     self.types = types
-    self.signatureResolver = FunctionSignatureResolver(sink: sink, types: types)
+    self.signatureResolver = FunctionSignatureResolver(sink: sink, nominals: nominals, types: types)
     self.functionResolver = FunctionResolver(
       sink: sink,
       statements: StatementResolver(sink: sink, types: types, expressions: expressions),

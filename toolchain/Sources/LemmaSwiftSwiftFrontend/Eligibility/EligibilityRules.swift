@@ -44,14 +44,17 @@ enum EligibilityRules {
     return issues
   }
 
+  /// An instance method is verifiable: its receiver becomes an ordinary first parameter typed as
+  /// the enclosing struct. A computed property is not yet — it is a getter with no parameter list,
+  /// so nothing carries its receiver.
   private static func isInstanceMember(_ kind: RawDeclarationKind) -> Bool {
-    kind == .instanceMethod || kind == .computedProperty
+    kind == .computedProperty
   }
 
   private static func instanceMemberIssue(span: SourceSpan?) -> RawEligibilityIssue {
     RawEligibilityIssue(
       code: "eligibility.instance-member",
-      message: "The v0.1 semantic subset starts with free and static functions.",
+      message: "Computed properties are outside the verification subset.",
       span: span
     )
   }
