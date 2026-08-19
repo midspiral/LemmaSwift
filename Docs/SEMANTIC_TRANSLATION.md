@@ -9,7 +9,65 @@ the tool reports "verified" for programs that crash.
 
 ---
 
-## 1. The one rule
+## 1. First principles
+
+Everything here follows from one claim the tool makes:
+
+> If `dafny verify` succeeds on `F`, then for every input satisfying `f`'s stated preconditions,
+> the Swift function `f` does not trap and returns a value satisfying its postconditions.
+
+Four principles are what that claim *requires*. Five more are how we avoid breaking them.
+
+### What soundness requires
+
+**1. Represent the value space faithfully, and mark its image.**
+`Int → int` is an embedding, not an equality: Dafny holds values no Swift `Int` can. So the image
+must be identified — `InInt64` says which `int`s are Swift `Int`s. Omit it and the prover reasons
+over values the program cannot produce. Sequence lengths and struct fields each needed bounding
+because each was a position where the image had gone unmarked.
+
+**2. Simulate operations exactly on that image.**
+Not approximately. `DivideInt64` equals Swift's `/` for every input in the image, which is why it
+is rebuilt from magnitudes rather than spelled `/`. An operation that agrees on most inputs is a
+different function.
+
+**3. Every trap becomes an obligation, and the obligation is exactly the non-trapping condition.**
+`AddInt64 requires InInt64(left + right)` is not a safety margin; it is precisely when Swift
+proceeds rather than crashing. Too weak lets crashes through, too strong rejects correct programs.
+The closed-range `5...4` case was this being too weak: Dafny's own check was `a <= b + 1`, and
+Swift's condition is `a <= b`.
+
+**4. Obligations must be total over the value.**
+Every integer reachable inside a value must be constrained — through sequences, optionals, struct
+fields, and every nesting of those. A partial obligation is worse than none, because it looks
+complete. This is why every obligation is derived from one exhaustive traversal.
+
+### How we keep them
+
+**5. Refusal is a correct answer.** Floating point is cut not because it is hard but because
+Dafny's `real` is an exact rational, so `0.1 + 0.2 == 0.3` would be provable and false. A refusal
+costs a feature; a bad model costs the guarantee.
+
+**6. State restrictions; never assume them.** ASCII-only strings are sound *because* the
+restriction is a `requires` the caller discharges. The same narrowing left unstated would be a lie.
+
+**7. Syntactic similarity is the primary hazard.** Every real defect found here was a construct
+that looks identical in both languages — `==`, `/`, `count`, `int`, `<`. Constructs that look
+different get noticed. Verify semantics, never spelling.
+
+**8. Turn silent wrong answers into loud ones.** Exhaustive switches, byte-exact golden diffs, a CI
+gate. A question that can be answered wrongly in silence eventually is.
+
+**9. Record every assumption in the artifact.** `extern` and `assume` are the only constructs that
+assert without checking; both are marked `{:axiom}` and listed in the proof's own header. An
+invisible assumption is indistinguishable from a proved one.
+
+### The test for a new rule
+
+Principles 1–4 are checkable: **does the obligation discharged in Dafny imply the Swift property,
+for every input?** If that cannot be answered, principle 5 applies.
+
+### The rule they collapse to
 
 > **Wherever Swift and Dafny disagree, the difference becomes a proof obligation or a refusal.
 > It never becomes an approximation.**
