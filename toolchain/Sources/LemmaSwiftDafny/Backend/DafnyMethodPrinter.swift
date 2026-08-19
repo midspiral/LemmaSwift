@@ -98,8 +98,12 @@ extension Array where Element == VerificationStatement {
   var requiresStatementForm: Bool {
     contains { statement in
       switch statement {
-      case .assignment, .whileLoop, .proofStep:
+      case .assignment, .whileLoop:
         true
+      // Not a proof step: Dafny admits assert and assume inside a function body, and demoting to
+      // a method costs the declaration its callability from every contract.
+      case .proofStep:
+        false
       case .ifElse(_, let thenBody, let elseBody, _):
         thenBody.requiresStatementForm || elseBody.requiresStatementForm
       case .local, .return, .expression:

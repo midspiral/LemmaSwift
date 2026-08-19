@@ -715,3 +715,40 @@ func comparesStructsWhoseEqualityIsSynthesised() throws {
   )
   #expect(dafny.contains("(a == b)"))
 }
+
+@Test
+func aProofStepKeepsTheDeclarationCallableFromContracts() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Doubles, stepping through the proof.
+        //@ pure
+        //@ verify
+        //@ requires value >= 0
+        //@ requires value <= 100
+        //@ ensures \\result >= value
+        public static func doubled(value: Int) -> Int {
+          let total = value + value
+          //@ assert total >= value
+          return total
+        }
+
+        //@ contract Calls it.
+        //@ pure
+        //@ verify
+        //@ requires value >= 0
+        //@ requires value <= 100
+        //@ ensures \\result >= value
+        public static func caller(value: Int) -> Int {
+          return Rules.doubled(value: value)
+        }
+      }
+      """
+  )
+  // Dafny admits a statement prefixing an expression in a function body, so a proof step does not
+  // force method form — which would have made this declaration nameable in no contract at all.
+  #expect(dafny.contains("function Rules_doubled(value: int): int"))
+  #expect(!dafny.contains("method Rules_doubled"))
+  #expect(dafny.contains("assert (total >= value);"))
+  #expect(dafny.contains("Rules_doubled(value)"))
+}

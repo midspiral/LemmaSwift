@@ -9,8 +9,11 @@ extension RawBodyParser {
     while !isAtEnd, currentText != "}" {
       // A proof step written above a statement runs before it, so it becomes its own statement
       // rather than something the following statement has to carry.
-      statements += proofSteps(above: current?.annotations ?? [])
-      statements.append(try parseStatement())
+      let directives = current?.annotations ?? []
+      statements += proofSteps(above: directives)
+      let statement = try parseStatement()
+      try requireLoopDirectivesGovernALoop(directives, statement: statement)
+      statements.append(statement)
       _ = consumeIf(";")
     }
     guard consumeIf("}") else {
@@ -77,6 +80,22 @@ extension RawBodyParser {
   private var isStatementBoundary: Bool {
     guard let text = currentText else { return true }
     return text == "}" || text == ";" || text == "else"
+  }
+
+  /// An `invariant` or `decreases` above something that is not a loop governs nothing. Silently
+  /// ignoring it would let a misplaced invariant look like a proved one.
+  private func requireLoopDirectivesGovernALoop(
+    _ directives: [RawAnnotation],
+    statement: ParsedStatement
+  ) throws {
+    if case .whileLoop = statement { return }
+    guard let stray = directives.first(where: { $0.kind == .invariant || $0.kind == .decreases })
+    else { return }
+    throw RawBodyParseError(
+      code: "semantic.body.directive-without-loop",
+      message: "'\(stray.kind.rawValue)' applies to a loop, and the statement below it is not one.",
+      span: stray.span
+    )
   }
 
   /// `assert` and `assume` directives above a statement, as statements in their own right.

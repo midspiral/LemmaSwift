@@ -52,8 +52,13 @@ func reportsKnownUnsupportedSyntaxWithoutRejectingExtraction() throws {
 }
 
 @Test
-func rejectsLoopDirectivesUntilLoopRawIRExists() {
+func rejectsLoopDirectivesThatGovernNoLoop() {
   let source = #"""
+    //@ contract Identity.
+    //@ pure
+    //@ verify
+    //@ requires value >= 0
+    //@ ensures \result >= 0
     func identity(_ value: Int) -> Int {
       //@ invariant true
       return value
@@ -66,5 +71,12 @@ func rejectsLoopDirectivesUntilLoopRawIRExists() {
     moduleName: "Core"
   )
 
-  #expect(file.diagnostics.contains { $0.code == "annotation.loop-directive-unavailable" })
+  // The frontend now records the directive on the statement rather than refusing it outright —
+  // that is what lets a real loop carry one. Whether it governs anything is a question about the
+  // statement below it, so it is answered where the body is parsed.
+  #expect(file.diagnostics.isEmpty)
+
+  let resolved = SemanticResolver(defaultModuleName: "Core")
+    .resolve(RawExtractionBundle(files: [file]))
+  #expect(resolved.diagnostics.contains { $0.code == "semantic.body.directive-without-loop" })
 }

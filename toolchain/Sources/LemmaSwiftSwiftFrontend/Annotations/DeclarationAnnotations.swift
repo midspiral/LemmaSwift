@@ -21,12 +21,19 @@ extension DeclarationScanner {
     )
     let body = parsedAnnotations(preceding: bodyFirstToken, placement: .bodyPrefix)
 
-    if !leading.isEmpty, !body.isEmpty {
-      reportMixedPlacement(span: body.first?.span)
+    // A statement directive above the body's first statement is not a second contract — it
+    // governs that statement, and the body preserver has already recorded it there. Counting it
+    // as a body-prefix contract made `//@ assert` illegal as the first line of any function that
+    // has a leading contract, which is where a proof step most naturally goes.
+    let bodyContract = body.filter { !$0.kind.governsAStatement }
+
+    if !leading.isEmpty, !bodyContract.isEmpty {
+      reportMixedPlacement(span: bodyContract.first?.span)
       return []
     }
 
-    let annotations = leading.isEmpty ? body : leading
+
+    let annotations = leading.isEmpty ? bodyContract : leading
     validateAnnotations(annotations, declarationKind: declarationKind, hasBody: hasBody)
     return annotations
   }

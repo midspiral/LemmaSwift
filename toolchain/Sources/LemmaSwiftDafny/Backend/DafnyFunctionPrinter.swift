@@ -183,10 +183,13 @@ struct DafnyFunctionPrinter {
       let elseText = try renderBody(elseBody, printer: &printer, span: branchSpan)
       return "if \(test) then\n\(indented(thenText))\nelse\n\(indented(elseText))"
 
-    case .proofStep(_, _, let proofSpan):
-      throw DafnyBackendError.unsupportedStatement(
-        description: "a proof step", span: proofSpan
-      )
+    case .proofStep(let step, let claim, _):
+      // Dafny allows a statement to prefix an expression in a function body, which is how a proof
+      // step survives without forcing the whole declaration into method form.
+      let keyword = step == .assert ? "assert" : "assume {:axiom}"
+      let rendered = try printer.render(claim)
+      let remainder = try renderBody(rest, printer: &printer, span: span)
+      return "\(keyword) \(rendered);\n\(remainder)"
 
     case .whileLoop(_, _, _, _, let loopSpan):
       throw DafnyBackendError.unsupportedStatement(description: "a loop", span: loopSpan)

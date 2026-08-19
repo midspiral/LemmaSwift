@@ -46,6 +46,18 @@ public enum AnnotationKind: String, Codable, CaseIterable, Equatable, Hashable, 
 
 /// Where the annotation was written, which decides what it is allowed to talk about:
 /// a leading annotation sees the declaration's signature, a body-prefix one sees locals.
+extension AnnotationKind {
+  /// Whether this directive is about the statement below it rather than about the declaration.
+  /// Those are recorded on the statement by the body preserver, so the declaration's own
+  /// annotation rules must not also claim them.
+  public var governsAStatement: Bool {
+    switch self {
+    case .invariant, .decreases, .assert, .assume: true
+    case .contract, .verify, .requires, .ensures, .pure, .extern: false
+    }
+  }
+}
+
 public enum AnnotationPlacement: String, Codable, Equatable, Sendable {
   case declarationLeading
   case bodyPrefix
