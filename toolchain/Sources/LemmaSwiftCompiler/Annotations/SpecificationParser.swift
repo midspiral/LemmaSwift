@@ -41,7 +41,9 @@ struct SpecificationExpressionParser {
   /// Folds binary operators of at least `minimumPrecedence` around operands supplied by
   /// `parsePrefix`/`parsePostfix`.
   mutating func parseExpression(minimumPrecedence: Int) throws -> SpecificationExpression {
+    lastOperandWasParenthesised = false
     var left = try parsePrefix()
+    var leftWasGrouped = lastOperandWasParenthesised
     left = try parsePostfix(left)
 
     while case .symbol(let operation) = current.kind,
@@ -49,8 +51,28 @@ struct SpecificationExpressionParser {
       precedence >= minimumPrecedence
     {
       advance()
+      lastOperandWasParenthesised = false
       let right = try parseRightOperand(of: operation, at: precedence)
+      let rightWasGrouped = lastOperandWasParenthesised
+
+      // Comparisons do not chain. `a == b < c` reads as if it compared three things and would
+      // silently mean `a == (b < c)` — a Bool compared to a Bool. LemmaScript rejects it, so
+      // this does too rather than accepting the same text with a different meaning.
+      //
+      // The operands are what is examined, not the next token: `<` binds tighter than `==`, so
+      // by the time the loop comes round again the second comparison has already been folded
+      // into the right operand and there is nothing left to look ahead at.
+      if Self.nonAssociative.contains(operation),
+        (isComparison(left) && !leftWasGrouped) || (isComparison(right) && !rightWasGrouped)
+      {
+        throw error(
+          "Comparison operators cannot be chained; parenthesise to say which is meant",
+          at: current.start
+        )
+      }
+
       left = makeBinary(operation: operation, left: left, right: right)
+      leftWasGrouped = false
     }
 
     return left
@@ -154,5 +176,24 @@ struct SpecificationExpressionParser {
   // Must stay private to this parser. The body grammar folds every operator to the left;
   // if it ever picked up this set, `a ==> b ==> c` would silently re-associate from
   // a ==> (b ==> c) to (a ==> b) ==> c — a different truth function in a verifier.
-  private static let rightAssociative: Set<String> = ["==>"]
+  /// Both implication and equivalence associate to the right, matching LemmaScript. Identical
+  /// contract text has to build the identical tree in both toolchains, or the same words would
+  /// certify different propositions.
+  private static let rightAssociative: Set<String> = ["==>", "<==>"]
+
+  /// Set by `parsePrefix` when the operand it just read was a parenthesised group. The tree
+  /// cannot record that, and it is the only thing distinguishing `a == (b < c)` — which the
+  /// author chose — from `a == b < c`, which they almost certainly did not.
+  var lastOperandWasParenthesised = false
+
+  /// Whether an operand is a comparison. Parenthesisation is tracked separately, because the
+  /// tree cannot show it and `a == (b < c)` is something the author chose to say.
+  private func isComparison(_ expression: SpecificationExpression) -> Bool {
+    expression.kind == .binary && Self.nonAssociative.contains(expression.value ?? "")
+  }
+
+  /// Equality and ordering, which chain in neither toolchain.
+  private static let nonAssociative: Set<String> = [
+    "===", "!==", "==", "!=", "<", "<=", ">", ">=",
+  ]
 }

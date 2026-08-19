@@ -42,3 +42,38 @@ func rejectsResultOutsideEnsures() throws {
     )
   }
 }
+
+/// The tree's shape without spans, which differ legitimately between two spellings of the same
+/// thing — `nil` is shorter than `undefined`, and parentheses move every offset after them.
+private func shape(_ expression: SpecificationExpression) -> String {
+  let children = expression.children.map(shape).joined(separator: ",")
+  return "\(expression.kind)(\(expression.value ?? ""))[\(children)]"
+}
+
+@Test
+func acceptsNilAsWellAsUndefinedForAbsence() throws {
+  // A Swift author writes `nil` on the next line of the same function; a contract ported from
+  // LemmaScript says `undefined`. Both have to mean absence.
+  let parser = SpecificationParser()
+  let withNil = try parser.parse("value != nil")
+  let withUndefined = try parser.parse("value != undefined")
+  #expect(shape(withNil) == shape(withUndefined))
+}
+
+@Test
+func refusesChainedComparisons() throws {
+  // `a == b < c` would silently mean `a == (b < c)`. LemmaScript rejects it outright, so the
+  // same text must not quietly become a different proposition here.
+  #expect(throws: (any Error).self) { try SpecificationParser().parse("a == b < c") }
+  #expect(throws: (any Error).self) { try SpecificationParser().parse("x < y < z") }
+  // Parenthesised, the author has said which they meant.
+  _ = try SpecificationParser().parse("a == (b < c)")
+}
+
+@Test
+func associatesImplicationAndEquivalenceToTheRight() throws {
+  // Identical contract text has to build the identical tree in both toolchains.
+  let parser = SpecificationParser()
+  #expect(shape(try parser.parse("a ==> b ==> c")) == shape(try parser.parse("a ==> (b ==> c)")))
+  #expect(shape(try parser.parse("a <==> b <==> c")) == shape(try parser.parse("a <==> (b <==> c)")))
+}

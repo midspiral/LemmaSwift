@@ -11,9 +11,14 @@ extension SpecificationExpressionParser {
 
     switch token.kind {
     case .symbol("!"), .symbol("-"):
+      lastOperandWasParenthesised = false
       return try parseUnary(token)
     case .symbol("("):
-      return try parseParenthesised()
+      // Recorded because the tree cannot show it: `a == (b < c)` and `a == b < c` build the same
+      // node, and only the first is something the author actually said.
+      let grouped = try parseParenthesised()
+      lastOperandWasParenthesised = true
+      return grouped
     default:
       throw error("Expected a specification expression", at: token.start)
     }

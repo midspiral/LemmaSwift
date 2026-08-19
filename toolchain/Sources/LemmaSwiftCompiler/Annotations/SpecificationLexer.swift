@@ -60,10 +60,14 @@ struct SpecificationLexer {
     return SpecificationToken(kind: wordKind(value), start: start, end: index)
   }
 
-  /// `undefined`, `true` and `false` are reserved; every other word is an identifier.
+  /// `nil`, `undefined`, `true` and `false` are reserved; every other word is an identifier.
+  ///
+  /// Absence has two spellings on purpose. `nil` is what a Swift author writes on the next line
+  /// of the same function; `undefined` is what a contract ported from LemmaScript says, and it
+  /// has to keep meaning what it meant.
   private func wordKind(_ value: String) -> SpecificationTokenKind {
     switch value {
-    case "undefined": return .undefined
+    case "undefined", "nil": return .undefined
     case "true", "false": return .boolean(value)
     default: return .identifier(value)
     }
