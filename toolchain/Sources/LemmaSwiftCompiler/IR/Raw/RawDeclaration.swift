@@ -1,0 +1,96 @@
+// A single Swift declaration exactly as the frontend extracted it, before any name or
+// type resolution has happened. Produced by `extract`; `resolve` reads `selection` and
+// `eligibilityIssues` to decide which declarations become verification obligations.
+
+/// One extracted declaration. Every field is a faithful record of the source; nothing
+/// here has been resolved, so a declaration can be well-formed and still unverifiable.
+public struct RawDeclaration: Codable, Equatable, Sendable {
+  public let symbolID: String
+  public let kind: RawDeclarationKind
+  public let name: String
+  public let qualifiedName: String
+  public let parentSymbolID: String?
+  public let modifiers: [String]
+  public let attributes: [String]
+  public let callableSignature: RawCallableSignature?
+  public let nominalSignature: RawNominalSignature?
+  public let annotations: [RawAnnotation]
+  public let selection: RawSelection
+  public let body: RawBody
+  public let eligibilityIssues: [RawEligibilityIssue]
+  public let span: SourceSpan
+
+  public init(
+    symbolID: String,
+    kind: RawDeclarationKind,
+    name: String,
+    qualifiedName: String,
+    parentSymbolID: String?,
+    modifiers: [String] = [],
+    attributes: [String] = [],
+    callableSignature: RawCallableSignature? = nil,
+    nominalSignature: RawNominalSignature? = nil,
+    annotations: [RawAnnotation] = [],
+    selection: RawSelection = .unannotated,
+    body: RawBody = RawBody(status: .absent, syntax: nil),
+    eligibilityIssues: [RawEligibilityIssue] = [],
+    span: SourceSpan
+  ) {
+    self.symbolID = symbolID
+    self.kind = kind
+    self.name = name
+    self.qualifiedName = qualifiedName
+    self.parentSymbolID = parentSymbolID
+    self.modifiers = modifiers
+    self.attributes = attributes
+    self.callableSignature = callableSignature
+    self.nominalSignature = nominalSignature
+    self.annotations = annotations
+    self.selection = selection
+    self.body = body
+    self.eligibilityIssues = eligibilityIssues
+    self.span = span
+  }
+}
+
+/// The declaration forms the extractor recognises. Anything else is skipped entirely
+/// rather than recorded as an unsupported declaration.
+public enum RawDeclarationKind: String, Codable, Equatable, Sendable {
+  case structure
+  case `class`
+  case enumeration
+  case `protocol`
+  case `extension`
+  case typeAlias
+  case enumCase
+  case freeFunction
+  case staticMethod
+  case instanceMethod
+  case initializer
+  case computedProperty
+  case storedProperty
+  case protocolRequirement
+}
+
+/// Why a declaration is in the bundle. `contractOnly` declarations contribute their
+/// pre- and postconditions to callers without having their own body verified.
+public enum RawSelection: String, Codable, Equatable, Sendable {
+  case unannotated
+  case contractOnly
+  case selected
+  case external
+}
+
+/// A reason this declaration cannot be verified, recorded at extraction time so the
+/// frontend can fail closed with a precise message instead of deferring to `resolve`.
+public struct RawEligibilityIssue: Codable, Equatable, Sendable {
+  public let code: String
+  public let message: String
+  public let span: SourceSpan?
+
+  public init(code: String, message: String, span: SourceSpan? = nil) {
+    self.code = code
+    self.message = message
+    self.span = span
+  }
+}

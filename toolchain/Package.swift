@@ -1,0 +1,76 @@
+// swift-tools-version: 6.1
+
+import PackageDescription
+
+let package = Package(
+  name: "LemmaSwiftToolchain",
+  platforms: [.macOS(.v13)],
+  products: [
+    .library(name: "LemmaSwiftCompiler", targets: ["LemmaSwiftCompiler"]),
+    .library(name: "LemmaSwiftSwiftFrontend", targets: ["LemmaSwiftSwiftFrontend"]),
+    .library(name: "LemmaSwiftDafny", targets: ["LemmaSwiftDafny"]),
+    .library(name: "LemmaSwiftWorkspace", targets: ["LemmaSwiftWorkspace"]),
+    .executable(name: "lemmaswift", targets: ["LemmaSwiftCLI"]),
+  ],
+  dependencies: [
+    .package(
+      url: "https://github.com/swiftlang/swift-syntax.git",
+      exact: "601.0.1"
+    )
+  ],
+  targets: [
+    .target(name: "LemmaSwiftCompiler"),
+    .target(
+      name: "LemmaSwiftSwiftFrontend",
+      dependencies: [
+        "LemmaSwiftCompiler",
+        .product(name: "SwiftDiagnostics", package: "swift-syntax"),
+        .product(name: "SwiftParser", package: "swift-syntax"),
+        .product(name: "SwiftParserDiagnostics", package: "swift-syntax"),
+        .product(name: "SwiftSyntax", package: "swift-syntax"),
+      ]
+    ),
+    .target(
+      name: "LemmaSwiftDafny",
+      dependencies: ["LemmaSwiftCompiler"]
+    ),
+    .target(
+      name: "LemmaSwiftWorkspace",
+      dependencies: ["LemmaSwiftCompiler"]
+    ),
+    .executableTarget(
+      name: "LemmaSwiftCLI",
+      dependencies: [
+        "LemmaSwiftCompiler",
+        "LemmaSwiftDafny",
+        "LemmaSwiftSwiftFrontend",
+        "LemmaSwiftWorkspace",
+      ]
+    ),
+    .testTarget(
+      name: "LemmaSwiftCompilerTests",
+      dependencies: ["LemmaSwiftCompiler"]
+    ),
+    .testTarget(
+      name: "LemmaSwiftSwiftFrontendTests",
+      dependencies: ["LemmaSwiftCompiler", "LemmaSwiftSwiftFrontend"]
+    ),
+    .testTarget(
+      name: "LemmaSwiftDafnyTests",
+      dependencies: ["LemmaSwiftCompiler", "LemmaSwiftDafny"]
+    ),
+    .testTarget(
+      name: "LemmaSwiftWorkspaceTests",
+      dependencies: ["LemmaSwiftWorkspace"]
+    ),
+    .testTarget(
+      name: "LemmaSwiftEndToEndTests",
+      dependencies: [
+        "LemmaSwiftCompiler",
+        "LemmaSwiftSwiftFrontend",
+        "LemmaSwiftWorkspace",
+      ]
+    ),
+  ],
+  swiftLanguageModes: [.v6]
+)

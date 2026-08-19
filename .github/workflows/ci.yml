@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-14
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure XcodeGen is available
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Build Swift toolchain
+        run: ./scripts/swift-toolchain-build.sh
+
+      - name: Test Swift toolchain
+        run: ./scripts/swift-toolchain-test.sh
+
+      - name: Check generated project drift
+        run: ./scripts/check-generation-drift.sh
+
+      - name: Build example app
+        run: ./scripts/build-example.sh
+
+      - name: Ensure Dafny 4.11.0 is available
+        run: |
+          if ! command -v dafny >/dev/null 2>&1; then
+            brew install dafny
+          fi
+          installed=$(dafny --version | head -1 | tr -d '[:space:]')
+          if [ "$installed" != "4.11.0" ]; then
+            echo "LemmaSwift pins Dafny 4.11.0; found $installed" >&2
+            exit 1
+          fi
+
+      - name: LemmaSwift check
+        run: ./scripts/lemmaswift-check.sh
+
+      - name: Dafny verify
+        run: ./scripts/dafny-verify.sh
+
+      - name: Dafny audit
+        run: ./scripts/dafny-audit.sh

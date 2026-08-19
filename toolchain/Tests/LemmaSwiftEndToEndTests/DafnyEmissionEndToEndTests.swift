@@ -1,0 +1,834 @@
+// The whole pipeline in one assertion: annotated Swift in, Dafny out. These tests do not
+// run Dafny — they pin the text handed to it, which is what the tool is responsible for.
+
+import Foundation
+import LemmaSwiftCompiler
+import LemmaSwiftDafny
+import LemmaSwiftSwiftFrontend
+import Testing
+
+private func emitDafny(for source: String) throws -> String {
+  let raw = SwiftSourceFrontend().parse(
+    source: source, sourcePath: "Rules.swift", moduleName: "Core"
+  )
+  let typed = try SemanticResolver(defaultModuleName: "Core")
+    .resolveOrThrow(RawExtractionBundle(files: [raw]))
+  let lowered = try VerificationLowerer().lowerOrThrow(typed)
+  return try DafnyBackend().emit(lowered)
+}
+
+@Test
+func emitsCheckedArithmeticAndRangeObligationsForAScalarFunction() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract One past the completed count, never past the maximum.
+        //@ pure
+        //@ verify
+        //@ requires completed >= 0
+        //@ requires maximum > 0
+        //@ ensures \\result >= 1
+        //@ ensures \\result <= maximum
+        public static func attemptNumber(completed: Int, maximum: Int) -> Int {
+          if completed >= maximum {
+            return maximum
+          } else {
+            return completed + 1
+          }
+        }
+      }
+      """
+  )
+
+  // Swift's fixed-width integers become Dafny `int` plus an explicit range predicate, so a
+  // value Swift could not hold is not a value the proof is allowed to assume.
+  #expect(dafny.contains("ghost predicate InInt64(value: int)"))
+  #expect(dafny.contains("requires InInt64(completed)"))
+  #expect(dafny.contains("requires InInt64(maximum)"))
+
+  // Addition traps in Swift, so it must go through the checked operator rather than `+`.
+  #expect(dafny.contains("function AddInt64(left: int, right: int): int"))
+  #expect(dafny.contains("requires InInt64(left + right)"))
+  #expect(dafny.contains("AddInt64(completed, 1)"))
+
+  // The author's contract survives, and `\result` becomes the function applied to itself.
+  #expect(dafny.contains("requires (completed >= 0)"))
+  #expect(dafny.contains("ensures (WordRules_attemptNumber" ) == false)
+  #expect(dafny.contains("ensures (Rules_attemptNumber(completed, maximum) <= maximum)"))
+  #expect(dafny.contains("ensures InInt64(Rules_attemptNumber(completed, maximum))"))
+}
+
+@Test
+func emissionIsDeterministic() throws {
+  let source = """
+    public enum Rules {
+      //@ contract Doubles a count.
+      //@ pure
+      //@ verify
+      //@ requires value >= 0
+      //@ ensures \\result >= value
+      public static func doubled(value: Int) -> Int {
+        return value + value
+      }
+    }
+    """
+  #expect(try emitDafny(for: source) == (try emitDafny(for: source)))
+}
+
+@Test
+func emitsSequencesWithLengthAndElementObligations() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract How many values there are.
+        //@ pure
+        //@ verify
+        //@ ensures \\result >= 0
+        public static func total(values: [Int]) -> Int {
+          return values.count
+        }
+
+        //@ contract The first value.
+        //@ pure
+        //@ verify
+        //@ requires values.length >= 1
+        //@ ensures \\result == values[0]
+        public static func head(values: [Int]) -> Int {
+          return values[0]
+        }
+      }
+      """
+  )
+  #expect(dafny.contains("values: seq<int>"))
+  // A Swift array's count is an Int, so its length is bounded; Dafny's |s| is an unbounded nat
+  // and `count` would otherwise be unrepresentable.
+  #expect(dafny.contains("requires InInt64(|values|)"))
+  // Every element carries its element type's obligation.
+  #expect(dafny.contains("forall lemmaIndex0 :: 0 <= lemmaIndex0 < |values| ==> InInt64(values[lemmaIndex0])"))
+  // Indexing goes through the checked helper, so Swift's trap becomes a proof obligation.
+  #expect(dafny.contains("function SeqIndex<T>(elements: seq<T>, index: int): T"))
+  #expect(dafny.contains("SeqIndex(values, 0)"))
+  #expect(dafny.contains("|values|"))
+}
+
+@Test
+func twoVerifiedFilesDoNotCollideInOneDafnyProgram() throws {
+  // dfyconfig globs the whole proof tree into a single Dafny program, and every file carries
+  // its own integer prelude. Without per-file modules the second file fails to resolve with
+  // "Duplicate member name: AddInt64" — so the toolchain worked only for exactly one source.
+  func emit(named name: String) throws -> String {
+    let source = """
+      public enum Rules {
+        //@ contract Adds one to a bounded count.
+        //@ pure
+        //@ verify
+        //@ requires value >= 0
+        //@ requires value <= 100
+        //@ ensures \\result >= value
+        public static func bumped(value: Int) -> Int {
+          return value + 1
+        }
+      }
+      """
+    let raw = SwiftSourceFrontend().parse(source: source, sourcePath: name, moduleName: "Core")
+    let typed = try SemanticResolver(defaultModuleName: "Core")
+      .resolveOrThrow(RawExtractionBundle(files: [raw]))
+    return try DafnyBackend().emit(try VerificationLowerer().lowerOrThrow(typed))
+  }
+
+  let first = try emit(named: "Alpha.swift")
+  let second = try emit(named: "Beta.swift")
+
+  #expect(first.contains("module Core_Alpha {"))
+  #expect(second.contains("module Core_Beta {"))
+
+  // The prelude may repeat, but only inside a module — never at top level, where it would
+  // collide with the other file's copy.
+  for text in [first, second] {
+    let topLevel = text.split(separator: "\n", omittingEmptySubsequences: false)
+      .filter { $0.hasPrefix("function ") || $0.hasPrefix("const ") || $0.hasPrefix("ghost ") }
+    #expect(topLevel.isEmpty, "declarations must be nested in a module, found: \(topLevel)")
+  }
+}
+
+@Test
+func emitsCallsBetweenVerifiedFunctions() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Clamps a count to a maximum.
+        //@ pure
+        //@ verify
+        //@ requires value >= 0
+        //@ requires limit >= 0
+        //@ ensures \\result <= limit
+        public static func clamped(value: Int, limit: Int) -> Int {
+          if value >= limit {
+            return limit
+          } else {
+            return value
+          }
+        }
+
+        //@ contract Delegates to the clamp rule.
+        //@ pure
+        //@ verify
+        //@ requires completed >= 0
+        //@ requires maximum >= 1
+        //@ ensures \\result <= maximum
+        public static func attemptNumber(completed: Int, maximum: Int) -> Int {
+          return Rules.clamped(value: completed, limit: maximum)
+        }
+      }
+      """
+  )
+  // The call is emitted by the callee's Dafny name, not its symbol ID, which is not an identifier.
+  #expect(dafny.contains("Rules_clamped(completed, maximum)"))
+  #expect(!dafny.contains("Core::"))
+}
+
+@Test
+func refusesCallsItCannotName() throws {
+  // An unknown callee is refused at resolution rather than emitted as a name that would not
+  // resolve in Dafny — the tool must not produce a proof about a function it never saw.
+  let source = """
+    public enum Rules {
+      //@ contract Calls something that does not exist.
+      //@ pure
+      //@ verify
+      //@ requires value >= 0
+      //@ ensures \\result >= 0
+      public static func broken(value: Int) -> Int {
+        return Rules.missing(value: value)
+      }
+    }
+    """
+  #expect(throws: (any Error).self) { try emitDafny(for: source) }
+}
+
+@Test
+func rejectsAMisspelledArgumentLabel() throws {
+  let source = """
+    public enum Rules {
+      //@ contract Identity.
+      //@ pure
+      //@ verify
+      //@ requires value >= 0
+      //@ ensures \\result >= 0
+      public static func identity(value: Int) -> Int {
+        return value
+      }
+
+      //@ contract Calls with the wrong label.
+      //@ pure
+      //@ verify
+      //@ requires value >= 0
+      //@ ensures \\result >= 0
+      public static func caller(value: Int) -> Int {
+        return Rules.identity(amount: value)
+      }
+    }
+    """
+  #expect(throws: (any Error).self) { try emitDafny(for: source) }
+}
+
+@Test
+func emitsQuantifiedContractsOverSequenceContents() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract The first value, when every value is non-negative.
+        //@ pure
+        //@ verify
+        //@ requires values.length >= 1
+        //@ requires forall(i, 0 <= i && i < values.length ==> values[i] >= 0)
+        //@ ensures \\result >= 0
+        public static func head(values: [Int]) -> Int {
+          return values[0]
+        }
+      }
+      """
+  )
+  // The binder is an unbounded int — a quantified index is not a value the program holds — and
+  // the whole quantifier is parenthesised so Dafny's `::` cannot swallow a following conjunct.
+  #expect(dafny.contains("(forall i: int :: "))
+  #expect(dafny.contains("SeqIndex(values, i) >= 0"))
+}
+
+@Test
+func refusesQuantifiersOutsideAContract() throws {
+  // A quantifier is a specification form. Allowing one in a body would imply the program can
+  // evaluate it, which Swift cannot.
+  let source = """
+    public enum Rules {
+      //@ contract Tries to quantify in a body.
+      //@ pure
+      //@ verify
+      //@ requires value >= 0
+      //@ ensures \\result >= 0
+      public static func broken(value: Int) -> Int {
+        return forall(i, i >= 0)
+      }
+    }
+    """
+  #expect(throws: (any Error).self) { try emitDafny(for: source) }
+}
+
+@Test
+func emitsTheEarlyReturnShapeSwiftIsActuallyWrittenIn() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Clamps into a range.
+        //@ pure
+        //@ verify
+        //@ requires low <= high
+        //@ ensures \\result >= low
+        //@ ensures \\result <= high
+        public static func clamp(value: Int, low: Int, high: Int) -> Int {
+          if value < low {
+            return low
+          }
+          if value > high {
+            return high
+          }
+          return value
+        }
+      }
+      """
+  )
+  // Two sequential early returns become nested if/else: the branch that returns leaves nothing
+  // to fall through to, so the statements after it are exactly the other branch.
+  #expect(dafny.contains("if (value < low) then"))
+  #expect(dafny.contains("if (value > high) then"))
+}
+
+@Test
+func emitsGuardAsItsNegatedBranch() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Guards a floor, then returns the value.
+        //@ pure
+        //@ verify
+        //@ requires low >= 0
+        //@ ensures \\result >= low
+        public static func atLeast(value: Int, low: Int) -> Int {
+          guard value >= low else {
+            return low
+          }
+          return value
+        }
+      }
+      """
+  )
+  // `guard c else { ... }` is `if !c { ... }` with the same proof, so it is desugared in the
+  // parser rather than carried through every later stage as its own form.
+  #expect(dafny.contains("if (!(value >= low)) then"))
+}
+
+@Test
+func emitsAMethodWhenTheBodyReassignsALocal() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Adds a bonus when the score clears the bar.
+        //@ pure
+        //@ verify
+        //@ requires score >= 0
+        //@ requires score <= 1000
+        //@ ensures \\result >= score
+        public static func awarded(score: Int) -> Int {
+          var total = score
+          if score >= 100 {
+            total = score + 10
+          }
+          return total
+        }
+      }
+      """
+  )
+  // Dafny functions are expressions, so reassignment forces a method — and `\result` becomes
+  // the named out-parameter rather than the function applied to itself.
+  #expect(dafny.contains("method Rules_awarded(score: int) returns (lemmaResult: int)"))
+  #expect(dafny.contains("ensures (lemmaResult >= score)"))
+  #expect(dafny.contains("total := AddInt64(score, 10);"))
+}
+
+@Test
+func refusesToCallAFunctionThatHadToBecomeAMethod() throws {
+  // A Dafny method cannot appear in an expression. Refusing names the cause; emitting would
+  // produce Dafny that does not resolve.
+  let source = """
+    public enum Rules {
+      //@ contract Reassigns, so it becomes a method.
+      //@ pure
+      //@ verify
+      //@ requires value >= 0
+      //@ ensures \\result >= 0
+      public static func bumped(value: Int) -> Int {
+        var total = value
+        if value >= 1 {
+          total = value
+        }
+        return total
+      }
+
+      //@ contract Tries to call it.
+      //@ pure
+      //@ verify
+      //@ requires value >= 0
+      //@ ensures \\result >= 0
+      public static func caller(value: Int) -> Int {
+        return Rules.bumped(value: value)
+      }
+    }
+    """
+  #expect(throws: (any Error).self) { try emitDafny(for: source) }
+}
+
+@Test
+func emitsLoopsWithTheInvariantsWrittenAboveThem() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Counts how many values clear the bar.
+        //@ pure
+        //@ verify
+        //@ requires bar >= 0
+        //@ ensures \\result >= 0
+        //@ ensures \\result <= values.length
+        public static func countAtLeast(values: [Int], bar: Int) -> Int {
+          var index = 0
+          var count = 0
+          //@ invariant 0 <= index && index <= values.length
+          //@ invariant 0 <= count && count <= index
+          //@ decreases values.length - index
+          while index < values.count {
+            if values[index] >= bar {
+              count = count + 1
+            }
+            index = index + 1
+          }
+          return count
+        }
+      }
+      """
+  )
+  // The directives live in comments inside the body, which swift-syntax carries as trivia — the
+  // Raw IR records them on the statement so they can reach here at all.
+  #expect(dafny.contains("while (index < |values|)"))
+  #expect(dafny.contains("invariant ((0 <= index) && (index <= |values|))"))
+  #expect(dafny.contains("invariant ((0 <= count) && (count <= index))"))
+  #expect(dafny.contains("decreases "))
+  // A loop forces the statement form, and indexing inside it still goes through the checked helper.
+  #expect(dafny.contains("method Rules_countAtLeast"))
+  #expect(dafny.contains("SeqIndex(values, index)"))
+}
+
+@Test
+func emitsProofStepsWrittenInsideABody() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Doubles a bounded count, stepping through the proof.
+        //@ pure
+        //@ verify
+        //@ requires value >= 0
+        //@ requires value <= 100
+        //@ ensures \\result >= value
+        public static func doubled(value: Int) -> Int {
+          var total = value
+          //@ assert total >= 0
+          total = total + value
+          //@ assert total >= value
+          return total
+        }
+      }
+      """
+  )
+  // A proof step written above a statement runs before it, so it becomes a statement of its own.
+  #expect(dafny.contains("assert (total >= 0);"))
+  #expect(dafny.contains("assert (total >= value);"))
+}
+
+@Test
+func marksAssumptionsAsDeliberateAxioms() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Takes a bound on trust.
+        //@ pure
+        //@ verify
+        //@ requires value >= 0
+        //@ ensures \\result >= 0
+        public static func trusted(value: Int) -> Int {
+          var total = value
+          //@ assume total <= 100
+          total = total
+          return total
+        }
+      }
+      """
+  )
+  // `{:axiom}` records the assumption as deliberate. Without it Dafny warns, and the workspace
+  // treats warnings as errors — the attribute is what keeps `assume` usable and explicit.
+  #expect(dafny.contains("assume {:axiom} (total <= 100);"))
+}
+
+@Test
+func emitsUserDefinedStructsAsDatatypesCarryingTheirFieldsObligations() throws {
+  let dafny = try emitDafny(
+    for: """
+      public struct Score {
+        public let made: Int
+        public let total: Int
+      }
+
+      public enum Rules {
+        //@ contract How many guesses are still available.
+        //@ pure
+        //@ verify
+        //@ requires score.made >= 0
+        //@ requires score.made <= score.total
+        //@ ensures \\result >= 0
+        public static func remaining(score: Score) -> Int {
+          return score.total - score.made
+        }
+      }
+      """
+  )
+  #expect(dafny.contains("datatype Score = Score(made: int, total: int)"))
+  #expect(dafny.contains("score.total"))
+  // A Dafny datatype's fields are unbounded, so Swift's bounds have to cross the type boundary
+  // explicitly — without this, arithmetic on a field cannot be shown to stay in range.
+  #expect(dafny.contains("requires InInt64(score.made) && InInt64(score.total)"))
+}
+
+@Test
+func refusesNamedTypesTheModuleDoesNotDeclare() throws {
+  // An undeclared type has no datatype to refer to. Spelling it would claim a meaning nothing
+  // in this module established.
+  let source = """
+    public enum Rules {
+      //@ contract Takes text.
+      //@ pure
+      //@ verify
+      //@ ensures \\result >= 0
+      public static func length(puzzle: Puzzle) -> Int {
+        return 0
+      }
+    }
+    """
+  #expect(throws: (any Error).self) { try emitDafny(for: source) }
+}
+
+@Test
+func emitsInstanceMethodsAsFunctionsOfTheirReceiver() throws {
+  let dafny = try emitDafny(
+    for: """
+      public struct Score {
+        public let made: Int
+        public let total: Int
+
+        //@ contract How many guesses are still available.
+        //@ pure
+        //@ verify
+        //@ requires self.made >= 0
+        //@ requires self.made <= self.total
+        //@ ensures \\result >= 0
+        public func remaining() -> Int {
+          return self.total - self.made
+        }
+      }
+      """
+  )
+  // A prover has no notion of a receiver, so the method is verified as a function of the value it
+  // is called on — sound precisely because the subset admits only immutable structs.
+  #expect(dafny.contains("function Score_remaining(self: Score): int"))
+  #expect(dafny.contains("requires InInt64(self.made) && InInt64(self.total)"))
+  #expect(dafny.contains("SubtractInt64(self.total, self.made)"))
+}
+
+@Test
+func dispatchesInstanceMethodsAndComputedPropertiesOnTheirReceiver() throws {
+  let dafny = try emitDafny(
+    for: """
+      public struct Score {
+        public let made: Int
+        public let total: Int
+
+        //@ contract Guesses still available.
+        //@ pure
+        //@ verify
+        //@ requires self.made >= 0
+        //@ requires self.made <= self.total
+        //@ ensures \\result >= 0
+        public func remaining() -> Int {
+          return self.total - self.made
+        }
+
+        //@ contract Guesses still available, as a property.
+        //@ pure
+        //@ verify
+        //@ requires self.made >= 0
+        //@ requires self.made <= self.total
+        //@ ensures \\result >= 0
+        public var left: Int {
+          return self.total - self.made
+        }
+      }
+
+      public enum Rules {
+        //@ contract Calls the method.
+        //@ pure
+        //@ verify
+        //@ requires score.made >= 0
+        //@ requires score.made <= score.total
+        //@ ensures \\result >= 0
+        public static func viaMethod(score: Score) -> Int {
+          return score.remaining()
+        }
+
+        //@ contract Reads the property.
+        //@ pure
+        //@ verify
+        //@ requires score.made >= 0
+        //@ requires score.made <= score.total
+        //@ ensures \\result >= 0
+        public static func viaProperty(score: Score) -> Int {
+          return score.left
+        }
+      }
+      """
+  )
+  // The receiver becomes the leading argument in both spellings.
+  #expect(dafny.contains("Score_remaining(score)"))
+  #expect(dafny.contains("Score_left(score)"))
+  #expect(dafny.contains("function Score_remaining(self: Score): int"))
+  #expect(dafny.contains("function Score_left(self: Score): int"))
+}
+
+@Test
+func admitsStringsOnlyOverASCIIAndSaysSo() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract A guess is complete when it is as long as the answer.
+        //@ pure
+        //@ verify
+        //@ ensures \\result <==> guess.length == answer.length
+        public static func isComplete(guess: String, answer: String) -> Bool {
+          return guess.count == answer.count
+        }
+      }
+      """
+  )
+  #expect(dafny.contains("guess: string"))
+  // Dafny's `string` compares code units; Swift's `String` compares canonical equivalence. Those
+  // agree exactly on ASCII, so the restriction is an obligation the caller discharges, not an
+  // assumption made quietly — and over ASCII `|s|` really is Swift's `count`.
+  #expect(dafny.contains("guess[lemmaIndex0] as int < 128"))
+  #expect(dafny.contains("(|guess| == |answer|)"))
+}
+
+@Test
+func emitsTrustedDeclarationsAsAxiomsAndRecordsThem() throws {
+  let dafny = try emitDafny(
+    for: """
+      public protocol Clock {
+        //@ extern
+        //@ contract The current tick, never negative.
+        //@ ensures \\result >= 0
+        func tick() -> Int
+      }
+
+      public enum Rules {
+        //@ contract Passes a bound through.
+        //@ pure
+        //@ verify
+        //@ requires bound >= 1
+        //@ ensures \\result >= 0
+        public static func next(bound: Int) -> Int {
+          return bound
+        }
+      }
+      """
+  )
+  // `//@ extern` used to parse and then do nothing at all: no axiom, no record, a contract that
+  // constrained no caller. It is now the one place a generated proof asserts without checking.
+  #expect(dafny.contains("function {:axiom} Clock_tick(): int"))
+  #expect(dafny.contains("ensures (Clock_tick() >= 0)"))
+  // And the artifact says so, so a reader sees the hole without consulting anything else.
+  #expect(dafny.contains("TRUSTED, NOT PROVED"))
+  #expect(dafny.contains("//   Clock.tick"))
+}
+
+@Test
+func refusesEqualityOnATypeThatDefinesItsOwn() throws {
+  // Dafny compares datatypes structurally. This `Point` compares only `x`, so two points
+  // differing in `tag` are equal in Swift and different in Dafny — and `a == b ==> a.tag == b.tag`
+  // would be provable here and false in the program.
+  let source = """
+    public struct Point: Equatable {
+      public let x: Int
+      public let tag: Int
+
+      public static func == (lhs: Point, rhs: Point) -> Bool {
+        return lhs.x == rhs.x
+      }
+    }
+
+    public enum Rules {
+      //@ contract Compares two points.
+      //@ pure
+      //@ verify
+      //@ ensures \\result <==> a == b
+      public static func same(a: Point, b: Point) -> Bool {
+        return a == b
+      }
+    }
+    """
+  #expect(throws: (any Error).self) { try emitDafny(for: source) }
+}
+
+@Test
+func comparesStructsWhoseEqualityIsSynthesised() throws {
+  // Synthesised conformance IS structural, so Dafny's `==` models it exactly.
+  let dafny = try emitDafny(
+    for: """
+      public struct Point: Equatable {
+        public let x: Int
+        public let y: Int
+      }
+
+      public enum Rules {
+        //@ contract Two points are the same when both fields match.
+        //@ pure
+        //@ verify
+        //@ ensures \\result <==> a == b
+        public static func same(a: Point, b: Point) -> Bool {
+          return a == b
+        }
+      }
+      """
+  )
+  #expect(dafny.contains("(a == b)"))
+}
+
+@Test
+func aProofStepKeepsTheDeclarationCallableFromContracts() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Doubles, stepping through the proof.
+        //@ pure
+        //@ verify
+        //@ requires value >= 0
+        //@ requires value <= 100
+        //@ ensures \\result >= value
+        public static func doubled(value: Int) -> Int {
+          let total = value + value
+          //@ assert total >= value
+          return total
+        }
+
+        //@ contract Calls it.
+        //@ pure
+        //@ verify
+        //@ requires value >= 0
+        //@ requires value <= 100
+        //@ ensures \\result >= value
+        public static func caller(value: Int) -> Int {
+          return Rules.doubled(value: value)
+        }
+      }
+      """
+  )
+  // Dafny admits a statement prefixing an expression in a function body, so a proof step does not
+  // force method form — which would have made this declaration nameable in no contract at all.
+  #expect(dafny.contains("function Rules_doubled(value: int): int"))
+  #expect(!dafny.contains("method Rules_doubled"))
+  #expect(dafny.contains("assert (total >= value);"))
+  #expect(dafny.contains("Rules_doubled(value)"))
+}
+
+@Test
+func refusesSwiftNamesTheEmitterWouldCollideWith() throws {
+  // The backend introduces `lemmaResult` and `lemmaIndex0`. A Swift parameter of the same name
+  // would be captured by the generated one and the proof would be about the wrong value, with
+  // nothing to show for it.
+  let source = """
+    public enum Rules {
+      //@ contract Uses a reserved name.
+      //@ pure
+      //@ verify
+      //@ requires lemmaResult >= 0
+      //@ ensures \\result >= 0
+      public static func broken(lemmaResult: Int) -> Int {
+        return lemmaResult
+      }
+    }
+    """
+  #expect(throws: (any Error).self) { try emitDafny(for: source) }
+}
+
+@Test
+func emitsRangeForLoopsAsCountedLoops() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Counts values at or above the bar.
+        //@ pure
+        //@ verify
+        //@ requires bar >= 0
+        //@ ensures \\result >= 0
+        //@ ensures \\result <= values.length
+        public static func countAtLeast(values: [Int], bar: Int) -> Int {
+          var count = 0
+          //@ invariant 0 <= count && count <= index
+          for index in 0..<values.count {
+            if values[index] >= bar {
+              count = count + 1
+            }
+          }
+          return count
+        }
+      }
+      """
+  )
+  #expect(dafny.contains("for index := 0 to |values|"))
+  #expect(dafny.contains("invariant ((0 <= count) && (count <= index))"))
+  // A half-open range needs no extra guard: Dafny's own `for` requires lower <= upper, which is
+  // exactly what Swift traps on.
+  #expect(!dafny.contains("assert 0 <= |values|;"))
+}
+
+@Test
+func guardsTheTrapAClosedRangeCanHitAndDafnyWouldNotCatch() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Counts the steps from low to high inclusive.
+        //@ pure
+        //@ verify
+        //@ requires low >= 0
+        //@ requires high >= low
+        //@ requires high <= 100
+        //@ ensures \\result >= 0
+        public static func steps(low: Int, high: Int) -> Int {
+          var count = 0
+          //@ invariant count == step - low
+          for step in low...high {
+            count = count + 1
+          }
+          return count
+        }
+      }
+      """
+  )
+  // `5...4` traps in Swift. Lowered as `for i := 5 to 4 + 1` Dafny needs only 5 <= 5, which
+  // holds — it verifies clean and the program crashes. The stricter bound is asserted.
+  #expect(dafny.contains("assert low <= high;"))
+  #expect(dafny.contains("for step := low to high + 1"))
+}

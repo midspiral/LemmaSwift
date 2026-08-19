@@ -1,0 +1,204 @@
+// Verification IR expressions as Dafny expression text. Every arithmetic operator that can
+// trap in Swift is routed through a checked prelude function, so the Dafny proof carries the
+// same obligations the Swift runtime would enforce.
+
+import LemmaSwiftCompiler
+
+/// What `\result` refers to, and what a recursive mention of the function looks like.
+/// A Dafny function has no result variable, so `\result` in an `ensures` clause has to be
+/// rendered as a call to the function itself with its own parameters.
+struct DafnyFunctionContext {
+  let name: String
+  let parameterNames: [String]
+  /// Methods name their result; functions have none and refer to themselves instead.
+  let resultName: String?
+
+  /// How `\result` is spelled. A Dafny function has no result variable, so a postcondition has
+  /// to name the function applied to its own parameters; a method names its out-parameter.
+  var selfApplication: String {
+    if let resultName { return resultName }
+    return "\(name)(\(parameterNames.joined(separator: ", ")))"
+  }
+}
+
+struct DafnyExpressionPrinter {
+  let context: DafnyFunctionContext
+  /// Maps a callee's stable symbol ID to the Dafny name its function was emitted under. A symbol
+  /// ID is not an identifier — `Core::Rules.f(x:Int)` — so it can never be mangled directly.
+  let callableNames: [String: String]
+  /// Callees emitted as methods. A Dafny method cannot appear in an expression, so calling one
+  /// is refused here rather than emitted as Dafny that would not resolve.
+  let statementFormCallees: Set<String>
+  var requirements = DafnyPreludeRequirements()
+
+  /// Expressions are fully parenthesised rather than emitted at minimum precedence: the text
+  /// is read by a prover, not a person, and a missing parenthesis changes what is proved.
+  mutating func render(_ expression: VerificationExpression) throws -> String {
+    switch expression.kind {
+    case .booleanLiteral(let value):
+      return value ? "true" : "false"
+
+    case .integerLiteral(let value):
+      return value < 0 ? "(\(value))" : "\(value)"
+
+    case .variable(let name):
+      return name
+
+    case .result:
+      return context.selfApplication
+
+    case .unary(let operation, let operand):
+      return try render(operation, operand: operand, resultType: expression.type)
+
+    case .binary(let operation, let left, let right, _, _):
+      return try render(operation, left: left, right: right)
+
+    case .quantifier(let quantifier, let binder, let body):
+      // The binder is an unbounded `int`: a quantified index is not a value the program holds,
+      // and the body bounds it itself. Parenthesised because Dafny's `::` extends as far right
+      // as it can, which would otherwise swallow a following conjunct.
+      let keyword = quantifier == .forAll ? "forall" : "exists"
+      return "(\(keyword) \(binder): int :: \(try render(body)))"
+
+    case .fieldAccess(let base, let field):
+      // A Swift struct becomes a datatype with one constructor, so its stored properties are
+      // that constructor's destructors and are read with the same dot.
+      return "\(try render(base)).\(field)"
+
+    case .stringLiteral, .characterLiteral, .text, .sequenceQuantifier, .constructor,
+      .dictionaryLiteral, .setLiteral, .dictionaryLookup, .dictionaryKeys, .collectionContains:
+      // Unreachable in a correct pipeline: nothing constructs these until their feature lands.
+      // Present so a feature applied halfway fails loudly rather than emitting nothing.
+      throw DafnyBackendError.unsupportedExpression(
+        description: "this expression form has no Dafny emission yet",
+        span: expression.span
+      )
+
+    case .call(let symbolID, let kind, let arguments):
+      return try render(symbolID: symbolID, kind: kind, arguments: arguments, at: expression.span)
+
+    case .nilLiteral:
+      requirements.requireOptional()
+      return "None"
+
+    case .sequenceLiteral(let elements):
+      let rendered = try elements.map { try render($0) }
+      return "[\(rendered.joined(separator: ", "))]"
+
+    case .sequenceCount(let sequence):
+      return "|\(try render(sequence))|"
+
+    case .subscriptAccess(let sequence, let index):
+      // Routed through the checked helper so the in-range obligation is discharged at each use,
+      // matching Swift's trap on an out-of-range subscript.
+      requirements.requireSequenceIndex()
+      return "SeqIndex(\(try render(sequence)), \(try render(index)))"
+    }
+  }
+
+  private mutating func render(
+    _ operation: VerificationUnaryOperator,
+    operand: VerificationExpression,
+    resultType: VerificationType
+  ) throws -> String {
+    let inner = try render(operand)
+    switch operation {
+    case .logicalNot:
+      return "(!\(inner))"
+    case .negate:
+      // Negating the minimum value of a signed type overflows in Swift, so this is checked
+      // rather than emitted as a bare `-`.
+      guard let type = DafnyType.integer(resultType) else {
+        throw DafnyBackendError.unsupportedType(
+          description: DafnyType.description(of: resultType),
+          span: operand.span
+        )
+      }
+      let checked = DafnyCheckedOperator(operation: .negate, type: type)
+      requirements.require(checked)
+      return "\(checked.name)(\(inner))"
+    }
+  }
+
+  private mutating func render(
+    _ operation: VerificationBinaryOperator,
+    left: VerificationExpression,
+    right: VerificationExpression
+  ) throws -> String {
+    let lhs = try render(left)
+    let rhs = try render(right)
+
+    if let arithmetic = Self.arithmetic(operation) {
+      // Swift traps on overflow unconditionally, so the checked form is used regardless of
+      // the IR's hint flags: the flags say where the resolver expected a check, not where
+      // Swift performs one.
+      guard let type = DafnyType.integer(left.type) else {
+        throw DafnyBackendError.unsupportedType(
+          description: DafnyType.description(of: left.type),
+          span: left.span
+        )
+      }
+      let checked = DafnyCheckedOperator(operation: arithmetic, type: type)
+      requirements.require(checked)
+      if arithmetic == .remainder {
+        // The remainder function is defined in terms of the truncating quotient.
+        requirements.require(DafnyCheckedOperator(operation: .divide, type: type))
+      }
+      return "\(checked.name)(\(lhs), \(rhs))"
+    }
+
+    return "(\(lhs) \(Self.symbol(operation)) \(rhs))"
+  }
+
+  private mutating func render(
+    symbolID: String,
+    kind: VerificationCallKind,
+    arguments: [VerificationExpression],
+    at span: SourceSpan
+  ) throws -> String {
+    // Both kinds are callable. A trusted callee is emitted as an axiom carrying its contract, so
+    // the caller still has to discharge its preconditions — what is not checked is whether the
+    // Swift implementation honours the postconditions it claims.
+
+    guard !statementFormCallees.contains(symbolID) else {
+      throw DafnyBackendError.calleeIsStatementForm(symbolID: symbolID, span: span)
+    }
+    guard let name = callableNames[symbolID] else {
+      // Emission is per file, and each file is its own Dafny module, so a callee outside this
+      // module has no name here. Refusing beats emitting a call that would not resolve.
+      throw DafnyBackendError.calleeOutsideModule(symbolID: symbolID, span: span)
+    }
+    let rendered = try arguments.map { try render($0) }
+    return "\(name)(\(rendered.joined(separator: ", ")))"
+  }
+
+  private static func arithmetic(
+    _ operation: VerificationBinaryOperator
+  ) -> DafnyCheckedOperator.Operation? {
+    switch operation {
+    case .add: .add
+    case .subtract: .subtract
+    case .multiply: .multiply
+    case .divide: .divide
+    case .remainder: .remainder
+    default: nil
+    }
+  }
+
+  private static func symbol(_ operation: VerificationBinaryOperator) -> String {
+    switch operation {
+    case .lessThan: "<"
+    case .lessThanOrEqual: "<="
+    case .greaterThan: ">"
+    case .greaterThanOrEqual: ">="
+    case .equal: "=="
+    case .notEqual: "!="
+    case .logicalAnd: "&&"
+    case .logicalOr: "||"
+    case .implies: "==>"
+    case .equivalent: "<==>"
+    case .add, .subtract, .multiply, .divide, .remainder: ""
+    }
+  }
+
+}

@@ -1,0 +1,94 @@
+// The lower stage: turns a resolved TypedModule into backend-neutral verification IR.
+// This file holds the module and function level of the descent; statements and expressions,
+// and the leaf type/operator maps, live in the neighbouring VerificationLowerer files.
+
+/// Lowers resolved Swift semantics to the IR every verification backend consumes.
+///
+/// Lowering never invents diagnostics of its own today — the resolver has already rejected
+/// anything unrepresentable — but each step threads `diagnostics` so a step that later
+/// learns to refuse something does not force six signatures to change.
+public struct VerificationLowerer: Sendable {
+  /// Symbol ID to qualified name for the module being lowered, filled in before the descent
+  /// starts so a nominal type can be lowered to a name rather than to an identifier nothing
+  /// downstream could print.
+  var nominalNames: [String: String] = [:]
+
+  public init() {}
+
+  /// Lowers every function in the module, keeping the module only when no error survived.
+  public func lower(_ typedModule: TypedModule) -> VerificationLoweringResult {
+    guard nominalNames.isEmpty, !typedModule.datatypes.isEmpty else {
+      return lowerConfigured(typedModule)
+    }
+    var configured = self
+    configured.nominalNames = Dictionary(
+      typedModule.datatypes.map { ($0.symbolID, $0.qualifiedName) },
+      uniquingKeysWith: { first, _ in first }
+    )
+    return configured.lowerConfigured(typedModule)
+  }
+
+  private func lowerConfigured(_ typedModule: TypedModule) -> VerificationLoweringResult {
+    var diagnostics: [CompilerDiagnostic] = []
+    let functions = typedModule.functions.compactMap { function in
+      lower(function, diagnostics: &diagnostics)
+    }
+    let orderedDiagnostics = diagnostics.sortedForDeterminism()
+    guard !orderedDiagnostics.contains(where: { $0.severity == .error }) else {
+      return VerificationLoweringResult(module: nil, diagnostics: orderedDiagnostics)
+    }
+    return VerificationLoweringResult(
+      module: VerificationModule(
+        name: typedModule.name,
+        sourceFiles: typedModule.sourceFiles.map {
+          VerificationSourceFile(sourcePath: $0.sourcePath, sourceHash: $0.sourceHash)
+        },
+        datatypes: typedModule.datatypes.map { datatype in
+          VerificationDatatype(
+            symbolID: datatype.symbolID,
+            qualifiedName: datatype.qualifiedName,
+            fields: datatype.fields.map {
+              VerificationParameter(name: $0.localName, type: lower($0.type), span: $0.span)
+            },
+            span: datatype.span
+          )
+        },
+        functions: functions
+      ),
+      diagnostics: orderedDiagnostics
+    )
+  }
+
+  /// Same descent as `lower`, for callers that want the IR or an error and nothing else.
+  public func lowerOrThrow(_ typedModule: TypedModule) throws -> VerificationModule {
+    let result = lower(typedModule)
+    guard let module = result.module, result.succeeded else {
+      throw VerificationLoweringError(diagnostics: result.diagnostics)
+    }
+    return module
+  }
+
+  private func lower(
+    _ function: TypedFunction,
+    diagnostics: inout [CompilerDiagnostic]
+  ) -> VerificationFunction? {
+    guard let requires = lowerExpressions(function.contract.requires, diagnostics: &diagnostics),
+      let ensures = lowerExpressions(function.contract.ensures, diagnostics: &diagnostics),
+      let body = lowerStatements(function.body, diagnostics: &diagnostics)
+    else { return nil }
+    return VerificationFunction(
+      symbolID: function.symbolID,
+      qualifiedName: function.qualifiedName,
+      parameters: function.parameters.map {
+        VerificationParameter(name: $0.localName, type: lower($0.type), span: $0.span)
+      },
+      returnType: lower(function.returnType),
+      contract: VerificationContract(requires: requires, ensures: ensures),
+      body: body,
+      isTrusted: function.isTrusted,
+      sourcePath: function.sourcePath,
+      sourceHash: function.sourceHash,
+      span: function.span
+    )
+  }
+}

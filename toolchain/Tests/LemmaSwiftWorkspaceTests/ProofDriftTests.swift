@@ -1,0 +1,116 @@
+// The property `check` depends on: after a contract changes, the file the prover reads must
+// carry the NEW obligations. Regression test for a real defect — `check` used to call
+// generate(), which preserves an existing proof verbatim, so a changed contract left the old
+// obligations in the .dfy and Dafny happily certified the previous contract.
+
+import Foundation
+import LemmaSwiftWorkspace
+import Testing
+
+private struct Workspace {
+  let root: URL
+  let configuration: LemmaSwiftConfiguration
+  var proofURL: URL { root.appendingPathComponent("Proofs/Core/Score.dfy") }
+
+  init() throws {
+    root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(
+      at: root.appendingPathComponent("Sources/Core"), withIntermediateDirectories: true
+    )
+    try Data("//@ verify\nfunc score() {}\n".utf8)
+      .write(to: root.appendingPathComponent("Sources/Core/Score.swift"))
+    configuration = try LemmaSwiftConfiguration.parse(
+      #"""
+      version = 1
+      [[modules]]
+      name = "Core"
+      sourceRoot = "Sources/Core"
+      proofRoot = "Proofs/Core"
+      """#,
+      baseDirectory: root
+    )
+  }
+
+  func generator(emitting text: String) -> ProofWorkspaceGenerator {
+    ProofWorkspaceGenerator(
+      configuration: configuration,
+      renderer: ClosureDafnyArtifactRenderer { _ in text }
+    )
+  }
+}
+
+@Test
+func aChangedContractReachesTheFileTheProverReads() throws {
+  let workspace = try Workspace()
+  defer { try? FileManager.default.removeItem(at: workspace.root) }
+
+  _ = try workspace.generator(emitting: "lemma Score()\n  ensures true\n{\n}\n").generate()
+
+  // The author adds a proof of their own, which must survive what follows.
+  let withAddition = try String(contentsOf: workspace.proofURL, encoding: .utf8)
+    + "\n// hand-written\nlemma Extra() {}\n"
+  try withAddition.write(to: workspace.proofURL, atomically: true, encoding: .utf8)
+
+  // The contract changes: the emitted text now carries an obligation it did not before.
+  let changed = workspace.generator(emitting: "lemma Score()\n  ensures true\n  ensures 1 <= 2\n{\n}\n")
+  _ = try changed.regenerate()
+
+  let proof = try String(contentsOf: workspace.proofURL, encoding: .utf8)
+  #expect(proof.contains("ensures 1 <= 2"), "the new obligation must reach the verified proof")
+  #expect(proof.contains("hand-written"), "the author's addition must survive regeneration")
+}
+
+@Test
+func generateLeavesAnExistingProofAloneSoCheckMustRegenerate() throws {
+  let workspace = try Workspace()
+  defer { try? FileManager.default.removeItem(at: workspace.root) }
+
+  _ = try workspace.generator(emitting: "lemma Score()\n  ensures true\n{\n}\n").generate()
+
+  // generate() is the no-clobber path and deliberately does NOT carry new text forward.
+  // Pinned so nobody "simplifies" check back onto it: that is exactly the defect this
+  // pair of tests exists to prevent.
+  let changed = workspace.generator(emitting: "lemma Score()\n  ensures true\n  ensures 1 <= 2\n{\n}\n")
+  _ = try changed.generate()
+
+  let proof = try String(contentsOf: workspace.proofURL, encoding: .utf8)
+  #expect(!proof.contains("ensures 1 <= 2"))
+}
+
+@Test
+func regeneratingTwiceChangesNothingTheSecondTime() throws {
+  let workspace = try Workspace()
+  defer { try? FileManager.default.removeItem(at: workspace.root) }
+  let generator = workspace.generator(emitting: "lemma Score()\n  ensures true\n{\n}\n")
+
+  _ = try generator.generate()
+  let seeded = try String(contentsOf: workspace.proofURL, encoding: .utf8)
+
+  // A trailing newline used to survive splitting as an empty line, be re-emitted, and gain another
+  // newline after it — so every run grew the proof and a workspace could never be clean twice.
+  _ = try generator.regenerate()
+  let once = try String(contentsOf: workspace.proofURL, encoding: .utf8)
+  _ = try generator.regenerate()
+  let twice = try String(contentsOf: workspace.proofURL, encoding: .utf8)
+
+  #expect(seeded == once)
+  #expect(once == twice)
+}
+
+@Test
+func aHandWrittenAdditionSurvivesRepeatedRegenerationExactlyOnce() throws {
+  let workspace = try Workspace()
+  defer { try? FileManager.default.removeItem(at: workspace.root) }
+  let generator = workspace.generator(emitting: "lemma Score()\n  ensures true\n{\n}\n")
+  _ = try generator.generate()
+
+  let withAddition = try String(contentsOf: workspace.proofURL, encoding: .utf8)
+    + "\nlemma Hand() {}\n"
+  try withAddition.write(to: workspace.proofURL, atomically: true, encoding: .utf8)
+
+  _ = try generator.regenerate()
+  _ = try generator.regenerate()
+
+  let proof = try String(contentsOf: workspace.proofURL, encoding: .utf8)
+  #expect(proof.components(separatedBy: "lemma Hand()").count - 1 == 1)
+}

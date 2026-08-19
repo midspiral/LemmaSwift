@@ -1,0 +1,179 @@
+// Reads the hand-rolled TOML subset that `lemmaswift.toml` is allowed to use:
+// one `version` key and a sequence of `[[modules]]` tables. Deliberately not a
+// general TOML parser — an unrecognised key must be rejected, not ignored, so a
+// typo fails at load time instead of silently dropping a module from the pipeline.
+
+import Foundation
+
+struct ConfigurationParser {
+  private static let moduleKeys: Set<String> = ["name", "sourceRoot", "proofRoot"]
+
+  private let baseDirectory: URL
+  private var modules: [ModuleConfiguration] = []
+  private var currentModule: [String: String]?
+  private var currentModuleKeys: Set<String> = []
+  private var version: Int?
+  private var sawVersion = false
+
+  init(baseDirectory: URL) {
+    self.baseDirectory = baseDirectory
+  }
+
+  mutating func parse(_ source: String) throws -> LemmaSwiftConfiguration {
+    for (lineIndex, rawLine) in source.split(separator: "\n", omittingEmptySubsequences: false)
+      .enumerated()
+    {
+      try consume(String(rawLine), lineNumber: lineIndex + 1)
+    }
+    try closeCurrentModule()
+    try validate()
+    // The version is pinned rather than echoed: only version 1 survives validation.
+    return LemmaSwiftConfiguration(version: 1, modules: modules, baseDirectory: baseDirectory)
+  }
+
+  private mutating func consume(_ rawLine: String, lineNumber: Int) throws {
+    let line = Self.stripComment(rawLine).trimmingCharacters(in: .whitespaces)
+    guard !line.isEmpty else { return }
+
+    if line == "[[modules]]" {
+      try openModuleTable()
+      return
+    }
+
+    let assignment = try Self.assignment(in: line, lineNumber: lineNumber)
+    if currentModule != nil {
+      try assignModuleValue(key: assignment.key, rawValue: assignment.rawValue)
+    } else {
+      try assignTopLevelValue(key: assignment.key, rawValue: assignment.rawValue)
+    }
+  }
+
+  /// A `[[modules]]` header ends the table before it, so the module it opened is
+  /// validated at the header rather than at the end of the file.
+  private mutating func openModuleTable() throws {
+    try closeCurrentModule()
+    currentModule = [:]
+    currentModuleKeys = []
+  }
+
+  /// The value is kept exactly as written: quoting rules differ between module
+  /// values and the top-level version, so each assignee validates its own.
+  private static func assignment(
+    in line: String,
+    lineNumber: Int
+  ) throws -> ConfigurationAssignment {
+    guard let equals = line.firstIndex(of: "=") else {
+      throw WorkspaceError.invalidConfiguration("Invalid configuration line \(lineNumber).")
+    }
+    return ConfigurationAssignment(
+      key: line[..<equals].trimmingCharacters(in: .whitespaces),
+      rawValue: line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
+    )
+  }
+
+  private mutating func assignModuleValue(key: String, rawValue: String) throws {
+    guard Self.moduleKeys.contains(key) else {
+      throw WorkspaceError.invalidConfiguration(
+        "Unknown module configuration key '\(key)'."
+      )
+    }
+    guard currentModuleKeys.insert(key).inserted else {
+      throw WorkspaceError.invalidConfiguration(
+        "Duplicate module configuration key '\(key)'."
+      )
+    }
+    guard rawValue.hasPrefix("\""), rawValue.hasSuffix("\"") else {
+      throw WorkspaceError.invalidConfiguration(
+        "Module value '\(key)' must be a quoted string.")
+    }
+    currentModule?[key] = String(rawValue.dropFirst().dropLast())
+  }
+
+  // An unparseable version — `version = abc` — is reported as an unknown key,
+  // because "is this the version line" includes "does its value parse". That
+  // wording is part of the tool's observable behaviour; do not split the guard.
+  private mutating func assignTopLevelValue(key: String, rawValue: String) throws {
+    guard key == "version", let parsedVersion = Int(rawValue) else {
+      throw WorkspaceError.invalidConfiguration("Unknown top-level configuration key '\(key)'.")
+    }
+    guard !sawVersion else {
+      throw WorkspaceError.invalidConfiguration(
+        "Duplicate top-level configuration key 'version'.")
+    }
+    sawVersion = true
+    version = parsedVersion
+  }
+
+  private mutating func closeCurrentModule() throws {
+    guard let values = currentModule else { return }
+    guard let name = values["name"], !name.isEmpty else {
+      throw WorkspaceError.invalidConfiguration("A module is missing 'name'.")
+    }
+    guard let sourceRoot = values["sourceRoot"], !sourceRoot.isEmpty else {
+      throw WorkspaceError.invalidConfiguration("Module '\(name)' is missing 'sourceRoot'.")
+    }
+    guard let proofRoot = values["proofRoot"], !proofRoot.isEmpty else {
+      throw WorkspaceError.invalidConfiguration("Module '\(name)' is missing 'proofRoot'.")
+    }
+    modules.append(ModuleConfiguration(name: name, sourceRoot: sourceRoot, proofRoot: proofRoot))
+    currentModule = nil
+  }
+
+  /// The checks run in this order because the earlier ones produce the message a
+  /// reader can act on: a missing version explains an empty module list.
+  private func validate() throws {
+    guard version == 1 else {
+      throw WorkspaceError.invalidConfiguration("Only configuration version 1 is supported.")
+    }
+    guard !modules.isEmpty else {
+      throw WorkspaceError.invalidConfiguration("At least one module must be configured.")
+    }
+    let names = modules.map(\.name)
+    guard Set(names).count == names.count else {
+      throw WorkspaceError.invalidConfiguration("Module names must be unique.")
+    }
+    let sourceRoots = modules.map { standardizedPath($0.sourceRoot) }
+    guard Set(sourceRoots).count == sourceRoots.count else {
+      throw WorkspaceError.invalidConfiguration("Module source roots must be unique.")
+    }
+    let proofRoots = modules.map { standardizedPath($0.proofRoot) }
+    guard Set(proofRoots).count == proofRoots.count else {
+      throw WorkspaceError.invalidConfiguration("Module proof roots must be unique.")
+    }
+  }
+
+  /// Uniqueness is judged on resolved paths, so `Sources/Core` and `./Sources/Core`
+  /// collide the way they would on disk.
+  private func standardizedPath(_ configuredPath: String) -> String {
+    let url =
+      configuredPath.hasPrefix("/")
+      ? URL(fileURLWithPath: configuredPath)
+      : baseDirectory.appendingPathComponent(configuredPath)
+    return url.standardizedFileURL.path
+  }
+
+  /// `#` starts a comment unless it sits inside a quoted string.
+  private static func stripComment(_ line: String) -> String {
+    var inString = false
+    var escaped = false
+    for index in line.indices {
+      let character = line[index]
+      if escaped {
+        escaped = false
+      } else if character == "\\", inString {
+        escaped = true
+      } else if character == "\"" {
+        inString.toggle()
+      } else if character == "#", !inString {
+        return String(line[..<index])
+      }
+    }
+    return line
+  }
+}
+
+/// One `key = value` line, split but not yet interpreted.
+private struct ConfigurationAssignment {
+  let key: String
+  let rawValue: String
+}
