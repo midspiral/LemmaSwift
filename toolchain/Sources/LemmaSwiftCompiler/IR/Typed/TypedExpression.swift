@@ -96,6 +96,8 @@ public enum TypedBinaryOperator: String, Codable, Equatable, Sendable {
   case multiply
   case divide
   case remainder
+  case bitwiseAnd
+  case shiftLeft
   case lessThan
   case lessThanOrEqual
   case greaterThan

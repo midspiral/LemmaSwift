@@ -16,6 +16,7 @@ struct ContractResolver {
   ) -> TypedContract? {
     var requires: [TypedExpression] = []
     var ensures: [TypedExpression] = []
+    var decreases: TypedExpression?
     for annotation in annotations.sorted(by: Self.annotationOrder) {
       switch annotation.kind {
       case .contract, .verify, .pure:
@@ -47,11 +48,34 @@ struct ContractResolver {
         } else {
           ensures.append(typed)
         }
+      case .decreases:
+        guard let specification = annotation.expression else {
+          sink.diagnostic(
+            code: "semantic.contract.missing-expression",
+            message: "The 'decreases' contract has no parsed expression.",
+            span: annotation.span
+          )
+          continue
+        }
+        context = ExpressionContext(
+          bindings: context.bindings,
+          returnType: context.returnType,
+          permitsResult: false,
+          inContract: true
+        )
+        let expression = ParsedExpression.fromSpecification(specification, span: annotation.span)
+        guard let typed = expressions.resolveExpression(
+          expression,
+          expected: .swiftInt,
+          context: &context
+        ), types.requireType(typed.type, equals: .swiftInt, span: typed.span)
+        else { continue }
+        decreases = typed
       case .extern:
         // Not a clause. It marks the declaration as trusted, which the signature resolver has
         // already acted on, so there is nothing left to resolve here.
         continue
-      case .invariant, .decreases, .assert, .assume:
+      case .invariant, .assert, .assume:
         sink.diagnostic(
           code: "semantic.contract.unsupported-directive",
           message: "Contract directive '\(annotation.kind.rawValue)' is outside the verified subset.",
@@ -59,7 +83,7 @@ struct ContractResolver {
         )
       }
     }
-    return TypedContract(requires: requires, ensures: ensures)
+    return TypedContract(requires: requires, ensures: ensures, decreases: decreases)
   }
 
   /// Source position first, then kind, so two annotations on the same line still resolve in

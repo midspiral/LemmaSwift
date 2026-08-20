@@ -52,7 +52,7 @@ extension DeclarationScanner {
 
   /// The span points at the SECOND occurrence, which is the one the author should remove.
   private func reportDuplicateSingletons(_ annotations: [RawAnnotation]) {
-    for singleton in [AnnotationKind.verify, .extern, .pure] {
+    for singleton in [AnnotationKind.verify, .extern, .pure, .decreases] {
       let matches = annotations.filter { $0.kind == singleton }
       guard matches.count > 1 else { continue }
       collectedDiagnostics.append(
@@ -138,7 +138,7 @@ extension DeclarationScanner {
   /// Unlike the rules above, this one reports EVERY offending annotation, because each loop
   /// directive is a separate thing the author will have to remove.
   private func reportDeferredDirectives(_ annotations: [RawAnnotation]) {
-    let laterMilestoneDirectives: Set<AnnotationKind> = [.invariant, .decreases, .assert]
+    let laterMilestoneDirectives: Set<AnnotationKind> = [.invariant, .assert]
     for annotation in annotations where laterMilestoneDirectives.contains(annotation.kind) {
       collectedDiagnostics.append(
         CompilerDiagnostic(

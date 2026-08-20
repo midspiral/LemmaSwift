@@ -7,42 +7,73 @@ import LemmaSwiftCompiler
 struct DafnyMethodPrinter {
   let resultName: String
   let knownDatatypes: Set<String>
+  let datatypeFields: [String: [VerificationParameter]]
   var printer: DafnyExpressionPrinter
 
   /// Renders a statement list as Dafny statements. Unlike the function form there is no
   /// tail-position restriction: statements run in order, exactly as the Swift did.
   mutating func render(_ statements: [VerificationStatement], indent: String) throws -> String {
+    var mutableLocals: [String: VerificationType] = [:]
+    return try render(statements, indent: indent, mutableLocals: &mutableLocals)
+  }
+
+  /// Local declarations extend the environment for the statements after them. Nested blocks get
+  /// a copy, matching Swift scope: their locals do not escape, while mutations of an outer local
+  /// still have the same type.
+  private mutating func render(
+    _ statements: [VerificationStatement],
+    indent: String,
+    mutableLocals: inout [String: VerificationType]
+  ) throws -> String {
     var output = ""
     for statement in statements {
-      output += try render(statement, indent: indent)
+      output += try render(statement, indent: indent, mutableLocals: &mutableLocals)
     }
     return output
   }
 
   private mutating func render(
     _ statement: VerificationStatement,
-    indent: String
+    indent: String,
+    mutableLocals: inout [String: VerificationType]
   ) throws -> String {
     switch statement {
-    case .local(let name, let type, _, let initializer, let span):
+    case .local(let name, let type, let isMutable, let initializer, let span):
+      register(type)
       guard let spelling = DafnyType.spelling(of: type, known: knownDatatypes) else {
         throw DafnyBackendError.unsupportedType(
           description: DafnyType.description(of: type), span: span
         )
       }
-      return "\(indent)var \(name): \(spelling) := \(try printer.render(initializer));\n"
+      let rendered: String
+      if let call = try printer.renderStatementFormCall(initializer) {
+        rendered = "\(indent)var \(name): \(spelling);\n\(indent)\(name) := \(call);\n"
+      } else {
+        rendered = "\(indent)var \(name): \(spelling) := \(try printer.render(initializer));\n"
+      }
+      if isMutable { mutableLocals[name] = type }
+      return rendered
 
     case .assignment(let name, let value, _):
+      if let call = try printer.renderStatementFormCall(value) {
+        return "\(indent)\(name) := \(call);\n"
+      }
       return "\(indent)\(name) := \(try printer.render(value));\n"
+
+    case .sequenceAppend(let name, let value, _):
+      printer.requirements.requireSequenceAppend()
+      return "\(indent)\(name) := SeqAppend(\(name), \(try printer.render(value)));\n"
 
     case .ifElse(let condition, let thenBody, let elseBody, _):
       var output = "\(indent)if \(try printer.render(condition)) {\n"
-      output += try render(thenBody, indent: indent + "  ")
+      var thenLocals = mutableLocals
+      output += try render(thenBody, indent: indent + "  ", mutableLocals: &thenLocals)
       if elseBody.isEmpty {
         output += "\(indent)}\n"
       } else {
         output += "\(indent)} else {\n"
-        output += try render(elseBody, indent: indent + "  ")
+        var elseLocals = mutableLocals
+        output += try render(elseBody, indent: indent + "  ", mutableLocals: &elseLocals)
         output += "\(indent)}\n"
       }
       return output
@@ -53,12 +84,16 @@ struct DafnyMethodPrinter {
           description: "a return with no value", span: span
         )
       }
+      if let call = try printer.renderStatementFormCall(value) {
+        return "\(indent)\(resultName) := \(call);\n\(indent)return;\n"
+      }
       // Assign then return, so the postcondition — which is written about the result — is
       // established by the same statement that leaves the method.
       return "\(indent)\(resultName) := \(try printer.render(value));\n\(indent)return;\n"
 
     case .whileLoop(let condition, let invariants, let decreases, let body, _):
       var output = "\(indent)while \(try printer.render(condition))\n"
+      output += automaticTypeInvariants(for: mutableLocals, indent: indent + "  ")
       for invariant in invariants {
         output += "\(indent)  invariant \(try printer.render(invariant))\n"
       }
@@ -69,7 +104,8 @@ struct DafnyMethodPrinter {
         output += "\(indent)  decreases \(try printer.render(decreases))\n"
       }
       output += "\(indent){\n"
-      output += try render(body, indent: indent + "  ")
+      var bodyLocals = mutableLocals
+      output += try render(body, indent: indent + "  ", mutableLocals: &bodyLocals)
       output += "\(indent)}\n"
       return output
 
@@ -106,6 +142,7 @@ struct DafnyMethodPrinter {
 
       let upperExpression = upperIsInclusive ? "\(upperText) + 1" : upperText
       output += "\(indent)for \(index) := \(lowerText) to \(upperExpression)\n"
+      output += automaticTypeInvariants(for: mutableLocals, indent: indent + "  ")
       for invariant in invariants {
         output += "\(indent)  invariant \(try printer.render(invariant))\n"
       }
@@ -113,7 +150,8 @@ struct DafnyMethodPrinter {
       if let element {
         output += "\(indent)  var \(element.name) := \(element.name)Source[\(index)];\n"
       }
-      output += try render(body, indent: indent + "  ")
+      var bodyLocals = mutableLocals
+      output += try render(body, indent: indent + "  ", mutableLocals: &bodyLocals)
       output += "\(indent)}\n"
       return output
 
@@ -130,6 +168,35 @@ struct DafnyMethodPrinter {
       )
     }
   }
+
+  /// Swift type bounds are invariants of execution, not algorithmic facts an author should have
+  /// to restate. Dafny's unbounded representations lose them across a loop unless they are made
+  /// explicit, so every mutable local contributes the obligation derived from its verified type.
+  private mutating func automaticTypeInvariants(
+    for mutableLocals: [String: VerificationType],
+    indent: String
+  ) -> String {
+    var output = ""
+    for name in mutableLocals.keys.sorted() {
+      guard let type = mutableLocals[name] else { continue }
+      register(type)
+      guard let obligation = DafnyType.rangeObligation(
+        for: type, about: name, datatypes: datatypeFields)
+      else { continue }
+      output += "\(indent)invariant \(obligation)\n"
+    }
+    return output
+  }
+
+  private mutating func register(_ type: VerificationType) {
+    for integer in DafnyType.integerTypes(in: type, datatypes: datatypeFields) {
+      printer.requirements.require(integer)
+    }
+    if DafnyType.mentionsOptional(type) { printer.requirements.requireOptional() }
+    if DafnyType.mentionsSequence(type, datatypes: datatypeFields) {
+      printer.requirements.requireSequenceIndex()
+    }
+  }
 }
 
 extension Array where Element == VerificationStatement {
@@ -140,7 +207,8 @@ extension Array where Element == VerificationStatement {
       switch statement {
       // Anything that assigns, or loops, needs statements. `havoc` assigns an arbitrary value and
       // `ghostAssignment` assigns to an existing binding, so both do too.
-      case .assignment, .whileLoop, .countedLoop, .repeatLoop, .havoc, .ghostAssignment:
+      case .assignment, .sequenceAppend, .whileLoop, .countedLoop, .repeatLoop, .havoc,
+        .ghostAssignment:
         true
 
       case .match(_, let arms, _):

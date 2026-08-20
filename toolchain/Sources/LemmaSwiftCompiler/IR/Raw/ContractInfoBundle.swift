@@ -42,6 +42,7 @@ public struct DeclarationContractInfo: Codable, Equatable, Sendable {
   public let contracts: [String]
   public let requires: [String]
   public let ensures: [String]
+  public let decreases: String?
   public let eligibilityIssues: [RawEligibilityIssue]
   public let span: SourceSpan
 
@@ -54,6 +55,7 @@ public struct DeclarationContractInfo: Codable, Equatable, Sendable {
     contracts = declaration.annotations.filter { $0.kind == .contract }.compactMap(\.argument)
     requires = declaration.annotations.filter { $0.kind == .requires }.compactMap(\.argument)
     ensures = declaration.annotations.filter { $0.kind == .ensures }.compactMap(\.argument)
+    decreases = declaration.annotations.first { $0.kind == .decreases }?.argument
     eligibilityIssues = declaration.eligibilityIssues
     span = declaration.span
   }

@@ -76,6 +76,31 @@ func emissionIsDeterministic() throws {
 }
 
 @Test
+func emitsRecursiveFunctionsWithDeclarationDecreases() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Reaches zero by recursively consuming a nonnegative count.
+        //@ pure
+        //@ verify
+        //@ requires value >= 0
+        //@ ensures \\result
+        //@ decreases value
+        public static func reachesZero(value: Int) -> Bool {
+          if value == 0 {
+            return true
+          }
+          return Rules.reachesZero(value: value - 1)
+        }
+      }
+      """
+  )
+
+  #expect(dafny.contains("decreases value"))
+  #expect(dafny.contains("Rules_reachesZero(SubtractInt64(value, 1))"))
+}
+
+@Test
 func emitsSequencesWithLengthAndElementObligations() throws {
   let dafny = try emitDafny(
     for: """
@@ -104,11 +129,103 @@ func emitsSequencesWithLengthAndElementObligations() throws {
   // and `count` would otherwise be unrepresentable.
   #expect(dafny.contains("requires InInt64(|values|)"))
   // Every element carries its element type's obligation.
-  #expect(dafny.contains("forall lemmaIndex0 :: 0 <= lemmaIndex0 < |values| ==> InInt64(values[lemmaIndex0])"))
+  #expect(dafny.contains("forall lemmaIndex0 :: 0 <= lemmaIndex0 < |values| ==> InInt64(SeqIndex(values, lemmaIndex0))"))
   // Indexing goes through the checked helper, so Swift's trap becomes a proof obligation.
   #expect(dafny.contains("function SeqIndex<T>(elements: seq<T>, index: int): T"))
   #expect(dafny.contains("SeqIndex(values, 0)"))
   #expect(dafny.contains("|values|"))
+}
+
+@Test
+func emitsCheckedAppendForMutableLocalSequences() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Returns the input with one value appended.
+        //@ pure
+        //@ verify
+        //@ requires values.length < 9223372036854775807
+        //@ ensures \\result.length == values.length + 1
+        //@ ensures \\result[\\result.length - 1] == value
+        public static func appended(values: [Int], value: Int) -> [Int] {
+          var result = values
+          result.append(value)
+          return result
+        }
+      }
+      """
+  )
+
+  #expect(dafny.contains("function SeqAppend<T>(elements: seq<T>, value: T): seq<T>"))
+  #expect(dafny.contains("requires InInt64(|elements| + 1)"))
+  #expect(dafny.contains("ensures |SeqAppend(elements, value)| == |elements| + 1"))
+  #expect(dafny.contains("SeqIndex(SeqAppend(elements, value), |elements|) == value"))
+  #expect(dafny.contains("result := SeqAppend(result, value);"))
+}
+
+@Test
+func emitsSwiftTypeInvariantsForMutableLocalsAtLoops() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Builds a bounded sequence of zeros.
+        //@ pure
+        //@ verify
+        //@ requires 0 <= count && count <= 16
+        //@ ensures \\result.length == count
+        public static func zeros(count: Int) -> [Int] {
+          var result: [Int] = []
+          var index = 0
+          //@ invariant 0 <= index && index <= count
+          //@ invariant result.length == index
+          //@ decreases count - index
+          while index < count {
+            result.append(0)
+            index = index + 1
+          }
+          return result
+        }
+      }
+      """
+  )
+
+  #expect(dafny.contains("invariant InInt64(index)"))
+  #expect(dafny.contains(
+    "invariant InInt64(|result|) && forall lemmaIndex0 :: 0 <= lemmaIndex0 < |result| ==> InInt64(SeqIndex(result, lemmaIndex0))"
+  ))
+}
+
+@Test
+func emitsFixedWidthBitMasksAndBoundedLeftShifts() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Selects one bit using Swift Int bit patterns.
+        //@ pure
+        //@ verify
+        //@ requires 0 <= amount && amount < 64
+        //@ ensures \\result == (mask & (1 << amount))
+        public static func selectedBit(mask: Int, amount: Int) -> Int {
+          return mask & (1 << amount)
+        }
+
+        //@ contract Uses Swift's precedence: bitwise AND binds more tightly than addition.
+        //@ pure
+        //@ verify
+        //@ ensures \\result == 4
+        public static func precedence() -> Int {
+          return 4 + 2 & 1
+        }
+      }
+      """
+  )
+
+  #expect(dafny.contains("function Int64Bits(value: int): int"))
+  #expect(dafny.contains("function BitAndInt64(left: int, right: int): int"))
+  #expect(dafny.contains("function ShiftLeftInt64(left: int, amount: int): int"))
+  #expect(dafny.contains("requires 0 <= amount < 64"))
+  #expect(dafny.contains("BitAndInt64(mask, ShiftLeftInt64(1, amount))"))
+  #expect(dafny.contains("AddInt64(4, BitAndInt64(2, 1))"))
 }
 
 @Test
@@ -204,6 +321,41 @@ func refusesCallsItCannotName() throws {
     }
     """
   #expect(throws: (any Error).self) { try emitDafny(for: source) }
+}
+
+@Test
+func emitsValueReturningMethodCallsAsStatements() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Adds one through a mutable implementation.
+        //@ pure
+        //@ verify
+        //@ requires value < 9223372036854775807
+        //@ ensures \\result == value + 1
+        public static func bumped(value: Int) -> Int {
+          var result = value
+          result = result + 1
+          return result
+        }
+
+        //@ contract Calls a verified declaration that needs method form.
+        //@ pure
+        //@ verify
+        //@ requires value < 9223372036854775807
+        //@ ensures \\result == value + 1
+        public static func viaMethod(value: Int) -> Int {
+          let result = Rules.bumped(value: value)
+          return result
+        }
+      }
+      """
+  )
+
+  #expect(dafny.contains("method Rules_bumped"))
+  #expect(dafny.contains("method Rules_viaMethod"))
+  #expect(dafny.contains("var result: int;"))
+  #expect(dafny.contains("result := Rules_bumped(value);"))
 }
 
 @Test
@@ -356,10 +508,8 @@ func emitsAMethodWhenTheBodyReassignsALocal() throws {
 }
 
 @Test
-func refusesToCallAFunctionThatHadToBecomeAMethod() throws {
-  // A Dafny method cannot appear in an expression. Refusing names the cause; emitting would
-  // produce Dafny that does not resolve.
-  let source = """
+func emitsTailCallsToValueReturningMethods() throws {
+  let dafny = try emitDafny(for: """
     public enum Rules {
       //@ contract Reassigns, so it becomes a method.
       //@ pure
@@ -383,8 +533,10 @@ func refusesToCallAFunctionThatHadToBecomeAMethod() throws {
         return Rules.bumped(value: value)
       }
     }
-    """
-  #expect(throws: (any Error).self) { try emitDafny(for: source) }
+    """)
+  #expect(dafny.contains("method Rules_bumped"))
+  #expect(dafny.contains("method Rules_caller"))
+  #expect(dafny.contains("lemmaResult := Rules_bumped(value);"))
 }
 
 @Test

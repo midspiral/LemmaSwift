@@ -72,6 +72,15 @@ public struct VerificationLowerer: Sendable {
     _ function: TypedFunction,
     diagnostics: inout [CompilerDiagnostic]
   ) -> VerificationFunction? {
+    let decreases: VerificationExpression?
+    if let typedDecreases = function.contract.decreases {
+      guard let loweredDecreases = lower(typedDecreases, diagnostics: &diagnostics) else {
+        return nil
+      }
+      decreases = loweredDecreases
+    } else {
+      decreases = nil
+    }
     guard let requires = lowerExpressions(function.contract.requires, diagnostics: &diagnostics),
       let ensures = lowerExpressions(function.contract.ensures, diagnostics: &diagnostics),
       let body = lowerStatements(function.body, diagnostics: &diagnostics)
@@ -83,7 +92,11 @@ public struct VerificationLowerer: Sendable {
         VerificationParameter(name: $0.localName, type: lower($0.type), span: $0.span)
       },
       returnType: lower(function.returnType),
-      contract: VerificationContract(requires: requires, ensures: ensures),
+      contract: VerificationContract(
+        requires: requires,
+        ensures: ensures,
+        decreases: decreases
+      ),
       body: body,
       isTrusted: function.isTrusted,
       sourcePath: function.sourcePath,

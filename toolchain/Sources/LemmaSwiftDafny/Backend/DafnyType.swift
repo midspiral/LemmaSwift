@@ -18,6 +18,12 @@ struct DafnyIntegerType: Hashable, Comparable {
   var minimum: String { isSigned ? "-\(signedMagnitude)" : "0" }
   var maximum: String { isSigned ? "\(signedMagnitude - 1)" : "\(unsignedMaximum)" }
 
+  /// 2^bits, one beyond the unsigned range. The 64-bit value does not fit in UInt64, so it is
+  /// kept as decimal text for the Dafny source just like the signed bounds above.
+  var modulus: String {
+    bits >= 64 ? "18446744073709551616" : String(UInt64(1) << UInt64(bits))
+  }
+
   /// 2^(bits-1): the magnitude of the most negative value a signed type of this width holds.
   private var signedMagnitude: UInt64 { UInt64(1) << UInt64(bits - 1) }
 
@@ -84,7 +90,10 @@ enum DafnyType {
       // unbounded.
       let binder = "lemmaIndex\(depth)"
       let elementPositions = integerPositions(
-        of: element, about: "\(subject)[\(binder)]", datatypes: datatypes, depth: depth + 1
+        of: element,
+        about: "SeqIndex(\(subject), \(binder))",
+        datatypes: datatypes,
+        depth: depth + 1
       )
       let quantified = elementPositions.map {
         "forall \(binder) :: 0 <= \(binder) < |\(subject)| ==> \($0)"
@@ -206,6 +215,27 @@ extension DafnyType {
     case .optional: true
     case .sequence(let element): mentionsOptional(element)
     case .boolean, .boundedInteger, .void, .named, .string, .character, .dictionary, .set:
+      false
+    }
+  }
+
+  /// Whether spelling this type's automatic range obligation uses `SeqIndex`, including through
+  /// a user datatype. This is separate from integer discovery: `[Bool]` still uses a checked
+  /// element representation if a later nested type obligation reaches it.
+  static func mentionsSequence(
+    _ type: VerificationType,
+    datatypes: [String: [VerificationParameter]] = [:]
+  ) -> Bool {
+    switch type {
+    case .sequence:
+      true
+    case .optional(let wrapped):
+      mentionsSequence(wrapped, datatypes: datatypes)
+    case .named(let name):
+      (datatypes[name] ?? []).contains {
+        mentionsSequence($0.type, datatypes: datatypes)
+      }
+    case .boolean, .boundedInteger, .void, .string, .character, .dictionary, .set:
       false
     }
   }

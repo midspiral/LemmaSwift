@@ -24,9 +24,7 @@ public struct DafnyBackend: Sendable {
         callableNames[function.symbolID] = name
       }
     }
-    let statementFormCallees = Set(
-      module.functions.filter(\.body.requiresStatementForm).map(\.symbolID)
-    )
+    let statementFormCallees = statementFormSymbols(in: module.functions)
     let knownDatatypes = Set(module.datatypes.map(\.qualifiedName))
     var printer = DafnyFunctionPrinter(
       callableNames: callableNames,
@@ -65,6 +63,25 @@ public struct DafnyBackend: Sendable {
       + "module \(moduleName(for: module)) {\n"
       + indented(contents)
       + "}\n"
+  }
+
+  /// A declaration needs method form when its own body mutates state, or when it calls another
+  /// method-form declaration from its body. The latter is a fixed point: one method can turn its
+  /// caller into a method, which can in turn affect that caller's callers.
+  private func statementFormSymbols(
+    in functions: [VerificationFunction]
+  ) -> Set<String> {
+    var symbols = Set(functions.filter(\.body.requiresStatementForm).map(\.symbolID))
+    var changed = true
+    while changed {
+      changed = false
+      for function in functions where !symbols.contains(function.symbolID) {
+        guard !function.body.calledSymbolIDs.isDisjoint(with: symbols) else { continue }
+        symbols.insert(function.symbolID)
+        changed = true
+      }
+    }
+    return symbols
   }
 
   /// Names the sources the module was built from, so a proof file can be traced back without

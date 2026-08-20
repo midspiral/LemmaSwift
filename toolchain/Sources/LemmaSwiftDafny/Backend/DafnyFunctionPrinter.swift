@@ -20,7 +20,7 @@ struct DafnyFunctionPrinter {
     }
     // A function whenever the body allows one: only a function may be named in a contract, so
     // dropping to a method costs the caller something and is never done by preference.
-    let needsStatements = function.body.requiresStatementForm
+    let needsStatements = statementFormCallees.contains(function.symbolID)
     let resultName = needsStatements ? "lemmaResult" : nil
     let context = DafnyFunctionContext(
       name: name,
@@ -53,6 +53,7 @@ struct DafnyFunctionPrinter {
     var methodPrinter = DafnyMethodPrinter(
       resultName: resultName,
       knownDatatypes: knownDatatypes,
+      datatypeFields: datatypeFields,
       printer: printer
     )
     let body = try methodPrinter.render(function.body, indent: "  ")
@@ -108,6 +109,9 @@ struct DafnyFunctionPrinter {
     }
     for requirement in function.contract.requires {
       clauses += "  requires \(try printer.render(requirement))\n"
+    }
+    if let decreases = function.contract.decreases {
+      clauses += "  decreases \(try printer.render(decreases))\n"
     }
     register(function.returnType, in: &printer.requirements)
     if let obligation = DafnyType.rangeObligation(
@@ -207,6 +211,11 @@ struct DafnyFunctionPrinter {
         description: "an assignment", span: assignmentSpan
       )
 
+    case .sequenceAppend(_, _, let appendSpan):
+      throw DafnyBackendError.unsupportedStatement(
+        description: "an array append", span: appendSpan
+      )
+
     case .expression(let expression):
       throw DafnyBackendError.unsupportedStatement(
         description: "a discarded expression", span: expression.span
@@ -220,6 +229,9 @@ struct DafnyFunctionPrinter {
       requirements.require(integer)
     }
     if DafnyType.mentionsOptional(type) { requirements.requireOptional() }
+    if DafnyType.mentionsSequence(type, datatypes: datatypeFields) {
+      requirements.requireSequenceIndex()
+    }
   }
 
   private func indented(_ text: String) -> String {

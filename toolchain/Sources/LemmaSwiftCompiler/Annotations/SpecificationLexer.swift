@@ -8,10 +8,10 @@ struct SpecificationLexer {
 
   // Longest first: `<=` must not lex as `<` followed by `=`.
   private static let multiByteOperators = [
-    "<==>", "!==", "===", "==>", "=>", "<=", ">=", "&&", "||", "==", "!=",
+    "<==>", "!==", "===", "==>", "=>", "<<", "<=", ">=", "&&", "||", "==", "!=",
   ]
 
-  private static let singleSymbols = "()[],.!<>+-*/%"
+  private static let singleSymbols = "()[],.!<>+-*/%&"
 
   init(source: String) {
     bytes = Array(source.utf8)

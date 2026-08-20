@@ -54,6 +54,7 @@ was a model that is quietly wrong on any non-ASCII text.
 | early `return`, `guard` | `throw`, `try` |
 | `while`, with `//@ invariant` and `//@ decreases` | |
 | `for x in a..<b`, `for x in a...b`, `for x in sequence` | `for` over anything else |
+| `array.append(value)` on a mutable local array | collection mutation through a property path |
 
 A `for` loop terminates by its range, so it takes no `//@ decreases`; writing one is an error
 rather than being ignored. A closed range `a...b` carries an extra obligation that `a <= b`,
@@ -61,14 +62,29 @@ because Swift traps there while the lowered Dafny — `for i := a to b + 1` — 
 In a `for x in sequence`, the index is generated and cannot be named in an invariant; walk
 `0..<sequence.count` when the invariant needs to mention progress.
 
+LemmaSwift automatically emits the invariants needed to keep mutable locals inside their Swift
+types across a loop. Authors still write `//@ invariant` for the algorithm-specific facts that
+connect the loop's progress, inputs, and result.
+
 A body that reassigns a local or loops is emitted as a Dafny `method` rather than a `function`.
-Only a `function` can be named in a contract, so such a declaration is verified but cannot be
-called from another declaration's specification.
+A value-returning method can be called as a whole local initializer, assignment, or return; its
+callers become methods as needed. A nested method call is rejected rather than reordered. Only a
+Dafny `function` can be named in a contract, so method-form declarations still cannot be called
+from another declaration's specification.
+
+`append` is checked. A Swift array's count is an `Int`, while a Dafny sequence is unbounded, so
+every append carries the obligation that the new length still fits `Int`.
 
 ## Expressions
 
-Arithmetic (`+ - * / %`, unary `-`), comparison, `&&`, `||`, `!`, calls to verified functions,
-sequence `count`/`length` and subscripting, struct field reads, and instance dispatch.
+Arithmetic (`+ - * / %`, unary `-`), bitwise AND (`&`), left shift (`<<`), comparison, `&&`,
+`||`, `!`, calls to verified functions, sequence `count`/`length` and subscripting, struct field
+reads, and instance dispatch.
+
+Bitwise operations use the integer type's fixed-width bit pattern, including signed two's
+complement conversion. Left shift currently admits only `0 <= amount < bitWidth`; proving that
+bound is an explicit obligation. Swift also defines negative and oversized shifts, but those
+ranges remain outside this verified subset.
 
 Subscripting is checked: an out-of-range index is a proof obligation, matching Swift's trap.
 
@@ -77,6 +93,7 @@ Subscripting is checked: an out-of-range index is a proof obligation, matching S
 Written in the specification dialect, not in Swift:
 
 - `//@ requires`, `//@ ensures`, `\result`
+- declaration-level `//@ decreases` for recursion
 - `==>` (implies) and `<==>` (iff), both right-associative
 - `forall(binder, body)` and `exists(binder, body)` over integers
 - `nil` and `undefined` both mean absence

@@ -96,6 +96,22 @@ struct DafnyExpressionPrinter {
     }
   }
 
+  /// A value-returning Dafny method can be invoked only as a statement. Nil means this expression
+  /// is not a whole call to one; arguments still go through ordinary expression rendering, which
+  /// deliberately rejects a nested method call rather than changing Swift evaluation order.
+  mutating func renderStatementFormCall(
+    _ expression: VerificationExpression
+  ) throws -> String? {
+    guard case .call(let symbolID, _, let arguments) = expression.kind,
+      statementFormCallees.contains(symbolID)
+    else { return nil }
+    guard let name = callableNames[symbolID] else {
+      throw DafnyBackendError.calleeOutsideModule(symbolID: symbolID, span: expression.span)
+    }
+    let rendered = try arguments.map { try render($0) }
+    return "\(name)(\(rendered.joined(separator: ", ")))"
+  }
+
   private mutating func render(
     _ operation: VerificationUnaryOperator,
     operand: VerificationExpression,
@@ -128,7 +144,7 @@ struct DafnyExpressionPrinter {
     let lhs = try render(left)
     let rhs = try render(right)
 
-    if let arithmetic = Self.arithmetic(operation) {
+    if let checkedOperation = Self.checkedOperation(operation) {
       // Swift traps on overflow unconditionally, so the checked form is used regardless of
       // the IR's hint flags: the flags say where the resolver expected a check, not where
       // Swift performs one.
@@ -138,9 +154,9 @@ struct DafnyExpressionPrinter {
           span: left.span
         )
       }
-      let checked = DafnyCheckedOperator(operation: arithmetic, type: type)
+      let checked = DafnyCheckedOperator(operation: checkedOperation, type: type)
       requirements.require(checked)
-      if arithmetic == .remainder {
+      if checkedOperation == .remainder {
         // The remainder function is defined in terms of the truncating quotient.
         requirements.require(DafnyCheckedOperator(operation: .divide, type: type))
       }
@@ -172,7 +188,7 @@ struct DafnyExpressionPrinter {
     return "\(name)(\(rendered.joined(separator: ", ")))"
   }
 
-  private static func arithmetic(
+  private static func checkedOperation(
     _ operation: VerificationBinaryOperator
   ) -> DafnyCheckedOperator.Operation? {
     switch operation {
@@ -181,6 +197,8 @@ struct DafnyExpressionPrinter {
     case .multiply: .multiply
     case .divide: .divide
     case .remainder: .remainder
+    case .bitwiseAnd: .bitwiseAnd
+    case .shiftLeft: .shiftLeft
     default: nil
     }
   }
@@ -197,7 +215,7 @@ struct DafnyExpressionPrinter {
     case .logicalOr: "||"
     case .implies: "==>"
     case .equivalent: "<==>"
-    case .add, .subtract, .multiply, .divide, .remainder: ""
+    case .add, .subtract, .multiply, .divide, .remainder, .bitwiseAnd, .shiftLeft: ""
     }
   }
 

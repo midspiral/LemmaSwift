@@ -12,9 +12,15 @@ struct DafnyPreludeRequirements {
   private(set) var needsOptional = false
   /// Swift traps on an out-of-range index, so indexing goes through a checked helper.
   private(set) var needsSequenceIndex = false
+  /// A Swift array's count is an `Int`, so extending it carries a bounded-length obligation.
+  private(set) var needsSequenceAppend = false
 
   mutating func requireOptional() { needsOptional = true }
   mutating func requireSequenceIndex() { needsSequenceIndex = true }
+  mutating func requireSequenceAppend() {
+    needsSequenceAppend = true
+    integerTypes.insert(DafnyIntegerType(bits: 64, isSigned: true))
+  }
 
   mutating func require(_ type: DafnyIntegerType) {
     integerTypes.insert(type)
@@ -27,6 +33,7 @@ struct DafnyPreludeRequirements {
 
   var isEmpty: Bool {
     integerTypes.isEmpty && checkedOperators.isEmpty && !needsOptional && !needsSequenceIndex
+      && !needsSequenceAppend
   }
 }
 
@@ -39,6 +46,8 @@ struct DafnyCheckedOperator: Hashable, Comparable {
     case divide = "Divide"
     case remainder = "Remainder"
     case negate = "Negate"
+    case bitwiseAnd = "BitAnd"
+    case shiftLeft = "ShiftLeft"
 
     static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
   }
@@ -82,9 +91,35 @@ enum DafnyPrelude {
       output += "}\n\n"
     }
 
+    if requirements.needsSequenceAppend {
+      // Dafny sequences are unbounded, while Swift's Array.count is an Int. The helper makes the
+      // otherwise-silent difference an obligation at every append.
+      output += "function SeqAppend<T>(elements: seq<T>, value: T): seq<T>\n"
+      output += "  requires InInt64(|elements| + 1)\n"
+      output += "  ensures |SeqAppend(elements, value)| == |elements| + 1\n"
+      output += "  ensures forall index :: 0 <= index < |elements| ==> "
+      output += "SeqIndex(SeqAppend(elements, value), index) == SeqIndex(elements, index)\n"
+      output += "  ensures SeqIndex(SeqAppend(elements, value), |elements|) == value\n"
+      output += "{\n  elements + [value]\n}\n\n"
+    }
+
     if requirements.checkedOperators.contains(where: \.needsAbsoluteValue) {
       output += "function AbsInt(value: int): int {\n"
       output += "  if value < 0 then -value else value\n"
+      output += "}\n\n"
+    }
+
+    let signedBitPatternTypes = Set(
+      requirements.checkedOperators.compactMap { operation in
+        operation.needsSignedBitPatternConversion ? operation.type : nil
+      }
+    )
+    for type in signedBitPatternTypes.sorted() {
+      output += "function \(type.name)Bits(value: int): int\n"
+      output += "  requires In\(type.name)(value)\n"
+      output += "  ensures 0 <= \(type.name)Bits(value) < \(type.modulus)\n"
+      output += "{\n"
+      output += "  if value < 0 then value + \(type.modulus) else value\n"
       output += "}\n\n"
     }
 
@@ -147,7 +182,47 @@ enum DafnyPrelude {
 
 
         """
+    case .bitwiseAnd:
+      let leftBits = bitPattern("left", type: type)
+      let rightBits = bitPattern("right", type: type)
+      return """
+        function \(operation.name)(left: int, right: int): int
+          requires In\(type.name)(left)
+          requires In\(type.name)(right)
+          ensures In\(type.name)(\(operation.name)(left, right))
+        {
+          var raw := (((\(leftBits) as bv\(type.bits)) & (\(rightBits) as bv\(type.bits))) as int);
+          \(fromBitPattern("raw", type: type))
+        }
+
+
+        """
+    case .shiftLeft:
+      let leftBits = bitPattern("left", type: type)
+      return """
+        function \(operation.name)(left: int, amount: int): int
+          requires In\(type.name)(left)
+          requires In\(type.name)(amount)
+          requires 0 <= amount < \(type.bits)
+          ensures In\(type.name)(\(operation.name)(left, amount))
+          ensures left == 1 && 1 <= amount < \(type.bits - (type.isSigned ? 1 : 0))
+            ==> 2 <= \(operation.name)(left, amount)
+        {
+          var raw := (((\(leftBits) as bv\(type.bits)) << amount) as int);
+          \(fromBitPattern("raw", type: type))
+        }
+
+
+        """
     }
+  }
+
+  private static func bitPattern(_ value: String, type: DafnyIntegerType) -> String {
+    type.isSigned ? "\(type.name)Bits(\(value))" : value
+  }
+
+  private static func fromBitPattern(_ value: String, type: DafnyIntegerType) -> String {
+    type.isSigned ? "if \(value) > \(type.name)Max then \(value) - \(type.modulus) else \(value)" : value
   }
 }
 
@@ -155,5 +230,9 @@ extension DafnyCheckedOperator {
   /// Division and remainder are the only operators defined in terms of magnitudes.
   var needsAbsoluteValue: Bool {
     operation == .divide || operation == .remainder
+  }
+
+  var needsSignedBitPatternConversion: Bool {
+    type.isSigned && (operation == .bitwiseAnd || operation == .shiftLeft)
   }
 }

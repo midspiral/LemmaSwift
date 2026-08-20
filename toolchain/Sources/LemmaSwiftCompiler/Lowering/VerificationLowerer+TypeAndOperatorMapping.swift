@@ -34,6 +34,8 @@ extension VerificationLowerer {
     case .multiply: .multiply
     case .divide: .divide
     case .remainder: .remainder
+    case .bitwiseAnd: .bitwiseAnd
+    case .shiftLeft: .shiftLeft
     case .lessThan: .lessThan
     case .lessThanOrEqual: .lessThanOrEqual
     case .greaterThan: .greaterThan

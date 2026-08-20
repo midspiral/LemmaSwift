@@ -6,7 +6,7 @@
 /// so the rendered proof text is byte-identical across runs that discovered them in a
 /// different order.
 public struct VerificationModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 2
+  public static let schemaVersion = 5
 
   public let schemaVersion: Int
   public let name: String
@@ -139,10 +139,16 @@ public struct VerificationFunction: Codable, Equatable, Sendable {
 public struct VerificationContract: Codable, Equatable, Sendable {
   public let requires: [VerificationExpression]
   public let ensures: [VerificationExpression]
+  public let decreases: VerificationExpression?
 
-  public init(requires: [VerificationExpression], ensures: [VerificationExpression]) {
+  public init(
+    requires: [VerificationExpression],
+    ensures: [VerificationExpression],
+    decreases: VerificationExpression? = nil
+  ) {
     self.requires = requires
     self.ensures = ensures
+    self.decreases = decreases
   }
 }
 
@@ -213,6 +219,8 @@ public indirect enum VerificationStatement: Codable, Equatable, Sendable {
     span: SourceSpan
   )
   case assignment(name: String, value: VerificationExpression, span: SourceSpan)
+  /// A checked extension of one mutable local sequence by one element.
+  case sequenceAppend(name: String, value: VerificationExpression, span: SourceSpan)
   /// An `assert` or `assume` written above a statement. Both are proof steps rather than program
   /// steps: Swift runs neither. `assert` is a claim the prover must discharge; `assume` is an
   /// unproved assumption the author is taking on deliberately.

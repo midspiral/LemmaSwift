@@ -73,6 +73,9 @@ extension VerificationLowerer {
     case .assignment(let name, let value, let span):
       guard let loweredValue = lower(value, diagnostics: &diagnostics) else { return nil }
       return .assignment(name: name, value: loweredValue, span: span)
+    case .sequenceAppend(let name, let value, let span):
+      guard let loweredValue = lower(value, diagnostics: &diagnostics) else { return nil }
+      return .sequenceAppend(name: name, value: loweredValue, span: span)
     case .ifElse(let condition, let thenBody, let elseBody, let span):
       return lowerIfElse(
         condition: condition,

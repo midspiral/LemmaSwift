@@ -168,9 +168,11 @@ struct SpecificationExpressionParser {
     ">=": 6,
     "+": 7,
     "-": 7,
-    "*": 8,
-    "/": 8,
-    "%": 8,
+    "&": 8,
+    "*": 9,
+    "/": 9,
+    "%": 9,
+    "<<": 10,
   ]
 
   // Must stay private to this parser. The body grammar folds every operator to the left;

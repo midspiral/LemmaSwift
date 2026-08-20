@@ -12,6 +12,7 @@ Annotations are `//@` comments. Where they may be written decides what they may 
 | `//@ extern` | — | trusted: the contract is taken as an axiom and nothing implements it here. |
 | `//@ requires` | expression | a precondition callers must establish. |
 | `//@ ensures` | expression | a postcondition this declaration promises. `\result` names the return value. |
+| `//@ decreases` | integer expression | a measure that strictly decreases on every recursive call. |
 
 ## On a statement, inside a body
 
@@ -40,3 +41,4 @@ Contract expressions are not Swift. They read close to it, with these difference
 - `nil` and `undefined` both mean absence
 - `.length` and `.count` both mean size
 - comparisons do not chain
+- `&` and `<<` use the same fixed-width integer semantics as verified Swift expressions

@@ -22,6 +22,8 @@ extension ExpressionResolver {
       return resolveOrderedComparison(node, expected: expected, context: &context)
     case "+", "-", "*", "/", "%":
       return resolveArithmetic(node, expected: expected, context: &context)
+    case "&", "<<":
+      return resolveBitwise(node, expected: expected, context: &context)
     default:
       sink.diagnostic(
         code: "semantic.binary.unsupported",
@@ -160,6 +162,36 @@ extension ExpressionResolver {
 
   private func dividesByRightOperand(_ operation: String) -> Bool {
     operation == "/" || operation == "%"
+  }
+
+  /// Fixed-width bit operations keep the operand type and bit width. The backend models the
+  /// bit pattern exactly; left shift deliberately admits only a nonnegative amount below that
+  /// width, expressed as a generated helper precondition rather than silently changing Swift's
+  /// behavior for negative or oversized shifts.
+  private func resolveBitwise(
+    _ node: ParsedBinaryExpression,
+    expected: SemanticType?,
+    context: inout ExpressionContext
+  ) -> TypedExpression? {
+    let expectedInteger = expected?.isInteger == true ? expected : nil
+    guard let pair = resolveIntegerPair(
+      node.left,
+      node.right,
+      expected: expectedInteger,
+      context: &context
+    ), types.requireExpected(pair.left.type, expected: expected, span: node.span)
+    else { return nil }
+    return TypedExpression(
+      kind: .binary(
+        operator: node.operation == "&" ? .bitwiseAnd : .shiftLeft,
+        left: pair.left,
+        right: pair.right,
+        requiresOverflowCheck: false,
+        requiresNonZeroCheck: false
+      ),
+      type: pair.left.type,
+      span: node.span
+    )
   }
 
   /// Every boolean-valued binary operator builds the same node: no proof obligation on either

@@ -31,9 +31,8 @@ public enum DafnyBackendError: Error, Equatable, CustomStringConvertible {
       "\(location(span)): '\(symbolID)' is verified in another file, and each proof file is its "
         + "own Dafny module, so it cannot be called from here yet."
     case .calleeIsStatementForm(let symbolID, let span):
-      "\(location(span)): '\(symbolID)' reassigns a local, so it is emitted as a Dafny method, "
-        + "and a method cannot be used inside an expression. Rewrite it without reassignment to "
-        + "call it from here."
+      "\(location(span)): '\(symbolID)' requires Dafny method form and cannot be nested inside "
+        + "an expression. Bind the whole call to a local first."
     case .unrepresentableName(let qualifiedName, let span):
       "\(location(span)): '\(qualifiedName)' cannot be spelled as a Dafny identifier."
     case .duplicateFunctionName(let qualifiedName, let other):

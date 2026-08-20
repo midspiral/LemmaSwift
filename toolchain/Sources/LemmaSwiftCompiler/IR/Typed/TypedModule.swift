@@ -22,7 +22,7 @@ public struct TypedDatatype: Codable, Equatable, Sendable {
 }
 
 public struct TypedModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 2
+  public static let schemaVersion = 5
 
   public let schemaVersion: Int
   public let name: String
@@ -112,10 +112,16 @@ public struct TypedFunction: Codable, Equatable, Sendable {
 public struct TypedContract: Codable, Equatable, Sendable {
   public let requires: [TypedExpression]
   public let ensures: [TypedExpression]
+  public let decreases: TypedExpression?
 
-  public init(requires: [TypedExpression], ensures: [TypedExpression]) {
+  public init(
+    requires: [TypedExpression],
+    ensures: [TypedExpression],
+    decreases: TypedExpression? = nil
+  ) {
     self.requires = requires
     self.ensures = ensures
+    self.decreases = decreases
   }
 }
 
@@ -175,6 +181,9 @@ public enum TypedProofStep: String, Codable, Equatable, Sendable {
 public indirect enum TypedStatement: Codable, Equatable, Sendable {
   case local(TypedLocalDeclaration)
   case assignment(name: String, value: TypedExpression, span: SourceSpan)
+  /// Swift's value-semantic `Array.append(_:)`, restricted to a mutable local sequence. Keeping
+  /// it as a statement prevents a mutating operation from being mistaken for a pure call.
+  case sequenceAppend(name: String, value: TypedExpression, span: SourceSpan)
   /// An `assert` or `assume` written above a statement. Both are proof steps rather than program
   /// steps: Swift runs neither. `assert` is a claim the prover must discharge; `assume` is an
   /// unproved assumption the author is taking on deliberately.
@@ -229,7 +238,8 @@ extension TypedStatement {
   var span: SourceSpan {
     switch self {
     case .local(let local): local.span
-    case .assignment(_, _, let span), .ifElse(_, _, _, let span), .return(_, let span),
+    case .assignment(_, _, let span), .sequenceAppend(_, _, let span),
+      .ifElse(_, _, _, let span), .return(_, let span),
       .whileLoop(_, _, _, _, let span), .proofStep(_, _, let span),
       .forLoop(_, _, _, _, _, let span), .repeatLoop(_, _, _, _, let span),
       .match(_, _, let span), .throwStatement(let span), .havoc(_, _, _, _, let span),
