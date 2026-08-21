@@ -13,8 +13,17 @@ the tool reports "verified" for programs that crash.
 
 Everything here follows from one claim the tool makes:
 
-> If `dafny verify` succeeds on `F`, then for every input satisfying `f`'s stated preconditions,
-> the Swift function `f` does not trap and returns a value satisfying its postconditions.
+> **If the check passes, then whenever the function is called the way its contract promises, it
+> will not crash, and it will return what it promised.**
+
+Stated precisely, for a Swift function `f` and the Dafny `F` generated from it: if `dafny verify`
+succeeds on `F`, then for every input satisfying `f`'s `//@ requires`, `f` does not trap — no
+integer overflow, no out-of-range index, no division by zero — and its result satisfies every
+`//@ ensures`.
+
+The claim says nothing about inputs that break the preconditions, nothing about properties the
+contract does not state, and nothing about the parts marked `//@ extern`, whose contracts are
+assumed rather than proved.
 
 Four principles are what that claim *requires*. Five more are how we avoid breaking them.
 

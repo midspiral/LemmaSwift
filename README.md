@@ -29,8 +29,19 @@ check: verified by Dafny 4.11.0.
 
 ## What a successful check means
 
-> If `dafny verify` succeeds, then for every input satisfying the stated preconditions, the Swift
-> function **does not trap** and returns a value satisfying its postconditions.
+**If the check passes, then whenever you call the function the way you promised to, it will not
+crash, and it will return what it promised.**
+
+Precisely: for every input satisfying the `//@ requires` you wrote, the Swift function does not
+trap — no integer overflow, no out-of-range index, no division by zero — and its result satisfies
+every `//@ ensures` you wrote.
+
+Three things it deliberately does *not* say:
+
+- **Nothing about calls that break your preconditions.** Those are outside the promise.
+- **Nothing you did not write down.** The proof is only as strong as the contract.
+- **Trusted parts stay trusted.** A `//@ extern` contract is assumed, not proved, which is why
+  every generated proof lists them in its own header.
 
 That is a claim about *your* Swift, not about a similar-looking program, and holding it up is what
 most of this codebase does. Swift's `Int` traps on overflow where Dafny's `int` is unbounded; `/`
