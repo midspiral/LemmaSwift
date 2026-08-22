@@ -130,6 +130,20 @@ extension ExpressionResolver {
     expected: SemanticType?,
     context: inout ExpressionContext
   ) -> TypedExpression? {
+    // An immutable struct's compiler-synthesised memberwise initializer has exactly the same
+    // semantics as the single constructor of the Dafny datatype we emit for that struct. This is
+    // deliberately tried before callable lookup: the synthesized initializer has no declaration
+    // for the frontend to register as a callable.
+    if let name = Self.dottedName(of: callee), let nominal = nominals.lookup(name) {
+      return resolveMemberwiseConstructor(
+        nominal,
+        arguments: arguments,
+        span: span,
+        expected: expected,
+        context: &context
+      )
+    }
+
     // An instance method is dispatched on its receiver, and the receiver becomes the leading
     // argument. This is tried before the dotted-name path because `score.remaining` would
     // otherwise match `Score.remaining` by suffix and then fail on arity, with a confusing
@@ -178,6 +192,77 @@ extension ExpressionResolver {
       span: span,
       expected: expected,
       context: &context
+    )
+  }
+
+  /// Resolves only compiler-synthesised memberwise construction. A user-written initializer can
+  /// validate, normalize, or replace any argument, so modelling it as a structural constructor
+  /// would prove a different program and is refused.
+  private func resolveMemberwiseConstructor(
+    _ nominal: NominalType,
+    arguments: [ParsedArgument],
+    span: SourceSpan,
+    expected: SemanticType?,
+    context: inout ExpressionContext
+  ) -> TypedExpression? {
+    guard nominal.isComplete else {
+      sink.diagnostic(
+        code: "semantic.constructor.incomplete-type",
+        message:
+          "'\(nominal.qualifiedName)' does not have a fully representable stored-property shape.",
+        span: span
+      )
+      return nil
+    }
+    guard !nominal.hasUserDefinedInitializer else {
+      sink.diagnostic(
+        code: "semantic.constructor.custom-initializer",
+        message:
+          "'\(nominal.qualifiedName)' has a user-defined initializer; only synthesized "
+          + "memberwise struct construction has verified semantics.",
+        span: span
+      )
+      return nil
+    }
+    guard arguments.count == nominal.fields.count else {
+      sink.diagnostic(
+        code: "semantic.constructor.arity",
+        message:
+          "The synthesized memberwise initializer for '\(nominal.qualifiedName)' takes "
+          + "\(nominal.fields.count) argument(s), not \(arguments.count).",
+        span: span
+      )
+      return nil
+    }
+
+    var typedArguments: [TypedExpression] = []
+    for (field, argument) in zip(nominal.fields, arguments) {
+      guard argument.label == field.localName else {
+        sink.diagnostic(
+          code: "semantic.constructor.argument-label",
+          message: labelMismatch(expected: field.localName, found: argument.label),
+          span: argument.value.span
+        )
+        return nil
+      }
+      guard let typed = resolveExpression(
+        argument.value,
+        expected: field.type,
+        context: &context
+      ) else { return nil }
+      typedArguments.append(typed)
+    }
+
+    let resultType = SemanticType.nominal(symbolID: nominal.symbolID)
+    guard types.requireExpected(resultType, expected: expected, span: span) else { return nil }
+    return TypedExpression(
+      kind: .enumCase(
+        datatypeSymbolID: nominal.symbolID,
+        constructorQualifiedName: nominal.qualifiedName,
+        arguments: typedArguments
+      ),
+      type: resultType,
+      span: span
     )
   }
 

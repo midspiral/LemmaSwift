@@ -152,7 +152,11 @@ enum DafnyType {
     datatypes: [String: [VerificationParameter]] = [:]
   ) -> String? {
     let positions = integerPositions(of: type, about: subject, datatypes: datatypes)
-    return positions.isEmpty ? nil : positions.joined(separator: " && ")
+    // A Dafny quantifier extends as far right as possible. Without one pair of parentheses per
+    // position, `lengthBound && forall i :: elementBound && siblingFieldBound` places the sibling
+    // field inside the quantifier. For an empty sequence that silently drops the sibling's Swift
+    // range obligation altogether.
+    return positions.isEmpty ? nil : positions.map { "(\($0))" }.joined(separator: " && ")
   }
 
   /// Non-nil exactly when values of this type carry a range obligation.

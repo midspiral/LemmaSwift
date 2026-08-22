@@ -65,7 +65,16 @@ struct DafnyExpressionPrinter {
       // that constructor's destructors and are read with the same dot.
       return "\(try render(base)).\(field)"
 
-    case .stringLiteral, .characterLiteral, .text, .sequenceQuantifier, .constructor,
+    case .constructor(let name, let arguments):
+      guard let constructor = DafnyIdentifier.mangled(name) else {
+        throw DafnyBackendError.unrepresentableName(
+          qualifiedName: name,
+          span: expression.span
+        )
+      }
+      return "\(constructor)(\(try arguments.map { try render($0) }.joined(separator: ", ")))"
+
+    case .stringLiteral, .characterLiteral, .text, .sequenceQuantifier,
       .dictionaryLiteral, .setLiteral, .dictionaryLookup, .dictionaryKeys, .collectionContains:
       // Unreachable in a correct pipeline: nothing constructs these until their feature lands.
       // Present so a feature applied halfway fails loudly rather than emitting nothing.

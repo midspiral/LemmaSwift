@@ -37,7 +37,12 @@ struct SemanticResolverEngine {
     validateBundleSchema()
     appendRawDiagnostics()
     let moduleName = resolveModuleName()
-    // User-defined types are registered before signatures, because a signature may name one.
+    // Names are predeclared before their fields resolve: `State` may contain `[Item]`, and a
+    // recursive container such as `[Node]` is a valid Swift value type even though neither type
+    // can be completed if name lookup waits for the other's fields.
+    nominals.register(nominalStubs(in: rawBundle))
+    // Completed user-defined types are registered before signatures, because a signature may
+    // name one and field access needs the finished shape.
     nominals.register(nominalTypes(in: rawBundle))
     let signatures = signatureResolver.predeclareSelectedFunctions(in: rawBundle)
     // Registered before any body is resolved, so a function may call one declared later in the
@@ -151,6 +156,24 @@ struct SemanticResolverEngine {
 // MARK: - User-defined types
 
 extension SemanticResolverEngine {
+  /// Names only. Field types are resolved in the second pass below.
+  fileprivate func nominalStubs(in bundle: RawExtractionBundle) -> [NominalType] {
+    let declarations = bundle.files.flatMap(\.declarations)
+    return declarations.filter { $0.kind == .structure }.map { structure in
+      NominalType(
+        symbolID: structure.symbolID,
+        qualifiedName: structure.qualifiedName,
+        fields: [],
+        isComplete: false,
+        hasUserDefinedInitializer: hasUserDefinedInitializer(
+          for: structure, declarations: declarations),
+        declaresCustomEquality: declarations.contains {
+          $0.qualifiedName == structure.qualifiedName + ".=="
+        }
+      )
+    }
+  }
+
   /// Structs, paired with the stored properties declared inside them. The frontend collects a
   /// stored property as its own declaration named `Type.field`, so a struct's fields are the
   /// properties whose qualified name is the struct's plus one component.
@@ -180,10 +203,27 @@ extension SemanticResolverEngine {
         symbolID: structure.symbolID,
         qualifiedName: structure.qualifiedName,
         fields: fields,
+        isComplete: true,
+        hasUserDefinedInitializer: hasUserDefinedInitializer(
+          for: structure, declarations: declarations),
         declaresCustomEquality: declarations.contains {
           $0.qualifiedName == structure.qualifiedName + ".=="
         }
       )
+    }
+  }
+
+  /// Initializers declared in the primary struct name that struct as their parent. Initializers
+  /// declared in an extension name the extension as parent but retain the same qualified
+  /// `Type.init` spelling, so both forms must suppress structural construction.
+  private func hasUserDefinedInitializer(
+    for structure: RawDeclaration,
+    declarations: [RawDeclaration]
+  ) -> Bool {
+    declarations.contains {
+      $0.kind == .initializer
+        && ($0.parentSymbolID == structure.symbolID
+          || $0.qualifiedName == structure.qualifiedName + ".init")
     }
   }
 }

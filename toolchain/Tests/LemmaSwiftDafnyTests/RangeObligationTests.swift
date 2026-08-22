@@ -122,6 +122,21 @@ func stringsExcludeCarriageReturnNotJustNonASCII() {
 }
 
 @Test
+func rangeFormulaKeepsSiblingBoundsOutsideSequenceQuantifiers() {
+  let type = VerificationType.named("Envelope")
+  let fields = [
+    "Envelope": [
+      field("items", .sequence(.boundedInteger(bits: 8, signed: false))),
+      field("next", .boundedInteger(bits: 64, signed: true)),
+    ]
+  ]
+  let formula = DafnyType.rangeObligation(for: type, about: "subject", datatypes: fields) ?? ""
+
+  #expect(formula.contains(") && (forall lemmaIndex0"))
+  #expect(formula.hasSuffix("&& (InInt64(subject.next))"))
+}
+
+@Test
 func predicatesAreDeclaredForIntegersReachedThroughAStruct() {
   // `integerPositions` recurses into a datatype's fields. Without the same recursion here, a
   // signature could require `InInt64(p.value)` while the prelude never defined `InInt64`.

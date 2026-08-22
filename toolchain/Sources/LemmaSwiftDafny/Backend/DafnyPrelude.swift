@@ -72,10 +72,29 @@ enum DafnyPrelude {
     }
     if requirements.needsSequenceIndex {
       // Swift traps on an out-of-range subscript, so the bound is a proof obligation at every
-      // use rather than an assumption.
+      // use rather than an assumption. The postcondition exposes the underlying sequence lookup
+      // to Dafny's extensionality reasoning: contracts state element laws through `SeqIndex`, and
+      // those laws must still be strong enough to prove two sequences equal.
       output += "function SeqIndex<T>(elements: seq<T>, index: int): T\n"
       output += "  requires 0 <= index < |elements|\n"
+      output += "  ensures SeqIndex(elements, index) == elements[index]\n"
       output += "{\n  elements[index]\n}\n\n"
+      // Contracts use SeqIndex so every access retains Swift's trapping precondition. Dafny's
+      // built-in sequence extensionality is stated with native indexing, so this checked lemma
+      // bridges pointwise contracts back to actual sequence equality without an axiom.
+      output += "lemma SeqExtensional<T>(left: seq<T>, right: seq<T>)\n"
+      output += "  requires |left| == |right|\n"
+      output += "  requires forall index :: 0 <= index < |left| ==> "
+      output += "SeqIndex(left, index) == SeqIndex(right, index)\n"
+      output += "  ensures left == right\n"
+      output += "{\n"
+      output += "  forall index | 0 <= index < |left|\n"
+      output += "    ensures left[index] == right[index]\n"
+      output += "  {\n"
+      output += "    assert SeqIndex(left, index) == left[index];\n"
+      output += "    assert SeqIndex(right, index) == right[index];\n"
+      output += "  }\n"
+      output += "}\n\n"
     }
 
 

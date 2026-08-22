@@ -7,6 +7,13 @@ struct NominalType: Sendable {
   let symbolID: String
   let qualifiedName: String
   let fields: [TypedParameter]
+  /// Predeclared names participate in type resolution before their fields are known. Only a
+  /// complete entry may reach datatype emission.
+  let isComplete: Bool
+  /// A Swift struct gets a structural constructor only while its memberwise initializer is the
+  /// compiler-synthesised one. Treating a user-written initializer as a datatype constructor
+  /// would silently ignore arbitrary executable code in that initializer.
+  let hasUserDefinedInitializer: Bool
   /// Whether the type declares its own `==`. A custom conformance can compare anything at all,
   /// so structural equality stops being a faithful model of the program's.
   let declaresCustomEquality: Bool
@@ -47,6 +54,6 @@ final class NominalTable: @unchecked Sendable {
   }
 
   var all: [NominalType] {
-    bySymbolID.values.sorted { $0.symbolID < $1.symbolID }
+    bySymbolID.values.filter(\.isComplete).sorted { $0.symbolID < $1.symbolID }
   }
 }

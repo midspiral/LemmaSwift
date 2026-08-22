@@ -64,7 +64,11 @@ extension VerificationLowerer {
       return .sequenceCount(loweredSequence)
     case .subscriptAccess(let sequence, let index):
       return lowerSubscriptAccess(sequence: sequence, index: index, diagnostics: &diagnostics)
-    case .stringLiteral, .characterLiteral, .text, .sequenceQuantifier, .enumCase,
+    case .enumCase(_, let constructorQualifiedName, let arguments):
+      guard let loweredArguments = lowerExpressions(arguments, diagnostics: &diagnostics)
+      else { return nil }
+      return .constructor(name: constructorQualifiedName, arguments: loweredArguments)
+    case .stringLiteral, .characterLiteral, .text, .sequenceQuantifier,
       .dictionaryLiteral, .setLiteral, .dictionaryLookup, .dictionaryKeys, .collectionContains:
       // Reachable only if a resolver arm lands before its lowering arm does. Reported rather than
       // dropped so a half-applied feature fails loudly.

@@ -43,8 +43,8 @@ func emitsCheckedArithmeticAndRangeObligationsForAScalarFunction() throws {
   // Swift's fixed-width integers become Dafny `int` plus an explicit range predicate, so a
   // value Swift could not hold is not a value the proof is allowed to assume.
   #expect(dafny.contains("ghost predicate InInt64(value: int)"))
-  #expect(dafny.contains("requires InInt64(completed)"))
-  #expect(dafny.contains("requires InInt64(maximum)"))
+  #expect(dafny.contains("requires (InInt64(completed))"))
+  #expect(dafny.contains("requires (InInt64(maximum))"))
 
   // Addition traps in Swift, so it must go through the checked operator rather than `+`.
   #expect(dafny.contains("function AddInt64(left: int, right: int): int"))
@@ -55,7 +55,7 @@ func emitsCheckedArithmeticAndRangeObligationsForAScalarFunction() throws {
   #expect(dafny.contains("requires (completed >= 0)"))
   #expect(dafny.contains("ensures (WordRules_attemptNumber" ) == false)
   #expect(dafny.contains("ensures (Rules_attemptNumber(completed, maximum) <= maximum)"))
-  #expect(dafny.contains("ensures InInt64(Rules_attemptNumber(completed, maximum))"))
+  #expect(dafny.contains("ensures (InInt64(Rules_attemptNumber(completed, maximum)))"))
 }
 
 @Test
@@ -127,11 +127,12 @@ func emitsSequencesWithLengthAndElementObligations() throws {
   #expect(dafny.contains("values: seq<int>"))
   // A Swift array's count is an Int, so its length is bounded; Dafny's |s| is an unbounded nat
   // and `count` would otherwise be unrepresentable.
-  #expect(dafny.contains("requires InInt64(|values|)"))
+  #expect(dafny.contains("requires (InInt64(|values|))"))
   // Every element carries its element type's obligation.
   #expect(dafny.contains("forall lemmaIndex0 :: 0 <= lemmaIndex0 < |values| ==> InInt64(SeqIndex(values, lemmaIndex0))"))
   // Indexing goes through the checked helper, so Swift's trap becomes a proof obligation.
   #expect(dafny.contains("function SeqIndex<T>(elements: seq<T>, index: int): T"))
+  #expect(dafny.contains("ensures SeqIndex(elements, index) == elements[index]"))
   #expect(dafny.contains("SeqIndex(values, 0)"))
   #expect(dafny.contains("|values|"))
 }
@@ -189,9 +190,9 @@ func emitsSwiftTypeInvariantsForMutableLocalsAtLoops() throws {
       """
   )
 
-  #expect(dafny.contains("invariant InInt64(index)"))
+  #expect(dafny.contains("invariant (InInt64(index))"))
   #expect(dafny.contains(
-    "invariant InInt64(|result|) && forall lemmaIndex0 :: 0 <= lemmaIndex0 < |result| ==> InInt64(SeqIndex(result, lemmaIndex0))"
+    "invariant (InInt64(|result|)) && (forall lemmaIndex0 :: 0 <= lemmaIndex0 < |result| ==> InInt64(SeqIndex(result, lemmaIndex0)))"
   ))
 }
 
@@ -654,7 +655,144 @@ func emitsUserDefinedStructsAsDatatypesCarryingTheirFieldsObligations() throws {
   #expect(dafny.contains("score.total"))
   // A Dafny datatype's fields are unbounded, so Swift's bounds have to cross the type boundary
   // explicitly — without this, arithmetic on a field cannot be shown to stay in range.
-  #expect(dafny.contains("requires InInt64(score.made) && InInt64(score.total)"))
+  #expect(dafny.contains("requires (InInt64(score.made)) && (InInt64(score.total))"))
+}
+
+@Test
+func emitsSynthesizedMemberwiseStructConstruction() throws {
+  let dafny = try emitDafny(
+    for: """
+      public struct Score {
+        public let made: Int
+        public let total: Int
+      }
+
+      public enum Rules {
+        //@ contract Constructs the structural value Swift's memberwise initializer constructs.
+        //@ pure
+        //@ verify
+        //@ ensures \\result.made == made
+        //@ ensures \\result.total == total
+        public static func score(made: Int, total: Int) -> Score {
+          return Score(made: made, total: total)
+        }
+      }
+      """
+  )
+
+  #expect(dafny.contains("datatype Score = Score(made: int, total: int)"))
+  #expect(dafny.contains("Score(made, total)"))
+}
+
+@Test
+func provesAssertedSequenceEqualityThroughCheckedExtensionality() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Reassembles pointwise equality into value equality.
+        //@ pure
+        //@ verify
+        //@ requires left.length == right.length
+        //@ requires forall(i, 0 <= i && i < left.length ==> left[i] == right[i])
+        //@ ensures \\result
+        public static func same(left: [Int], right: [Int]) -> Bool {
+          var witness = 0
+          witness = witness
+          //@ assert left == right
+          return left == right
+        }
+      }
+      """
+  )
+
+  #expect(dafny.contains("lemma SeqExtensional<T>(left: seq<T>, right: seq<T>)"))
+  #expect(dafny.contains("SeqExtensional(left, right);"))
+}
+
+@Test
+func resolvesNestedNominalFieldsBeforeConstructingThem() throws {
+  // Both declarations have to exist before either field is resolved: `Ledger` contains an array
+  // of the user-defined `Score` type, and then the verified function constructs both layers.
+  let dafny = try emitDafny(
+    for: """
+      public struct Score {
+        public let value: Int
+      }
+
+      public struct Ledger {
+        public let scores: [Score]
+      }
+
+      public enum Rules {
+        //@ contract Constructs a nested nominal value.
+        //@ pure
+        //@ verify
+        //@ ensures \\result.scores.length == 1
+        //@ ensures \\result.scores[0].value == value
+        public static func ledger(value: Int) -> Ledger {
+          return Ledger(scores: [Score(value: value)])
+        }
+      }
+      """
+  )
+
+  #expect(dafny.contains("datatype Score = Score(value: int)"))
+  #expect(dafny.contains("datatype Ledger = Ledger(scores: seq<Score>)"))
+  #expect(dafny.contains("Ledger([Score(value)])"))
+}
+
+@Test
+func refusesStructuralConstructionWhenSwiftDeclaresAnInitializer() throws {
+  let source = """
+    public struct Score {
+      public let made: Int
+      public let total: Int
+
+      public init(made: Int, total: Int) {
+        self.made = 0
+        self.total = 0
+      }
+    }
+
+    public enum Rules {
+      //@ contract Must not erase the custom initializer's behavior.
+      //@ pure
+      //@ verify
+      public static func score(made: Int, total: Int) -> Score {
+        return Score(made: made, total: total)
+      }
+    }
+    """
+
+  #expect(throws: (any Error).self) { try emitDafny(for: source) }
+}
+
+@Test
+func refusesStructuralConstructionWhenAnExtensionDeclaresTheInitializer() throws {
+  let source = """
+    public struct Score {
+      public let made: Int
+      public let total: Int
+    }
+
+    extension Score {
+      public init(made: Int, total: Int) {
+        self.made = 0
+        self.total = 0
+      }
+    }
+
+    public enum Rules {
+      //@ contract Must see initializers declared outside the primary struct body too.
+      //@ pure
+      //@ verify
+      public static func score(made: Int, total: Int) -> Score {
+        return Score(made: made, total: total)
+      }
+    }
+    """
+
+  #expect(throws: (any Error).self) { try emitDafny(for: source) }
 }
 
 @Test
@@ -698,7 +836,7 @@ func emitsInstanceMethodsAsFunctionsOfTheirReceiver() throws {
   // A prover has no notion of a receiver, so the method is verified as a function of the value it
   // is called on — sound precisely because the subset admits only immutable structs.
   #expect(dafny.contains("function Score_remaining(self: Score): int"))
-  #expect(dafny.contains("requires InInt64(self.made) && InInt64(self.total)"))
+  #expect(dafny.contains("requires (InInt64(self.made)) && (InInt64(self.total))"))
   #expect(dafny.contains("SubtractInt64(self.total, self.made)"))
 }
 

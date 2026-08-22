@@ -88,6 +88,10 @@ ranges remain outside this verified subset.
 
 Subscripting is checked: an out-of-range index is a proof obligation, matching Swift's trap.
 
+Calling a struct's compiler-synthesised memberwise initializer is structural construction and is
+verified. If the struct declares any initializer, constructor calls are refused: user-written
+initializer bodies may transform their arguments and do not have datatype-constructor semantics.
+
 ## Contracts
 
 Written in the specification dialect, not in Swift:
