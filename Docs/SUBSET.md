@@ -1,6 +1,7 @@
 # The verified subset
 
-What `lemmaswift check` can prove today, and what it refuses. Everything outside this list is
+What `lemmaswift check` can prove today, and what it refuses. For *why* each translation is sound —
+and where Swift and Dafny disagree — see [SEMANTIC_TRANSLATION.md](SEMANTIC_TRANSLATION.md). Everything outside this list is
 rejected with a source location and a reason — the toolchain never approximates.
 
 ## Declarations
