@@ -90,7 +90,7 @@ enum DafnyType {
       let binder = "lemmaIndex\(depth)"
       let elementPositions = integerPositions(
         of: element,
-        about: "SeqIndex(\(subject), \(binder))",
+        about: "\(subject)[\(binder)]",
         datatypes: datatypes,
         integerModel: integerModel,
         depth: depth + 1
@@ -235,27 +235,6 @@ extension DafnyType {
     case .optional: true
     case .sequence(let element): mentionsOptional(element)
     case .boolean, .boundedInteger, .void, .named, .string, .character, .dictionary, .set:
-      false
-    }
-  }
-
-  /// Whether spelling this type's automatic range obligation uses `SeqIndex`, including through
-  /// a user datatype. This is separate from integer discovery: `[Bool]` still uses a checked
-  /// element representation if a later nested type obligation reaches it.
-  static func mentionsSequence(
-    _ type: VerificationType,
-    datatypes: [String: [VerificationParameter]] = [:]
-  ) -> Bool {
-    switch type {
-    case .sequence:
-      true
-    case .optional(let wrapped):
-      mentionsSequence(wrapped, datatypes: datatypes)
-    case .named(let name):
-      (datatypes[name] ?? []).contains {
-        mentionsSequence($0.type, datatypes: datatypes)
-      }
-    case .boolean, .boundedInteger, .void, .string, .character, .dictionary, .set:
       false
     }
   }

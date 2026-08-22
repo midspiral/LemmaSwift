@@ -4,38 +4,18 @@
 // Source: LinearSearch.swift (5024acc54f73711ecb1e84506914d7721af25dc2187f195bdae0b8b96b0a6155)
 
 module LemmaSwiftExamples_LinearSearch {
-  function SeqIndex<T>(elements: seq<T>, index: int): T
-    requires 0 <= index < |elements|
-    ensures SeqIndex(elements, index) == elements[index]
-  {
-    elements[index]
-  }
-
-  lemma SeqExtensional<T>(left: seq<T>, right: seq<T>)
-    requires |left| == |right|
-    requires forall index :: 0 <= index < |left| ==> SeqIndex(left, index) == SeqIndex(right, index)
-    ensures left == right
-  {
-    forall index | 0 <= index < |left|
-      ensures left[index] == right[index]
-    {
-      assert SeqIndex(left, index) == left[index];
-      assert SeqIndex(right, index) == right[index];
-    }
-  }
-
   method linearSearch(values: seq<int>, target: int) returns (lemmaResult: int)
     ensures (((-1) <= lemmaResult) && (lemmaResult < |values|))
-    ensures ((lemmaResult >= 0) ==> (SeqIndex(values, lemmaResult) == target))
-    ensures ((lemmaResult == (-1)) ==> (forall index: int :: (((0 <= index) && (index < |values|)) ==> (SeqIndex(values, index) != target))))
+    ensures ((lemmaResult >= 0) ==> (values[lemmaResult] == target))
+    ensures ((lemmaResult == (-1)) ==> (forall index: int :: (((0 <= index) && (index < |values|)) ==> (values[index] != target))))
   {
     var index: int := 0;
     while (index < |values|)
       invariant ((0 <= index) && (index <= |values|))
-      invariant (forall visited: int :: (((0 <= visited) && (visited < index)) ==> (SeqIndex(values, visited) != target)))
+      invariant (forall visited: int :: (((0 <= visited) && (visited < index)) ==> (values[visited] != target)))
       decreases (|values| - index)
     {
-      if (SeqIndex(values, index) == target) {
+      if (values[index] == target) {
         lemmaResult := index;
         return;
       }

@@ -115,22 +115,7 @@ struct DafnyMethodPrinter {
     case .proofStep(let step, let claim, _):
       switch step {
       case .assert:
-        let rendered = try printer.renderSpecification(claim)
-        // A pointwise sequence contract is expressed through the checked SeqIndex helper. Invoke
-        // the proved bridge before a sequence-equality assertion so Dafny may use its native
-        // extensionality rule; the lemma's two requires remain ordinary proof obligations.
-        if case .binary(let operation, let left, let right, _, _) = claim.kind,
-          operation == .equal,
-          case .sequence = left.type,
-          case .sequence = right.type
-        {
-          printer.requirements.requireSequenceIndex()
-          let leftText = try printer.renderSpecification(left)
-          let rightText = try printer.renderSpecification(right)
-          return "\(indent)SeqExtensional(\(leftText), \(rightText));\n"
-            + "\(indent)assert \(rendered);\n"
-        }
-        return "\(indent)assert \(rendered);\n"
+        return "\(indent)assert \(try printer.renderSpecification(claim));\n"
       case .assume:
         // `{:axiom}` marks this as a deliberate, unproved assumption. Without it Dafny warns,
         // and the workspace runs with warnings as errors — so the attribute is what makes the
@@ -218,9 +203,6 @@ struct DafnyMethodPrinter {
       }
     }
     if DafnyType.mentionsOptional(type) { printer.requirements.requireOptional() }
-    if DafnyType.mentionsSequence(type, datatypes: datatypeFields) {
-      printer.requirements.requireSequenceIndex()
-    }
   }
 }
 

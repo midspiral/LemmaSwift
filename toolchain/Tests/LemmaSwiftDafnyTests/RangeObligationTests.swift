@@ -50,7 +50,8 @@ func typesWithNoBoundsCarryNoObligation() {
 func aSequenceBoundsItsLengthAndEveryElement() {
   let result = positions(.sequence(.boundedInteger(bits: 64, signed: true)))
   #expect(result.contains("InInt64(|subject|)"))
-  #expect(result.contains("forall lemmaIndex0 :: 0 <= lemmaIndex0 < |subject| ==> InInt64(SeqIndex(subject, lemmaIndex0))"))
+  #expect(result.contains(
+    "forall lemmaIndex0 :: 0 <= lemmaIndex0 < |subject| ==> InInt64(subject[lemmaIndex0])"))
 }
 
 @Test
@@ -64,13 +65,13 @@ func boundsReachThroughEveryNesting() {
   let sequenceOfStructs = positions(.sequence(.named("Row")))
   #expect(sequenceOfStructs.contains("InInt64(|subject|)"))
   #expect(sequenceOfStructs.contains(
-    "forall lemmaIndex0 :: 0 <= lemmaIndex0 < |subject| ==> InInt64(SeqIndex(subject, lemmaIndex0).value)"))
+    "forall lemmaIndex0 :: 0 <= lemmaIndex0 < |subject| ==> InInt64(subject[lemmaIndex0].value)"))
 
   // Struct holding a sequence: the field's length and elements both.
   let structOfSequence = positions(.named("Bag"))
   #expect(structOfSequence.contains("InInt64(|subject.items|)"))
   #expect(structOfSequence.contains(
-    "forall lemmaIndex0 :: 0 <= lemmaIndex0 < |subject.items| ==> InUInt8(SeqIndex(subject.items, lemmaIndex0))"))
+    "forall lemmaIndex0 :: 0 <= lemmaIndex0 < |subject.items| ==> InUInt8(subject.items[lemmaIndex0])"))
 
   // Optional of struct: guarded by the discriminator rather than asserted unconditionally.
   let optionalStruct = positions(.optional(.named("Row")))
@@ -116,8 +117,8 @@ func nestedSequencesBindADistinctIndexAtEachDepth() {
 
   #expect(innermost.contains("lemmaIndex0"))
   #expect(innermost.contains("lemmaIndex1"))
-  #expect(!innermost.contains("SeqIndex(SeqIndex(rows, lemmaIndex0), lemmaIndex0)"))
-  #expect(innermost.contains("SeqIndex(SeqIndex(rows, lemmaIndex0), lemmaIndex1)"))
+  #expect(!innermost.contains("rows[lemmaIndex0][lemmaIndex0]"))
+  #expect(innermost.contains("rows[lemmaIndex0][lemmaIndex1]"))
 }
 
 @Test

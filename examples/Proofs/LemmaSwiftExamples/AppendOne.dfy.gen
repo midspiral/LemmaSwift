@@ -4,30 +4,10 @@
 // Source: AppendOne.swift (c3655555b40781061e992abc9f82808bfcc453fe9c54a21e28d198a5fb4f63f1)
 
 module LemmaSwiftExamples_AppendOne {
-  function SeqIndex<T>(elements: seq<T>, index: int): T
-    requires 0 <= index < |elements|
-    ensures SeqIndex(elements, index) == elements[index]
-  {
-    elements[index]
-  }
-
-  lemma SeqExtensional<T>(left: seq<T>, right: seq<T>)
-    requires |left| == |right|
-    requires forall index :: 0 <= index < |left| ==> SeqIndex(left, index) == SeqIndex(right, index)
-    ensures left == right
-  {
-    forall index | 0 <= index < |left|
-      ensures left[index] == right[index]
-    {
-      assert SeqIndex(left, index) == left[index];
-      assert SeqIndex(right, index) == right[index];
-    }
-  }
-
   method appending(value: int, values: seq<int>) returns (lemmaResult: seq<int>)
     ensures (|lemmaResult| == (|values| + 1))
-    ensures (forall index: int :: (((0 <= index) && (index < |values|)) ==> (SeqIndex(lemmaResult, index) == SeqIndex(values, index))))
-    ensures (SeqIndex(lemmaResult, |values|) == value)
+    ensures (forall index: int :: (((0 <= index) && (index < |values|)) ==> (lemmaResult[index] == values[index])))
+    ensures (lemmaResult[|values|] == value)
   {
     var result: seq<int> := values;
     result := result + [value];

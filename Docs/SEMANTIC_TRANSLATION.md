@@ -220,21 +220,17 @@ Swift `[T]` becomes Dafny `seq<T>`.
 
 ### Indexing
 
-Swift and Dafny both require an index to be in range, but the current emitter makes that obligation
-explicit through a helper:
+Swift and Dafny both require an index to be in range. LemmaSwift therefore emits native Dafny
+indexing directly in executable bodies and specifications:
 
 ```dafny
-function SeqIndex<T>(elements: seq<T>, index: int): T
-  requires 0 <= index < |elements|
-  ensures SeqIndex(elements, index) == elements[index]
-{
-  elements[index]
-}
+values[index]
 ```
 
-`SeqExtensional` bridges contracts written through `SeqIndex` back to Dafny's native sequence
-extensionality. Both helpers are still emitted in both integer profiles when demanded. Removing
-them in favor of native `s[i]` is the next alignment step in [GEN.md](../GEN.md).
+Dafny requires `0 <= index < |values|` wherever that expression must be well formed, which is
+exactly the proof obligation needed to rule out Swift's trapping subscript. This is independent of
+the integer model: mathematical mode omits overflow bounds, not index bounds. No `SeqIndex` or
+`SeqExtensional` helper is generated; pointwise sequence facts use Dafny's native extensionality.
 
 ### Append and length
 
@@ -246,8 +242,8 @@ result := result + [value];
 
 It has no generated `Int.max` precondition. `swiftChecked` currently uses `SeqAppend`, whose
 precondition proves that `|result| + 1` fits `Int64` and whose postconditions expose the resulting
-sequence. Checked-mode sequence parameters, results, and loop-carried locals also retain their
-length and element bounds.
+sequence using native indexing. Checked-mode sequence parameters, results, and loop-carried locals
+also retain their length and element bounds.
 
 ## 8. Equality and structs
 
@@ -335,9 +331,9 @@ establishes that every admitted Swift call computes that result without overflow
 ## 12. Current boundaries and next steps
 
 The profile split described here is implemented. Several generated shapes are intentionally still
-transitional: checked arithmetic uses named wrappers, indexing uses `SeqIndex`, proofs use a
-file-local Dafny module, clauses are not split at top-level conjunctions, and method results use
-`lemmaResult`. These are current behavior, not compatibility commitments.
+transitional: checked arithmetic and append use named wrappers, proofs use a file-local Dafny
+module, clauses are not split at top-level conjunctions, and method results use `lemmaResult`.
+These are current behavior, not compatibility commitments.
 
 [GEN.md](../GEN.md) is the roadmap for making shared constructs resemble LemmaScript more closely,
 then rebuilding the checked profile without contaminating mathematical specifications. The

@@ -245,9 +245,6 @@ struct DafnyFunctionPrinter {
       }
     }
     if DafnyType.mentionsOptional(type) { requirements.requireOptional() }
-    if DafnyType.mentionsSequence(type, datatypes: datatypeFields) {
-      requirements.requireSequenceIndex()
-    }
   }
 
   private func indented(_ text: String) -> String {

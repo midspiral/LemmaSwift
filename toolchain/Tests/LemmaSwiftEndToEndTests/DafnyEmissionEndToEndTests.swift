@@ -239,11 +239,12 @@ func emitsSequencesWithLengthAndElementObligations() throws {
   // and `count` would otherwise be unrepresentable.
   #expect(dafny.contains("requires (InInt64(|values|))"))
   // Every element carries its element type's obligation.
-  #expect(dafny.contains("forall lemmaIndex0 :: 0 <= lemmaIndex0 < |values| ==> InInt64(SeqIndex(values, lemmaIndex0))"))
-  // Indexing goes through the checked helper, so Swift's trap becomes a proof obligation.
-  #expect(dafny.contains("function SeqIndex<T>(elements: seq<T>, index: int): T"))
-  #expect(dafny.contains("ensures SeqIndex(elements, index) == elements[index]"))
-  #expect(dafny.contains("SeqIndex(values, 0)"))
+  #expect(dafny.contains(
+    "forall lemmaIndex0 :: 0 <= lemmaIndex0 < |values| ==> InInt64(values[lemmaIndex0])"))
+  // Dafny's native indexing carries the same in-range proof obligation as Swift's subscript.
+  #expect(dafny.contains("values[0]"))
+  #expect(!dafny.contains("SeqIndex"))
+  #expect(!dafny.contains("SeqExtensional"))
   #expect(dafny.contains("|values|"))
 }
 
@@ -270,8 +271,10 @@ func emitsCheckedAppendForMutableLocalSequences() throws {
   #expect(dafny.contains("function SeqAppend<T>(elements: seq<T>, value: T): seq<T>"))
   #expect(dafny.contains("requires InInt64(|elements| + 1)"))
   #expect(dafny.contains("ensures |SeqAppend(elements, value)| == |elements| + 1"))
-  #expect(dafny.contains("SeqIndex(SeqAppend(elements, value), |elements|) == value"))
+  #expect(dafny.contains("SeqAppend(elements, value)[|elements|] == value"))
   #expect(dafny.contains("result := SeqAppend(result, value);"))
+  #expect(!dafny.contains("SeqIndex"))
+  #expect(!dafny.contains("SeqExtensional"))
 }
 
 @Test
@@ -326,7 +329,7 @@ func emitsSwiftTypeInvariantsForMutableLocalsAtLoops() throws {
 
   #expect(dafny.contains("invariant (InInt64(index))"))
   #expect(dafny.contains(
-    "invariant (InInt64(|result|)) && (forall lemmaIndex0 :: 0 <= lemmaIndex0 < |result| ==> InInt64(SeqIndex(result, lemmaIndex0)))"
+    "invariant (InInt64(|result|)) && (forall lemmaIndex0 :: 0 <= lemmaIndex0 < |result| ==> InInt64(result[lemmaIndex0]))"
   ))
 }
 
@@ -541,7 +544,7 @@ func emitsQuantifiedContractsOverSequenceContents() throws {
   // The binder is an unbounded int — a quantified index is not a value the program holds — and
   // the whole quantifier is parenthesised so Dafny's `::` cannot swallow a following conjunct.
   #expect(dafny.contains("(forall i: int :: "))
-  #expect(dafny.contains("SeqIndex(values, i) >= 0"))
+  #expect(dafny.contains("values[i] >= 0"))
 }
 
 @Test
@@ -710,9 +713,9 @@ func emitsLoopsWithTheInvariantsWrittenAboveThem() throws {
   #expect(dafny.contains("invariant ((0 <= index) && (index <= |values|))"))
   #expect(dafny.contains("invariant ((0 <= count) && (count <= index))"))
   #expect(dafny.contains("decreases "))
-  // A loop forces the statement form, and indexing inside it still goes through the checked helper.
+  // A loop forces the statement form, while indexing remains native Dafny syntax.
   #expect(dafny.contains("method Rules_countAtLeast"))
-  #expect(dafny.contains("SeqIndex(values, index)"))
+  #expect(dafny.contains("values[index]"))
 }
 
 @Test
@@ -821,7 +824,7 @@ func emitsSynthesizedMemberwiseStructConstruction() throws {
 }
 
 @Test
-func provesAssertedSequenceEqualityThroughCheckedExtensionality() throws {
+func provesAssertedSequenceEqualityThroughNativeExtensionality() throws {
   let dafny = try emitDafny(
     for: """
       public enum Rules {
@@ -841,8 +844,9 @@ func provesAssertedSequenceEqualityThroughCheckedExtensionality() throws {
       """
   )
 
-  #expect(dafny.contains("lemma SeqExtensional<T>(left: seq<T>, right: seq<T>)"))
-  #expect(dafny.contains("SeqExtensional(left, right);"))
+  #expect(dafny.contains("assert (left == right);"))
+  #expect(!dafny.contains("SeqIndex"))
+  #expect(!dafny.contains("SeqExtensional"))
 }
 
 @Test

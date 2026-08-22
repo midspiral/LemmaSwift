@@ -37,30 +37,30 @@ need an exact encoding, an explicit verification profile, or a refusal.
 
 ## 2. What the examples reveal
 
-The paired examples already contain the right comparison corpus. The first integer-model slice
-removed much of the old checked machinery from default output; the remaining line gap still makes
-the next alignment work visible:
+The paired examples already contain the right comparison corpus. The integer-model and native-
+indexing slices removed much of the old checked machinery from default output; the remaining line
+gap still makes the next alignment work visible:
 
 | Example | old checked baseline | current mathematical | LemmaScript `.dfy.gen` |
 |---|---:|---:|---:|
 | Clamp | 31 lines | 21 lines | 16 lines |
-| IsSorted | 67 lines | 47 lines | 23 lines |
-| LinearSearch | 75 lines | 47 lines | 25 lines |
-| Maximum | 70 lines | 48 lines | 23 lines |
+| IsSorted | 67 lines | 27 lines | 23 lines |
+| LinearSearch | 75 lines | 27 lines | 25 lines |
+| Maximum | 70 lines | 28 lines | 23 lines |
 | Parity / Iff | 51 lines | 28 lines | 34 lines |
 
 Default mathematical generation no longer emits `InInt64`, checked ordinary-arithmetic wrappers,
-or `SeqAppend`. Its main remaining sources of divergence are:
+`SeqIndex`, `SeqExtensional`, or `SeqAppend`. Its main remaining sources of divergence are:
 
-- `SeqIndex`, followed by `SeqExtensional` solely to reconnect the wrapper to native sequences;
 - a generated `lemmaResult` variable and explicit assignment-plus-return where Dafny accepts
   `return expression`;
+- unsplit top-level conjunctions in contracts and invariants;
 - alphabetical declaration ordering rather than source ordering; and
 - one isolated Dafny module per Swift file, which both indents proofs and prevents cross-file
   resolution.
 
 `swiftChecked` still retains the old boundary clauses, arithmetic wrappers, generated range
-invariants, and `SeqAppend` until Phase 4 replaces that output shape.
+invariants, and `SeqAppend` until later slices replace that output shape. Its indexing is native.
 
 Those costs are especially visible in array algorithms, which should be LemmaSwift's easiest
 ports from LemmaScript.
@@ -344,7 +344,7 @@ verified status changes.
 
 ### Current implementation status
 
-The first integer-model slice is implemented in this repository:
+The integer-model and native-indexing slices are implemented in this repository:
 
 - `integerModel` is module-wide, defaults to `mathematical`, and accepts `swiftChecked`;
 - the selected model flows through Verification IR, generated headers, CLI reports, manifests,
@@ -353,11 +353,13 @@ The first integer-model slice is implemented in this repository:
   arithmetic, and emits array append as sequence concatenation;
 - `swiftChecked` retains the existing checked boundary clauses and executable helpers for now;
 - specification arithmetic is mathematical in both profiles; and
-- mathematical `/` and `%` use LemmaScript-aligned `JSTruncDiv` and `JSRem` helpers.
+- mathematical `/` and `%` use LemmaScript-aligned `JSTruncDiv` and `JSRem` helpers;
+- both profiles emit native Dafny `s[i]`, retaining Dafny's in-range proof obligation; and
+- `SeqIndex` and its `SeqExtensional` bridge have been removed from generated output.
 
-Still outstanding in Phase 1 are native indexing, removal of the sequence helper prelude in both
-profiles, clause splitting, source ordering, and LemmaScript-aligned result/return shapes. Phase 0's
-comparison and proof-port fixtures also remain outstanding.
+Still outstanding in Phase 1 are native checked-mode append and removal of `SeqAppend`, clause
+splitting, source ordering, and LemmaScript-aligned result/return shapes. Phase 0's comparison and
+proof-port fixtures also remain outstanding.
 
 ### Phase 0 — Establish the comparison baseline
 

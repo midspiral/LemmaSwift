@@ -127,10 +127,9 @@ struct DafnyExpressionPrinter {
       return "|\(try render(sequence))|"
 
     case .subscriptAccess(let sequence, let index):
-      // Routed through the checked helper so the in-range obligation is discharged at each use,
-      // matching Swift's trap on an out-of-range subscript.
-      requirements.requireSequenceIndex()
-      return "SeqIndex(\(try render(sequence)), \(try render(index)))"
+      // Dafny's native sequence access has the same in-range proof obligation as Swift's
+      // trapping subscript, so no semantic wrapper is needed.
+      return "\(try render(sequence))[\(try render(index))]"
     }
   }
 

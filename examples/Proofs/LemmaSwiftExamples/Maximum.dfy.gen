@@ -4,41 +4,21 @@
 // Source: Maximum.swift (55d681efdc7c7294dca5b4f1cfc7d6013eef493c2fb7ab691b44921715576031)
 
 module LemmaSwiftExamples_Maximum {
-  function SeqIndex<T>(elements: seq<T>, index: int): T
-    requires 0 <= index < |elements|
-    ensures SeqIndex(elements, index) == elements[index]
-  {
-    elements[index]
-  }
-
-  lemma SeqExtensional<T>(left: seq<T>, right: seq<T>)
-    requires |left| == |right|
-    requires forall index :: 0 <= index < |left| ==> SeqIndex(left, index) == SeqIndex(right, index)
-    ensures left == right
-  {
-    forall index | 0 <= index < |left|
-      ensures left[index] == right[index]
-    {
-      assert SeqIndex(left, index) == left[index];
-      assert SeqIndex(right, index) == right[index];
-    }
-  }
-
   method maximum(values: seq<int>) returns (lemmaResult: int)
     requires (|values| > 0)
-    ensures (forall index: int :: (((0 <= index) && (index < |values|)) ==> (SeqIndex(values, index) <= lemmaResult)))
-    ensures (exists index: int :: (((0 <= index) && (index < |values|)) && (SeqIndex(values, index) == lemmaResult)))
+    ensures (forall index: int :: (((0 <= index) && (index < |values|)) ==> (values[index] <= lemmaResult)))
+    ensures (exists index: int :: (((0 <= index) && (index < |values|)) && (values[index] == lemmaResult)))
   {
-    var result: int := SeqIndex(values, 0);
+    var result: int := values[0];
     var index: int := 1;
     while (index < |values|)
       invariant ((1 <= index) && (index <= |values|))
-      invariant (forall visited: int :: (((0 <= visited) && (visited < index)) ==> (SeqIndex(values, visited) <= result)))
-      invariant (exists visited: int :: (((0 <= visited) && (visited < index)) && (SeqIndex(values, visited) == result)))
+      invariant (forall visited: int :: (((0 <= visited) && (visited < index)) ==> (values[visited] <= result)))
+      invariant (exists visited: int :: (((0 <= visited) && (visited < index)) && (values[visited] == result)))
       decreases (|values| - index)
     {
-      if (SeqIndex(values, index) > result) {
-        result := SeqIndex(values, index);
+      if (values[index] > result) {
+        result := values[index];
       }
       index := (index + 1);
     }

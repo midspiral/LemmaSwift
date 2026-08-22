@@ -12,15 +12,12 @@ struct DafnyPreludeRequirements {
   private(set) var needsTruncatingRemainder = false
   /// Swift's optionals have no Dafny equivalent, so one is defined when a program uses them.
   private(set) var needsOptional = false
-  /// Swift traps on an out-of-range index, so indexing goes through a checked helper.
-  private(set) var needsSequenceIndex = false
   /// A Swift array's count is an `Int`, so extending it carries a bounded-length obligation.
   private(set) var needsSequenceAppend = false
 
   mutating func requireOptional() { needsOptional = true }
   mutating func requireTruncatingDivision() { needsTruncatingDivision = true }
   mutating func requireTruncatingRemainder() { needsTruncatingRemainder = true }
-  mutating func requireSequenceIndex() { needsSequenceIndex = true }
   mutating func requireSequenceAppend() {
     needsSequenceAppend = true
     integerTypes.insert(DafnyIntegerType(bits: 64, isSigned: true))
@@ -36,8 +33,8 @@ struct DafnyPreludeRequirements {
   }
 
   var isEmpty: Bool {
-    integerTypes.isEmpty && checkedOperators.isEmpty && !needsOptional && !needsSequenceIndex
-      && !needsSequenceAppend && !needsTruncatingDivision && !needsTruncatingRemainder
+    integerTypes.isEmpty && checkedOperators.isEmpty && !needsOptional && !needsSequenceAppend
+      && !needsTruncatingDivision && !needsTruncatingRemainder
   }
 }
 
@@ -74,33 +71,6 @@ enum DafnyPrelude {
     if requirements.needsOptional {
       output += "datatype Option<T> = None | Some(value: T)\n\n"
     }
-    if requirements.needsSequenceIndex {
-      // Swift traps on an out-of-range subscript, so the bound is a proof obligation at every
-      // use rather than an assumption. The postcondition exposes the underlying sequence lookup
-      // to Dafny's extensionality reasoning: contracts state element laws through `SeqIndex`, and
-      // those laws must still be strong enough to prove two sequences equal.
-      output += "function SeqIndex<T>(elements: seq<T>, index: int): T\n"
-      output += "  requires 0 <= index < |elements|\n"
-      output += "  ensures SeqIndex(elements, index) == elements[index]\n"
-      output += "{\n  elements[index]\n}\n\n"
-      // Contracts use SeqIndex so every access retains Swift's trapping precondition. Dafny's
-      // built-in sequence extensionality is stated with native indexing, so this checked lemma
-      // bridges pointwise contracts back to actual sequence equality without an axiom.
-      output += "lemma SeqExtensional<T>(left: seq<T>, right: seq<T>)\n"
-      output += "  requires |left| == |right|\n"
-      output += "  requires forall index :: 0 <= index < |left| ==> "
-      output += "SeqIndex(left, index) == SeqIndex(right, index)\n"
-      output += "  ensures left == right\n"
-      output += "{\n"
-      output += "  forall index | 0 <= index < |left|\n"
-      output += "    ensures left[index] == right[index]\n"
-      output += "  {\n"
-      output += "    assert SeqIndex(left, index) == left[index];\n"
-      output += "    assert SeqIndex(right, index) == right[index];\n"
-      output += "  }\n"
-      output += "}\n\n"
-    }
-
     if requirements.needsTruncatingDivision {
       // This is the same integer operation LemmaScript names JSTruncDiv. The name stays shared so
       // arithmetic proof additions can move between the two generators without adapter lemmas.
@@ -139,8 +109,8 @@ enum DafnyPrelude {
       output += "  requires InInt64(|elements| + 1)\n"
       output += "  ensures |SeqAppend(elements, value)| == |elements| + 1\n"
       output += "  ensures forall index :: 0 <= index < |elements| ==> "
-      output += "SeqIndex(SeqAppend(elements, value), index) == SeqIndex(elements, index)\n"
-      output += "  ensures SeqIndex(SeqAppend(elements, value), |elements|) == value\n"
+      output += "SeqAppend(elements, value)[index] == elements[index]\n"
+      output += "  ensures SeqAppend(elements, value)[|elements|] == value\n"
       output += "{\n  elements + [value]\n}\n\n"
     }
 

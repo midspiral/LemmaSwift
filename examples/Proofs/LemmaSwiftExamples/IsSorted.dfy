@@ -4,38 +4,18 @@
 // Source: IsSorted.swift (85c1de79140a971454442496d1e36fa4c8960a2665b1f2118f3a132a4c71577d)
 
 module LemmaSwiftExamples_IsSorted {
-  function SeqIndex<T>(elements: seq<T>, index: int): T
-    requires 0 <= index < |elements|
-    ensures SeqIndex(elements, index) == elements[index]
-  {
-    elements[index]
-  }
-
-  lemma SeqExtensional<T>(left: seq<T>, right: seq<T>)
-    requires |left| == |right|
-    requires forall index :: 0 <= index < |left| ==> SeqIndex(left, index) == SeqIndex(right, index)
-    ensures left == right
-  {
-    forall index | 0 <= index < |left|
-      ensures left[index] == right[index]
-    {
-      assert SeqIndex(left, index) == left[index];
-      assert SeqIndex(right, index) == right[index];
-    }
-  }
-
   method isSorted(values: seq<int>) returns (lemmaResult: bool)
     requires (|values| > 0)
-    ensures (lemmaResult ==> (forall index: int :: (((0 <= index) && (index < (|values| - 1))) ==> (SeqIndex(values, index) <= SeqIndex(values, (index + 1))))))
-    ensures ((!lemmaResult) ==> (exists index: int :: (((0 <= index) && (index < (|values| - 1))) && (SeqIndex(values, index) > SeqIndex(values, (index + 1))))))
+    ensures (lemmaResult ==> (forall index: int :: (((0 <= index) && (index < (|values| - 1))) ==> (values[index] <= values[(index + 1)]))))
+    ensures ((!lemmaResult) ==> (exists index: int :: (((0 <= index) && (index < (|values| - 1))) && (values[index] > values[(index + 1)]))))
   {
     var index: int := 0;
     while (index < (|values| - 1))
       invariant ((0 <= index) && (index < |values|))
-      invariant (forall visited: int :: (((0 <= visited) && (visited < index)) ==> (SeqIndex(values, visited) <= SeqIndex(values, (visited + 1)))))
+      invariant (forall visited: int :: (((0 <= visited) && (visited < index)) ==> (values[visited] <= values[(visited + 1)])))
       decreases (|values| - index)
     {
-      if (SeqIndex(values, index) > SeqIndex(values, (index + 1))) {
+      if (values[index] > values[(index + 1)]) {
         lemmaResult := false;
         return;
       }
