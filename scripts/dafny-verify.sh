@@ -3,12 +3,14 @@
 set -eu
 
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-proofs_dir="$repo_root/example/Proofs"
-config_file="$proofs_dir/dfyconfig.toml"
 
-if [ ! -f "$config_file" ]; then
-  printf '%s\n' "Missing $config_file. Add the mirrored proof workspace before running Dafny verification." >&2
-  exit 1
-fi
-
-exec dafny verify "$config_file"
+for config_file in \
+  "$repo_root/example/Proofs/dfyconfig.toml" \
+  "$repo_root/examples/Proofs/dfyconfig.toml"
+do
+  if [ ! -f "$config_file" ]; then
+    printf '%s\n' "Missing $config_file. Generate the proof workspace before running Dafny verification." >&2
+    exit 1
+  fi
+  dafny verify "$config_file"
+done

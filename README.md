@@ -74,6 +74,7 @@ done about each.
 
 ```
 toolchain/     the SwiftPM package: frontend, compiler, Dafny backend, CLI
+examples/      small standalone Swift-to-Dafny verification examples
 example/       a Wordle app carrying contracts, and the proofs generated from it
 Docs/          the documentation above
 scripts/       what CI runs

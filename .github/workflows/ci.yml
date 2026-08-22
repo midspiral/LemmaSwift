@@ -26,6 +26,9 @@ jobs:
       - name: Test Swift toolchain
         run: ./scripts/swift-toolchain-test.sh
 
+      - name: Build verifier examples
+        run: ./scripts/swift-examples-build.sh
+
       - name: Check generated project drift
         run: ./scripts/check-generation-drift.sh
 

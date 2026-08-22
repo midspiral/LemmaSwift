@@ -1,0 +1,73 @@
+{
+  "dafnyVersion" : "4.11.0",
+  "entries" : [
+    {
+      "contractHash" : "8d9190927260ac276752ffba4bb4fcede7127bdcd2c299141527b09025d2cd1a",
+      "dependencyHash" : "d1eca9daac0706d59c7d05ea3e2bb8cee4928b64ab25b99d39082f6ce9ffe77c",
+      "generatedHash" : "89dda4d7c94687749934295e8e2c86af2603c96ee2652ed90fbceee006f2c240",
+      "generatedPath" : "Proofs/LemmaSwiftExamples/AppendOne.dfy.gen",
+      "moduleName" : "LemmaSwiftExamples",
+      "proofHash" : "89dda4d7c94687749934295e8e2c86af2603c96ee2652ed90fbceee006f2c240",
+      "proofPath" : "Proofs/LemmaSwiftExamples/AppendOne.dfy",
+      "sourceHash" : "d1eca9daac0706d59c7d05ea3e2bb8cee4928b64ab25b99d39082f6ce9ffe77c",
+      "sourcePath" : "Sources/LemmaSwiftExamples/AppendOne.swift"
+    },
+    {
+      "contractHash" : "1fc0a5c3901b4975f34f1a777f179e9647e52311fc41774ed21ec1c797bb8f18",
+      "dependencyHash" : "b974f7903f77c56c3b208024d235d3e27044c66f68d2ac6d5fb1366d2067cdea",
+      "generatedHash" : "89b62ea93830316581fb579d77fb81f66c01d5735bf8a218df537c40cd1f0a83",
+      "generatedPath" : "Proofs/LemmaSwiftExamples/Clamp.dfy.gen",
+      "moduleName" : "LemmaSwiftExamples",
+      "proofHash" : "89b62ea93830316581fb579d77fb81f66c01d5735bf8a218df537c40cd1f0a83",
+      "proofPath" : "Proofs/LemmaSwiftExamples/Clamp.dfy",
+      "sourceHash" : "b974f7903f77c56c3b208024d235d3e27044c66f68d2ac6d5fb1366d2067cdea",
+      "sourcePath" : "Sources/LemmaSwiftExamples/Clamp.swift"
+    },
+    {
+      "contractHash" : "04dfe2f0ab6e4d0ed1925a72cfbf203470a4156fab4686569a2ff554e35bf33f",
+      "dependencyHash" : "85c1de79140a971454442496d1e36fa4c8960a2665b1f2118f3a132a4c71577d",
+      "generatedHash" : "710a20bdd060da8171b3b5f0a010aea0c882e03a46ba78459b604a0c7edc8335",
+      "generatedPath" : "Proofs/LemmaSwiftExamples/IsSorted.dfy.gen",
+      "moduleName" : "LemmaSwiftExamples",
+      "proofHash" : "710a20bdd060da8171b3b5f0a010aea0c882e03a46ba78459b604a0c7edc8335",
+      "proofPath" : "Proofs/LemmaSwiftExamples/IsSorted.dfy",
+      "sourceHash" : "85c1de79140a971454442496d1e36fa4c8960a2665b1f2118f3a132a4c71577d",
+      "sourcePath" : "Sources/LemmaSwiftExamples/IsSorted.swift"
+    },
+    {
+      "contractHash" : "884151769581074511a854cefd7820ea28ff1853e9076a53c865685423a569e9",
+      "dependencyHash" : "5024acc54f73711ecb1e84506914d7721af25dc2187f195bdae0b8b96b0a6155",
+      "generatedHash" : "a7946e5da1c86f2f1ab324b6cc31654853883a59660abcd737043a301e76dba8",
+      "generatedPath" : "Proofs/LemmaSwiftExamples/LinearSearch.dfy.gen",
+      "moduleName" : "LemmaSwiftExamples",
+      "proofHash" : "a7946e5da1c86f2f1ab324b6cc31654853883a59660abcd737043a301e76dba8",
+      "proofPath" : "Proofs/LemmaSwiftExamples/LinearSearch.dfy",
+      "sourceHash" : "5024acc54f73711ecb1e84506914d7721af25dc2187f195bdae0b8b96b0a6155",
+      "sourcePath" : "Sources/LemmaSwiftExamples/LinearSearch.swift"
+    },
+    {
+      "contractHash" : "e7b340240e7c07e880bd8425d3d0fc6bb08917b1b0cbcaf6880d663a822a5be9",
+      "dependencyHash" : "55d681efdc7c7294dca5b4f1cfc7d6013eef493c2fb7ab691b44921715576031",
+      "generatedHash" : "41eaec7544ae2ccef4a8b5dbc8b34d9650238cb1fe80e212a738f368650d1fef",
+      "generatedPath" : "Proofs/LemmaSwiftExamples/Maximum.dfy.gen",
+      "moduleName" : "LemmaSwiftExamples",
+      "proofHash" : "41eaec7544ae2ccef4a8b5dbc8b34d9650238cb1fe80e212a738f368650d1fef",
+      "proofPath" : "Proofs/LemmaSwiftExamples/Maximum.dfy",
+      "sourceHash" : "55d681efdc7c7294dca5b4f1cfc7d6013eef493c2fb7ab691b44921715576031",
+      "sourcePath" : "Sources/LemmaSwiftExamples/Maximum.swift"
+    },
+    {
+      "contractHash" : "d683e22617221a63441235c0e158da89eb7fbea76abc1daab2b7d142be46146f",
+      "dependencyHash" : "76e4870ee667daf80a4bf2d563c2235d2bbe278532bb3a3433613ed347af0cb2",
+      "generatedHash" : "cc1f6cf65c698775874d808ace707fe671127d3fbc495e442397a9455996816e",
+      "generatedPath" : "Proofs/LemmaSwiftExamples/Parity.dfy.gen",
+      "moduleName" : "LemmaSwiftExamples",
+      "proofHash" : "cc1f6cf65c698775874d808ace707fe671127d3fbc495e442397a9455996816e",
+      "proofPath" : "Proofs/LemmaSwiftExamples/Parity.dfy",
+      "sourceHash" : "76e4870ee667daf80a4bf2d563c2235d2bbe278532bb3a3433613ed347af0cb2",
+      "sourcePath" : "Sources/LemmaSwiftExamples/Parity.swift"
+    }
+  ],
+  "schemaVersion" : 1,
+  "toolVersion" : "0.1.0-dev"
+}

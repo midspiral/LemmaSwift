@@ -17,11 +17,11 @@ module Core_WordGameAttemptRules {
   }
 
   function WordRules_attemptNumber(completed: int, maximum: int): int
-    requires InInt64(completed)
-    requires InInt64(maximum)
+    requires (InInt64(completed))
+    requires (InInt64(maximum))
     requires (completed >= 0)
     requires (maximum > 0)
-    ensures InInt64(WordRules_attemptNumber(completed, maximum))
+    ensures (InInt64(WordRules_attemptNumber(completed, maximum)))
     ensures (WordRules_attemptNumber(completed, maximum) >= 1)
     ensures (WordRules_attemptNumber(completed, maximum) <= maximum)
   {
