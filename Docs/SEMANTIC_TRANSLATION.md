@@ -240,10 +240,17 @@ Mathematical mode emits:
 result := result + [value];
 ```
 
-It has no generated `Int.max` precondition. `swiftChecked` currently uses `SeqAppend`, whose
-precondition proves that `|result| + 1` fits `Int64` and whose postconditions expose the resulting
-sequence using native indexing. Checked-mode sequence parameters, results, and loop-carried locals
-also retain their length and element bounds.
+It has no generated `Int.max` precondition. `swiftChecked` emits the same concatenation after a
+local proof obligation:
+
+```dafny
+assert InInt64(|result| + 1);
+result := result + [value];
+```
+
+This proves that the new count remains representable as Swift `Int` without introducing an append
+helper into the program's terms. Checked-mode sequence parameters, results, and loop-carried
+locals also retain their length and element bounds.
 
 ## 8. Equality and structs
 
@@ -331,9 +338,9 @@ establishes that every admitted Swift call computes that result without overflow
 ## 12. Current boundaries and next steps
 
 The profile split described here is implemented. Several generated shapes are intentionally still
-transitional: checked arithmetic and append use named wrappers, proofs use a file-local Dafny
-module, clauses are not split at top-level conjunctions, and method results use `lemmaResult`.
-These are current behavior, not compatibility commitments.
+transitional: checked arithmetic uses named wrappers, proofs use a file-local Dafny module,
+clauses are not split at top-level conjunctions, and method results use `lemmaResult`. These are
+current behavior, not compatibility commitments.
 
 [GEN.md](../GEN.md) is the roadmap for making shared constructs resemble LemmaScript more closely,
 then rebuilding the checked profile without contaminating mathematical specifications. The

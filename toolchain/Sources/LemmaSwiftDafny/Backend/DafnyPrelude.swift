@@ -1,4 +1,4 @@
-// The Dafny definitions a generated module leans on: optional and sequence support, exact
+// The Dafny definitions a generated module leans on: optional support, exact
 // truncating division/remainder, and — in swiftChecked modules — range predicates and operators
 // carrying Swift's trapping semantics as preconditions. Only demanded pieces are emitted.
 
@@ -12,16 +12,9 @@ struct DafnyPreludeRequirements {
   private(set) var needsTruncatingRemainder = false
   /// Swift's optionals have no Dafny equivalent, so one is defined when a program uses them.
   private(set) var needsOptional = false
-  /// A Swift array's count is an `Int`, so extending it carries a bounded-length obligation.
-  private(set) var needsSequenceAppend = false
-
   mutating func requireOptional() { needsOptional = true }
   mutating func requireTruncatingDivision() { needsTruncatingDivision = true }
   mutating func requireTruncatingRemainder() { needsTruncatingRemainder = true }
-  mutating func requireSequenceAppend() {
-    needsSequenceAppend = true
-    integerTypes.insert(DafnyIntegerType(bits: 64, isSigned: true))
-  }
 
   mutating func require(_ type: DafnyIntegerType) {
     integerTypes.insert(type)
@@ -33,7 +26,7 @@ struct DafnyPreludeRequirements {
   }
 
   var isEmpty: Bool {
-    integerTypes.isEmpty && checkedOperators.isEmpty && !needsOptional && !needsSequenceAppend
+    integerTypes.isEmpty && checkedOperators.isEmpty && !needsOptional
       && !needsTruncatingDivision && !needsTruncatingRemainder
   }
 }
@@ -100,18 +93,6 @@ enum DafnyPrelude {
       output += "ghost predicate In\(type.name)(value: int) {\n"
       output += "  \(type.name)Min <= value <= \(type.name)Max\n"
       output += "}\n\n"
-    }
-
-    if requirements.needsSequenceAppend {
-      // Dafny sequences are unbounded, while Swift's Array.count is an Int. The helper makes the
-      // otherwise-silent difference an obligation at every append.
-      output += "function SeqAppend<T>(elements: seq<T>, value: T): seq<T>\n"
-      output += "  requires InInt64(|elements| + 1)\n"
-      output += "  ensures |SeqAppend(elements, value)| == |elements| + 1\n"
-      output += "  ensures forall index :: 0 <= index < |elements| ==> "
-      output += "SeqAppend(elements, value)[index] == elements[index]\n"
-      output += "  ensures SeqAppend(elements, value)[|elements|] == value\n"
-      output += "{\n  elements + [value]\n}\n\n"
     }
 
     if requirements.checkedOperators.contains(where: \.needsAbsoluteValue) {

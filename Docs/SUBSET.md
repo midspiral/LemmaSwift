@@ -85,9 +85,9 @@ callers become methods as needed. A nested method call is rejected rather than r
 Dafny `function` can be named in a contract, so method-form declarations still cannot be called
 from another declaration's specification.
 
-In mathematical mode, `append` emits direct Dafny sequence concatenation and has no `Int.max`
-length obligation. In `swiftChecked`, it currently routes through `SeqAppend`, whose precondition
-requires the new length to fit Swift `Int`.
+In both integer profiles, `append` emits direct Dafny sequence concatenation. Mathematical mode
+has no `Int.max` length obligation. In `swiftChecked`, a generated assertion immediately before
+the assignment requires the new length to fit Swift `Int`.
 
 ## Expressions
 

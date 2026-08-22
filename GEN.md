@@ -37,9 +37,9 @@ need an exact encoding, an explicit verification profile, or a refusal.
 
 ## 2. What the examples reveal
 
-The paired examples already contain the right comparison corpus. The integer-model and native-
-indexing slices removed much of the old checked machinery from default output; the remaining line
-gap still makes the next alignment work visible:
+The paired examples already contain the right comparison corpus. The integer-model, native-
+indexing, and native-append slices removed much of the old checked machinery from default output;
+the remaining line gap still makes the next alignment work visible:
 
 | Example | old checked baseline | current mathematical | LemmaScript `.dfy.gen` |
 |---|---:|---:|---:|
@@ -59,8 +59,9 @@ Default mathematical generation no longer emits `InInt64`, checked ordinary-arit
 - one isolated Dafny module per Swift file, which both indents proofs and prevents cross-file
   resolution.
 
-`swiftChecked` still retains the old boundary clauses, arithmetic wrappers, generated range
-invariants, and `SeqAppend` until later slices replace that output shape. Its indexing is native.
+`swiftChecked` still retains boundary clauses, arithmetic wrappers, and generated range
+invariants. Indexing and append are native Dafny syntax; append's length-overflow check is an
+explicit assertion immediately before the assignment.
 
 Those costs are especially visible in array algorithms, which should be LemmaSwift's easiest
 ports from LemmaScript.
@@ -235,15 +236,15 @@ to prove that Swift subscripting does not trap. Therefore:
 
 ### 5.2 Append
 
-In mathematical mode, `array.append(value)` lowers directly to:
+In both modes, `array.append(value)` uses native Dafny concatenation:
 
 ```dafny
 array := array + [value];
 ```
 
-In Swift-checked mode, assigning the concatenated sequence back to the bounded array type creates
-the length obligation. `SeqAppend` is not part of the program's mathematical vocabulary and
-should not appear in contracts or subsequent proof steps.
+Swift-checked mode additionally emits `assert InInt64(|array| + 1);` immediately before the
+assignment. This keeps the new-length overflow obligation local while ensuring `SeqAppend` does
+not enter contracts, executable terms, or subsequent proof steps.
 
 ### 5.3 Arithmetic
 
@@ -344,22 +345,23 @@ verified status changes.
 
 ### Current implementation status
 
-The integer-model and native-indexing slices are implemented in this repository:
+The integer-model, native-indexing, and native-append slices are implemented in this repository:
 
 - `integerModel` is module-wide, defaults to `mathematical`, and accepts `swiftChecked`;
 - the selected model flows through Verification IR, generated headers, CLI reports, manifests,
   and freshness checks;
 - mathematical mode omits integer and sequence-length range obligations, emits native ordinary
   arithmetic, and emits array append as sequence concatenation;
-- `swiftChecked` retains the existing checked boundary clauses and executable helpers for now;
-- specification arithmetic is mathematical in both profiles; and
+- `swiftChecked` retains checked boundary clauses and executable arithmetic helpers for now;
+- specification arithmetic is mathematical in both profiles;
 - mathematical `/` and `%` use LemmaScript-aligned `JSTruncDiv` and `JSRem` helpers;
-- both profiles emit native Dafny `s[i]`, retaining Dafny's in-range proof obligation; and
-- `SeqIndex` and its `SeqExtensional` bridge have been removed from generated output.
+- both profiles emit native Dafny `s[i]`, retaining Dafny's in-range proof obligation;
+- both profiles emit native sequence concatenation, with an explicit new-length assertion in
+  `swiftChecked`; and
+- `SeqIndex`, `SeqExtensional`, and `SeqAppend` have been removed from generated output.
 
-Still outstanding in Phase 1 are native checked-mode append and removal of `SeqAppend`, clause
-splitting, source ordering, and LemmaScript-aligned result/return shapes. Phase 0's comparison and
-proof-port fixtures also remain outstanding.
+Still outstanding in Phase 1 are clause splitting, source ordering, and LemmaScript-aligned
+result/return shapes. Phase 0's comparison and proof-port fixtures also remain outstanding.
 
 ### Phase 0 — Establish the comparison baseline
 

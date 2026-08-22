@@ -245,7 +245,7 @@ Maps Verification IR to Dafny 4 text. The mapping:
 | integer in `swiftChecked` | `int` + an `In<Type>` ghost predicate; executable arithmetic uses `AddInt64` / `SubtractInt64` / … helpers |
 | division / remainder | truncation-toward-zero helpers; checked executable variants also carry Swift range and overflow conditions |
 | sequence | `seq<T>`; subscripts use native `s[i]`, whose bounds obligation models Swift's trap |
-| append | native concatenation in `mathematical`; checked `SeqAppend` in `swiftChecked` |
+| append | native `s := s + [value]`; `swiftChecked` first asserts the new length fits `Int64` |
 | optional | `datatype Option<T> = None \| Some(value: T)` |
 | `String` | `string`, admitted only over ASCII — stated as a per-element `< 128` obligation |
 | struct | `datatype Name = Name(field: T, …)` |

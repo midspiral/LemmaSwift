@@ -61,11 +61,17 @@ struct DafnyMethodPrinter {
       return "\(indent)\(name) := \(try printer.render(value));\n"
 
     case .sequenceAppend(let name, let value, _):
-      if printer.integerModel == .mathematical {
-        return "\(indent)\(name) := \(name) + [\(try printer.render(value))];\n"
+      let renderedValue = try printer.render(value)
+      var output = ""
+      if printer.integerModel == .swiftChecked {
+        // Dafny sequences are unbounded, while Swift Array.count is an Int. Keep that mismatch a
+        // local proof obligation without hiding the native concatenation behind a helper term.
+        let int64 = DafnyIntegerType(bits: 64, isSigned: true)
+        printer.requirements.require(int64)
+        output += "\(indent)assert InInt64(|\(name)| + 1);\n"
       }
-      printer.requirements.requireSequenceAppend()
-      return "\(indent)\(name) := SeqAppend(\(name), \(try printer.render(value)));\n"
+      output += "\(indent)\(name) := \(name) + [\(renderedValue)];\n"
+      return output
 
     case .ifElse(let condition, let thenBody, let elseBody, _):
       var output = "\(indent)if \(try printer.render(condition)) {\n"

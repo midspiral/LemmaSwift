@@ -249,7 +249,7 @@ func emitsSequencesWithLengthAndElementObligations() throws {
 }
 
 @Test
-func emitsCheckedAppendForMutableLocalSequences() throws {
+func emitsNativeAppendWithLengthObligationInCheckedIntegerModel() throws {
   let dafny = try emitDafny(
     for: """
       public enum Rules {
@@ -268,11 +268,8 @@ func emitsCheckedAppendForMutableLocalSequences() throws {
       """
   )
 
-  #expect(dafny.contains("function SeqAppend<T>(elements: seq<T>, value: T): seq<T>"))
-  #expect(dafny.contains("requires InInt64(|elements| + 1)"))
-  #expect(dafny.contains("ensures |SeqAppend(elements, value)| == |elements| + 1"))
-  #expect(dafny.contains("SeqAppend(elements, value)[|elements|] == value"))
-  #expect(dafny.contains("result := SeqAppend(result, value);"))
+  #expect(dafny.contains("assert InInt64(|result| + 1);\n    result := result + [value];"))
+  #expect(!dafny.contains("SeqAppend"))
   #expect(!dafny.contains("SeqIndex"))
   #expect(!dafny.contains("SeqExtensional"))
 }
