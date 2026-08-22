@@ -16,11 +16,11 @@
     {
       "contractHash" : "1fc0a5c3901b4975f34f1a777f179e9647e52311fc41774ed21ec1c797bb8f18",
       "dependencyHash" : "b974f7903f77c56c3b208024d235d3e27044c66f68d2ac6d5fb1366d2067cdea",
-      "generatedHash" : "af250d7715f0074cea191cdada902e5452a929c04b67cdab1b02bc10d9860f20",
+      "generatedHash" : "2d6cc4aa3a6648bff71a3084807e60ffc6283e4ed155e2f1b3fd13eed60c0b0e",
       "generatedPath" : "Proofs/LemmaSwiftExamples/Clamp.dfy.gen",
       "integerModel" : "mathematical",
       "moduleName" : "LemmaSwiftExamples",
-      "proofHash" : "af250d7715f0074cea191cdada902e5452a929c04b67cdab1b02bc10d9860f20",
+      "proofHash" : "2d6cc4aa3a6648bff71a3084807e60ffc6283e4ed155e2f1b3fd13eed60c0b0e",
       "proofPath" : "Proofs/LemmaSwiftExamples/Clamp.dfy",
       "sourceHash" : "b974f7903f77c56c3b208024d235d3e27044c66f68d2ac6d5fb1366d2067cdea",
       "sourcePath" : "Sources/LemmaSwiftExamples/Clamp.swift"
@@ -28,11 +28,11 @@
     {
       "contractHash" : "04dfe2f0ab6e4d0ed1925a72cfbf203470a4156fab4686569a2ff554e35bf33f",
       "dependencyHash" : "85c1de79140a971454442496d1e36fa4c8960a2665b1f2118f3a132a4c71577d",
-      "generatedHash" : "d357269086fb448327e83b100338f6f1877573b14e18c4e6b89da0e9b5fb7dd0",
+      "generatedHash" : "81b6b9bec02d1187f27801ca15ff1536f3cb341279aa63bea7bdb925ac91cc58",
       "generatedPath" : "Proofs/LemmaSwiftExamples/IsSorted.dfy.gen",
       "integerModel" : "mathematical",
       "moduleName" : "LemmaSwiftExamples",
-      "proofHash" : "d357269086fb448327e83b100338f6f1877573b14e18c4e6b89da0e9b5fb7dd0",
+      "proofHash" : "81b6b9bec02d1187f27801ca15ff1536f3cb341279aa63bea7bdb925ac91cc58",
       "proofPath" : "Proofs/LemmaSwiftExamples/IsSorted.dfy",
       "sourceHash" : "85c1de79140a971454442496d1e36fa4c8960a2665b1f2118f3a132a4c71577d",
       "sourcePath" : "Sources/LemmaSwiftExamples/IsSorted.swift"
@@ -40,11 +40,11 @@
     {
       "contractHash" : "884151769581074511a854cefd7820ea28ff1853e9076a53c865685423a569e9",
       "dependencyHash" : "5024acc54f73711ecb1e84506914d7721af25dc2187f195bdae0b8b96b0a6155",
-      "generatedHash" : "3c4f845fc867fd3f9e25c40e58639fa7c72215dec046323e23ec4b9966227464",
+      "generatedHash" : "b2f2ebf30b076cc3d4c191b19ccdf588990dee1d9d46a79b97951154a9c91f47",
       "generatedPath" : "Proofs/LemmaSwiftExamples/LinearSearch.dfy.gen",
       "integerModel" : "mathematical",
       "moduleName" : "LemmaSwiftExamples",
-      "proofHash" : "3c4f845fc867fd3f9e25c40e58639fa7c72215dec046323e23ec4b9966227464",
+      "proofHash" : "b2f2ebf30b076cc3d4c191b19ccdf588990dee1d9d46a79b97951154a9c91f47",
       "proofPath" : "Proofs/LemmaSwiftExamples/LinearSearch.dfy",
       "sourceHash" : "5024acc54f73711ecb1e84506914d7721af25dc2187f195bdae0b8b96b0a6155",
       "sourcePath" : "Sources/LemmaSwiftExamples/LinearSearch.swift"
@@ -52,11 +52,11 @@
     {
       "contractHash" : "e7b340240e7c07e880bd8425d3d0fc6bb08917b1b0cbcaf6880d663a822a5be9",
       "dependencyHash" : "55d681efdc7c7294dca5b4f1cfc7d6013eef493c2fb7ab691b44921715576031",
-      "generatedHash" : "2f8854a256ef5b5160de08b3fdf607065d0255fe87eac774a08be056f58214e2",
+      "generatedHash" : "fc26a86434a3810f024062d170ddd1b4e16a1cbc087e81be49bed79290b04f8b",
       "generatedPath" : "Proofs/LemmaSwiftExamples/Maximum.dfy.gen",
       "integerModel" : "mathematical",
       "moduleName" : "LemmaSwiftExamples",
-      "proofHash" : "2f8854a256ef5b5160de08b3fdf607065d0255fe87eac774a08be056f58214e2",
+      "proofHash" : "fc26a86434a3810f024062d170ddd1b4e16a1cbc087e81be49bed79290b04f8b",
       "proofPath" : "Proofs/LemmaSwiftExamples/Maximum.dfy",
       "sourceHash" : "55d681efdc7c7294dca5b4f1cfc7d6013eef493c2fb7ab691b44921715576031",
       "sourcePath" : "Sources/LemmaSwiftExamples/Maximum.swift"

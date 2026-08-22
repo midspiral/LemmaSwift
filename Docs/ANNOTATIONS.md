@@ -45,3 +45,7 @@ Contract expressions are not Swift. They read close to it, with these difference
 - `.length` and `.count` both mean size
 - comparisons do not chain
 - `&` and `<<` use the same fixed-width integer semantics as verified Swift expressions
+
+At generation time, a top-level `&&` in `requires`, `ensures`, or `invariant` is emitted as
+separate Dafny clauses in left-to-right order. A conjunction nested under implication,
+quantification, disjunction, or negation remains part of that expression.

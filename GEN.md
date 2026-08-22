@@ -38,15 +38,15 @@ need an exact encoding, an explicit verification profile, or a refusal.
 ## 2. What the examples reveal
 
 The paired examples already contain the right comparison corpus. The integer-model, native-
-indexing, and native-append slices removed much of the old checked machinery from default output;
-the remaining line gap still makes the next alignment work visible:
+indexing, native-append, and clause-shape slices removed much of the old checked machinery from
+default output and aligned its structure; the remaining gap still makes the next work visible:
 
 | Example | old checked baseline | current mathematical | LemmaScript `.dfy.gen` |
 |---|---:|---:|---:|
-| Clamp | 31 lines | 21 lines | 16 lines |
-| IsSorted | 67 lines | 27 lines | 23 lines |
-| LinearSearch | 75 lines | 27 lines | 25 lines |
-| Maximum | 70 lines | 28 lines | 23 lines |
+| Clamp | 31 lines | 22 lines | 16 lines |
+| IsSorted | 67 lines | 28 lines | 23 lines |
+| LinearSearch | 75 lines | 29 lines | 25 lines |
+| Maximum | 70 lines | 29 lines | 23 lines |
 | Parity / Iff | 51 lines | 28 lines | 34 lines |
 
 Default mathematical generation no longer emits `InInt64`, checked ordinary-arithmetic wrappers,
@@ -54,7 +54,6 @@ Default mathematical generation no longer emits `InInt64`, checked ordinary-arit
 
 - a generated `lemmaResult` variable and explicit assignment-plus-return where Dafny accepts
   `return expression`;
-- unsplit top-level conjunctions in contracts and invariants;
 - alphabetical declaration ordering rather than source ordering; and
 - one isolated Dafny module per Swift file, which both indents proofs and prevents cross-file
   resolution.
@@ -345,7 +344,8 @@ verified status changes.
 
 ### Current implementation status
 
-The integer-model, native-indexing, and native-append slices are implemented in this repository:
+The integer-model, native-indexing, native-append, and clause-shape slices are implemented in this
+repository:
 
 - `integerModel` is module-wide, defaults to `mathematical`, and accepts `swiftChecked`;
 - the selected model flows through Verification IR, generated headers, CLI reports, manifests,
@@ -357,11 +357,13 @@ The integer-model, native-indexing, and native-append slices are implemented in 
 - mathematical `/` and `%` use LemmaScript-aligned `JSTruncDiv` and `JSRem` helpers;
 - both profiles emit native Dafny `s[i]`, retaining Dafny's in-range proof obligation;
 - both profiles emit native sequence concatenation, with an explicit new-length assertion in
-  `swiftChecked`; and
+  `swiftChecked`;
+- top-level conjunctions in requires, ensures, invariants, and generated type obligations become
+  ordered clauses, while nested conjunctions remain expressions; and
 - `SeqIndex`, `SeqExtensional`, and `SeqAppend` have been removed from generated output.
 
-Still outstanding in Phase 1 are clause splitting, source ordering, and LemmaScript-aligned
-result/return shapes. Phase 0's comparison and proof-port fixtures also remain outstanding.
+Still outstanding in Phase 1 are source ordering and LemmaScript-aligned result/return shapes.
+Phase 0's comparison and proof-port fixtures also remain outstanding.
 
 ### Phase 0 — Establish the comparison baseline
 

@@ -12,7 +12,8 @@ module LemmaSwiftExamples_Maximum {
     var result: int := values[0];
     var index: int := 1;
     while (index < |values|)
-      invariant ((1 <= index) && (index <= |values|))
+      invariant (1 <= index)
+      invariant (index <= |values|)
       invariant (forall visited: int :: (((0 <= visited) && (visited < index)) ==> (values[visited] <= result)))
       invariant (exists visited: int :: (((0 <= visited) && (visited < index)) && (values[visited] == result)))
       decreases (|values| - index)

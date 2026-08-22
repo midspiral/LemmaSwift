@@ -107,9 +107,8 @@ struct DafnyFunctionPrinter {
 
     for parameter in function.parameters {
       register(parameter.type, in: &printer.requirements)
-      // A sequence of bounded integers constrains every element, so this is a quantified
-      // formula rather than a single predicate call.
-      if let obligation = DafnyType.rangeObligation(
+      // A sequence of bounded integers contributes separate length and per-element clauses.
+      for obligation in DafnyType.rangeObligations(
         for: parameter.type,
         about: parameter.name,
         datatypes: datatypeFields,
@@ -119,13 +118,15 @@ struct DafnyFunctionPrinter {
       }
     }
     for requirement in function.contract.requires {
-      clauses += "  requires \(try printer.renderSpecification(requirement))\n"
+      for conjunct in try printer.renderSpecificationConjuncts(requirement) {
+        clauses += "  requires \(conjunct)\n"
+      }
     }
     if let decreases = function.contract.decreases {
       clauses += "  decreases \(try printer.renderSpecification(decreases))\n"
     }
     register(function.returnType, in: &printer.requirements)
-    if let obligation = DafnyType.rangeObligation(
+    for obligation in DafnyType.rangeObligations(
       for: function.returnType,
       about: context.selfApplication,
       datatypes: datatypeFields,
@@ -134,7 +135,9 @@ struct DafnyFunctionPrinter {
       clauses += "  ensures \(obligation)\n"
     }
     for guarantee in function.contract.ensures {
-      clauses += "  ensures \(try printer.renderSpecification(guarantee))\n"
+      for conjunct in try printer.renderSpecificationConjuncts(guarantee) {
+        clauses += "  ensures \(conjunct)\n"
+      }
     }
 
     return clauses

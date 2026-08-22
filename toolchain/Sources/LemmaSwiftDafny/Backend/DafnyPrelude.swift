@@ -152,7 +152,8 @@ enum DafnyPrelude {
       return """
         function \(operation.name)(left: int, right: int): int
           requires right != 0
-          requires In\(type.name)(left) && In\(type.name)(right)
+          requires In\(type.name)(left)
+          requires In\(type.name)(right)
           requires !(left == \(type.name)Min && right == -1)
         {
           var magnitude := AbsInt(left) / AbsInt(right);
@@ -166,7 +167,8 @@ enum DafnyPrelude {
       return """
         function \(operation.name)(left: int, right: int): int
           requires right != 0
-          requires In\(type.name)(left) && In\(type.name)(right)
+          requires In\(type.name)(left)
+          requires In\(type.name)(right)
           requires !(left == \(type.name)Min && right == -1)
         {
           left - Divide\(type.name)(left, right) * right

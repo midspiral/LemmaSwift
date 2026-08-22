@@ -148,6 +148,25 @@ In `swiftChecked`, the Swift body may still contain `AddInt64(value, 1)`. That h
 that the executable operation is safe; it is not the meaning of addition in the postcondition.
 The same rule applies to loop invariants, decreases clauses, `//@ assert`, and `//@ assume`.
 
+At a contract or invariant boundary, only the outer logical-and spine is structural. For example:
+
+```swift
+//@ requires 0 <= index && index <= values.count
+```
+
+becomes:
+
+```dafny
+requires 0 <= index
+requires index <= |values|
+```
+
+The clauses stay in left-to-right source order, so a later indexed expression can rely on bounds
+established by earlier clauses just as it could in the original short-circuit conjunction. A
+conjunction nested under implication, quantification, disjunction, or negation is not split.
+Compiler-generated parameter, result, and loop-local type obligations use the same
+one-fact-per-clause form.
+
 ## 4. Arithmetic whose native Dafny meaning differs
 
 ### Division and remainder
@@ -339,8 +358,7 @@ establishes that every admitted Swift call computes that result without overflow
 
 The profile split described here is implemented. Several generated shapes are intentionally still
 transitional: checked arithmetic uses named wrappers, proofs use a file-local Dafny module,
-clauses are not split at top-level conjunctions, and method results use `lemmaResult`. These are
-current behavior, not compatibility commitments.
+and method results use `lemmaResult`. These are current behavior, not compatibility commitments.
 
 [GEN.md](../GEN.md) is the roadmap for making shared constructs resemble LemmaScript more closely,
 then rebuilding the checked profile without contaminating mathematical specifications. The

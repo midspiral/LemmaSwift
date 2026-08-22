@@ -5,13 +5,15 @@
 
 module LemmaSwiftExamples_LinearSearch {
   method linearSearch(values: seq<int>, target: int) returns (lemmaResult: int)
-    ensures (((-1) <= lemmaResult) && (lemmaResult < |values|))
+    ensures ((-1) <= lemmaResult)
+    ensures (lemmaResult < |values|)
     ensures ((lemmaResult >= 0) ==> (values[lemmaResult] == target))
     ensures ((lemmaResult == (-1)) ==> (forall index: int :: (((0 <= index) && (index < |values|)) ==> (values[index] != target))))
   {
     var index: int := 0;
     while (index < |values|)
-      invariant ((0 <= index) && (index <= |values|))
+      invariant (0 <= index)
+      invariant (index <= |values|)
       invariant (forall visited: int :: (((0 <= visited) && (visited < index)) ==> (values[visited] != target)))
       decreases (|values| - index)
     {

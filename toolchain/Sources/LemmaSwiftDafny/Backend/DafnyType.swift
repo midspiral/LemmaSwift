@@ -154,28 +154,25 @@ enum DafnyType {
     }
   }
 
-  /// The obligations of `integerPositions`, as one Dafny formula. Nil when a value of this type
-  /// carries no bounds at all.
-  static func rangeObligation(
+  /// The obligations of `integerPositions`, each as its own Dafny clause in traversal order.
+  /// Keeping them separate avoids quantifier scope swallowing a later sibling obligation and
+  /// matches the one-top-level-conjunct-per-clause shape used for authored specifications.
+  static func rangeObligations(
     for type: VerificationType,
     about subject: String,
     datatypes: [String: [VerificationParameter]] = [:],
     integerModel: VerificationIntegerModel
-  ) -> String? {
+  ) -> [String] {
     let positions = integerPositions(
       of: type,
       about: subject,
       datatypes: datatypes,
       integerModel: integerModel
     )
-    // A Dafny quantifier extends as far right as possible. Without one pair of parentheses per
-    // position, `lengthBound && forall i :: elementBound && siblingFieldBound` places the sibling
-    // field inside the quantifier. For an empty sequence that silently drops the sibling's Swift
-    // range obligation altogether.
-    return positions.isEmpty ? nil : positions.map { "(\($0))" }.joined(separator: " && ")
+    return positions.map { "(\($0))" }
   }
 
-  /// Non-nil exactly when values of this type carry a range obligation.
+  /// The checked-integer descriptor when this is a scalar bounded integer type.
   static func integer(_ type: VerificationType) -> DafnyIntegerType? {
     guard case .boundedInteger(let bits, let signed) = type else { return nil }
     return DafnyIntegerType(bits: bits, isSigned: signed)

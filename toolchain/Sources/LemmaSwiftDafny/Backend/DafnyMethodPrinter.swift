@@ -104,7 +104,9 @@ struct DafnyMethodPrinter {
       var output = "\(indent)while \(try printer.render(condition))\n"
       output += automaticTypeInvariants(for: mutableLocals, indent: indent + "  ")
       for invariant in invariants {
-        output += "\(indent)  invariant \(try printer.renderSpecification(invariant))\n"
+        for conjunct in try printer.renderSpecificationConjuncts(invariant) {
+          output += "\(indent)  invariant \(conjunct)\n"
+        }
       }
       // Emitted only when the author wrote one. Dafny infers a measure for many loops — it does
       // for a simple index walk — so a missing `//@ decreases` is not forced to be an error here;
@@ -153,7 +155,9 @@ struct DafnyMethodPrinter {
       output += "\(indent)for \(index) := \(lowerText) to \(upperExpression)\n"
       output += automaticTypeInvariants(for: mutableLocals, indent: indent + "  ")
       for invariant in invariants {
-        output += "\(indent)  invariant \(try printer.renderSpecification(invariant))\n"
+        for conjunct in try printer.renderSpecificationConjuncts(invariant) {
+          output += "\(indent)  invariant \(conjunct)\n"
+        }
       }
       output += "\(indent){\n"
       if let element {
@@ -189,15 +193,14 @@ struct DafnyMethodPrinter {
     for name in mutableLocals.keys.sorted() {
       guard let type = mutableLocals[name] else { continue }
       register(type)
-      guard
-        let obligation = DafnyType.rangeObligation(
-          for: type,
-          about: name,
-          datatypes: datatypeFields,
-          integerModel: printer.integerModel
-        )
-      else { continue }
-      output += "\(indent)invariant \(obligation)\n"
+      for obligation in DafnyType.rangeObligations(
+        for: type,
+        about: name,
+        datatypes: datatypeFields,
+        integerModel: printer.integerModel
+      ) {
+        output += "\(indent)invariant \(obligation)\n"
+      }
     }
     return output
   }

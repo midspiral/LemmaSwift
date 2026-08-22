@@ -246,6 +246,7 @@ Maps Verification IR to Dafny 4 text. The mapping:
 | division / remainder | truncation-toward-zero helpers; checked executable variants also carry Swift range and overflow conditions |
 | sequence | `seq<T>`; subscripts use native `s[i]`, whose bounds obligation models Swift's trap |
 | append | native `s := s + [value]`; `swiftChecked` first asserts the new length fits `Int64` |
+| top-level contract or invariant `a && b` | two ordered Dafny clauses; nested conjunctions remain expressions |
 | optional | `datatype Option<T> = None \| Some(value: T)` |
 | `String` | `string`, admitted only over ASCII — stated as a per-element `< 128` obligation |
 | struct | `datatype Name = Name(field: T, …)` |
@@ -254,7 +255,7 @@ Maps Verification IR to Dafny 4 text. The mapping:
 | `//@ assert` / `//@ assume` | `assert …;` / `assume {:axiom} …;` |
 | `//@ extern` | `function {:axiom}` with contracts and no body |
 
-Two shape decisions carry weight:
+Three shape decisions carry weight:
 
 - **Function form is preferred over method form.** A Dafny `function` is callable from a
   contract; a `method` is not. The emitter uses a method only when the body requires it
@@ -262,10 +263,13 @@ Two shape decisions carry weight:
   — `if cond { return a }; return b` — into an `if/then/else` expression when every path in the
   taken branch returns
   ([Backend/DafnyStatementShapes.swift](toolchain/Sources/LemmaSwiftDafny/Backend/DafnyStatementShapes.swift)).
+- **Top-level conjunctions become clauses.** `requires`, `ensures`, and invariants flatten only
+  their outer `&&` spine, left to right. Conjunctions below an implication, quantifier,
+  disjunction, or negation remain inside that expression. Generated type obligations follow the
+  same one-fact-per-clause shape.
 - **The prelude is demand-driven.** `DafnyPreludeRequirements` accumulates only the integer
-  types, checked operators, truncating arithmetic, `Option`, and sequence helpers the module
-  actually used, then renders them in sorted order. Unused helpers never appear, and the output
-  stays byte-stable.
+  types, checked operators, truncating arithmetic, and `Option` support the module actually used,
+  then renders them in sorted order. Unused helpers never appear, and the output stays byte-stable.
 
 **Specifications are model-independent.** `DafnyExpressionPrinter.renderSpecification` emits
 ordinary mathematical arithmetic in both profiles. Only executable expressions use checked

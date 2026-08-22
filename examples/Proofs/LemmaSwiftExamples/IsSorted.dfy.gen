@@ -11,7 +11,8 @@ module LemmaSwiftExamples_IsSorted {
   {
     var index: int := 0;
     while (index < (|values| - 1))
-      invariant ((0 <= index) && (index < |values|))
+      invariant (0 <= index)
+      invariant (index < |values|)
       invariant (forall visited: int :: (((0 <= visited) && (visited < index)) ==> (values[visited] <= values[(visited + 1)])))
       decreases (|values| - index)
     {

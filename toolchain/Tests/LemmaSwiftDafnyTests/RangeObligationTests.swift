@@ -163,7 +163,7 @@ func mathematicalModeOmitsRangeBoundsButKeepsStringRestrictions() {
 }
 
 @Test
-func rangeFormulaKeepsSiblingBoundsOutsideSequenceQuantifiers() {
+func rangeClausesKeepSiblingBoundsOutsideSequenceQuantifiers() {
   let type = VerificationType.named("Envelope")
   let fields = [
     "Envelope": [
@@ -171,15 +171,17 @@ func rangeFormulaKeepsSiblingBoundsOutsideSequenceQuantifiers() {
       field("next", .boundedInteger(bits: 64, signed: true)),
     ]
   ]
-  let formula = DafnyType.rangeObligation(
+  let clauses = DafnyType.rangeObligations(
     for: type,
     about: "subject",
     datatypes: fields,
     integerModel: .swiftChecked
-  ) ?? ""
+  )
 
-  #expect(formula.contains(") && (forall lemmaIndex0"))
-  #expect(formula.hasSuffix("&& (InInt64(subject.next))"))
+  #expect(clauses.count == 3)
+  #expect(clauses[0] == "(InInt64(|subject.items|))")
+  #expect(clauses[1].contains("forall lemmaIndex0"))
+  #expect(clauses[2] == "(InInt64(subject.next))")
 }
 
 @Test

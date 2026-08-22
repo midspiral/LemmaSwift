@@ -149,6 +149,31 @@ func mathematicalDivisionAndRemainderMatchSwiftTruncation() throws {
 }
 
 @Test
+func splitsCheckedHelperContractsButNotNestedConjunctions() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Divides within small checked bounds.
+        //@ pure
+        //@ verify
+        //@ requires -100 <= left && left <= 100
+        //@ requires 1 <= right && right <= 10
+        public static func quotient(left: Int, right: Int) -> Int {
+          return left / right
+        }
+      }
+      """,
+    integerModel: .swiftChecked
+  )
+
+  #expect(dafny.contains(
+    "requires right != 0\n    requires InInt64(left)\n    requires InInt64(right)"
+  ))
+  #expect(dafny.contains("requires !(left == Int64Min && right == -1)"))
+  #expect(!dafny.contains("requires InInt64(left) && InInt64(right)"))
+}
+
+@Test
 func emissionIsDeterministic() throws {
   let source = """
     public enum Rules {
@@ -326,7 +351,61 @@ func emitsSwiftTypeInvariantsForMutableLocalsAtLoops() throws {
 
   #expect(dafny.contains("invariant (InInt64(index))"))
   #expect(dafny.contains(
-    "invariant (InInt64(|result|)) && (forall lemmaIndex0 :: 0 <= lemmaIndex0 < |result| ==> InInt64(result[lemmaIndex0]))"
+    "invariant (InInt64(|result|))\n      invariant (forall lemmaIndex0 :: 0 <= lemmaIndex0 < |result| ==> InInt64(result[lemmaIndex0]))"
+  ))
+}
+
+@Test
+func splitsOnlyTopLevelContractConjunctionsInWellFormednessOrder() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Returns a value within the stated bounds.
+        //@ pure
+        //@ verify
+        //@ requires 0 <= value && value <= limit && limit <= 100
+        //@ requires enabled ==> (0 <= value && value <= limit)
+        //@ ensures \\result >= 0 && \\result <= limit
+        public static func bounded(value: Int, limit: Int, enabled: Bool) -> Int {
+          return value
+        }
+
+        //@ contract Reads after earlier conjuncts establish the index bounds.
+        //@ pure
+        //@ verify
+        //@ requires 0 <= index && index < values.length && values[index] >= 0
+        //@ ensures \\result >= 0
+        public static func at(values: [Int], index: Int) -> Int {
+          return values[index]
+        }
+
+        //@ contract Indexes after earlier postcondition conjuncts establish the result bounds.
+        //@ pure
+        //@ verify
+        //@ requires values.length > 0
+        //@ ensures 0 <= \\result && \\result < values.length && values[\\result] == values[0]
+        public static func firstIndex(values: [Int]) -> Int {
+          return 0
+        }
+      }
+      """,
+    integerModel: .mathematical
+  )
+
+  #expect(dafny.contains(
+    "requires (0 <= value)\n    requires (value <= limit)\n    requires (limit <= 100)"
+  ))
+  #expect(dafny.contains(
+    "requires (enabled ==> ((0 <= value) && (value <= limit)))"
+  ))
+  #expect(dafny.contains(
+    "ensures (Rules_bounded(value, limit, enabled) >= 0)\n    ensures (Rules_bounded(value, limit, enabled) <= limit)"
+  ))
+  #expect(dafny.contains(
+    "requires (0 <= index)\n    requires (index < |values|)\n    requires (values[index] >= 0)"
+  ))
+  #expect(dafny.contains(
+    "ensures (0 <= Rules_firstIndex(values))\n    ensures (Rules_firstIndex(values) < |values|)\n    ensures (values[Rules_firstIndex(values)] == values[0])"
   ))
 }
 
@@ -707,8 +786,8 @@ func emitsLoopsWithTheInvariantsWrittenAboveThem() throws {
   // The directives live in comments inside the body, which swift-syntax carries as trivia — the
   // Raw IR records them on the statement so they can reach here at all.
   #expect(dafny.contains("while (index < |values|)"))
-  #expect(dafny.contains("invariant ((0 <= index) && (index <= |values|))"))
-  #expect(dafny.contains("invariant ((0 <= count) && (count <= index))"))
+  #expect(dafny.contains("invariant (0 <= index)\n      invariant (index <= |values|)"))
+  #expect(dafny.contains("invariant (0 <= count)\n      invariant (count <= index)"))
   #expect(dafny.contains("decreases "))
   // A loop forces the statement form, while indexing remains native Dafny syntax.
   #expect(dafny.contains("method Rules_countAtLeast"))
@@ -791,7 +870,9 @@ func emitsUserDefinedStructsAsDatatypesCarryingTheirFieldsObligations() throws {
   #expect(dafny.contains("score.total"))
   // A Dafny datatype's fields are unbounded, so Swift's bounds have to cross the type boundary
   // explicitly — without this, arithmetic on a field cannot be shown to stay in range.
-  #expect(dafny.contains("requires (InInt64(score.made)) && (InInt64(score.total))"))
+  #expect(dafny.contains(
+    "requires (InInt64(score.made))\n    requires (InInt64(score.total))"
+  ))
 }
 
 @Test
@@ -973,7 +1054,9 @@ func emitsInstanceMethodsAsFunctionsOfTheirReceiver() throws {
   // A prover has no notion of a receiver, so the method is verified as a function of the value it
   // is called on — sound precisely because the subset admits only immutable structs.
   #expect(dafny.contains("function Score_remaining(self: Score): int"))
-  #expect(dafny.contains("requires (InInt64(self.made)) && (InInt64(self.total))"))
+  #expect(dafny.contains(
+    "requires (InInt64(self.made))\n    requires (InInt64(self.total))"
+  ))
   #expect(dafny.contains("SubtractInt64(self.total, self.made)"))
 }
 
@@ -1225,7 +1308,7 @@ func emitsRangeForLoopsAsCountedLoops() throws {
       """
   )
   #expect(dafny.contains("for index := 0 to |values|"))
-  #expect(dafny.contains("invariant ((0 <= count) && (count <= index))"))
+  #expect(dafny.contains("invariant (0 <= count)\n      invariant (count <= index)"))
   // A half-open range needs no extra guard: Dafny's own `for` requires lower <= upper, which is
   // exactly what Swift traps on.
   #expect(!dafny.contains("assert 0 <= |values|;"))

@@ -79,6 +79,10 @@ inside their Swift types across a loop. Mathematical mode omits those range inva
 profiles, authors still write `//@ invariant` for algorithm-specific facts connecting progress,
 inputs, and result.
 
+Top-level `&&` in a `requires`, `ensures`, or invariant expression becomes separate ordered Dafny
+clauses. Conjunctions nested inside implication, quantification, disjunction, or negation are not
+split.
+
 A body that reassigns a local or loops is emitted as a Dafny `method` rather than a `function`.
 A value-returning method can be called as a whole local initializer, assignment, or return; its
 callers become methods as needed. A nested method call is rejected rather than reordered. Only a

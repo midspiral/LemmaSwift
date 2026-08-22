@@ -60,6 +60,20 @@ struct DafnyExpressionPrinter {
     return try render(expression)
   }
 
+  /// Dafny accepts one clause per top-level conjunct. Flatten only the outer logical-and spine:
+  /// conjunctions nested under implication, quantification, disjunction, or negation keep their
+  /// source meaning and remain one expression. Recursing left before right preserves source order
+  /// and the well-formedness dependencies Dafny allows between successive clauses.
+  mutating func renderSpecificationConjuncts(
+    _ expression: VerificationExpression
+  ) throws -> [String] {
+    var rendered: [String] = []
+    for conjunct in expression.topLevelConjuncts {
+      rendered.append(try renderSpecification(conjunct))
+    }
+    return rendered
+  }
+
   /// Expressions are fully parenthesised rather than emitted at minimum precedence: the text
   /// is read by a prover, not a person, and a missing parenthesis changes what is proved.
   mutating func render(_ expression: VerificationExpression) throws -> String {
@@ -284,5 +298,13 @@ struct DafnyExpressionPrinter {
     case .divide, .remainder, .bitwiseAnd, .shiftLeft: ""
     }
   }
+}
 
+private extension VerificationExpression {
+  var topLevelConjuncts: [VerificationExpression] {
+    guard case .binary(let operation, let left, let right, _, _) = kind,
+      operation == .logicalAnd
+    else { return [self] }
+    return left.topLevelConjuncts + right.topLevelConjuncts
+  }
 }
