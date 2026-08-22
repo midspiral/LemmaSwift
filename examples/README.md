@@ -7,6 +7,9 @@ generated Dafny close enough to inspect as part of emitter development.
 The initial examples are adapted from the language-neutral cases in LemmaScript. They use ordinary
 Swift structure rather than preserving TypeScript syntax, and TypeScript-specific cases such as
 narrowing, structural unions, JavaScript coercions, and real-valued `number` division are omitted.
+The workspace explicitly selects the default `mathematical` integer model so ordinary arithmetic
+and append stay close to the corresponding LemmaScript Dafny. This profile does not prove Swift
+overflow safety; see the repository README for the exact claim and the `swiftChecked` alternative.
 
 From the repository root:
 

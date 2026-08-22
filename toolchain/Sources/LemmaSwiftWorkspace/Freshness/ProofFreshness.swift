@@ -9,6 +9,7 @@ import Foundation
 /// encoded report, so the checker must keep raising them in a fixed sequence.
 public enum ProofFreshnessIssue: String, Codable, Equatable, Sendable {
   case missingManifestEntry
+  case staleIntegerModel
   case staleSourceHash
   case staleContractHash
   case staleDependencyHash
@@ -103,6 +104,7 @@ public struct ProofWorkspaceFreshnessChecker: Sendable {
       )
     }
     var issues = versionIssues(in: manifest)
+    if entry.integerModel != source.integerModel { issues.append(.staleIntegerModel) }
     issues += hashIssues(for: source, against: entry)
     issues += try artifactIssues(for: entry)
     return ProofFreshness(

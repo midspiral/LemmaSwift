@@ -3,6 +3,7 @@
 // generation, freshness — resolves its paths through this type.
 
 import Foundation
+import LemmaSwiftCompiler
 
 /// One `[[modules]]` table. `sourceRoot` and `proofRoot` are as written in the
 /// configuration file; resolve them with `LemmaSwiftConfiguration.absoluteURL(for:)`
@@ -11,11 +12,18 @@ public struct ModuleConfiguration: Equatable, Sendable {
   public let name: String
   public let sourceRoot: String
   public let proofRoot: String
+  public let integerModel: VerificationIntegerModel
 
-  public init(name: String, sourceRoot: String, proofRoot: String) {
+  public init(
+    name: String,
+    sourceRoot: String,
+    proofRoot: String,
+    integerModel: VerificationIntegerModel = .mathematical
+  ) {
     self.name = name
     self.sourceRoot = sourceRoot
     self.proofRoot = proofRoot
+    self.integerModel = integerModel
   }
 }
 

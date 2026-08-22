@@ -111,6 +111,7 @@ struct ProofArtifactPlanner: Sendable {
     let sourceURL = URL(fileURLWithPath: record.paths.sourcePath)
     return ProofManifestEntry(
       moduleName: unit.moduleName,
+      integerModel: unit.integerModel,
       sourcePath: proofRelativePath(sourceURL, to: workspaceRoot),
       generatedPath: proofRelativePath(slot.generatedURL, to: workspaceRoot),
       proofPath: proofRelativePath(slot.proofURL, to: workspaceRoot),
@@ -127,6 +128,7 @@ struct ProofArtifactPlanner: Sendable {
   private func artifact(from entry: ProofManifestEntry, seeded: Bool) -> GeneratedProofArtifact {
     GeneratedProofArtifact(
       moduleName: entry.moduleName,
+      integerModel: entry.integerModel,
       sourcePath: entry.sourcePath,
       generatedPath: entry.generatedPath,
       proofPath: entry.proofPath,

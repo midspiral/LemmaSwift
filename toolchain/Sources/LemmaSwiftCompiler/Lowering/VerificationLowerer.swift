@@ -12,8 +12,11 @@ public struct VerificationLowerer: Sendable {
   /// starts so a nominal type can be lowered to a name rather than to an identifier nothing
   /// downstream could print.
   var nominalNames: [String: String] = [:]
+  let integerModel: VerificationIntegerModel
 
-  public init() {}
+  public init(integerModel: VerificationIntegerModel = .mathematical) {
+    self.integerModel = integerModel
+  }
 
   /// Lowers every function in the module, keeping the module only when no error survived.
   public func lower(_ typedModule: TypedModule) -> VerificationLoweringResult {
@@ -40,6 +43,7 @@ public struct VerificationLowerer: Sendable {
     return VerificationLoweringResult(
       module: VerificationModule(
         name: typedModule.name,
+        integerModel: integerModel,
         sourceFiles: typedModule.sourceFiles.map {
           VerificationSourceFile(sourcePath: $0.sourcePath, sourceHash: $0.sourceHash)
         },

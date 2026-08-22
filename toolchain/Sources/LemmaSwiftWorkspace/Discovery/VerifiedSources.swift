@@ -5,6 +5,7 @@
 // is written once, in view of both.
 
 import Foundation
+import LemmaSwiftCompiler
 
 /// One source that opted in, paired with the artifact paths it maps to.
 struct ProofSourceRecord: Sendable {
@@ -103,6 +104,7 @@ struct ProofSourceCollector: Sendable {
     ProofSourceRecord(
       unit: DafnyProofSourceUnit(
         moduleName: module.name,
+        integerModel: module.integerModel,
         sourceURL: sourceURL,
         relativeSourcePath: proofRelativePath(sourceURL, to: sourceRoot),
         sourceText: source,
@@ -125,6 +127,7 @@ struct ProofSourceCollector: Sendable {
 /// the manifest and the three hashes a manifest row compares against.
 struct FreshnessSourceRecord: Sendable {
   let moduleName: String
+  let integerModel: VerificationIntegerModel
   let sourcePath: String
   let sourceHash: String
   let contractHash: String
@@ -167,6 +170,7 @@ struct FreshnessSourceScanner: Sendable {
     let sourceHash = try ProofHashing.file(sourceURL)
     return FreshnessSourceRecord(
       moduleName: module.name,
+      integerModel: module.integerModel,
       sourcePath: proofRelativePath(sourceURL, to: configuration.baseDirectory),
       sourceHash: sourceHash,
       contractHash: ProofHashing.contractText(in: source),

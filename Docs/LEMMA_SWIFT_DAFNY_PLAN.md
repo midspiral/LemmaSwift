@@ -1,12 +1,17 @@
 # LemmaSwift: Swift-to-Dafny Verification Toolchain — Engineering Plan
 
-Status: **pre-1.0, not shippable.** The pipeline is severed between Verification IR and
-Dafny text, and no Dafny has ever been executed against this repository.
-Owner: unassigned. Last verified against the working tree on 2026-08-17.
+> Historical plan: this document contains early pre-release commitments and state snapshots that
+> are no longer authoritative. [GEN.md](../GEN.md) owns generation direction and sequencing;
+> [DESIGN.md](../DESIGN.md) and the other reference docs describe the current tree. In particular,
+> requirements below that make bounded integer/overflow verification unconditional are superseded:
+> `mathematical` is now the default module model and `swiftChecked` is opt-in. No compatibility or
+> migration work is required before the first release.
 
-This document is normative. Requirements use MUST / MUST NOT / SHOULD. Every claim about
-current behaviour in §3 and §4 is backed by a `file:line` citation and was confirmed by
-reading the tree, not by reading the previous revision of this plan.
+Historical snapshot status (2026-08-17): **pre-1.0, not shippable.** At that time the pipeline was
+severed between Verification IR and Dafny text, and no Dafny had been executed in the repository.
+
+This document originally used MUST / MUST NOT / SHOULD as normative language. Those words are
+retained to preserve the snapshot, but no longer override the current references linked above.
 
 ---
 

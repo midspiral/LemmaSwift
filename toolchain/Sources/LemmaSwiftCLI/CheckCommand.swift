@@ -67,7 +67,7 @@ enum CheckCommand {
     )
     let typed = try SemanticResolver(defaultModuleName: unit.moduleName)
       .resolveOrThrow(RawExtractionBundle(files: [raw]))
-    let lowered = try VerificationLowerer().lowerOrThrow(typed)
+    let lowered = try VerificationLowerer(integerModel: unit.integerModel).lowerOrThrow(typed)
     return try DafnyBackend().emit(lowered)
   }
 
@@ -76,7 +76,9 @@ enum CheckCommand {
   private static func describe(_ report: ProofGenerationReport) {
     for artifact in report.artifacts {
       let note = artifact.seededManualProof ? " (new proof file)" : ""
-      LemmaSwiftCommand.writeOutput("check: rendered \(artifact.proofPath)\(note)\n")
+      LemmaSwiftCommand.writeOutput(
+        "check: rendered \(artifact.proofPath) [integer model: \(artifact.integerModel.rawValue)]\(note)\n"
+      )
     }
     LemmaSwiftCommand.writeOutput("check: manifest \(report.manifestURL.path)\n")
   }
@@ -102,7 +104,9 @@ enum CheckCommand {
       LemmaSwiftCommand.writeError("check: Dafny reported unproved obligations.\n")
       return 1
     }
-    LemmaSwiftCommand.writeOutput("check: verified by Dafny \(DafnyBackend.supportedDafnyVersion).\n")
+    LemmaSwiftCommand.writeOutput(
+      "check: verified by Dafny \(DafnyBackend.supportedDafnyVersion).\n"
+    )
     return 0
   }
 }

@@ -32,6 +32,7 @@ func resolvesPureScalarContractsAndLowersOverflowChecks() throws {
   let lowered = VerificationLowerer().lower(module)
   #expect(lowered.succeeded)
   let verification = try #require(lowered.module)
+  #expect(verification.integerModel == .mathematical)
   let verificationFunction = try #require(verification.functions.first)
   guard case .local(_, _, _, let initializer, _) = verificationFunction.body[0],
     case .binary(_, _, _, let requiresOverflowCheck, _) = initializer.kind
@@ -40,6 +41,9 @@ func resolvesPureScalarContractsAndLowersOverflowChecks() throws {
     return
   }
   #expect(requiresOverflowCheck)
+
+  let checked = try VerificationLowerer(integerModel: .swiftChecked).lowerOrThrow(module)
+  #expect(checked.integerModel == .swiftChecked)
 }
 
 @Test

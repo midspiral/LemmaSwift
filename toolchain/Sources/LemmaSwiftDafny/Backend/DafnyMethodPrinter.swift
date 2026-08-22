@@ -61,6 +61,9 @@ struct DafnyMethodPrinter {
       return "\(indent)\(name) := \(try printer.render(value));\n"
 
     case .sequenceAppend(let name, let value, _):
+      if printer.integerModel == .mathematical {
+        return "\(indent)\(name) := \(name) + [\(try printer.render(value))];\n"
+      }
       printer.requirements.requireSequenceAppend()
       return "\(indent)\(name) := SeqAppend(\(name), \(try printer.render(value)));\n"
 
@@ -95,13 +98,13 @@ struct DafnyMethodPrinter {
       var output = "\(indent)while \(try printer.render(condition))\n"
       output += automaticTypeInvariants(for: mutableLocals, indent: indent + "  ")
       for invariant in invariants {
-        output += "\(indent)  invariant \(try printer.render(invariant))\n"
+        output += "\(indent)  invariant \(try printer.renderSpecification(invariant))\n"
       }
       // Emitted only when the author wrote one. Dafny infers a measure for many loops — it does
       // for a simple index walk — so a missing `//@ decreases` is not forced to be an error here;
       // where inference fails, Dafny says so itself, which is a better message than a guess.
       if let decreases {
-        output += "\(indent)  decreases \(try printer.render(decreases))\n"
+        output += "\(indent)  decreases \(try printer.renderSpecification(decreases))\n"
       }
       output += "\(indent){\n"
       var bodyLocals = mutableLocals
@@ -112,7 +115,7 @@ struct DafnyMethodPrinter {
     case .proofStep(let step, let claim, _):
       switch step {
       case .assert:
-        let rendered = try printer.render(claim)
+        let rendered = try printer.renderSpecification(claim)
         // A pointwise sequence contract is expressed through the checked SeqIndex helper. Invoke
         // the proved bridge before a sequence-equality assertion so Dafny may use its native
         // extensionality rule; the lemma's two requires remain ordinary proof obligations.
@@ -122,7 +125,9 @@ struct DafnyMethodPrinter {
           case .sequence = right.type
         {
           printer.requirements.requireSequenceIndex()
-          return "\(indent)SeqExtensional(\(try printer.render(left)), \(try printer.render(right)));\n"
+          let leftText = try printer.renderSpecification(left)
+          let rightText = try printer.renderSpecification(right)
+          return "\(indent)SeqExtensional(\(leftText), \(rightText));\n"
             + "\(indent)assert \(rendered);\n"
         }
         return "\(indent)assert \(rendered);\n"
@@ -130,7 +135,7 @@ struct DafnyMethodPrinter {
         // `{:axiom}` marks this as a deliberate, unproved assumption. Without it Dafny warns,
         // and the workspace runs with warnings as errors — so the attribute is what makes the
         // author's choice explicit rather than making `assume` unusable.
-        return "\(indent)assume {:axiom} \(try printer.render(claim));\n"
+        return "\(indent)assume {:axiom} \(try printer.renderSpecification(claim));\n"
       }
 
     case .countedLoop(
@@ -157,7 +162,7 @@ struct DafnyMethodPrinter {
       output += "\(indent)for \(index) := \(lowerText) to \(upperExpression)\n"
       output += automaticTypeInvariants(for: mutableLocals, indent: indent + "  ")
       for invariant in invariants {
-        output += "\(indent)  invariant \(try printer.render(invariant))\n"
+        output += "\(indent)  invariant \(try printer.renderSpecification(invariant))\n"
       }
       output += "\(indent){\n"
       if let element {
@@ -193,8 +198,13 @@ struct DafnyMethodPrinter {
     for name in mutableLocals.keys.sorted() {
       guard let type = mutableLocals[name] else { continue }
       register(type)
-      guard let obligation = DafnyType.rangeObligation(
-        for: type, about: name, datatypes: datatypeFields)
+      guard
+        let obligation = DafnyType.rangeObligation(
+          for: type,
+          about: name,
+          datatypes: datatypeFields,
+          integerModel: printer.integerModel
+        )
       else { continue }
       output += "\(indent)invariant \(obligation)\n"
     }
@@ -202,8 +212,10 @@ struct DafnyMethodPrinter {
   }
 
   private mutating func register(_ type: VerificationType) {
-    for integer in DafnyType.integerTypes(in: type, datatypes: datatypeFields) {
-      printer.requirements.require(integer)
+    if printer.integerModel == .swiftChecked {
+      for integer in DafnyType.integerTypes(in: type, datatypes: datatypeFields) {
+        printer.requirements.require(integer)
+      }
     }
     if DafnyType.mentionsOptional(type) { printer.requirements.requireOptional() }
     if DafnyType.mentionsSequence(type, datatypes: datatypeFields) {

@@ -35,6 +35,8 @@ them is an error rather than a merge, so there is never a question of which set 
 
 Contract expressions are not Swift. They read close to it, with these differences:
 
+- ordinary integer arithmetic is mathematical in specifications, regardless of the module's
+  executable integer model
 - `==>` implies, `<==>` iff — both right-associative
 - `\result` is the return value, and exists only in `ensures`
 - `forall(i, body)` / `exists(i, body)` quantify over integers

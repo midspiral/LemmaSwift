@@ -22,19 +22,39 @@ public static func attemptNumber(completed: Int, maximum: Int) -> Int {
 
 ```
 $ lemmaswift check
-check: rendered example/Proofs/Core/.../WordGameAttemptRules.dfy
+check: rendered example/Proofs/Core/.../WordGameAttemptRules.dfy [integer model: mathematical]
 Dafny program verifier finished with 1 verified, 0 errors
 check: verified by Dafny 4.11.0.
 ```
 
 ## What a successful check means
 
-**If the check passes, then whenever you call the function the way you promised to, it will not
-crash, and it will return what it promised.**
+The exact claim depends on the module's integer model. The default is `mathematical`, chosen to keep
+ordinary proofs close to LemmaScript:
 
-Precisely: for every input satisfying the `//@ requires` you wrote, the Swift function does not
-trap — no integer overflow, no out-of-range index, no division by zero — and its result satisfies
-every `//@ ensures` you wrote.
+- For every input satisfying the `//@ requires`, the mathematical translation satisfies every
+  `//@ ensures` and proves modeled traps such as out-of-range indexing and division by zero absent.
+- Ordinary `+`, `-`, `*`, and unary `-` use unbounded mathematical integers. Therefore the proof
+  does **not** establish that the corresponding Swift execution cannot overflow. Its functional
+  result applies to a Swift execution conditional on that execution not overflowing.
+
+Set `integerModel = "swiftChecked"` for the stronger runtime claim. In that profile, every admitted
+Swift integer value is bounded and executable trapping arithmetic adds an overflow obligation; a
+successful check proves those operations do not overflow as well as proving the contract.
+
+The setting is module-wide in `lemmaswift.toml`; omitting it selects `mathematical`:
+
+```toml
+[[modules]]
+name = "Core"
+sourceRoot = "Sources/Core"
+proofRoot = "Proofs/Core"
+integerModel = "mathematical" # or "swiftChecked"
+```
+
+Specification arithmetic stays mathematical in both profiles. A postcondition such as
+`ensures \result == value + 1` describes a mathematical result; overflow checks come from the
+Swift body that computes it.
 
 Three things it deliberately does *not* say:
 
@@ -43,11 +63,11 @@ Three things it deliberately does *not* say:
 - **Trusted parts stay trusted.** A `//@ extern` contract is assumed, not proved, which is why
   every generated proof lists them in its own header.
 
-That is a claim about *your* Swift, not about a similar-looking program, and holding it up is what
-most of this codebase does. Swift's `Int` traps on overflow where Dafny's `int` is unbounded; `/`
-truncates toward zero where Dafny's is Euclidean; `==` on a struct is whatever conformance you
-wrote where Dafny's is structural. Each of those differences is encoded, stated as an obligation
-you must discharge, or refused outright — never approximated.
+Within the selected profile, this is a claim about *your* Swift semantics rather than a
+similar-looking program. Swift `/` truncates toward zero where Dafny's is Euclidean; indexing
+traps; `==` on a struct is whatever conformance you wrote where Dafny's is structural. Each
+difference is encoded, stated as an obligation, or refused. The one deliberate abstraction is the
+mathematical profile's explicitly reported omission of overflow safety.
 
 **[Docs/SEMANTIC_TRANSLATION.md](Docs/SEMANTIC_TRANSLATION.md)** is the document to read. It states
 the first principles the translation follows, every place the two languages disagree, and what was
@@ -60,6 +80,7 @@ done about each.
 | [SEMANTIC_TRANSLATION.md](Docs/SEMANTIC_TRANSLATION.md) | first principles, and how Swift becomes Dafny |
 | [SUBSET.md](Docs/SUBSET.md) | what can be verified today, and what is refused |
 | [ANNOTATIONS.md](Docs/ANNOTATIONS.md) | every `//@` directive and the specification dialect |
+| [GEN.md](GEN.md) | generation roadmap and current implementation status |
 
 ## Commands
 

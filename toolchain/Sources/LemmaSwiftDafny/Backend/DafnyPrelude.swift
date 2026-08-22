@@ -1,13 +1,15 @@
-// The fixed Dafny definitions a generated module leans on: range predicates for Swift's
-// fixed-width integers, and operators that carry Swift's trapping semantics as
-// preconditions. Only the pieces a module actually uses are emitted, so a proof file never
-// carries definitions its functions do not mention.
+// The Dafny definitions a generated module leans on: optional and sequence support, exact
+// truncating division/remainder, and — in swiftChecked modules — range predicates and operators
+// carrying Swift's trapping semantics as preconditions. Only demanded pieces are emitted.
 
 /// Which prelude pieces one module turned out to need. Collected while rendering, so the
 /// prelude can be written before the functions without rendering anything twice.
 struct DafnyPreludeRequirements {
   private(set) var integerTypes: Set<DafnyIntegerType> = []
   private(set) var checkedOperators: Set<DafnyCheckedOperator> = []
+  /// Integer `/` and `%` in Swift truncate toward zero, unlike Dafny's Euclidean operators.
+  private(set) var needsTruncatingDivision = false
+  private(set) var needsTruncatingRemainder = false
   /// Swift's optionals have no Dafny equivalent, so one is defined when a program uses them.
   private(set) var needsOptional = false
   /// Swift traps on an out-of-range index, so indexing goes through a checked helper.
@@ -16,6 +18,8 @@ struct DafnyPreludeRequirements {
   private(set) var needsSequenceAppend = false
 
   mutating func requireOptional() { needsOptional = true }
+  mutating func requireTruncatingDivision() { needsTruncatingDivision = true }
+  mutating func requireTruncatingRemainder() { needsTruncatingRemainder = true }
   mutating func requireSequenceIndex() { needsSequenceIndex = true }
   mutating func requireSequenceAppend() {
     needsSequenceAppend = true
@@ -33,7 +37,7 @@ struct DafnyPreludeRequirements {
 
   var isEmpty: Bool {
     integerTypes.isEmpty && checkedOperators.isEmpty && !needsOptional && !needsSequenceIndex
-      && !needsSequenceAppend
+      && !needsSequenceAppend && !needsTruncatingDivision && !needsTruncatingRemainder
   }
 }
 
@@ -97,12 +101,30 @@ enum DafnyPrelude {
       output += "}\n\n"
     }
 
+    if requirements.needsTruncatingDivision {
+      // This is the same integer operation LemmaScript names JSTruncDiv. The name stays shared so
+      // arithmetic proof additions can move between the two generators without adapter lemmas.
+      output += "function JSTruncDiv(a: int, b: int): int\n"
+      output += "  requires b != 0\n"
+      output += "{\n"
+      output += "  var q := (if a < 0 then -a else a) / (if b < 0 then -b else b);\n"
+      output += "  if (a < 0) != (b < 0) then -q else q\n"
+      output += "}\n\n"
+    }
+    if requirements.needsTruncatingRemainder {
+      output += "function JSRem(a: int, b: int): int\n"
+      output += "  requires b != 0\n"
+      output += "{\n"
+      output += "  var r := (if a < 0 then -a else a) % (if b < 0 then -b else b);\n"
+      output += "  if a < 0 then -r else r\n"
+      output += "}\n\n"
+    }
 
     for type in requirements.integerTypes.sorted() {
       output += "const \(type.name)Min: int := \(type.minimum)\n"
       output += "const \(type.name)Max: int := \(type.maximum)\n"
     }
-    output += "\n"
+    if !requirements.integerTypes.isEmpty { output += "\n" }
 
     for type in requirements.integerTypes.sorted() {
       output += "ghost predicate In\(type.name)(value: int) {\n"
@@ -241,7 +263,9 @@ enum DafnyPrelude {
   }
 
   private static func fromBitPattern(_ value: String, type: DafnyIntegerType) -> String {
-    type.isSigned ? "if \(value) > \(type.name)Max then \(value) - \(type.modulus) else \(value)" : value
+    type.isSigned
+      ? "if \(value) > \(type.name)Max then \(value) - \(type.modulus) else \(value)"
+      : value
   }
 }
 

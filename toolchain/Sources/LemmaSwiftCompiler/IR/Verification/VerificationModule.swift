@@ -6,10 +6,11 @@
 /// so the rendered proof text is byte-identical across runs that discovered them in a
 /// different order.
 public struct VerificationModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 5
+  public static let schemaVersion = 6
 
   public let schemaVersion: Int
   public let name: String
+  public let integerModel: VerificationIntegerModel
   public let sourceHashes: [String]
   public let sourceFiles: [VerificationSourceFile]
   public let datatypes: [VerificationDatatype]
@@ -20,10 +21,12 @@ public struct VerificationModule: Codable, Equatable, Sendable {
   public init(
     name: String,
     sourceHashes: [String],
+    integerModel: VerificationIntegerModel = .mathematical,
     functions: [VerificationFunction] = []
   ) {
     self.init(
       name: name,
+      integerModel: integerModel,
       sourceFiles: sourceHashes.sorted().enumerated().map { index, hash in
         VerificationSourceFile(sourcePath: "<unknown-\(index)>", sourceHash: hash)
       },
@@ -36,12 +39,14 @@ public struct VerificationModule: Codable, Equatable, Sendable {
   /// caller, so the two views of provenance can never drift apart.
   public init(
     name: String,
+    integerModel: VerificationIntegerModel = .mathematical,
     sourceFiles: [VerificationSourceFile],
     datatypes: [VerificationDatatype] = [],
     functions: [VerificationFunction] = []
   ) {
     schemaVersion = Self.schemaVersion
     self.name = name
+    self.integerModel = integerModel
     self.sourceFiles = sourceFiles.sorted { left, right in
       left.sourcePath == right.sourcePath
         ? left.sourceHash < right.sourceHash

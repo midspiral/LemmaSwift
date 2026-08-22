@@ -1,4 +1,5 @@
 import Foundation
+import LemmaSwiftCompiler
 import LemmaSwiftWorkspace
 import Testing
 
@@ -50,4 +51,40 @@ func additionsOnlyRejectsDeletedGeneratedLines() {
     proof: "line one\nmanual addition\n"
   )
   #expect(!validation.isValid)
+}
+
+@Test
+func changingTheIntegerModelMakesGeneratedProofsStale() throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(
+    at: root.appendingPathComponent("Sources/Core"),
+    withIntermediateDirectories: true
+  )
+  defer { try? FileManager.default.removeItem(at: root) }
+  try Data("//@ verify\nfunc score() {}\n".utf8)
+    .write(to: root.appendingPathComponent("Sources/Core/Score.swift"))
+
+  func configuration(_ integerModel: VerificationIntegerModel) throws
+    -> LemmaSwiftConfiguration
+  {
+    try LemmaSwiftConfiguration.parse(
+      """
+      version = 1
+      [[modules]]
+      name = "Core"
+      sourceRoot = "Sources/Core"
+      proofRoot = "Proofs/Core"
+      integerModel = "\(integerModel.rawValue)"
+      """,
+      baseDirectory: root
+    )
+  }
+
+  let mathematical = try configuration(.mathematical)
+  let renderer = ClosureDafnyArtifactRenderer { _ in "// generated\nlemma Score() {}\n" }
+  _ = try ProofWorkspaceGenerator(configuration: mathematical, renderer: renderer).generate()
+
+  let checked = try configuration(.swiftChecked)
+  let report = try ProofWorkspaceFreshnessChecker(configuration: checked).check()
+  #expect(report.results.first?.issues.contains(.staleIntegerModel) == true)
 }

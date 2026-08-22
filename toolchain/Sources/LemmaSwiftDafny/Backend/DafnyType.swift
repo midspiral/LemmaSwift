@@ -1,7 +1,6 @@
-// How a verification type is spelled in Dafny, and what has to be proved about a value of
-// that type. Swift's fixed-width integers become Dafny's unbounded `int` plus an explicit
-// range predicate, so every place a Swift program would trap becomes a proof obligation
-// rather than silently wrapping.
+// How a verification type is spelled in Dafny, and what has to be proved about a value of that
+// type. Both integer profiles spell Swift integers as `int`; swiftChecked additionally derives
+// range obligations at every reachable integer position, while mathematical mode omits them.
 
 import LemmaSwiftCompiler
 
@@ -57,11 +56,9 @@ enum DafnyType {
     }
   }
 
-  /// The range obligation a value of this type carries, expressed about `subject`, or nil when the
-  /// type constrains nothing. A sequence of bounded integers constrains every element, which is
-  /// why this returns a quantified formula rather than a simple predicate call.
-  /// Every place inside a value where a Swift bound has to be restated in Dafny, as the Dafny
-  /// expression that reaches it.
+  /// Every place inside a value where a semantic restriction has to be restated in Dafny, as the
+  /// expression that reaches it. Integer and length bounds are included only in swiftChecked;
+  /// restrictions unrelated to overflow, such as the ASCII string model, apply in both profiles.
   ///
   /// This exists as one enumeration rather than as a formula built per type form, because the
   /// same gap appeared three times while this backend was written: a sequence's length, a
@@ -75,10 +72,12 @@ enum DafnyType {
     of type: VerificationType,
     about subject: String,
     datatypes: [String: [VerificationParameter]] = [:],
+    integerModel: VerificationIntegerModel,
     depth: Int = 0
   ) -> [String] {
     switch type {
     case .boundedInteger(let bits, let signed):
+      guard integerModel == .swiftChecked else { return [] }
       return ["In\(DafnyIntegerType(bits: bits, isSigned: signed).name)(\(subject))"]
 
     case .sequence(let element):
@@ -93,24 +92,35 @@ enum DafnyType {
         of: element,
         about: "SeqIndex(\(subject), \(binder))",
         datatypes: datatypes,
+        integerModel: integerModel,
         depth: depth + 1
       )
       let quantified = elementPositions.map {
         "forall \(binder) :: 0 <= \(binder) < |\(subject)| ==> \($0)"
       }
-      return ["InInt64(|\(subject)|)"] + quantified
+      let lengthBound = integerModel == .swiftChecked ? ["InInt64(|\(subject)|)"] : []
+      return lengthBound + quantified
 
     case .optional(let wrapped):
       return integerPositions(
-        of: wrapped, about: "\(subject).value", datatypes: datatypes, depth: depth)
-        .map { "\(subject).Some? ==> \($0)" }
+        of: wrapped,
+        about: "\(subject).value",
+        datatypes: datatypes,
+        integerModel: integerModel,
+        depth: depth
+      ).map { "\(subject).Some? ==> \($0)" }
 
     case .named(let name):
       // A Dafny datatype's fields are unbounded while a Swift struct's are not, so the bounds
       // have to cross the type boundary explicitly.
       return (datatypes[name] ?? []).flatMap {
         integerPositions(
-          of: $0.type, about: "\(subject).\($0.name)", datatypes: datatypes, depth: depth)
+          of: $0.type,
+          about: "\(subject).\($0.name)",
+          datatypes: datatypes,
+          integerModel: integerModel,
+          depth: depth
+        )
       }
 
     case .string:
@@ -124,10 +134,10 @@ enum DafnyType {
       // Character and TWO Dafny chars while both scalars are ASCII, so admitting it would make
       // `s.count == |s|` false for a string the obligation accepted.
       let binder = "lemmaIndex\(depth)"
-      return [
-        "InInt64(|\(subject)|)",
+      let lengthBound = integerModel == .swiftChecked ? ["InInt64(|\(subject)|)"] : []
+      return lengthBound + [
         "forall \(binder) :: 0 <= \(binder) < |\(subject)| ==> "
-          + "\(subject)[\(binder)] as int < 128 && \(subject)[\(binder)] as int != 13",
+          + "\(subject)[\(binder)] as int < 128 && \(subject)[\(binder)] as int != 13"
       ]
 
     case .character:
@@ -149,9 +159,15 @@ enum DafnyType {
   static func rangeObligation(
     for type: VerificationType,
     about subject: String,
-    datatypes: [String: [VerificationParameter]] = [:]
+    datatypes: [String: [VerificationParameter]] = [:],
+    integerModel: VerificationIntegerModel
   ) -> String? {
-    let positions = integerPositions(of: type, about: subject, datatypes: datatypes)
+    let positions = integerPositions(
+      of: type,
+      about: subject,
+      datatypes: datatypes,
+      integerModel: integerModel
+    )
     // A Dafny quantifier extends as far right as possible. Without one pair of parentheses per
     // position, `lengthBound && forall i :: elementBound && siblingFieldBound` places the sibling
     // field inside the quantifier. For an empty sequence that silently drops the sibling's Swift

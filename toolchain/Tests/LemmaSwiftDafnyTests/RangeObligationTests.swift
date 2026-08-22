@@ -23,7 +23,12 @@ private let datatypes: [String: [VerificationParameter]] = [
 ]
 
 private func positions(_ type: VerificationType) -> [String] {
-  DafnyType.integerPositions(of: type, about: "subject", datatypes: datatypes)
+  DafnyType.integerPositions(
+    of: type,
+    about: "subject",
+    datatypes: datatypes,
+    integerModel: .swiftChecked
+  )
 }
 
 @Test
@@ -102,7 +107,11 @@ func nestedSequencesBindADistinctIndexAtEachDepth() {
   // `rows[i][i]` — the diagonal — and left every other element unbounded. Silent, and exactly the
   // class of gap this traversal exists to prevent.
   let nested = VerificationType.sequence(.sequence(.boundedInteger(bits: 64, signed: true)))
-  let result = DafnyType.integerPositions(of: nested, about: "rows")
+  let result = DafnyType.integerPositions(
+    of: nested,
+    about: "rows",
+    integerModel: .swiftChecked
+  )
   let innermost = result.last ?? ""
 
   #expect(innermost.contains("lemmaIndex0"))
@@ -115,10 +124,41 @@ func nestedSequencesBindADistinctIndexAtEachDepth() {
 func stringsExcludeCarriageReturnNotJustNonASCII() {
   // "a\r\nb" is 3 Swift Characters and 4 Dafny chars, and every scalar is ASCII — so admitting CR
   // would make `s.count == |s|` false for a string the obligation accepted.
-  let positions = DafnyType.integerPositions(of: .string, about: "text")
+  let positions = DafnyType.integerPositions(
+    of: .string,
+    about: "text",
+    integerModel: .swiftChecked
+  )
   let elementBound = positions.last ?? ""
   #expect(elementBound.contains("< 128"))
   #expect(elementBound.contains("!= 13"))
+}
+
+@Test
+func mathematicalModeOmitsRangeBoundsButKeepsStringRestrictions() {
+  let integer = VerificationType.boundedInteger(bits: 64, signed: true)
+  #expect(
+    DafnyType.integerPositions(
+      of: integer,
+      about: "value",
+      integerModel: .mathematical
+    ).isEmpty
+  )
+  #expect(
+    DafnyType.integerPositions(
+      of: .sequence(integer),
+      about: "values",
+      integerModel: .mathematical
+    ).isEmpty
+  )
+
+  let stringPositions = DafnyType.integerPositions(
+    of: .string,
+    about: "text",
+    integerModel: .mathematical
+  )
+  #expect(!stringPositions.contains { $0.contains("InInt64") })
+  #expect(stringPositions.contains { $0.contains("< 128") && $0.contains("!= 13") })
 }
 
 @Test
@@ -130,7 +170,12 @@ func rangeFormulaKeepsSiblingBoundsOutsideSequenceQuantifiers() {
       field("next", .boundedInteger(bits: 64, signed: true)),
     ]
   ]
-  let formula = DafnyType.rangeObligation(for: type, about: "subject", datatypes: fields) ?? ""
+  let formula = DafnyType.rangeObligation(
+    for: type,
+    about: "subject",
+    datatypes: fields,
+    integerModel: .swiftChecked
+  ) ?? ""
 
   #expect(formula.contains(") && (forall lemmaIndex0"))
   #expect(formula.hasSuffix("&& (InInt64(subject.next))"))

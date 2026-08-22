@@ -37,28 +37,30 @@ need an exact encoding, an explicit verification profile, or a refusal.
 
 ## 2. What the examples reveal
 
-The paired examples already contain the right comparison corpus. Their generated sizes show
-how much of the current output is translation machinery rather than the program:
+The paired examples already contain the right comparison corpus. The first integer-model slice
+removed much of the old checked machinery from default output; the remaining line gap still makes
+the next alignment work visible:
 
-| Example | LemmaSwift `.dfy.gen` | LemmaScript `.dfy.gen` |
-|---|---:|---:|
-| Clamp | 31 lines | 16 lines |
-| IsSorted | 67 lines | 23 lines |
-| LinearSearch | 75 lines | 25 lines |
-| Maximum | 70 lines | 23 lines |
-| Parity / Iff | 51 lines | 34 lines |
+| Example | old checked baseline | current mathematical | LemmaScript `.dfy.gen` |
+|---|---:|---:|---:|
+| Clamp | 31 lines | 21 lines | 16 lines |
+| IsSorted | 67 lines | 47 lines | 23 lines |
+| LinearSearch | 75 lines | 47 lines | 25 lines |
+| Maximum | 70 lines | 48 lines | 23 lines |
+| Parity / Iff | 51 lines | 28 lines | 34 lines |
 
-The main sources of divergence are:
+Default mathematical generation no longer emits `InInt64`, checked ordinary-arithmetic wrappers,
+or `SeqAppend`. Its main remaining sources of divergence are:
 
-- `InInt64` preconditions, postconditions, and generated loop invariants;
-- `AddInt64`, `SubtractInt64`, `NegateInt64`, and similar wrappers around ordinary arithmetic;
 - `SeqIndex`, followed by `SeqExtensional` solely to reconnect the wrapper to native sequences;
-- `SeqAppend` around native sequence concatenation;
 - a generated `lemmaResult` variable and explicit assignment-plus-return where Dafny accepts
   `return expression`;
 - alphabetical declaration ordering rather than source ordering; and
 - one isolated Dafny module per Swift file, which both indents proofs and prevents cross-file
   resolution.
+
+`swiftChecked` still retains the old boundary clauses, arithmetic wrappers, generated range
+invariants, and `SeqAppend` until Phase 4 replaces that output shape.
 
 Those costs are especially visible in array algorithms, which should be LemmaSwift's easiest
 ports from LemmaScript.
@@ -339,6 +341,23 @@ aliases of the source hash, and a caller becomes stale when a callee's source, c
 verified status changes.
 
 ## 8. Roadmap
+
+### Current implementation status
+
+The first integer-model slice is implemented in this repository:
+
+- `integerModel` is module-wide, defaults to `mathematical`, and accepts `swiftChecked`;
+- the selected model flows through Verification IR, generated headers, CLI reports, manifests,
+  and freshness checks;
+- mathematical mode omits integer and sequence-length range obligations, emits native ordinary
+  arithmetic, and emits array append as sequence concatenation;
+- `swiftChecked` retains the existing checked boundary clauses and executable helpers for now;
+- specification arithmetic is mathematical in both profiles; and
+- mathematical `/` and `%` use LemmaScript-aligned `JSTruncDiv` and `JSRem` helpers.
+
+Still outstanding in Phase 1 are native indexing, removal of the sequence helper prelude in both
+profiles, clause splitting, source ordering, and LemmaScript-aligned result/return shapes. Phase 0's
+comparison and proof-port fixtures also remain outstanding.
 
 ### Phase 0 — Establish the comparison baseline
 

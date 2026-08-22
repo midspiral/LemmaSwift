@@ -9,6 +9,7 @@ struct DafnyFunctionPrinter {
   /// A datatype's fields, so a value of that type carries its fields' range obligations.
   let datatypeFields: [String: [VerificationParameter]]
   let statementFormCallees: Set<String>
+  let integerModel: VerificationIntegerModel
   var requirements = DafnyPreludeRequirements()
 
   mutating func render(_ function: VerificationFunction) throws -> String {
@@ -30,7 +31,8 @@ struct DafnyFunctionPrinter {
     var printer = DafnyExpressionPrinter(
       context: context,
       callableNames: callableNames,
-      statementFormCallees: statementFormCallees
+      statementFormCallees: statementFormCallees,
+      integerModel: integerModel
     )
     printer.requirements = requirements
     defer { requirements = printer.requirements }
@@ -76,7 +78,12 @@ struct DafnyFunctionPrinter {
       }
       return "\(parameter.name): \(spelling)"
     }
-    guard let returnSpelling = DafnyType.spelling(of: function.returnType, known: knownDatatypes) else {
+    guard
+      let returnSpelling = DafnyType.spelling(
+        of: function.returnType,
+        known: knownDatatypes
+      )
+    else {
       throw DafnyBackendError.unsupportedType(
         description: DafnyType.description(of: function.returnType),
         span: function.span
@@ -103,24 +110,31 @@ struct DafnyFunctionPrinter {
       // A sequence of bounded integers constrains every element, so this is a quantified
       // formula rather than a single predicate call.
       if let obligation = DafnyType.rangeObligation(
-        for: parameter.type, about: parameter.name, datatypes: datatypeFields) {
+        for: parameter.type,
+        about: parameter.name,
+        datatypes: datatypeFields,
+        integerModel: integerModel
+      ) {
         clauses += "  requires \(obligation)\n"
       }
     }
     for requirement in function.contract.requires {
-      clauses += "  requires \(try printer.render(requirement))\n"
+      clauses += "  requires \(try printer.renderSpecification(requirement))\n"
     }
     if let decreases = function.contract.decreases {
-      clauses += "  decreases \(try printer.render(decreases))\n"
+      clauses += "  decreases \(try printer.renderSpecification(decreases))\n"
     }
     register(function.returnType, in: &printer.requirements)
     if let obligation = DafnyType.rangeObligation(
-      for: function.returnType, about: context.selfApplication, datatypes: datatypeFields
+      for: function.returnType,
+      about: context.selfApplication,
+      datatypes: datatypeFields,
+      integerModel: integerModel
     ) {
       clauses += "  ensures \(obligation)\n"
     }
     for guarantee in function.contract.ensures {
-      clauses += "  ensures \(try printer.render(guarantee))\n"
+      clauses += "  ensures \(try printer.renderSpecification(guarantee))\n"
     }
 
     return clauses
@@ -225,8 +239,10 @@ struct DafnyFunctionPrinter {
 
   /// Declares whatever the prelude must define for a type to be spelled and constrained.
   private func register(_ type: VerificationType, in requirements: inout DafnyPreludeRequirements) {
-    for integer in DafnyType.integerTypes(in: type, datatypes: datatypeFields) {
-      requirements.require(integer)
+    if integerModel == .swiftChecked {
+      for integer in DafnyType.integerTypes(in: type, datatypes: datatypeFields) {
+        requirements.require(integer)
+      }
     }
     if DafnyType.mentionsOptional(type) { requirements.requireOptional() }
     if DafnyType.mentionsSequence(type, datatypes: datatypeFields) {

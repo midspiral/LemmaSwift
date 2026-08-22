@@ -4,15 +4,16 @@
     {
       "contractHash" : "296d5c3faf1c5b5b90868142caa022b823177359b9a184770d2486495ec217a2",
       "dependencyHash" : "52fdbf7936926b73feec7a197c2efe74d3d3b9755d36001f55707c0cccb389a0",
-      "generatedHash" : "c7625642359329c7452df115e14109c01ce84aa3bb9d92201bb8641250c125bf",
+      "generatedHash" : "5cee151fceb98cdba807de9780cae9b8d3f4efdc63d61f77c8de5f048df54f58",
       "generatedPath" : "example/Proofs/Core/Features/WordGame/Core/Models/WordGameAttemptRules.dfy.gen",
+      "integerModel" : "mathematical",
       "moduleName" : "Core",
-      "proofHash" : "c7625642359329c7452df115e14109c01ce84aa3bb9d92201bb8641250c125bf",
+      "proofHash" : "5cee151fceb98cdba807de9780cae9b8d3f4efdc63d61f77c8de5f048df54f58",
       "proofPath" : "example/Proofs/Core/Features/WordGame/Core/Models/WordGameAttemptRules.dfy",
       "sourceHash" : "52fdbf7936926b73feec7a197c2efe74d3d3b9755d36001f55707c0cccb389a0",
       "sourcePath" : "example/Sources/Core/Features/WordGame/Core/Models/WordGameAttemptRules.swift"
     }
   ],
-  "schemaVersion" : 1,
+  "schemaVersion" : 2,
   "toolVersion" : "0.1.0-dev"
 }

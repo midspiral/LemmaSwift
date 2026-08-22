@@ -26,15 +26,26 @@ A declaration is verified when it carries `//@ verify`. Without it a contract is
 | structs whose stored properties are all verified types | enums, classes |
 | `String`, **over ASCII only** — see below | |
 
-### Integers carry their Swift bounds
+### Integer verification is profile-based
 
-Swift's fixed-width integers become Dafny's unbounded `int` plus a range predicate, and every
-operation that traps in Swift routes through a checked function whose precondition *is* the
-overflow obligation. A value of any type carries the bounds of every integer reachable inside it:
-a sequence's length and elements, a struct's fields, and both together.
+Every admitted Swift integer type is spelled as Dafny `int`. What the proof claims about that
+value is selected once per configured module:
+
+- `mathematical` is the default. Ordinary executable arithmetic is unbounded, integer values and
+  sequence lengths acquire no generated range clauses, and overflow safety is not proved.
+- `swiftChecked` carries the Swift bounds through parameters, results, sequence lengths and
+  elements, optionals, struct fields, and mutable loop locals. Executable trapping arithmetic
+  routes through a checked function whose precondition is the overflow obligation.
+
+Configure `integerModel = "mathematical"` or `integerModel = "swiftChecked"` in a module's
+`lemmaswift.toml` table. Specification arithmetic is mathematical in both profiles, so overflow
+helpers never appear in author-written `requires`, `ensures`, invariants, proof steps, or decreases
+clauses. Fixed-width bitwise operations retain their Swift bit-pattern semantics in both profiles.
 
 Division and remainder follow Swift, not Dafny. Dafny's `/` is Euclidean; Swift's truncates toward
-zero, so `-7 / 2` is `-3` here and `-4` there. The emitted operators are built from magnitudes.
+zero, so `-7 / 2` is `-3` here and `-4` there. Mathematical mode uses `JSTruncDiv` and `JSRem`;
+checked mode additionally proves the bounded Swift execution cannot divide by zero or overflow at
+`Int.min / -1`.
 
 ### Strings are ASCII-only, and say so
 
@@ -63,9 +74,10 @@ because Swift traps there while the lowered Dafny — `for i := a to b + 1` — 
 In a `for x in sequence`, the index is generated and cannot be named in an invariant; walk
 `0..<sequence.count` when the invariant needs to mention progress.
 
-LemmaSwift automatically emits the invariants needed to keep mutable locals inside their Swift
-types across a loop. Authors still write `//@ invariant` for the algorithm-specific facts that
-connect the loop's progress, inputs, and result.
+In `swiftChecked`, LemmaSwift automatically emits the invariants needed to keep mutable locals
+inside their Swift types across a loop. Mathematical mode omits those range invariants. In both
+profiles, authors still write `//@ invariant` for algorithm-specific facts connecting progress,
+inputs, and result.
 
 A body that reassigns a local or loops is emitted as a Dafny `method` rather than a `function`.
 A value-returning method can be called as a whole local initializer, assignment, or return; its
@@ -73,8 +85,9 @@ callers become methods as needed. A nested method call is rejected rather than r
 Dafny `function` can be named in a contract, so method-form declarations still cannot be called
 from another declaration's specification.
 
-`append` is checked. A Swift array's count is an `Int`, while a Dafny sequence is unbounded, so
-every append carries the obligation that the new length still fits `Int`.
+In mathematical mode, `append` emits direct Dafny sequence concatenation and has no `Int.max`
+length obligation. In `swiftChecked`, it currently routes through `SeqAppend`, whose precondition
+requires the new length to fit Swift `Int`.
 
 ## Expressions
 

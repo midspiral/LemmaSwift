@@ -7,13 +7,18 @@ import LemmaSwiftDafny
 import LemmaSwiftSwiftFrontend
 import Testing
 
-private func emitDafny(for source: String) throws -> String {
+// Most of this historical corpus pins the stronger checked encoding. Tests of the product default
+// pass `.mathematical` explicitly; configuration and lowering defaults are covered separately.
+private func emitDafny(
+  for source: String,
+  integerModel: VerificationIntegerModel = .swiftChecked
+) throws -> String {
   let raw = SwiftSourceFrontend().parse(
     source: source, sourcePath: "Rules.swift", moduleName: "Core"
   )
   let typed = try SemanticResolver(defaultModuleName: "Core")
     .resolveOrThrow(RawExtractionBundle(files: [raw]))
-  let lowered = try VerificationLowerer().lowerOrThrow(typed)
+  let lowered = try VerificationLowerer(integerModel: integerModel).lowerOrThrow(typed)
   return try DafnyBackend().emit(lowered)
 }
 
@@ -53,9 +58,94 @@ func emitsCheckedArithmeticAndRangeObligationsForAScalarFunction() throws {
 
   // The author's contract survives, and `\result` becomes the function applied to itself.
   #expect(dafny.contains("requires (completed >= 0)"))
-  #expect(dafny.contains("ensures (WordRules_attemptNumber" ) == false)
+  #expect(!dafny.contains("ensures (WordRules_attemptNumber"))
   #expect(dafny.contains("ensures (Rules_attemptNumber(completed, maximum) <= maximum)"))
   #expect(dafny.contains("ensures (InInt64(Rules_attemptNumber(completed, maximum)))"))
+}
+
+@Test
+func emitsMathematicalIntegersWithoutOverflowObligations() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Adds one using the mathematical integer model.
+        //@ pure
+        //@ verify
+        //@ ensures \\result == value + 1
+        public static func incremented(value: Int) -> Int {
+          return value + 1
+        }
+      }
+      """,
+    integerModel: .mathematical
+  )
+
+  #expect(dafny.contains("// Integer model: mathematical; Swift overflow safety not verified."))
+  #expect(!dafny.contains("InInt64"))
+  #expect(!dafny.contains("AddInt64"))
+  #expect(dafny.contains("ensures (Rules_incremented(value) == (value + 1))"))
+  #expect(dafny.contains("\n    (value + 1)\n"))
+}
+
+@Test
+func checkedIntegerModelKeepsSpecificationsMathematical() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Adds one with checked Swift execution and a mathematical specification.
+        //@ pure
+        //@ verify
+        //@ ensures \\result == value + 1
+        public static func incremented(value: Int) -> Int {
+          return value + 1
+        }
+      }
+      """,
+    integerModel: .swiftChecked
+  )
+
+  #expect(
+    dafny.contains(
+      "// Integer model: swiftChecked; Swift overflow safety is a proof obligation."
+    )
+  )
+  #expect(dafny.contains("ensures (Rules_incremented(value) == (value + 1))"))
+  #expect(dafny.contains("AddInt64(value, 1)"))
+  #expect(!dafny.contains("ensures (Rules_incremented(value) == AddInt64(value, 1))"))
+}
+
+@Test
+func mathematicalDivisionAndRemainderMatchSwiftTruncation() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Divides with Swift's truncation toward zero.
+        //@ pure
+        //@ verify
+        //@ requires right != 0
+        public static func quotient(left: Int, right: Int) -> Int {
+          return left / right
+        }
+
+        //@ contract Takes a remainder whose sign follows the dividend.
+        //@ pure
+        //@ verify
+        //@ requires right != 0
+        public static func remainder(left: Int, right: Int) -> Int {
+          return left % right
+        }
+      }
+      """,
+    integerModel: .mathematical
+  )
+
+  #expect(dafny.contains("function JSTruncDiv(a: int, b: int): int"))
+  #expect(dafny.contains("function JSRem(a: int, b: int): int"))
+  #expect(dafny.contains("JSTruncDiv(left, right)"))
+  #expect(dafny.contains("JSRem(left, right)"))
+  #expect(!dafny.contains("DivideInt64"))
+  #expect(!dafny.contains("RemainderInt64"))
+  #expect(!dafny.contains("InInt64"))
 }
 
 @Test
@@ -185,6 +275,30 @@ func emitsCheckedAppendForMutableLocalSequences() throws {
 }
 
 @Test
+func emitsDirectAppendInTheMathematicalIntegerModel() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Returns the input with one value appended.
+        //@ pure
+        //@ verify
+        //@ ensures \\result.length == values.length + 1
+        public static func appended(values: [Int], value: Int) -> [Int] {
+          var result = values
+          result.append(value)
+          return result
+        }
+      }
+      """,
+    integerModel: .mathematical
+  )
+
+  #expect(dafny.contains("result := result + [value];"))
+  #expect(!dafny.contains("SeqAppend"))
+  #expect(!dafny.contains("InInt64"))
+}
+
+@Test
 func emitsSwiftTypeInvariantsForMutableLocalsAtLoops() throws {
   let dafny = try emitDafny(
     for: """
@@ -271,7 +385,9 @@ func twoVerifiedFilesDoNotCollideInOneDafnyProgram() throws {
     let raw = SwiftSourceFrontend().parse(source: source, sourcePath: name, moduleName: "Core")
     let typed = try SemanticResolver(defaultModuleName: "Core")
       .resolveOrThrow(RawExtractionBundle(files: [raw]))
-    return try DafnyBackend().emit(try VerificationLowerer().lowerOrThrow(typed))
+    return try DafnyBackend().emit(
+      try VerificationLowerer(integerModel: .swiftChecked).lowerOrThrow(typed)
+    )
   }
 
   let first = try emit(named: "Alpha.swift")

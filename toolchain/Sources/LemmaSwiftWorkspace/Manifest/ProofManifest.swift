@@ -10,7 +10,7 @@ import LemmaSwiftCompiler
 /// shape changes; `defaultToolVersion` moves whenever a release should invalidate
 /// the proofs the previous one generated.
 public enum ProofManifestConstants {
-  public static let schemaVersion = 1
+  public static let schemaVersion = 2
   public static let defaultToolVersion = LemmaSwiftVersion.current
 }
 
@@ -19,6 +19,7 @@ public enum ProofManifestConstants {
 /// the initializer for callers but are normalized by the store before writing.
 public struct ProofManifestEntry: Codable, Equatable, Sendable {
   public let moduleName: String
+  public let integerModel: VerificationIntegerModel
   public let sourcePath: String
   public let generatedPath: String
   public let proofPath: String
@@ -30,6 +31,7 @@ public struct ProofManifestEntry: Codable, Equatable, Sendable {
 
   public init(
     moduleName: String,
+    integerModel: VerificationIntegerModel = .mathematical,
     sourcePath: String,
     generatedPath: String,
     proofPath: String,
@@ -40,6 +42,7 @@ public struct ProofManifestEntry: Codable, Equatable, Sendable {
     proofHash: String? = nil
   ) {
     self.moduleName = moduleName
+    self.integerModel = integerModel
     self.sourcePath = sourcePath
     self.generatedPath = generatedPath
     self.proofPath = proofPath
@@ -49,11 +52,6 @@ public struct ProofManifestEntry: Codable, Equatable, Sendable {
     self.generatedHash = generatedHash
     self.proofHash = proofHash
   }
-
-  /// Longer spellings of the two stored hashes. Nothing in this target reads them;
-  /// they are public API and stay so external callers keep compiling.
-  public var generatedFileHash: String { generatedHash }
-  public var manualProofHash: String? { proofHash }
 }
 
 public struct ProofManifest: Codable, Equatable, Sendable {

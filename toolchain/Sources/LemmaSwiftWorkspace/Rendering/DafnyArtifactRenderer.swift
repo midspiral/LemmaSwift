@@ -4,6 +4,7 @@
 // emitter plugs in here — everything else in this target is renderer-agnostic.
 
 import Foundation
+import LemmaSwiftCompiler
 
 /// Implementations must be deterministic: the same unit must render the same text
 /// on every run, because the manifest records a hash of the result.
@@ -16,6 +17,7 @@ public protocol DafnyArtifactRenderer: Sendable {
 /// tracking exists, so a unit is never left without one.
 public struct DafnyProofSourceUnit: Sendable {
   public let moduleName: String
+  public let integerModel: VerificationIntegerModel
   public let sourceURL: URL
   public let relativeSourcePath: String
   public let sourceText: String
@@ -25,6 +27,7 @@ public struct DafnyProofSourceUnit: Sendable {
 
   public init(
     moduleName: String,
+    integerModel: VerificationIntegerModel = .mathematical,
     sourceURL: URL,
     relativeSourcePath: String,
     sourceText: String,
@@ -33,6 +36,7 @@ public struct DafnyProofSourceUnit: Sendable {
     dependencyHash: String? = nil
   ) {
     self.moduleName = moduleName
+    self.integerModel = integerModel
     self.sourceURL = sourceURL
     self.relativeSourcePath = relativeSourcePath
     self.sourceText = sourceText
