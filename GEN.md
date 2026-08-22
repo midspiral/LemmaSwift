@@ -1,0 +1,465 @@
+# Dafny generation roadmap
+
+Status: forward-looking design. The existing README and files under `Docs/` describe what
+LemmaSwift does today. This document records what generation should become; those user-facing
+documents must change in the same commits that implement the corresponding behavior.
+
+LemmaSwift has not been released, so this roadmap chooses the best translation directly. Existing
+configuration, IR schemas, generated files, manifests, and manual proofs may all be replaced. No
+compatibility flags, migrations, or deprecation cycle are required.
+
+## 1. Direction
+
+Generated Dafny should be as close to LemmaScript's Dafny as the source-language semantics allow.
+For the same mathematical algorithm, a reader should see the same declarations, contracts,
+control flow, and native Dafny expressions. Swift-specific machinery belongs only where Swift and
+the shared mathematical model genuinely differ.
+
+The main decisions are:
+
+1. Mathematical integers are the default verification model. Proving Swift overflow safety is an
+   optional, module-wide mode.
+2. Specification expressions are mathematical in every mode. Runtime overflow checks never leak
+   into `requires`, `ensures`, invariants, or decreases clauses.
+3. Native Dafny operations are preferred over helper wrappers when Dafny already creates the
+   required proof obligation.
+4. LemmaScript annotation syntax and generated declaration shapes are the alignment reference,
+   including the goal of transplanting hand-written Dafny proof additions with mechanical
+   renaming only.
+5. A configured Swift module is resolved as one program. Source files remain separate proof
+   workspaces, but file isolation must not prevent cross-file calls.
+6. Translation choices are proof inputs. They appear in generated headers and manifests, affect
+   freshness hashes, and are never selected implicitly from the program being proved.
+
+"Close to LemmaScript" does not mean copying a model that is wrong for Swift. Division,
+remainder, equality, strings, wrapping arithmetic, and other genuine semantic differences still
+need an exact encoding, an explicit verification profile, or a refusal.
+
+## 2. What the examples reveal
+
+The paired examples already contain the right comparison corpus. Their generated sizes show
+how much of the current output is translation machinery rather than the program:
+
+| Example | LemmaSwift `.dfy.gen` | LemmaScript `.dfy.gen` |
+|---|---:|---:|
+| Clamp | 31 lines | 16 lines |
+| IsSorted | 67 lines | 23 lines |
+| LinearSearch | 75 lines | 25 lines |
+| Maximum | 70 lines | 23 lines |
+| Parity / Iff | 51 lines | 34 lines |
+
+The main sources of divergence are:
+
+- `InInt64` preconditions, postconditions, and generated loop invariants;
+- `AddInt64`, `SubtractInt64`, `NegateInt64`, and similar wrappers around ordinary arithmetic;
+- `SeqIndex`, followed by `SeqExtensional` solely to reconnect the wrapper to native sequences;
+- `SeqAppend` around native sequence concatenation;
+- a generated `lemmaResult` variable and explicit assignment-plus-return where Dafny accepts
+  `return expression`;
+- alphabetical declaration ordering rather than source ordering; and
+- one isolated Dafny module per Swift file, which both indents proofs and prevents cross-file
+  resolution.
+
+Those costs are especially visible in array algorithms, which should be LemmaSwift's easiest
+ports from LemmaScript.
+
+## 3. LemmaScript alignment and porting target
+
+Alignment has three layers. These are design and testing goals, not promises to preserve any
+current LemmaSwift interface or generated text.
+
+### 3.1 Annotation alignment
+
+An annotation block copied from LemmaScript should work whenever its referenced program concepts
+exist in Swift. LemmaSwift keeps Swift-friendly aliases, but it does not create a competing
+specification language.
+
+The shared target includes:
+
+- `===` and `!==`, with `==` and `!=` retained as Swift-friendly aliases;
+- `.length`, with `.count` retained as a Swift-friendly alias;
+- `undefined`, with `nil` retained as a Swift-friendly alias;
+- `\result`, `==>`, `<==>`, `forall`, and `exists` with the same precedence and associativity;
+- typed quantifier binders such as `forall(k: nat, ...)`;
+- `int` and `nat` verification types and LemmaScript-style `//@ type` refinements;
+- declaration-leading annotations and body-prefix annotations as equally supported placements;
+  body-prefix placement is supported directly; and
+- matching meanings for shared directives such as `pure`, `extern`, `assert`, `assume`,
+  `decreases`, and loop invariants.
+
+Unsupported directives fail with a source-located diagnostic. Alignment is never implemented
+by accepting and ignoring an annotation.
+
+The specification grammar should have one shared conformance corpus with LemmaScript. A grammar
+change is complete only when both parsers agree on syntax trees, precedence, aliases, and rejection
+cases for the shared fragment.
+
+### 3.2 Generated-Dafny alignment
+
+For shared constructs, LemmaSwift follows LemmaScript's Dafny conventions:
+
+- top-level `&&` in `requires`, `ensures`, and invariants is split into separate clauses;
+- source declaration order is preserved;
+- method results use `res`, freshened only when the source already owns that name;
+- methods use `return expression` where possible;
+- arrays are `seq<T>`, indexing is `s[i]`, and append is `s + [value]`;
+- ordinary integer arithmetic is emitted as ordinary arithmetic in mathematical mode;
+- shared helper definitions use the same name and contract when their semantics are the same;
+- pure declarations use the same function and companion-lemma conventions; and
+- identifier mangling is minimal and deterministic, adding qualification only for a real Swift
+  overload or namespace collision.
+
+Headers, source paths, unavoidable Swift qualification, and exact source control flow may differ.
+The target is low-friction proof porting, not artificial byte identity between different programs
+and not a stable pre-release ABI. The generated shape may be redesigned whenever a simpler or more
+faithful translation is found.
+
+### 3.3 Proof-port validation
+
+Porting means more than copying annotations. A proof block from a LemmaScript `.dfy` should fit the
+corresponding LemmaSwift `.dfy` after a documented mechanical mapping of source identifiers.
+
+Paired fixtures must therefore test both generation and proof reuse. At least one loop proof, one
+quantified array proof, one pure-function lemma, and one proof using a shared helper must be ported
+and verified in CI. These fixtures measure porting friction; they do not freeze the output. When a
+better translation changes the generated shape, update the mechanical mapping and fixtures rather
+than retain an inferior form.
+
+## 4. Integer models
+
+The configuration is module-wide initially:
+
+```toml
+[[modules]]
+name = "Core"
+sourceRoot = "Sources/Core"
+proofRoot = "Proofs/Core"
+integerModel = "mathematical" # default
+```
+
+The supported values are `mathematical` and `swiftChecked`. Per-declaration overrides are deferred
+until cross-model calls have a precise rule; silently composing functions proved under different
+integer claims would be worse than requiring two modules.
+
+### 4.1 Mathematical mode
+
+This is the default and the LemmaScript-aligned profile.
+
+- Swift `Int` lowers to Dafny `int`.
+- `+`, `-`, `*`, and unary `-` lower directly.
+- Parameters, results, sequence elements, sequence lengths, and mutable locals do not acquire
+  generated `InInt64` clauses.
+- Ordinary array append does not require an `Int.max` length precondition.
+- Indexing remains checked because native Dafny indexing requires the index to be in range.
+- Division by zero remains checked.
+- Division and remainder still truncate toward zero, matching Swift rather than Dafny's Euclidean
+  operators. A small shared helper is justified here because the native operator has different
+  semantics.
+- The `Int.min / -1` overflow case is not proved impossible in this mode; it belongs to
+  `swiftChecked`.
+
+A successful mathematical-mode check proves the functional contract of the mathematical
+abstraction and the non-overflow traps still modeled by the translation. It does **not** prove
+that the Swift execution cannot overflow. Correspondence with an actual Swift execution is
+conditional on that execution not overflowing.
+
+Every generated artifact and verification report states this limitation plainly, for example:
+
+```text
+Integer model: mathematical; Swift overflow safety not verified.
+```
+
+This is a verification profile, not an invisible axiom and not Swift wrapping arithmetic.
+
+### 4.2 Swift-checked mode
+
+This profile proves the stronger runtime claim: every supported trapping arithmetic operation is
+safe for every input satisfying the author's contract.
+
+The current forest of synthetic clauses is not the target encoding. Swift type facts should be
+carried by Dafny types where possible:
+
+- a subset type for 64-bit `Int` values;
+- subset types for narrower integers such as `UInt8`;
+- a bounded sequence type when Swift `Array.count` must remain representable; and
+- those types recursively in optionals, arrays, and datatype fields.
+
+Executable arithmetic then creates an explicit coercion, local binding, or assertion at the
+operation that can trap. This keeps the mathematical expression visible to Dafny without turning
+every use into `AddInt64(...)`. Checks are required even when an expression is used only in a
+condition and never assigned back to a bounded local.
+
+The profile must cover:
+
+- addition, subtraction, multiplication, and unary negation;
+- division and remainder, including zero and `Int.min / -1`;
+- representability of array lengths after construction or append;
+- loop-carried bounded values; and
+- every integer reachable through a compound value.
+
+`&+`, `&-`, and `&*` are different Swift operations. When admitted, they always receive wrapping
+bit-vector semantics and are not controlled by `integerModel`.
+
+### 4.3 Specifications stay mathematical
+
+Contracts are not executed by Swift. Their arithmetic denotes mathematical arithmetic in both
+profiles. For example:
+
+```swift
+//@ ensures \result.length == values.length + 1
+```
+
+must emit:
+
+```dafny
+ensures |res| == |values| + 1
+```
+
+It must never emit `AddInt64(|values|, 1)`. Overflow obligations arise from the Swift body, not
+from the mathematical statement describing its result.
+
+## 5. Native Dafny first
+
+Helpers are warranted only when they supply semantics or facts Dafny does not already have.
+
+### 5.1 Indexing
+
+Dafny's native `s[i]` already requires `0 <= i < |s|`. It produces exactly the obligation needed
+to prove that Swift subscripting does not trap. Therefore:
+
+- emit `s[i]` directly;
+- remove `SeqIndex`; and
+- remove `SeqExtensional`, whose only purpose is to bridge `SeqIndex` back to native indexing.
+
+### 5.2 Append
+
+In mathematical mode, `array.append(value)` lowers directly to:
+
+```dafny
+array := array + [value];
+```
+
+In Swift-checked mode, assigning the concatenated sequence back to the bounded array type creates
+the length obligation. `SeqAppend` is not part of the program's mathematical vocabulary and
+should not appear in contracts or subsequent proof steps.
+
+### 5.3 Arithmetic
+
+Mathematical-mode arithmetic is native Dafny arithmetic. Swift-checked arithmetic should expose a
+local range obligation while leaving the underlying term recognizable. Named helpers remain only
+for genuinely different operations, including truncating division/remainder and fixed-width
+bitwise behavior.
+
+### 5.4 Target shape
+
+The default translation of `Clamp.swift` should be structurally equivalent to:
+
+```dafny
+method clamp(value: int, lowerBound: int, upperBound: int) returns (res: int)
+  requires lowerBound <= upperBound
+  ensures lowerBound <= res
+  ensures res <= upperBound
+{
+  var result := value;
+  if result < lowerBound {
+    result := lowerBound;
+  }
+  if result > upperBound {
+    result := upperBound;
+  }
+  return result;
+}
+```
+
+The default translation of append should contain the source operation, not a prelude API:
+
+```dafny
+method appending(value: int, values: seq<int>) returns (res: seq<int>)
+  ensures |res| == |values| + 1
+  ensures forall index :: 0 <= index < |values| ==> res[index] == values[index]
+  ensures res[|values|] == value
+{
+  var result := values;
+  result := result + [value];
+  return result;
+}
+```
+
+## 6. Pure declarations and calls
+
+`//@ pure` should carry the LemmaScript meaning: the declaration is logically callable, not merely
+free of externally visible mutation.
+
+Generation follows this ladder:
+
+1. A body already reducible to an expression becomes a Dafny `function`.
+2. Straight-line local bindings and returning branches are converted to an expression where that
+   preserves evaluation order.
+3. An imperative pure body that cannot be converted becomes `function ... by method`, following
+   LemmaScript's generated proof shape. Its logical body and equivalence proof can accumulate as
+   additions in the hand-written `.dfy`.
+4. A declaration not marked pure becomes a Dafny `method` when it uses statement form.
+
+Pure-function postconditions follow LemmaScript's `<name>_ensures` companion-lemma convention so
+lemma bodies have a familiar anchor when ported. If caller composition requires a postcondition
+on the function declaration itself, the design must keep one authoritative contract and a clear
+additions-only workflow; it must not create a second, inconsistent statement of the contract.
+
+Calls are normalized into left-to-right temporary bindings when Dafny requires statement form.
+Nested calls are not rejected merely because the backend needs to make Swift's evaluation order
+explicit. Method-ness should not spread farther through the call graph than actual effects demand.
+
+## 7. Module and artifact layout
+
+One-source-at-a-time resolution is not a viable Swift model. Swift modules are multi-file, and
+cross-file calls, overload resolution, datatypes, and recursive call groups must be known before
+any file is emitted.
+
+The target pipeline is:
+
+1. Parse and resolve every selected source in a configured Swift module.
+2. Build one module-wide symbol and dependency graph.
+3. Lower one module-wide Verification IR retaining source ownership and source order.
+4. Emit one `.dfy.gen` / `.dfy` proof pair per owning Swift source.
+5. Emit shared generated support once per proof root rather than repeating it inside every source
+   artifact.
+6. Verify the proof root as one Dafny program.
+
+Per-source declarations should live at the Dafny top level when names can be made unique, matching
+LemmaScript and allowing proof additions to move directly. A file-local module wrapper should not
+be used solely to avoid duplicate helper names. If multiple configured Swift modules share a proof
+root, qualification is introduced at that real boundary rather than around every source file.
+
+The shared support artifact contains only helpers required by the module. It is generated,
+manifested, and never hand-edited. Changing its content or the selected integer model invalidates
+every proof that depends on it.
+
+Cross-file dependency hashes are computed from the transitive verified call graph. They are not
+aliases of the source hash, and a caller becomes stale when a callee's source, contract, model, or
+verified status changes.
+
+## 8. Roadmap
+
+### Phase 0 — Establish the comparison baseline
+
+- Pair every file in `LemmaSwift/examples` with its LemmaScript source and generated Dafny.
+- Add normalized golden comparisons that ignore only documented header and identifier differences.
+- Add at least one hand-written LemmaScript proof-addition port as an end-to-end fixture.
+- Add `integerModel` to configuration, Verification IR, headers, reports, manifests, and freshness
+  inputs before either model's output can be accepted as current.
+- Record the exact proof claim for both profiles in tests and documentation.
+
+Exit: the intended LemmaScript alignment and both proof claims are executable tests, not only
+prose.
+
+### Phase 1 — Make mathematical generation the default
+
+- Make `mathematical` the default and introduce `swiftChecked` without preserving the current
+  bounded output shape.
+- Emit native arithmetic in mathematical mode.
+- Emit native indexing and append in both modes.
+- Remove `SeqIndex`, `SeqExtensional`, and `SeqAppend`.
+- Ensure specification arithmetic bypasses executable overflow lowering.
+- Split top-level contract and invariant conjunctions.
+- Preserve source declaration order.
+- Use LemmaScript-aligned result and return shapes.
+- Regenerate the examples and verify every proof workspace.
+
+Exit: Clamp, IsSorted, LinearSearch, and Maximum contain no generated prelude in mathematical mode,
+and their declarations are structurally close to the corresponding LemmaScript output.
+
+### Phase 2 — Complete shared annotations and generated shapes
+
+- Add typed quantifier binders, `int`, `nat`, and `//@ type` refinements.
+- Make body-prefix placement a permanent, tested input form.
+- Run the shared specification-language conformance corpus.
+- Align pure functions, companion lemmas, and `function by method` generation.
+- Align shared helper names and contracts.
+- Document the mechanical identifier mapping used by proof ports.
+
+Exit: representative LemmaScript annotations paste without semantic edits, and the selected
+hand-written proof additions verify after only the documented identifier mapping.
+
+### Phase 3 — Generate from the whole Swift module
+
+- Resolve and lower selected sources together.
+- Emit per-source proof pairs from module-wide IR.
+- Replace repeated file-local preludes with shared generated support.
+- Support cross-file calls and mutually dependent declarations.
+- Normalize statement-form calls into ordered temporaries.
+- Compute real transitive dependency hashes.
+
+Exit: splitting a verified program across Swift files does not change what can be expressed or
+proved, and changing a callee invalidates every affected caller.
+
+### Phase 4 — Rebuild Swift-checked generation cleanly
+
+- Replace synthetic boundary clauses with subset-type encodings where Dafny permits them.
+- Insert executable overflow obligations at every trapping operation, including expressions used
+  only in conditions.
+- Bound constructed and extended arrays without introducing `SeqAppend` into proof terms.
+- Verify nested optionals, arrays, and structs carry all reachable bounds.
+- Add boundary tests for every arithmetic operator and integer type.
+- Differentially test emitted operator semantics against compiled Swift at boundary values.
+
+Exit: `swiftChecked` proves the strong no-overflow claim without making ordinary contracts look
+unlike their LemmaScript equivalents.
+
+### Phase 5 — Expand ports, then the subset
+
+- Port increasingly proof-heavy LemmaScript examples before inventing Swift-only generator forms.
+- Use those ports to drive enums, sets, maps, ghost state, lemmas, and other shared constructs.
+- Add Swift-only features only with a written semantic rule and paired positive and negative tests.
+
+Exit: new shared features remain close to the shared LemmaScript translation, and new Swift-only
+features do not weaken either profile's proof claim.
+
+## 9. Completion gates
+
+A generation milestone is complete only when all applicable gates pass:
+
+- Swift source examples compile.
+- Toolchain unit and end-to-end tests pass.
+- Generated golden files contain no unexplained drift.
+- Both integer profiles verify for fixtures intended to support both.
+- The additions-only rule still holds for every hand-written proof.
+- Generated headers, manifests, and reports name the selected semantic profile.
+- Freshness detects source, contract, dependency, tool, Dafny, support-prelude, and profile changes.
+- No helper is emitted when native Dafny supplies the same semantics and obligation.
+- The LemmaScript proof-port fixtures still verify.
+- User-facing documentation describes the implementation that now exists.
+
+### Documentation gate
+
+`GEN.md` may describe future work. The README and reference documents must describe current
+behavior. Every implementation change updates the affected documents in the same change:
+
+| Change | Documents to review |
+|---|---|
+| proof claim or integer model | `README.md`, `Docs/SEMANTIC_TRANSLATION.md`, `Docs/SUBSET.md` |
+| annotation or specification grammar | `Docs/ANNOTATIONS.md`, `Docs/SUBSET.md` |
+| pipeline, IR, emitter, or artifact layout | `DESIGN.md`, `Docs/SEMANTIC_TRANSLATION.md` |
+| roadmap status or sequencing | `GEN.md` |
+| replacement of an older design commitment | `Docs/LEMMA_SWIFT_DAFNY_PLAN.md` and every document that links to it |
+
+Examples and checked-in `.dfy.gen` files are documentation too. They are regenerated and reviewed
+with the implementation rather than left showing the previous translation.
+
+## 10. Guardrails and non-goals
+
+- Mathematical mode is not marketed as proving Swift overflow safety.
+- Swift-checked mode does not weaken an obligation merely to make a proof port easier.
+- Specification arithmetic never changes meaning with the selected runtime integer model.
+- Native Dafny indexing does not become unchecked merely because `SeqIndex` is removed.
+- A Swift semantic mismatch is never hidden behind a familiar LemmaScript spelling.
+- Unsupported syntax is refused, never dropped.
+- Per-declaration integer profiles are not added until their call-composition rules are formalized.
+- Byte-for-byte output equality is not required where Swift source structure genuinely differs.
+- No compatibility shims, legacy configuration readers, schema migrations, or dual generated
+  formats are added for the current unreleased implementation.
+- Existing `.dfy` proof additions may be regenerated or reworked when the new translation is
+  materially better; the port fixtures guide the replacement but do not veto it.
+
+The desired endpoint is simple: in mathematical mode, the proof should mostly look like the
+algorithm. Selecting Swift-checked mode should add exactly the obligations needed to prove Swift's
+stronger runtime behavior, without changing the mathematics of the contract.
