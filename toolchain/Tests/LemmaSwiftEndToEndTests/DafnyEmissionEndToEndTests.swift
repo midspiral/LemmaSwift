@@ -76,6 +76,26 @@ func emissionIsDeterministic() throws {
 }
 
 @Test
+func emitsGroupedDecimalLiteralsFromContractsAndSwiftBodies() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Keeps large policy values readable in source and specifications.
+        //@ pure
+        //@ verify
+        //@ ensures \\result == 100_000_000
+        public static func maximumTabCents() -> Int {
+          return 100_000_000
+        }
+      }
+      """
+  )
+
+  #expect(dafny.contains("100000000"))
+  #expect(!dafny.contains("100_000_000"))
+}
+
+@Test
 func emitsRecursiveFunctionsWithDeclarationDecreases() throws {
   let dafny = try emitDafny(
     for: """

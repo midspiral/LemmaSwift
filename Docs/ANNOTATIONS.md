@@ -39,6 +39,7 @@ Contract expressions are not Swift. They read close to it, with these difference
 - `\result` is the return value, and exists only in `ensures`
 - `forall(i, body)` / `exists(i, body)` quantify over integers
 - `nil` and `undefined` both mean absence
+- decimal integer literals may use Swift-style separators, such as `100_000_000`
 - `.length` and `.count` both mean size
 - comparisons do not chain
 - `&` and `<<` use the same fixed-width integer semantics as verified Swift expressions

@@ -40,7 +40,7 @@ struct SpecificationLexer {
     let byte = bytes[index]
 
     if ASCII.isIdentifierStart(byte) { return lexWord() }
-    if ASCII.isDigit(byte) { return lexInteger() }
+    if ASCII.isDigit(byte) { return try lexInteger() }
     if byte == ascii("\\") { return try lexResult() }
     if byte == ascii("\"") { return try lexString() }
     if let operatorToken = lexMultiByteOperator() { return operatorToken }
@@ -73,14 +73,21 @@ struct SpecificationLexer {
     }
   }
 
-  private mutating func lexInteger() -> SpecificationToken {
+  private mutating func lexInteger() throws -> SpecificationToken {
     let start = index
     index += 1
-    while index < bytes.count, ASCII.isDigit(bytes[index]) {
+    while index < bytes.count, ASCII.isDigit(bytes[index]) || bytes[index] == ascii("_") {
       index += 1
     }
+    let spelling = string(from: start, to: index)
+    guard let value = ASCII.normalizedDecimalDigits(spelling) else {
+      throw SpecificationParseError(
+        message: "Integer separators must appear between decimal digits",
+        utf8Offset: start
+      )
+    }
     return SpecificationToken(
-      kind: .integer(string(from: start, to: index)), start: start, end: index)
+      kind: .integer(value), start: start, end: index)
   }
 
   /// `\result` is the only escaped name in the grammar, so a mistyped one is rejected

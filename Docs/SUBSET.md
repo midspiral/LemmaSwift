@@ -80,7 +80,7 @@ every append carries the obligation that the new length still fits `Int`.
 
 Arithmetic (`+ - * / %`, unary `-`), bitwise AND (`&`), left shift (`<<`), comparison, `&&`,
 `||`, `!`, calls to verified functions, sequence `count`/`length` and subscripting, struct field
-reads, and instance dispatch.
+reads, and instance dispatch. Decimal integer literals may use Swift-style `_` separators.
 
 Bitwise operations use the integer type's fixed-width bit pattern, including signed two's
 complement conversion. Left shift currently admits only `0 <= amount < bitWidth`; proving that
@@ -102,6 +102,7 @@ Written in the specification dialect, not in Swift:
 - `==>` (implies) and `<==>` (iff), both right-associative
 - `forall(binder, body)` and `exists(binder, body)` over integers
 - `nil` and `undefined` both mean absence
+- decimal integer literals may use Swift-style separators, such as `100_000_000`
 - comparisons do not chain: `a == b < c` is rejected, `a == (b < c)` is not
 
 ## Trust

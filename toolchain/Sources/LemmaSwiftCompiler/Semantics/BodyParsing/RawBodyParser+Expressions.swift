@@ -81,7 +81,7 @@ extension RawBodyParser {
   /// The fallback shapes: a decimal literal that fits Int64, otherwise a bare
   /// identifier. Anything else is outside the subset and is reported as such.
   private mutating func parseIntegerOrIdentifier(_ token: ParsedToken) throws -> ParsedExpression {
-    if let value = Int64(token.text) {
+    if let digits = ASCII.normalizedDecimalDigits(token.text), let value = Int64(digits) {
       advance()
       return .integer(value, token.span)
     }

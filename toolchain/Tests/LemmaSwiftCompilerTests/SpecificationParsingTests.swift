@@ -61,6 +61,25 @@ func acceptsNilAsWellAsUndefinedForAbsence() throws {
 }
 
 @Test
+func acceptsReadableDecimalSeparators() throws {
+  let expression = try SpecificationParser().parse("total <= 100_000_000")
+  let literal = try #require(expression.children.last)
+
+  #expect(literal.kind == .integerLiteral)
+  #expect(literal.value == "100000000")
+}
+
+@Test
+func rejectsMisplacedDecimalSeparators() {
+  #expect(throws: SpecificationParseError.self) {
+    try SpecificationParser().parse("value <= 100__000")
+  }
+  #expect(throws: SpecificationParseError.self) {
+    try SpecificationParser().parse("value <= 100_")
+  }
+}
+
+@Test
 func refusesChainedComparisons() throws {
   // `a == b < c` would silently mean `a == (b < c)`. LemmaScript rejects it outright, so the
   // same text must not quietly become a different proposition here.
