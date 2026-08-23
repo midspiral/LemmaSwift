@@ -4,14 +4,13 @@
 // Source: AppendOne.swift (c3655555b40781061e992abc9f82808bfcc453fe9c54a21e28d198a5fb4f63f1)
 
 module LemmaSwiftExamples_AppendOne {
-  method appending(value: int, values: seq<int>) returns (lemmaResult: seq<int>)
-    ensures (|lemmaResult| == (|values| + 1))
-    ensures (forall index: int :: (((0 <= index) && (index < |values|)) ==> (lemmaResult[index] == values[index])))
-    ensures (lemmaResult[|values|] == value)
+  method appending(value: int, values: seq<int>) returns (res: seq<int>)
+    ensures (|res| == (|values| + 1))
+    ensures (forall index: int :: (((0 <= index) && (index < |values|)) ==> (res[index] == values[index])))
+    ensures (res[|values|] == value)
   {
     var result: seq<int> := values;
     result := result + [value];
-    lemmaResult := result;
-    return;
+    return result;
   }
 }

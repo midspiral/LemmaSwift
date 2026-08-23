@@ -750,9 +750,102 @@ func emitsAMethodWhenTheBodyReassignsALocal() throws {
   )
   // Dafny functions are expressions, so reassignment forces a method — and `\result` becomes
   // the named out-parameter rather than the function applied to itself.
-  #expect(dafny.contains("method Rules_awarded(score: int) returns (lemmaResult: int)"))
-  #expect(dafny.contains("ensures (lemmaResult >= score)"))
+  #expect(dafny.contains("method Rules_awarded(score: int) returns (res: int)"))
+  #expect(dafny.contains("ensures (res >= score)"))
   #expect(dafny.contains("total := AddInt64(score, 10);"))
+  #expect(dafny.contains("return total;"))
+  #expect(!dafny.contains("lemmaResult"))
+  #expect(!dafny.contains("res := total;\n    return;"))
+}
+
+@Test
+func freshensMethodResultAwayFromSourceBindings() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Uses the preferred result spelling as a source parameter.
+        //@ pure
+        //@ verify
+        //@ ensures \\result == res
+        public static func adjusted(res: Int) -> Int {
+          var total = res
+          total = res
+          return total
+        }
+
+        //@ contract Uses the preferred result spelling only as a local assignment target.
+        //@ pure
+        //@ verify
+        //@ ensures \\result == value
+        public static func assigned(value: Int) -> Int {
+          var res = value
+          res = value
+          return value
+        }
+      }
+      """,
+    integerModel: .mathematical
+  )
+
+  #expect(dafny.contains("method Rules_adjusted(res: int) returns (res': int)"))
+  #expect(dafny.contains("ensures (res' == res)"))
+  #expect(dafny.contains("return total;"))
+  #expect(dafny.contains("method Rules_assigned(value: int) returns (res': int)"))
+}
+
+@Test
+func freshensMethodResultAwayFromSpecificationBinders() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Keeps a quantified res distinct from the method result.
+        //@ pure
+        //@ verify
+        //@ requires value >= 0
+        //@ ensures forall(res, res >= 0 ==> \\result >= 0)
+        public static func nonnegative(value: Int) -> Int {
+          var total = value
+          total = value
+          return total
+        }
+      }
+      """,
+    integerModel: .mathematical
+  )
+
+  #expect(dafny.contains("method Rules_nonnegative(value: int) returns (res': int)"))
+  #expect(dafny.contains("(forall res: int :: ((res >= 0) ==> (res' >= 0)))"))
+}
+
+@Test
+func freshensMethodResultAwayFromCalledDeclarations() throws {
+  let dafny = try emitDafny(
+    for: """
+      //@ contract A declaration whose name is the preferred method result spelling.
+      //@ pure
+      //@ verify
+      //@ ensures \\result == value
+      public func res(_ value: Int) -> Int {
+        return value
+      }
+
+      //@ contract Calls res from a statement-form body.
+      //@ pure
+      //@ verify
+      //@ ensures \\result == value
+      public func caller(_ value: Int) -> Int {
+        var total = value
+        total = res(total)
+        return total
+      }
+      """,
+    integerModel: .mathematical
+  )
+
+  #expect(dafny.contains("function res(value: int): int"))
+  #expect(dafny.contains("method caller(value: int) returns (res': int)"))
+  #expect(dafny.contains("total := res(total);"))
+  #expect(dafny.contains("return total;"))
 }
 
 @Test
@@ -784,7 +877,7 @@ func emitsTailCallsToValueReturningMethods() throws {
     """)
   #expect(dafny.contains("method Rules_bumped"))
   #expect(dafny.contains("method Rules_caller"))
-  #expect(dafny.contains("lemmaResult := Rules_bumped(value);"))
+  #expect(dafny.contains("res := Rules_bumped(value);\n    return;"))
 }
 
 @Test
@@ -1297,18 +1390,17 @@ func aProofStepKeepsTheDeclarationCallableFromContracts() throws {
 
 @Test
 func refusesSwiftNamesTheEmitterWouldCollideWith() throws {
-  // The backend introduces `lemmaResult` and `lemmaIndex0`. A Swift parameter of the same name
-  // would be captured by the generated one and the proof would be about the wrong value, with
-  // nothing to show for it.
+  // The backend introduces `lemmaIndex0` for compound-value obligations. A Swift parameter of the
+  // same name could be captured by that generated binder and silently change the proof.
   let source = """
     public enum Rules {
       //@ contract Uses a reserved name.
       //@ pure
       //@ verify
-      //@ requires lemmaResult >= 0
+      //@ requires lemmaIndex0 >= 0
       //@ ensures \\result >= 0
-      public static func broken(lemmaResult: Int) -> Int {
-        return lemmaResult
+      public static func broken(lemmaIndex0: Int) -> Int {
+        return lemmaIndex0
       }
     }
     """

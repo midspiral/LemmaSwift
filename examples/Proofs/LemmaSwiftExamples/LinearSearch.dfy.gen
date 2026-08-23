@@ -4,11 +4,11 @@
 // Source: LinearSearch.swift (5024acc54f73711ecb1e84506914d7721af25dc2187f195bdae0b8b96b0a6155)
 
 module LemmaSwiftExamples_LinearSearch {
-  method linearSearch(values: seq<int>, target: int) returns (lemmaResult: int)
-    ensures ((-1) <= lemmaResult)
-    ensures (lemmaResult < |values|)
-    ensures ((lemmaResult >= 0) ==> (values[lemmaResult] == target))
-    ensures ((lemmaResult == (-1)) ==> (forall index: int :: (((0 <= index) && (index < |values|)) ==> (values[index] != target))))
+  method linearSearch(values: seq<int>, target: int) returns (res: int)
+    ensures ((-1) <= res)
+    ensures (res < |values|)
+    ensures ((res >= 0) ==> (values[res] == target))
+    ensures ((res == (-1)) ==> (forall index: int :: (((0 <= index) && (index < |values|)) ==> (values[index] != target))))
   {
     var index: int := 0;
     while (index < |values|)
@@ -18,12 +18,10 @@ module LemmaSwiftExamples_LinearSearch {
       decreases (|values| - index)
     {
       if (values[index] == target) {
-        lemmaResult := index;
-        return;
+        return index;
       }
       index := (index + 1);
     }
-    lemmaResult := (-1);
-    return;
+    return (-1);
   }
 }

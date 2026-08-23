@@ -22,7 +22,8 @@ struct DafnyFunctionPrinter {
     // A function whenever the body allows one: only a function may be named in a contract, so
     // dropping to a method costs the caller something and is never done by preference.
     let needsStatements = statementFormCallees.contains(function.symbolID)
-    let resultName = needsStatements ? "lemmaResult" : nil
+    let resultName =
+      needsStatements ? function.methodResultName(callableNames: callableNames) : nil
     let context = DafnyFunctionContext(
       name: name,
       parameterNames: function.parameters.map(\.name),

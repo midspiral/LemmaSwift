@@ -4,10 +4,10 @@
 // Source: Maximum.swift (55d681efdc7c7294dca5b4f1cfc7d6013eef493c2fb7ab691b44921715576031)
 
 module LemmaSwiftExamples_Maximum {
-  method maximum(values: seq<int>) returns (lemmaResult: int)
+  method maximum(values: seq<int>) returns (res: int)
     requires (|values| > 0)
-    ensures (forall index: int :: (((0 <= index) && (index < |values|)) ==> (values[index] <= lemmaResult)))
-    ensures (exists index: int :: (((0 <= index) && (index < |values|)) && (values[index] == lemmaResult)))
+    ensures (forall index: int :: (((0 <= index) && (index < |values|)) ==> (values[index] <= res)))
+    ensures (exists index: int :: (((0 <= index) && (index < |values|)) && (values[index] == res)))
   {
     var result: int := values[0];
     var index: int := 1;
@@ -23,7 +23,6 @@ module LemmaSwiftExamples_Maximum {
       }
       index := (index + 1);
     }
-    lemmaResult := result;
-    return;
+    return result;
   }
 }

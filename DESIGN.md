@@ -256,11 +256,11 @@ Maps Verification IR to Dafny 4 text. The mapping:
 | `String` | `string`, admitted only over ASCII — stated as a per-element `< 128` obligation |
 | struct | `datatype Name = Name(field: T, …)` |
 | function body that is one expression | `function` |
-| body with reassignment, append, or a loop | `method … returns (lemmaResult: T)` |
+| body with reassignment, append, or a loop | `method … returns (res: T)`; `res'` when `res` would collide |
 | `//@ assert` / `//@ assume` | `assert …;` / `assume {:axiom} …;` |
 | `//@ extern` | `function {:axiom}` with contracts and no body |
 
-Four shape decisions carry weight:
+Five shape decisions carry weight:
 
 - **Function form is preferred over method form.** A Dafny `function` is callable from a
   contract; a `method` is not. The emitter uses a method only when the body requires it
@@ -268,6 +268,10 @@ Four shape decisions carry weight:
   — `if cond { return a }; return b` — into an `if/then/else` expression when every path in the
   taken branch returns
   ([Backend/DafnyStatementShapes.swift](toolchain/Sources/LemmaSwiftDafny/Backend/DafnyStatementShapes.swift)).
+- **Method results follow source-aware LemmaScript naming.** A statement-form value-returning
+  method uses the out-parameter `res`, freshened to `res'` when a parameter, local, specification
+  binder, or referenced declaration already owns `res`. Source returns emit as `return expression`;
+  a tail call to another method is the exception because Dafny requires a statement-form call.
 - **Top-level conjunctions become clauses.** `requires`, `ensures`, and invariants flatten only
   their outer `&&` spine, left to right. Conjunctions below an implication, quantifier,
   disjunction, or negation remain inside that expression. Generated type obligations follow the
@@ -515,9 +519,9 @@ Five test targets, mirroring the stage boundaries, so a failure names the stage 
 
 The end-to-end suite is the load-bearing one: it asserts both integer profiles, mathematical
 specifications inside checked modules, exact truncating division/remainder, checked arithmetic,
-sequences, quantified contracts, the early-return shape, `guard`, method form, loops, proof steps,
-struct datatypes, source order across declaration kinds, instance methods, ASCII strings, and
-cross-file name isolation.
+sequences, quantified contracts, the early-return shape, `guard`, method form, direct method
+returns, result-name collisions, loops, proof steps, struct datatypes, source order across
+declaration kinds, instance methods, ASCII strings, and cross-file name isolation.
 `emissionIsDeterministic` asserts I5 directly.
 
 `scripts/check-modularity.sh` reports proposed structural budgets of 200 lines per file and 20 per

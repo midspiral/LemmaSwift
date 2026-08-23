@@ -43,20 +43,17 @@ default output and aligned its structure; the remaining gap still makes the next
 
 | Example | old checked baseline | current mathematical | LemmaScript `.dfy.gen` |
 |---|---:|---:|---:|
-| Clamp | 31 lines | 22 lines | 16 lines |
-| IsSorted | 67 lines | 28 lines | 23 lines |
-| LinearSearch | 75 lines | 29 lines | 25 lines |
-| Maximum | 70 lines | 29 lines | 23 lines |
+| Clamp | 31 lines | 21 lines | 16 lines |
+| IsSorted | 67 lines | 26 lines | 23 lines |
+| LinearSearch | 75 lines | 27 lines | 25 lines |
+| Maximum | 70 lines | 28 lines | 23 lines |
 | Parity / Iff | 51 lines | 28 lines | 34 lines |
 
 Default mathematical generation no longer emits `InInt64`, checked ordinary-arithmetic wrappers,
 `SeqIndex`, `SeqExtensional`, or `SeqAppend`. It also keeps datatypes and callables in their shared
-Swift source order. Its main remaining sources of divergence are:
-
-- a generated `lemmaResult` variable and explicit assignment-plus-return where Dafny accepts
-  `return expression`;
-- one isolated Dafny module per Swift file, which both indents proofs and prevents cross-file
-  resolution.
+Swift source order, names method results `res`, and preserves direct return expressions. Its main
+remaining structural divergence is one isolated Dafny module per Swift file, which both indents
+proofs and prevents cross-file resolution.
 
 `swiftChecked` still retains boundary clauses, arithmetic wrappers, and generated range
 invariants. Indexing and append are native Dafny syntax; append's length-overflow check is an
@@ -361,11 +358,13 @@ implemented in this repository:
 - top-level conjunctions in requires, ensures, invariants, and generated type obligations become
   ordered clauses, while nested conjunctions remain expressions;
 - Typed and Verification IR carry one mixed declaration sequence, and Dafny emission preserves
-  Swift declaration order across datatypes and callables (files remain path-ordered); and
+  Swift declaration order across datatypes and callables (files remain path-ordered);
+- statement-form methods name their result `res`, freshen it to `res'` when the method's source
+  scope already uses `res`, and emit direct return expressions whenever Dafny permits them; and
 - `SeqIndex`, `SeqExtensional`, and `SeqAppend` have been removed from generated output.
 
-Still outstanding in Phase 1 are LemmaScript-aligned result/return shapes. Phase 0's comparison
-and proof-port fixtures also remain outstanding.
+Phase 1 is implemented and its checked-in proof workspaces have been regenerated. Phase 0's
+comparison and proof-port fixtures remain outstanding.
 
 ### Phase 0 — Establish the comparison baseline
 

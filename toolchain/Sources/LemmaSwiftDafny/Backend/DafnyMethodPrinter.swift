@@ -96,9 +96,10 @@ struct DafnyMethodPrinter {
       if let call = try printer.renderStatementFormCall(value) {
         return "\(indent)\(resultName) := \(call);\n\(indent)return;\n"
       }
-      // Assign then return, so the postcondition — which is written about the result — is
-      // established by the same statement that leaves the method.
-      return "\(indent)\(resultName) := \(try printer.render(value));\n\(indent)return;\n"
+      // Dafny assigns the single out-parameter from the return expression. Keeping the source
+      // return intact is both simpler and the shape LemmaScript emits. A method call is the one
+      // exception above: calls are statements in Dafny and therefore still need an assignment.
+      return "\(indent)return \(try printer.render(value));\n"
 
     case .whileLoop(let condition, let invariants, let decreases, let body, _):
       var output = "\(indent)while \(try printer.render(condition))\n"

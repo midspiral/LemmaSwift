@@ -4,10 +4,10 @@
 // Source: Clamp.swift (b974f7903f77c56c3b208024d235d3e27044c66f68d2ac6d5fb1366d2067cdea)
 
 module LemmaSwiftExamples_Clamp {
-  method clamp(value: int, lowerBound: int, upperBound: int) returns (lemmaResult: int)
+  method clamp(value: int, lowerBound: int, upperBound: int) returns (res: int)
     requires (lowerBound <= upperBound)
-    ensures (lowerBound <= lemmaResult)
-    ensures (lemmaResult <= upperBound)
+    ensures (lowerBound <= res)
+    ensures (res <= upperBound)
   {
     var result: int := value;
     if (result < lowerBound) {
@@ -16,7 +16,6 @@ module LemmaSwiftExamples_Clamp {
     if (result > upperBound) {
       result := upperBound;
     }
-    lemmaResult := result;
-    return;
+    return result;
   }
 }

@@ -303,6 +303,12 @@ shapes become nested `if/then/else` expressions when that preserves Swift evalua
 Reassignment, append, and loops require a Dafny `method`, which means the declaration cannot be
 called from a specification.
 
+A value-returning method names its Dafny out-parameter `res`. If a parameter, local,
+specification binder, or referenced declaration in that method already uses `res`, the generated
+name is `res'` so it cannot capture or shadow source meaning. Swift returns stay direct Dafny
+returns (`return expression;`). A return whose expression calls another statement-form method is
+the exception: Dafny requires the call as an assignment statement followed by a bare `return;`.
+
 For loops use Dafny counted loops. A Swift closed range `a...b` traps when `a > b`, whereas a naive
 `for i := a to b + 1` translation would admit some reversed endpoints. LemmaSwift emits the
 stronger `a <= b` assertion. A sequence iteration binds a snapshot before entering the loop, as
@@ -364,9 +370,9 @@ establishes that every admitted Swift call computes that result without overflow
 
 ## 12. Current boundaries and next steps
 
-The profile split described here is implemented. Several generated shapes are intentionally still
-transitional: checked arithmetic uses named wrappers, proofs use a file-local Dafny module,
-and method results use `lemmaResult`. These are current behavior, not compatibility commitments.
+The profile split described here is implemented. Two generated shapes are intentionally still
+transitional: checked arithmetic uses named wrappers, and proofs use a file-local Dafny module.
+These are current behavior, not compatibility commitments.
 
 [GEN.md](../GEN.md) is the roadmap for making shared constructs resemble LemmaScript more closely,
 then rebuilding the checked profile without contaminating mathematical specifications. The

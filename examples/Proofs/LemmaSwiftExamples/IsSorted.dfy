@@ -4,10 +4,10 @@
 // Source: IsSorted.swift (85c1de79140a971454442496d1e36fa4c8960a2665b1f2118f3a132a4c71577d)
 
 module LemmaSwiftExamples_IsSorted {
-  method isSorted(values: seq<int>) returns (lemmaResult: bool)
+  method isSorted(values: seq<int>) returns (res: bool)
     requires (|values| > 0)
-    ensures (lemmaResult ==> (forall index: int :: (((0 <= index) && (index < (|values| - 1))) ==> (values[index] <= values[(index + 1)]))))
-    ensures ((!lemmaResult) ==> (exists index: int :: (((0 <= index) && (index < (|values| - 1))) && (values[index] > values[(index + 1)]))))
+    ensures (res ==> (forall index: int :: (((0 <= index) && (index < (|values| - 1))) ==> (values[index] <= values[(index + 1)]))))
+    ensures ((!res) ==> (exists index: int :: (((0 <= index) && (index < (|values| - 1))) && (values[index] > values[(index + 1)]))))
   {
     var index: int := 0;
     while (index < (|values| - 1))
@@ -17,12 +17,10 @@ module LemmaSwiftExamples_IsSorted {
       decreases (|values| - index)
     {
       if (values[index] > values[(index + 1)]) {
-        lemmaResult := false;
-        return;
+        return false;
       }
       index := (index + 1);
     }
-    lemmaResult := true;
-    return;
+    return true;
   }
 }
