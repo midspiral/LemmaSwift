@@ -79,6 +79,9 @@ enum VerificationReferenceCollector {
     case .switchStatement(let subject, let cases, let defaultBody, _, _):
       collectExpression(subject, into: &references)
       for item in cases {
+        for pattern in item.patterns {
+          if let typeName = pattern.typeName { references.typeNames.insert(typeName) }
+        }
         for nested in item.body { collectStatement(nested, into: &references) }
       }
       for nested in defaultBody ?? [] { collectStatement(nested, into: &references) }
@@ -113,10 +116,14 @@ enum VerificationReferenceCollector {
       collectExpression(left, into: &references)
       collectExpression(right, into: &references)
     case .member(let base, _, _):
+      if let name = dottedName(of: base) { references.typeNames.insert(name) }
       collectExpression(base, into: &references)
     case .call(let callee, let arguments, _):
-      if let name = dottedName(of: callee) { references.callableNames.insert(name) }
-      collectExpression(callee, into: &references)
+      if let name = dottedName(of: callee) {
+        references.callableNames.insert(name)
+      } else {
+        collectExpression(callee, into: &references)
+      }
       for argument in arguments { collectExpression(argument.value, into: &references) }
     case .closure(_, let body, _), .quantifier(_, _, _, let body, _):
       collectExpression(body, into: &references)

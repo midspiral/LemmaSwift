@@ -34,7 +34,7 @@ extension VerificationLowerer {
         body: body, span: span, diagnostics: &diagnostics)
 
     case .repeatLoop(_, _, _, _, let span),
-      .match(_, _, let span), .throwStatement(let span), .havoc(_, _, _, _, let span),
+      .throwStatement(let span), .havoc(_, _, _, _, let span),
       .ghostBinding(_, _, _, _, let span), .ghostAssignment(_, _, let span),
       .reveal(_, let span), .lemmaCall(_, let span):
       // Unreachable until the matching resolver arm lands. Reported so a half-applied feature
@@ -48,6 +48,22 @@ extension VerificationLowerer {
         )
       )
       return nil
+
+    case .match(let subject, let arms, let span):
+      guard let loweredSubject = lower(subject, diagnostics: &diagnostics) else { return nil }
+      var loweredArms: [VerificationMatchArm] = []
+      for arm in arms {
+        guard let body = lowerStatements(arm.body, diagnostics: &diagnostics) else { return nil }
+        loweredArms.append(
+          VerificationMatchArm(
+            constructorNames: arm.constructorQualifiedNames,
+            binders: arm.bindings.map(\.name),
+            body: body,
+            span: arm.span
+          )
+        )
+      }
+      return .match(subject: loweredSubject, arms: loweredArms, span: span)
 
     case .proofStep(let step, let claim, let span):
       guard let loweredClaim = lower(claim, diagnostics: &diagnostics) else { return nil }

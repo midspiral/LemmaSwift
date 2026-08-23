@@ -52,14 +52,16 @@ extension StatementResolver {
     }
   }
 
-  /// Only the last statement can guarantee a return, and an `if` guarantees one only when
-  /// it has an else branch and both branches guarantee one.
+  /// Only the last statement can guarantee a return. An `if` needs both branches; an exhaustive
+  /// enum match needs every arm. Exhaustiveness itself was established while resolving it.
   private func guaranteesReturn(_ body: [TypedStatement]) -> Bool {
     guard let last = body.last else { return false }
     switch last {
     case .return: return true
     case .ifElse(_, let thenBody, let elseBody, _):
       return !elseBody.isEmpty && guaranteesReturn(thenBody) && guaranteesReturn(elseBody)
+    case .match(_, let arms, _):
+      return !arms.isEmpty && arms.allSatisfy { guaranteesReturn($0.body) }
     default: return false
     }
   }

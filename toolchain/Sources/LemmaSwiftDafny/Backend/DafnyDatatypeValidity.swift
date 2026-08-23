@@ -18,7 +18,9 @@ enum DafnyDatatypeValidity {
       integerModel: integerModel
     )
     var taken = additionalTaken
-    taken.formUnion(datatypes.compactMap { DafnyIdentifier.mangled($0.qualifiedName) })
+    taken.formUnion(
+      datatypes.flatMap { [$0.qualifiedName] + $0.enumCases }.compactMap(DafnyIdentifier.mangled)
+    )
     var result: [String: String] = [:]
 
     for datatype in datatypes.sorted(by: { $0.qualifiedName < $1.qualifiedName })

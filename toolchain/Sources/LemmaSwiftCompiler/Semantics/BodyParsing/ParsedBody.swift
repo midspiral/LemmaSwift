@@ -36,6 +36,7 @@ struct ParsedCase: Sendable {
 
 /// One pattern: an enum case name, optionally binding its associated values.
 struct ParsedCasePattern: Sendable {
+  let typeName: String?
   let caseName: String
   let bindings: [ParsedCaseBinding]?
   let span: SourceSpan
@@ -98,6 +99,13 @@ indirect enum ParsedExpression: Sendable {
   var isIntegerLiteral: Bool {
     if case .integer = self { return true }
     return false
+  }
+
+  var needsExpectedType: Bool {
+    switch self {
+    case .integer, .nilLiteral, .implicitMember: true
+    default: false
+    }
   }
 }
 

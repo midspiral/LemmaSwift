@@ -305,11 +305,36 @@ struct DafnyFunctionPrinter {
       let remainder = try renderBody(rest, printer: &printer, span: span)
       return "\(keyword) \(rendered);\n\(remainder)"
 
+    case .match(let subject, let arms, let matchSpan):
+      guard rest.isEmpty else {
+        throw DafnyBackendError.unsupportedStatement(
+          description: "a statement after a value-producing switch",
+          span: matchSpan
+        )
+      }
+      guard !arms.isEmpty else {
+        throw DafnyBackendError.unsupportedStatement(
+          description: "a switch with no reachable arms",
+          span: matchSpan
+        )
+      }
+      let subjectText = try printer.render(subject)
+      var output = "match \(subjectText) {\n"
+      for arm in arms {
+        let patterns = try matchPatterns(for: arm)
+        let body = try renderBody(arm.body, printer: &printer, span: arm.span)
+        for pattern in patterns {
+          output += "  case \(pattern) =>\n\(indented(indented(body)))\n"
+        }
+      }
+      output += "}"
+      return output
+
     case .whileLoop(_, _, _, _, let loopSpan):
       throw DafnyBackendError.unsupportedStatement(description: "a loop", span: loopSpan)
 
     case .countedLoop(_, _, _, _, _, _, _, _, let span),
-      .repeatLoop(_, _, _, _, let span), .match(_, _, let span), .unreachableThrow(let span),
+      .repeatLoop(_, _, _, _, let span), .unreachableThrow(let span),
       .havoc(_, _, _, let span), .ghostBinding(_, _, _, _, let span),
       .ghostAssignment(_, _, let span), .reveal(_, let span), .lemmaCall(_, _, let span):
       throw DafnyBackendError.unsupportedStatement(
@@ -330,6 +355,22 @@ struct DafnyFunctionPrinter {
       throw DafnyBackendError.unsupportedStatement(
         description: "a discarded expression", span: expression.span
       )
+    }
+  }
+
+  private func matchPatterns(for arm: VerificationMatchArm) throws -> [String] {
+    guard arm.binders.isEmpty else {
+      throw DafnyBackendError.unsupportedStatement(
+        description: "an enum switch with associated-value bindings",
+        span: arm.span
+      )
+    }
+    if arm.constructorNames.isEmpty { return ["_"] }
+    return try arm.constructorNames.map { name in
+      guard let constructor = DafnyIdentifier.mangled(name) else {
+        throw DafnyBackendError.unrepresentableName(qualifiedName: name, span: arm.span)
+      }
+      return constructor
     }
   }
 

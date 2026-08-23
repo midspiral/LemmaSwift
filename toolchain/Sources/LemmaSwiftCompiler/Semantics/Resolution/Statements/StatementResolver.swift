@@ -34,8 +34,15 @@ struct StatementResolver {
         body: body, span: span, context: &context)
     case .repeatLoop(_, _, _, _, let span):
       return unimplemented("A 'repeat' loop", span: span)
-    case .switchStatement(_, _, _, _, let span):
-      return unimplemented("A 'switch'", span: span)
+    case .switchStatement(let subject, let cases, let defaultBody, let defaultSpan, let span):
+      return resolveSwitch(
+        subject: subject,
+        cases: cases,
+        defaultBody: defaultBody,
+        defaultSpan: defaultSpan,
+        span: span,
+        context: &context
+      )
     case .throwStatement(let span):
       return unimplemented("A 'throw'", span: span)
     case .havoc(_, _, _, _, let span):
@@ -174,6 +181,121 @@ struct StatementResolver {
       elseBody: typedElse,
       span: span
     )
+  }
+
+  /// Resolves a payload-free enum switch and proves its source arms exhaustive before a match
+  /// reaches lowering. Each arm gets its own lexical scope, just like an `if` branch.
+  private func resolveSwitch(
+    subject: ParsedExpression,
+    cases: [ParsedCase],
+    defaultBody: [ParsedStatement]?,
+    defaultSpan: SourceSpan?,
+    span: SourceSpan,
+    context: inout ExpressionContext
+  ) -> TypedStatement? {
+    guard let typedSubject = expressions.resolveExpression(subject, expected: nil, context: &context),
+      case .nominal(let symbolID) = typedSubject.type,
+      let nominal = types.nominals.type(of: symbolID), nominal.isEnumeration
+    else {
+      sink.diagnostic(
+        code: "semantic.switch.non-enum",
+        message: "A verified switch subject must be a supported enum value.",
+        span: subject.span
+      )
+      return nil
+    }
+
+    let declaredNames = Set(
+      nominal.enumCases.compactMap { $0.split(separator: ".").last.map(String.init) }
+    )
+    var covered: Set<String> = []
+    var arms: [TypedMatchArm] = []
+    for item in cases {
+      var constructors: [String] = []
+      var armIsValid = true
+      for pattern in item.patterns {
+        if pattern.bindings != nil {
+          sink.diagnostic(
+            code: "semantic.switch.associated-pattern",
+            message: "Enum associated-value patterns are outside the current verification subset.",
+            span: pattern.span
+          )
+          armIsValid = false
+          continue
+        }
+        if let typeName = pattern.typeName {
+          guard let patternType = types.nominals.lookup(typeName),
+            patternType.symbolID == symbolID
+          else {
+            sink.diagnostic(
+              code: "semantic.switch.wrong-enum",
+              message:
+                "Qualified case '\(typeName).\(pattern.caseName)' does not belong to "
+                + "'\(nominal.qualifiedName)'.",
+              span: pattern.span
+            )
+            armIsValid = false
+            continue
+          }
+        }
+        guard declaredNames.contains(pattern.caseName),
+          let constructor = types.nominals.enumCase(pattern.caseName, of: symbolID)
+        else {
+          sink.diagnostic(
+            code: "semantic.switch.unknown-case",
+            message: "Enum '\(nominal.qualifiedName)' has no case named '\(pattern.caseName)'.",
+            span: pattern.span
+          )
+          armIsValid = false
+          continue
+        }
+        guard covered.insert(pattern.caseName).inserted else {
+          sink.diagnostic(
+            code: "semantic.switch.duplicate-case",
+            message: "Enum case '.\(pattern.caseName)' appears more than once in this switch.",
+            span: pattern.span
+          )
+          armIsValid = false
+          continue
+        }
+        constructors.append(constructor)
+      }
+      var armContext = context
+      let body = resolveStatements(item.body, context: &armContext)
+      if armIsValid, !constructors.isEmpty {
+        arms.append(
+          TypedMatchArm(
+            constructorQualifiedNames: constructors,
+            bindings: [],
+            body: body,
+            span: item.span
+          )
+        )
+      }
+    }
+
+    if let defaultBody {
+      var armContext = context
+      arms.append(
+        TypedMatchArm(
+          constructorQualifiedNames: [],
+          bindings: [],
+          body: resolveStatements(defaultBody, context: &armContext),
+          span: defaultSpan ?? span
+        )
+      )
+    } else {
+      let missing = declaredNames.subtracting(covered).sorted()
+      if !missing.isEmpty {
+        sink.diagnostic(
+          code: "semantic.switch.non-exhaustive",
+          message: "Switch over '\(nominal.qualifiedName)' is missing: "
+            + missing.map { ".\($0)" }.joined(separator: ", ") + ".",
+          span: span
+        )
+      }
+    }
+    return .match(subject: typedSubject, arms: arms, span: span)
   }
 
   /// Kept whole: the arms are precedence-ordered, and the two wildcard arms only mean

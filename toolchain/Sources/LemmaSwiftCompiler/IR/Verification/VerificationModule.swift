@@ -12,7 +12,7 @@ public enum VerificationDeclaration: Codable, Equatable, Sendable {
 /// One lowering run's whole program. Source files use a deterministic path order and
 /// declarations preserve their source order within that file sequence.
 public struct VerificationModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 8
+  public static let schemaVersion = 9
 
   public let schemaVersion: Int
   public let name: String
@@ -56,24 +56,26 @@ public struct VerificationModule: Codable, Equatable, Sendable {
   }
 }
 
-/// A user-defined type the prover must know about, as one datatype with one constructor.
-/// Only the shape matters here: a field is a name and a type, and nothing about Swift's storage
-/// or mutability survives, because a prover has no use for either.
+/// A user-defined type the prover must know about. Structs have one constructor described by
+/// `fields`; payload-free enums have one nullary constructor per entry in `enumCases`.
 public struct VerificationDatatype: Codable, Equatable, Sendable {
   public let symbolID: String
   public let qualifiedName: String
   public let fields: [VerificationParameter]
+  public let enumCases: [String]
   public let span: SourceSpan
 
   public init(
     symbolID: String,
     qualifiedName: String,
     fields: [VerificationParameter],
+    enumCases: [String] = [],
     span: SourceSpan
   ) {
     self.symbolID = symbolID
     self.qualifiedName = qualifiedName
     self.fields = fields
+    self.enumCases = enumCases
     self.span = span
   }
 }

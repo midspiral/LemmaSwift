@@ -1,19 +1,26 @@
 // The program shape `resolve` produces: a source-ordered module of typed datatypes and
 // functions. `lower` walks the same declaration sequence into the backend IR.
 
-/// A user-defined type as the resolver settled it: a name and the fields it holds.
+/// A user-defined type as the resolver settled it. Structs have one constructor described by
+/// `fields`; payload-free enums have one nullary constructor per entry in `enumCases`.
 public struct TypedDatatype: Codable, Equatable, Sendable {
   public let symbolID: String
   public let qualifiedName: String
   public let fields: [TypedParameter]
+  public let enumCases: [String]
   public let span: SourceSpan
 
   public init(
-    symbolID: String, qualifiedName: String, fields: [TypedParameter], span: SourceSpan
+    symbolID: String,
+    qualifiedName: String,
+    fields: [TypedParameter],
+    enumCases: [String] = [],
+    span: SourceSpan
   ) {
     self.symbolID = symbolID
     self.qualifiedName = qualifiedName
     self.fields = fields
+    self.enumCases = enumCases
     self.span = span
   }
 }
@@ -28,7 +35,7 @@ public enum TypedDeclaration: Codable, Equatable, Sendable {
 /// Every declaration one resolution run produced. Source files are sorted by path so a
 /// multi-file module has a deterministic file order; declarations retain source order within it.
 public struct TypedModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 7
+  public static let schemaVersion = 8
 
   public let schemaVersion: Int
   public let name: String

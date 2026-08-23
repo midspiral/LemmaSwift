@@ -59,7 +59,7 @@ executable validation, known limitations, and hardening plan for the checked pro
 
 A configured Swift module is also the compilation and verification unit. LemmaSwift parses all
 of its Swift files together, treats every `//@ verify` declaration as a root, and resolves those
-roots with reachable trusted callables and struct shapes in one symbol table. Unrelated app code
+roots with reachable trusted callables and struct/enum shapes in one symbol table. Unrelated app code
 still contributes module provenance and freshness inputs, but does not have to fit the verification
 subset. Cross-file and mutually recursive declarations are then partitioned back into one
 additions-only proof pair per owning source. Shared helpers live once in
@@ -78,6 +78,11 @@ the enclosing loop, matching LemmaScript; put the inner loop's annotations insid
 `//@ pure` keeps a declaration logically callable. Expression-shaped bodies emit as Dafny
 functions, while imperative pure bodies emit as `function by method`; their postconditions use a
 deterministically named `<function>_ensures` companion lemma.
+
+Payload-free enums are verified as Dafny datatypes, and exhaustive Swift `switch` statements are
+verified as Dafny matches. Contextual and qualified case construction, grouped cases, and
+`default` are supported. Associated-value, raw-value, and generic enums remain explicit
+source-located refusals; see [SUBSET.md](Docs/SUBSET.md) for the exact boundary.
 
 Three things it deliberately does *not* say:
 
@@ -103,6 +108,7 @@ done about each.
 | [SEMANTIC_TRANSLATION.md](Docs/SEMANTIC_TRANSLATION.md) | first principles, and how Swift becomes Dafny |
 | [SUBSET.md](Docs/SUBSET.md) | what can be verified today, and what is refused |
 | [ANNOTATIONS.md](Docs/ANNOTATIONS.md) | every `//@` directive and the specification dialect |
+| [TALKTIMER_PAIN_POINTS.md](Docs/TALKTIMER_PAIN_POINTS.md) | friction register from the 17-action Talk Timer case study |
 | [GEN.md](GEN.md) | generation roadmap and current implementation status |
 
 ## Commands

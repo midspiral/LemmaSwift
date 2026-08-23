@@ -28,7 +28,7 @@ extension ExpressionResolver {
     _ right: ParsedExpression,
     context: inout ExpressionContext
   ) -> TypedOperandPair? {
-    if left.isIntegerLiteral, !right.isIntegerLiteral {
+    if left.needsExpectedType, !right.needsExpectedType {
       guard let typedRight = resolveExpression(right, expected: nil, context: &context),
         let typedLeft = resolveExpression(left, expected: typedRight.type, context: &context),
         types.requireType(typedLeft.type, equals: typedRight.type, span: typedLeft.span)

@@ -50,6 +50,7 @@ public struct VerificationLowerer: Sendable {
                   span: $0.span
                 )
               },
+              enumCases: datatype.enumCases,
               span: datatype.span
             )
           )

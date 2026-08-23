@@ -50,8 +50,10 @@ struct ExpressionResolver {
         sequence: sequence, index: index, span: span, expected: expected, context: &context)
     case .string(_, let span):
       return unimplemented("A string literal", span: span)
-    case .implicitMember(_, let span):
-      return unimplemented("A leading-dot member", span: span)
+    case .implicitMember(let member, let span):
+      return resolveImplicitEnumCase(
+        member, span: span, expected: expected
+      )
     case .closure(_, _, let span):
       return unimplemented("A closure", span: span)
     case .dictionaryLiteral(_, let span):
@@ -120,6 +122,81 @@ struct ExpressionResolver {
       return nil
     }
     return TypedExpression(kind: .result, type: context.returnType, span: span)
+  }
+}
+
+// MARK: - Payload-free enum cases
+
+extension ExpressionResolver {
+  /// Swift's `.caseName` spelling receives its enum type from the surrounding expression. The
+  /// constructor is nullary in this slice; associated values remain an explicit eligibility
+  /// error on the enum declaration.
+  func resolveImplicitEnumCase(
+    _ member: String,
+    span: SourceSpan,
+    expected: SemanticType?
+  ) -> TypedExpression? {
+    guard let expected, case .nominal(let symbolID) = expected,
+      let nominal = nominals.type(of: symbolID), nominal.isEnumeration
+    else {
+      sink.diagnostic(
+        code: "semantic.enum-case.missing-context",
+        message: "Leading-dot enum case '.\(member)' needs an expected enum type.",
+        span: span
+      )
+      return nil
+    }
+    guard let constructor = nominals.enumCase(member, of: symbolID) else {
+      sink.diagnostic(
+        code: "semantic.enum-case.unknown",
+        message: "Enum '\(nominal.qualifiedName)' has no case named '\(member)'.",
+        span: span
+      )
+      return nil
+    }
+    return TypedExpression(
+      kind: .enumCase(
+        datatypeSymbolID: symbolID,
+        constructorQualifiedName: constructor,
+        arguments: []
+      ),
+      type: expected,
+      span: span
+    )
+  }
+
+  /// Resolves `Type.caseName`. Nil without a diagnostic means the base is not a declared enum
+  /// type, allowing ordinary member lookup to continue.
+  func resolveQualifiedEnumCase(
+    base: ParsedExpression,
+    member: String,
+    span: SourceSpan,
+    expected: SemanticType?
+  ) -> TypedExpression?? {
+    guard let typeName = Self.dottedName(of: base),
+      let nominal = nominals.lookup(typeName), nominal.isEnumeration
+    else { return nil }
+    let type = SemanticType.nominal(symbolID: nominal.symbolID)
+    guard types.requireExpected(type, expected: expected, span: span) else { return .some(nil) }
+    guard let constructor = nominals.enumCase(member, of: nominal.symbolID) else {
+      sink.diagnostic(
+        code: "semantic.enum-case.unknown",
+        message: "Enum '\(nominal.qualifiedName)' has no case named '\(member)'.",
+        span: span
+      )
+      return .some(nil)
+    }
+    return .some(
+      TypedExpression(
+        kind: .enumCase(
+          datatypeSymbolID: nominal.symbolID,
+          constructorQualifiedName: constructor,
+          arguments: []
+        ),
+        type: type,
+        span: span
+      )
+    )
   }
 }
 
@@ -212,6 +289,14 @@ extension ExpressionResolver {
     expected: SemanticType?,
     context: inout ExpressionContext
   ) -> TypedExpression? {
+    guard !nominal.isEnumeration else {
+      sink.diagnostic(
+        code: "semantic.enum.invalid-construction",
+        message: "Construct enum '\(nominal.qualifiedName)' with one of its cases.",
+        span: span
+      )
+      return nil
+    }
     guard nominal.isComplete else {
       sink.diagnostic(
         code: "semantic.constructor.incomplete-type",

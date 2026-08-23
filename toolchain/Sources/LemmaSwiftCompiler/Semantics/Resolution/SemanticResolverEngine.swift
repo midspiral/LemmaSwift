@@ -93,6 +93,7 @@ struct SemanticResolverEngine {
         symbolID: $0.symbolID,
         qualifiedName: $0.qualifiedName,
         fields: $0.fields,
+        enumCases: $0.enumCases,
         span: $0.span
       )
     }
@@ -157,17 +158,18 @@ extension SemanticResolverEngine {
   /// Names only. Field types are resolved in the second pass below.
   fileprivate func nominalStubs(in bundle: RawExtractionBundle) -> [NominalType] {
     let declarations = bundle.files.flatMap(\.declarations)
-    return declarations.filter { $0.kind == .structure }.map { structure in
+    return declarations.filter { $0.kind == .structure || $0.kind == .enumeration }.map { nominal in
       NominalType(
-        symbolID: structure.symbolID,
-        qualifiedName: structure.qualifiedName,
+        symbolID: nominal.symbolID,
+        qualifiedName: nominal.qualifiedName,
         fields: [],
-        span: structure.span,
+        enumCases: [],
+        span: nominal.span,
         isComplete: false,
-        hasUserDefinedInitializer: hasUserDefinedInitializer(
-          for: structure, declarations: declarations),
+        hasUserDefinedInitializer: nominal.kind == .structure
+          && hasUserDefinedInitializer(for: nominal, declarations: declarations),
         declaresCustomEquality: declarations.contains {
-          $0.qualifiedName == structure.qualifiedName + ".=="
+          $0.qualifiedName == nominal.qualifiedName + ".=="
         }
       )
     }
@@ -185,7 +187,7 @@ extension SemanticResolverEngine {
     let structures = declarations.filter { $0.kind == .structure }
     let properties = declarations.filter { $0.kind == .storedProperty }
 
-    return structures.compactMap { structure in
+    let resolvedStructures: [NominalType] = structures.compactMap { structure in
       let owned = properties.filter { $0.qualifiedName.hasPrefix(structure.qualifiedName + ".") }
       var fields: [TypedParameter] = []
       for property in owned.sorted(by: { $0.span.start.utf8Offset < $1.span.start.utf8Offset }) {
@@ -202,6 +204,7 @@ extension SemanticResolverEngine {
         symbolID: structure.symbolID,
         qualifiedName: structure.qualifiedName,
         fields: fields,
+        enumCases: [],
         span: structure.span,
         isComplete: true,
         hasUserDefinedInitializer: hasUserDefinedInitializer(
@@ -211,6 +214,81 @@ extension SemanticResolverEngine {
         }
       )
     }
+    return resolvedStructures + nominalEnums(in: declarations)
+  }
+
+  /// Payload-free enums become Dafny datatypes with one nullary constructor per case. Raw-value,
+  /// associated-value, generic, and non-marker inheritance forms remain fail-closed until their
+  /// Swift semantics have a representation in every IR layer.
+  private func nominalEnums(in declarations: [RawDeclaration]) -> [NominalType] {
+    let enumerations = declarations.filter { $0.kind == .enumeration }
+    let allowedConformances = Set(["Equatable", "Sendable", "Hashable", "CaseIterable", "Codable"])
+    var result: [NominalType] = []
+
+    for enumeration in enumerations {
+      let signature = enumeration.nominalSignature
+      if !(signature?.genericParameters.isEmpty ?? true) {
+        sink.diagnostic(
+          code: "semantic.enum.generic",
+          message: "Generic enums are outside the current verification subset.",
+          span: enumeration.span
+        )
+        continue
+      }
+      let unsupportedInheritance = signature?.inheritedTypes.filter {
+        guard $0.kind == .named, let name = $0.name else { return true }
+        return !allowedConformances.contains(name)
+      } ?? []
+      if let inherited = unsupportedInheritance.first {
+        sink.diagnostic(
+          code: "semantic.enum.inheritance",
+          message:
+            "Enum inheritance '\(inherited.spelling)' is not a supported marker conformance; "
+            + "raw-value enums are not yet verified.",
+          span: enumeration.span
+        )
+        continue
+      }
+
+      let cases = declarations.filter {
+        $0.kind == .enumCase && $0.parentSymbolID == enumeration.symbolID
+      }.sorted { $0.span.start.utf8Offset < $1.span.start.utf8Offset }
+      if cases.isEmpty {
+        sink.diagnostic(
+          code: "semantic.enum.empty",
+          message: "An enum in the verification subset must declare at least one case.",
+          span: enumeration.span
+        )
+        continue
+      }
+      let issues = cases.flatMap(\.eligibilityIssues)
+      if !issues.isEmpty {
+        for issue in issues {
+          sink.diagnostic(
+            code: issue.code.replacingOccurrences(of: "eligibility.", with: "semantic."),
+            message: issue.message,
+            span: issue.span ?? enumeration.span
+          )
+        }
+        continue
+      }
+
+      result.append(
+        NominalType(
+          symbolID: enumeration.symbolID,
+          qualifiedName: enumeration.qualifiedName,
+          fields: [],
+          enumCases: cases.map(\.qualifiedName),
+          span: enumeration.span,
+          isComplete: true,
+          hasUserDefinedInitializer: false,
+          declaresCustomEquality: declarations.contains {
+            $0.qualifiedName == enumeration.qualifiedName + ".=="
+          }
+        )
+      )
+    }
+    return result
   }
 
   /// Initializers declared in the primary struct name that struct as their parent. Initializers

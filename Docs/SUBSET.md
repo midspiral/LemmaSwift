@@ -23,7 +23,8 @@ A declaration is verified when it carries `//@ verify`. Without it a contract is
 | `Int` (64-bit), `UInt8` | other widths, `Float`, `Double` |
 | `[T]` for a verified `T` | `Dictionary`, `Set` |
 | `T?` for a verified `T` | tuples, closures |
-| structs whose stored properties are all verified types, including recursive carriers through admitted containers | enums, classes |
+| structs whose stored properties are all verified types, including recursive carriers through admitted containers | classes |
+| payload-free enums with marker conformances such as `Equatable` and `Sendable` | associated-value, raw-value, and generic enums |
 | `String`, **over ASCII only** — see below | |
 
 Recursive value carriers are supported through admitted containers, including `[Node]` and nested
@@ -75,8 +76,9 @@ was a model that is quietly wrong on any non-ASCII text.
 
 | verified | not yet |
 |---|---|
-| `let` / `var` bindings, reassignment | `defer`, `switch`, labelled break/continue |
+| `let` / `var` bindings, reassignment | `defer`, labelled break/continue |
 | `if` / `else if` / `else` | `repeat` |
+| exhaustive enum `switch`, including grouped cases and `default` | associated-value patterns, `where`, `fallthrough` |
 | early `return`, `guard` | `throw`, `try` |
 | `while`, with `//@ invariant` and `//@ decreases` | |
 | `for x in a..<b`, `for x in a...b`, `for x in sequence` | `for` over anything else |
@@ -139,6 +141,20 @@ Subscripting is checked: an out-of-range index is a proof obligation, matching S
 Calling a struct's compiler-synthesised memberwise initializer is structural construction and is
 verified. If the struct declares any initializer, constructor calls are refused: user-written
 initializer bodies may transform their arguments and do not have datatype-constructor semantics.
+
+### Payload-free enums and switches
+
+A reachable payload-free enum becomes a Dafny datatype with one nullary constructor per Swift
+case. Case values may be written contextually (`.running`) or with their type
+(`TimerMode.running`) in executable Swift; specifications use the qualified spelling. Enum
+equality is structural unless the enum declares a custom `==`, in which case it is refused under
+the same rule as a struct.
+
+A verified `switch` must have an enum subject. Without `default`, every declared case must appear
+exactly once; grouped cases are allowed and lower to equivalent constructor arms. A `default` arm
+also makes the match exhaustive. Unknown, duplicate, and missing cases are source-located errors.
+Raw-value enums, associated values and bindings, generic enums, `where` clauses, and `fallthrough`
+remain outside the subset and are rejected rather than erased.
 
 ## Contracts
 

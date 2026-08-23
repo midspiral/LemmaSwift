@@ -470,8 +470,8 @@ Four independently versioned schemas, so one can move without forcing the others
 | Schema | Version | Defined in |
 |---|---|---|
 | Raw IR | 3 | `RawSourceFile.schemaVersion` |
-| Typed IR | 7 | `TypedModule.schemaVersion` |
-| Verification IR | 8 | `VerificationModule.schemaVersion` |
+| Typed IR | 8 | `TypedModule.schemaVersion` |
+| Verification IR | 9 | `VerificationModule.schemaVersion` |
 | Proof manifest | 3 | `ProofManifestConstants.schemaVersion` |
 | Specification language | `lemmaswift-spec-0.2` | `RawSourceFile.specificationLanguageVersion` |
 

@@ -47,13 +47,15 @@ struct VerificationReachability {
   }
 
   /// Selected callables are roots. Trusted callables join the compilation only when a reachable
-  /// body or specification calls them. Structs join when a reachable signature, local type, or
-  /// constructor names them; their complete stored shape is then followed transitively.
+  /// body or specification calls them. Structs and enums join when a reachable signature, local
+  /// type, or constructor names them; their complete shape is then followed transitively.
   private func reachableDeclarationIndices() -> Set<Int> {
     let callableCandidates = declarations.filter {
       $0.declaration.selection == .selected || $0.declaration.selection == .external
     }
-    let structures = declarations.filter { $0.declaration.kind == .structure }
+    let nominalTypes = declarations.filter {
+      $0.declaration.kind == .structure || $0.declaration.kind == .enumeration
+    }
 
     var included: Set<Int> = []
     var worklist: [Int] = []
@@ -63,26 +65,30 @@ struct VerificationReachability {
       if forProcessing { worklist.append(index) }
     }
 
-    func includeStructure(_ located: LocatedDeclaration) {
+    func includeNominal(_ located: LocatedDeclaration) {
       let index = locationKey(located.fileIndex, located.declarationIndex)
       guard included.insert(index).inserted else { return }
 
-      let structure = located.declaration
+      let nominal = located.declaration
       for candidate in declarations {
         let declaration = candidate.declaration
         let candidateIndex = locationKey(candidate.fileIndex, candidate.declarationIndex)
-        if declaration.kind == .storedProperty,
-          declaration.qualifiedName.hasPrefix(structure.qualifiedName + ".")
+        if nominal.kind == .structure, declaration.kind == .storedProperty,
+          declaration.qualifiedName.hasPrefix(nominal.qualifiedName + ".")
         {
           include(candidateIndex)
-        } else if declaration.kind == .initializer,
-          declaration.parentSymbolID == structure.symbolID
-            || declaration.qualifiedName == structure.qualifiedName + ".init"
+        } else if nominal.kind == .enumeration, declaration.kind == .enumCase,
+          declaration.parentSymbolID == nominal.symbolID
+        {
+          include(candidateIndex, forProcessing: false)
+        } else if nominal.kind == .structure, declaration.kind == .initializer,
+          declaration.parentSymbolID == nominal.symbolID
+            || declaration.qualifiedName == nominal.qualifiedName + ".init"
         {
           // Initializers affect whether the structural Dafny constructor is sound, but their
           // executable bodies are not themselves verification dependencies.
           include(candidateIndex, forProcessing: false)
-        } else if declaration.qualifiedName == structure.qualifiedName + ".==" {
+        } else if declaration.qualifiedName == nominal.qualifiedName + ".==" {
           // Custom equality likewise changes the model without becoming a proved callable.
           include(candidateIndex, forProcessing: false)
         }
@@ -111,10 +117,12 @@ struct VerificationReachability {
           include(locationKey(match.fileIndex, match.declarationIndex))
         }
         // A call whose callee is a struct name is a synthesized memberwise constructor.
-        for match in lookup(name, among: structures) { includeStructure(match) }
+        for match in lookup(name, among: nominalTypes) where match.declaration.kind == .structure {
+          includeNominal(match)
+        }
       }
       for name in references.typeNames.sorted() {
-        for match in lookup(name, among: structures) { includeStructure(match) }
+        for match in lookup(name, among: nominalTypes) { includeNominal(match) }
       }
     }
 

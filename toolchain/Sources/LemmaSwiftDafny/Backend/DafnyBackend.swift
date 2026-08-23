@@ -243,7 +243,9 @@ public struct DafnyBackend: Sendable {
     additionalTaken: Set<String>
   ) -> [String: String] {
     var taken = Set(callableNames.values)
-    taken.formUnion(datatypes.compactMap { DafnyIdentifier.mangled($0.qualifiedName) })
+    taken.formUnion(
+      datatypes.flatMap { [$0.qualifiedName] + $0.enumCases }.compactMap(DafnyIdentifier.mangled)
+    )
     taken.formUnion(additionalTaken)
     var result: [String: String] = [:]
     for function in functions {
@@ -274,6 +276,15 @@ public struct DafnyBackend: Sendable {
         )
       }
       try claim(name: name, owner: datatype.qualifiedName, in: &owners)
+      for enumCase in datatype.enumCases {
+        guard let constructor = DafnyIdentifier.mangled(enumCase) else {
+          throw DafnyBackendError.unrepresentableName(
+            qualifiedName: enumCase,
+            span: datatype.span
+          )
+        }
+        try claim(name: constructor, owner: enumCase, in: &owners)
+      }
     }
     for function in functions {
       guard let name = callableNames[function.symbolID] else {
@@ -296,6 +307,9 @@ public struct DafnyBackend: Sendable {
     for datatype in datatypes {
       if let name = DafnyIdentifier.mangled(datatype.qualifiedName) {
         users[name] = datatype.qualifiedName
+      }
+      for enumCase in datatype.enumCases {
+        if let name = DafnyIdentifier.mangled(enumCase) { users[name] = enumCase }
       }
     }
     for function in functions {
@@ -339,8 +353,8 @@ public struct DafnyBackend: Sendable {
 
   /// Names the sources the module was built from, so a proof file can be traced back without
   /// consulting the manifest. Hashes rather than timestamps, so the text stays reproducible.
-  /// One Dafny datatype per user-defined type, with a single constructor named after the type —
-  /// which is how a Swift struct's memberwise shape reads once storage and mutability are gone.
+  /// One Dafny datatype per user-defined type. A Swift struct has one structural constructor;
+  /// a payload-free Swift enum has one nullary constructor per case.
   private func datatypeDeclaration(
     _ datatype: VerificationDatatype,
     knownDatatypes: Set<String>,
@@ -353,6 +367,19 @@ public struct DafnyBackend: Sendable {
         qualifiedName: datatype.qualifiedName, span: datatype.span
       )
     }
+    if !datatype.enumCases.isEmpty {
+      let constructors = try datatype.enumCases.map { qualifiedName -> String in
+        guard let constructor = DafnyIdentifier.mangled(qualifiedName) else {
+          throw DafnyBackendError.unrepresentableName(
+            qualifiedName: qualifiedName,
+            span: datatype.span
+          )
+        }
+        return constructor
+      }
+      return "datatype \(name) = \(constructors.joined(separator: " | "))\n"
+    }
+
     let fields = try datatype.fields.map { field -> String in
       guard let spelling = DafnyType.spelling(of: field.type, known: knownDatatypes) else {
         throw DafnyBackendError.unsupportedType(

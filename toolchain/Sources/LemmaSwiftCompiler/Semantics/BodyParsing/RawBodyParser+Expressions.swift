@@ -37,6 +37,10 @@ extension RawBodyParser {
       return try parseParenthesized()
     case "[":
       return try parseArrayLiteral(openBracket: token)
+    case ".":
+      advance()
+      let member = try consumeIdentifier("Expected an enum case name after '.'.")
+      return .implicitMember(member.text, joined(token.span, member.span))
     default:
       return try parseIntegerOrIdentifier(token)
     }

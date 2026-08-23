@@ -2,11 +2,15 @@
 // the frontend collected, before any body resolves — the same shared-reference arrangement as the
 // callable table, and for the same reason: the collaborators exist before the declarations do.
 
-/// One user-defined type the subset admits: a struct, reduced to the fields a prover needs.
+/// One user-defined type the subset admits: a struct or a payload-free enum, reduced to the
+/// fields or constructors a prover needs.
 struct NominalType: Sendable {
   let symbolID: String
   let qualifiedName: String
   let fields: [TypedParameter]
+  /// Qualified constructor names for an enum. Empty for structs; reachable empty enums are
+  /// rejected before a complete nominal reaches this table.
+  let enumCases: [String]
   /// The nominal declaration's own span, not its first field's. This is the position used when
   /// datatypes and callables are put back into their shared source order.
   let span: SourceSpan
@@ -20,6 +24,8 @@ struct NominalType: Sendable {
   /// Whether the type declares its own `==`. A custom conformance can compare anything at all,
   /// so structural equality stops being a faithful model of the program's.
   let declaresCustomEquality: Bool
+
+  var isEnumeration: Bool { !enumCases.isEmpty }
 }
 
 final class NominalTable: @unchecked Sendable {
@@ -54,6 +60,12 @@ final class NominalTable: @unchecked Sendable {
 
   func field(_ name: String, of symbolID: String) -> TypedParameter? {
     bySymbolID[symbolID]?.fields.first { $0.localName == name }
+  }
+
+  func enumCase(_ name: String, of symbolID: String) -> String? {
+    bySymbolID[symbolID]?.enumCases.first {
+      $0.split(separator: ".").last.map(String.init) == name
+    }
   }
 
   var all: [NominalType] {

@@ -57,7 +57,7 @@ claim a proof run chooses to establish.
 
 Every configured source is parsed and retained as a path/hash input. Before type resolution,
 LemmaSwift selects every `//@ verify` declaration as a root and follows calls and type references
-to reachable `//@ extern` callables and struct shapes. A call to an unannotated or contract-only
+to reachable `//@ extern` callables and struct/enum shapes. A call to an unannotated or contract-only
 declaration still fails closed; an unrelated app declaration outside the admitted subset does not
 become a proof obligation merely because it shares the Swift module.
 
@@ -78,6 +78,12 @@ file and every owned manual `.dfy`; generated baselines and unrelated files are 
 therefore resolves cross-file and mutually recursive declarations as one program without a
 per-file import graph. Different configured modules receive different project files and are
 verified separately.
+
+Payload-free Swift enums become Dafny datatypes with one nullary constructor per case. An
+exhaustive Swift `switch` becomes a Dafny `match`; semantic resolution rejects a non-enum subject,
+unknown or repeated cases, and a missing constructor before lowering. Grouped Swift cases are
+expanded into equivalent match arms. Associated and raw values are not discarded: reachable enums
+using either form fail with a source diagnostic until those representations are implemented.
 
 The workspace copies the selection into every source unit, generated artifact report, and manifest
 entry. Changing it produces `staleIntegerModel` until the proofs are regenerated. The generated

@@ -58,6 +58,25 @@ extension DeclarationScanner {
   func collectEnumCases(_ node: EnumCaseDeclSyntax) {
     for element in node.elements {
       let qualifiedName = qualify(element.name.text)
+      var eligibilityIssues: [RawEligibilityIssue] = []
+      if element.parameterClause != nil {
+        eligibilityIssues.append(
+          RawEligibilityIssue(
+            code: "eligibility.enum.associated-values",
+            message: "Enum associated values are outside the current verification subset.",
+            span: sourceMapper.span(of: element)
+          )
+        )
+      }
+      if element.rawValue != nil {
+        eligibilityIssues.append(
+          RawEligibilityIssue(
+            code: "eligibility.enum.raw-value",
+            message: "Enum raw values are outside the current verification subset.",
+            span: sourceMapper.span(of: element)
+          )
+        )
+      }
       collectedDeclarations.append(
         RawDeclaration(
           symbolID: stableSymbolID(qualifiedName: qualifiedName, suffix: "case"),
@@ -67,6 +86,7 @@ extension DeclarationScanner {
           parentSymbolID: contexts.last?.symbolID,
           modifiers: modifierNames(node.modifiers),
           attributes: attributeNames(node.attributes),
+          eligibilityIssues: eligibilityIssues,
           span: sourceMapper.span(of: element)
         )
       )

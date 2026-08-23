@@ -45,10 +45,166 @@ extension RawBodyParser {
       return try parseWhile(keyword: token)
     case "for":
       return try parseFor(keyword: token)
+    case "switch":
+      return try parseSwitch(keyword: token)
     default:
       if isAssignmentTarget(token) { return try parseAssignment(target: token) }
       return .expression(try parseExpression())
     }
+  }
+
+  /// Parses an exhaustive value switch. This slice accepts enum case patterns without associated
+  /// bindings; the semantic resolver checks that every constructor is covered exactly once.
+  private mutating func parseSwitch(keyword: ParsedToken) throws -> ParsedStatement {
+    advance()
+    let subject = try parseExpression()
+    guard consumeIf("{") else {
+      throw error(
+        code: "semantic.switch.expected-block",
+        message: "A switch in the verification subset requires a braced body."
+      )
+    }
+
+    var cases: [ParsedCase] = []
+    var defaultBody: [ParsedStatement]?
+    var defaultSpan: SourceSpan?
+    while !isAtEnd, currentText != "}" {
+      guard let introducer = current else {
+        throw error(code: "semantic.switch.expected-case", message: "Expected 'case' or 'default'.")
+      }
+      if consumeIf("case") {
+        let patterns = try parseSwitchPatterns()
+        guard consumeIf(":") else {
+          throw error(
+            code: "semantic.switch.expected-colon",
+            message: "Expected ':' after a switch case pattern."
+          )
+        }
+        let body = try parseSwitchArmBody()
+        cases.append(
+          ParsedCase(
+            patterns: patterns,
+            body: body,
+            span: joined(introducer.span, body.last?.span ?? patterns.last?.span ?? introducer.span)
+          )
+        )
+      } else if consumeIf("default") {
+        guard defaultBody == nil else {
+          throw RawBodyParseError(
+            code: "semantic.switch.duplicate-default",
+            message: "A switch may contain only one default arm.",
+            span: introducer.span
+          )
+        }
+        guard consumeIf(":") else {
+          throw error(
+            code: "semantic.switch.expected-colon",
+            message: "Expected ':' after 'default'."
+          )
+        }
+        defaultSpan = introducer.span
+        defaultBody = try parseSwitchArmBody()
+      } else {
+        throw RawBodyParseError(
+          code: "semantic.switch.expected-case",
+          message: "Expected 'case' or 'default' inside the switch.",
+          span: introducer.span
+        )
+      }
+    }
+    guard consumeIf("}") else {
+      throw error(
+        code: "semantic.switch.unclosed",
+        message: "Expected '}' to close the switch."
+      )
+    }
+    guard !cases.isEmpty || defaultBody != nil else {
+      throw RawBodyParseError(
+        code: "semantic.switch.empty",
+        message: "A switch in the verification subset must contain at least one arm.",
+        span: keyword.span
+      )
+    }
+    return .switchStatement(
+      subject: subject,
+      cases: cases,
+      defaultBody: defaultBody,
+      defaultSpan: defaultSpan,
+      span: joined(keyword.span, previousSpan ?? subject.span)
+    )
+  }
+
+  private mutating func parseSwitchPatterns() throws -> [ParsedCasePattern] {
+    var patterns: [ParsedCasePattern] = []
+    repeat { patterns.append(try parseSwitchPattern()) } while consumeIf(",")
+    return patterns
+  }
+
+  private mutating func parseSwitchPattern() throws -> ParsedCasePattern {
+    let start = current?.span ?? previousSpan ?? emptySwitchSpan
+    var components: [ParsedToken] = []
+    let isContextual: Bool
+    if consumeIf(".") {
+      isContextual = true
+      components.append(try consumeIdentifier("Expected an enum case name after '.'."))
+    } else {
+      isContextual = false
+      components.append(try consumeIdentifier("Expected an enum case pattern."))
+      guard consumeIf(".") else {
+        throw error(
+          code: "semantic.switch.bare-binding-pattern",
+          message: "Enum cases in a verified switch must be written as '.case' or 'Type.case'."
+        )
+      }
+      components.append(try consumeIdentifier("Expected a member name after '.'."))
+      while consumeIf(".") {
+        components.append(try consumeIdentifier("Expected a member name after '.'."))
+      }
+    }
+    if currentText == "(" {
+      throw error(
+        code: "semantic.switch.associated-pattern",
+        message: "Enum associated-value patterns are outside the current verification subset."
+      )
+    }
+    if currentText == "where" {
+      throw error(
+        code: "semantic.switch.where-clause",
+        message: "Switch case 'where' clauses are outside the current verification subset."
+      )
+    }
+    let final = components[components.count - 1]
+    return ParsedCasePattern(
+      typeName: isContextual
+        ? nil
+        : components.dropLast().map(\.text).joined(separator: "."),
+      caseName: final.text,
+      bindings: nil,
+      span: joined(start, final.span)
+    )
+  }
+
+  /// Parses until the next arm or the switch's closing brace. Nested braced constructs consume
+  /// their own tokens through `parseStatement`, so their internal `case` tokens never leak here.
+  private mutating func parseSwitchArmBody() throws -> [ParsedStatement] {
+    var statements: [ParsedStatement] = []
+    while !isAtEnd, currentText != "case", currentText != "default", currentText != "}" {
+      let directives = current?.annotations ?? []
+      statements += proofSteps(above: directives)
+      let statement = try parseStatement()
+      try requireDirectivesHaveAStatementMeaning(directives, statement: statement)
+      statements.append(statement)
+      _ = consumeIf(";")
+    }
+    return statements
+  }
+
+  private var emptySwitchSpan: SourceSpan {
+    SourceSpan(
+      file: "<unknown>",
+      start: SourcePosition(utf8Offset: 0, line: 1, column: 1),
+      end: SourcePosition(utf8Offset: 0, line: 1, column: 1)
+    )
   }
 
   private mutating func parseLocalBinding(introducer: ParsedToken) throws -> ParsedStatement {

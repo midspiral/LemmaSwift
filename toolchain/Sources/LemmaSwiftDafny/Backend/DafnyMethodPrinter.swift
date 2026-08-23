@@ -218,7 +218,32 @@ struct DafnyMethodPrinter {
       output += "\(indent)}\n"
       return output
 
-    case .repeatLoop(_, _, _, _, let span), .match(_, _, let span), .unreachableThrow(let span),
+    case .match(let subject, let arms, let matchSpan):
+      guard !arms.isEmpty else {
+        throw DafnyBackendError.unsupportedStatement(
+          description: "a switch with no reachable arms",
+          span: matchSpan
+        )
+      }
+      let normalized = try normalize(subject, indent: indent)
+      var output = normalized.prefix
+        + "\(indent)match \(try printer.render(normalized.expression)) {\n"
+      for arm in arms {
+        let patterns = try matchPatterns(for: arm)
+        for pattern in patterns {
+          output += "\(indent)  case \(pattern) =>\n"
+          var armLocals = mutableLocals
+          output += try render(
+            arm.body,
+            indent: indent + "    ",
+            mutableLocals: &armLocals
+          )
+        }
+      }
+      output += "\(indent)}\n"
+      return output
+
+    case .repeatLoop(_, _, _, _, let span), .unreachableThrow(let span),
       .havoc(_, _, _, let span), .ghostBinding(_, _, _, _, let span),
       .ghostAssignment(_, _, let span), .reveal(_, let span), .lemmaCall(_, _, let span):
       throw DafnyBackendError.unsupportedStatement(
@@ -235,6 +260,22 @@ struct DafnyMethodPrinter {
       throw DafnyBackendError.unsupportedStatement(
         description: "a discarded expression", span: expression.span
       )
+    }
+  }
+
+  private func matchPatterns(for arm: VerificationMatchArm) throws -> [String] {
+    guard arm.binders.isEmpty else {
+      throw DafnyBackendError.unsupportedStatement(
+        description: "an enum switch with associated-value bindings",
+        span: arm.span
+      )
+    }
+    if arm.constructorNames.isEmpty { return ["_"] }
+    return try arm.constructorNames.map { name in
+      guard let constructor = DafnyIdentifier.mangled(name) else {
+        throw DafnyBackendError.unrepresentableName(qualifiedName: name, span: arm.span)
+      }
+      return constructor
     }
   }
 
@@ -582,7 +623,8 @@ extension Array where Element == VerificationStatement {
         true
 
       case .match(_, let arms, _):
-        arms.contains { $0.body.requiresStatementForm }
+        !arms.allSatisfy { $0.body.returnsOnEveryPath }
+          || arms.contains { $0.body.requiresStatementForm }
 
       // Dafny admits these inside a function body, so none of them costs the declaration its
       // callability from a contract.

@@ -15,6 +15,12 @@ extension ExpressionResolver {
     expected: SemanticType?,
     context: inout ExpressionContext
   ) -> TypedExpression? {
+    if let enumCase = resolveQualifiedEnumCase(
+      base: base, member: member, span: span, expected: expected
+    ) {
+      return enumCase
+    }
+
     // Swift's fixed-width integer bounds are static properties, but carrying a separate static
     // type-expression node through this small IR would add machinery for four constants only.
     // Recognize the complete admitted table here and lower each bound as a typed literal. The
