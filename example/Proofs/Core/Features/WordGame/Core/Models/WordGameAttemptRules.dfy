@@ -3,22 +3,20 @@
 // Integer model: mathematical; Swift overflow safety not verified.
 // Source: Features/WordGame/Core/Models/WordGameAttemptRules.swift (52fdbf7936926b73feec7a197c2efe74d3d3b9755d36001f55707c0cccb389a0)
 
-module Core_WordGameAttemptRules {
-  function WordRules_attemptNumber(completed: int, maximum: int): int
-    requires (completed >= 0)
-    requires (maximum > 0)
-  {
-    if (completed >= maximum) then
-      maximum
-    else
-      (completed + 1)
-  }
+function WordRules_attemptNumber(completed: int, maximum: int): int
+  requires (completed >= 0)
+  requires (maximum > 0)
+{
+  if (completed >= maximum) then
+    maximum
+  else
+    (completed + 1)
+}
 
-  lemma WordRules_attemptNumber_ensures(completed: int, maximum: int)
-    requires (completed >= 0)
-    requires (maximum > 0)
-    ensures (WordRules_attemptNumber(completed, maximum) >= 1)
-    ensures (WordRules_attemptNumber(completed, maximum) <= maximum)
-  {
-  }
+lemma WordRules_attemptNumber_ensures(completed: int, maximum: int)
+  requires (completed >= 0)
+  requires (maximum > 0)
+  ensures (WordRules_attemptNumber(completed, maximum) >= 1)
+  ensures (WordRules_attemptNumber(completed, maximum) <= maximum)
+{
 }

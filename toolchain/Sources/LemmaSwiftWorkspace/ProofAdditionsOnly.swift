@@ -46,14 +46,72 @@ public enum ProofAdditionsOnly {
   /// Carries inserted manual blocks from an old generated artifact to a new
   /// one. The old proof must first pass additions-only validation; this makes a
   /// regeneration fail closed instead of silently discarding hand-written work.
-  public static func merge(oldGenerated: String, oldProof: String, newGenerated: String) throws -> String {
-    let validation = validate(generated: oldGenerated, proof: oldProof)
+  public static func merge(oldGenerated: String, oldProof: String, newGenerated: String) throws
+    -> String
+  {
+    let migrated = migrateLegacyFileModuleIfNeeded(
+      oldGenerated: oldGenerated,
+      oldProof: oldProof,
+      newGenerated: newGenerated
+    )
+    let validation = validate(generated: migrated.generated, proof: migrated.proof)
     guard validation.isValid else {
-      throw ProofGenerationError.additionsOnlyViolation(path: "manual proof", issues: validation.issues)
+      throw ProofGenerationError.additionsOnlyViolation(
+        path: "manual proof", issues: validation.issues)
     }
 
-    let blocks = manualBlocks(oldGenerated: oldGenerated, oldProof: oldProof)
+    let blocks = manualBlocks(oldGenerated: migrated.generated, oldProof: migrated.proof)
     return spliced(newGenerated: newGenerated, manualBlocks: blocks)
+  }
+
+  /// Phase 3 removed the historical `module <SwiftModule>_<File> { ... }` wrapper so source
+  /// artifacts can link at the Dafny project top level. This one-time structural migration
+  /// unwraps the old baseline and proof together before extracting additions, preserving manual
+  /// declarations at their old relative anchor without leaving them trapped in a file module.
+  private static func migrateLegacyFileModuleIfNeeded(
+    oldGenerated: String,
+    oldProof: String,
+    newGenerated: String
+  ) -> (generated: String, proof: String) {
+    let generatedLines = lines(oldGenerated)
+    let newLines = lines(newGenerated)
+    guard let opener = generatedLines.firstIndex(where: isModuleOpener),
+      !newLines.contains(where: isModuleOpener),
+      let closer = generatedLines.lastIndex(where: {
+        $0.trimmingCharacters(in: .whitespaces) == "}"
+      }),
+      closer > opener
+    else { return (oldGenerated, oldProof) }
+
+    let proofLines = lines(oldProof)
+    guard let proofOpener = proofLines.firstIndex(of: generatedLines[opener]),
+      let proofCloser = proofLines.lastIndex(where: {
+        $0.trimmingCharacters(in: .whitespaces) == "}"
+      }),
+      proofCloser > proofOpener
+    else { return (oldGenerated, oldProof) }
+
+    return (
+      joined(unwrap(generatedLines, opener: opener, closer: closer)),
+      joined(unwrap(proofLines, opener: proofOpener, closer: proofCloser))
+    )
+  }
+
+  private static func isModuleOpener(_ line: String) -> Bool {
+    let trimmed = line.trimmingCharacters(in: .whitespaces)
+    return trimmed.hasPrefix("module ") && trimmed.hasSuffix("{")
+  }
+
+  private static func unwrap(_ source: [String], opener: Int, closer: Int) -> [String] {
+    source.enumerated().compactMap { index, line in
+      if index == opener || index == closer { return nil }
+      guard index > opener && index < closer else { return line }
+      return line.hasPrefix("  ") ? String(line.dropFirst(2)) : line
+    }
+  }
+
+  private static func joined(_ source: [String]) -> String {
+    source.joined(separator: "\n") + "\n"
   }
 
   /// The manual lines the old proof inserted, bucketed by the generated line they
@@ -66,7 +124,8 @@ public enum ProofAdditionsOnly {
     var proofIndex = 0
     var generatedIndex = 0
     while proofIndex < oldProofLines.count {
-      let isRetainedGeneratedLine = generatedIndex < oldGeneratedLines.count
+      let isRetainedGeneratedLine =
+        generatedIndex < oldGeneratedLines.count
         && oldProofLines[proofIndex] == oldGeneratedLines[generatedIndex]
       if isRetainedGeneratedLine {
         proofIndex += 1

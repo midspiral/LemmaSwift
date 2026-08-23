@@ -10,11 +10,12 @@ public enum DafnyBackendError: Error, Equatable, CustomStringConvertible {
   case unsupportedType(description: String, span: SourceSpan)
   case unsupportedStatement(description: String, span: SourceSpan)
   case unsupportedExpression(description: String, span: SourceSpan)
-  case externalContractCall(symbolID: String, span: SourceSpan)
   case calleeOutsideModule(symbolID: String, span: SourceSpan)
   case calleeIsStatementForm(symbolID: String, span: SourceSpan)
   case unrepresentableName(qualifiedName: String, span: SourceSpan)
   case duplicateFunctionName(qualifiedName: String, other: String)
+  case supportNameCollision(name: String, user: String)
+  case declarationOutsideSourceSet(sourcePath: String)
 
   public var description: String {
     switch self {
@@ -24,20 +25,23 @@ public enum DafnyBackendError: Error, Equatable, CustomStringConvertible {
       "\(location(span)): \(statement) cannot be expressed as a Dafny function body."
     case .unsupportedExpression(let expression, let span):
       "\(location(span)): \(expression) has no verified Dafny representation yet."
-    case .externalContractCall(let symbolID, let span):
-      "\(location(span)): '\(symbolID)' is trusted through its contract, so it cannot be "
-        + "called from verified code without inlining an unproved assumption."
     case .calleeOutsideModule(let symbolID, let span):
-      "\(location(span)): '\(symbolID)' is verified in another file, and each proof file is its "
-        + "own Dafny module, so it cannot be called from here yet."
+      "\(location(span)): '\(symbolID)' is outside the configured Swift module. Phase 3 does "
+        + "not invent cross-module Dafny imports or assumptions."
     case .calleeIsStatementForm(let symbolID, let span):
-      "\(location(span)): '\(symbolID)' requires Dafny method form and cannot be nested inside "
-        + "an expression. Bind the whole call to a local first."
+      "\(location(span)): '\(symbolID)' requires Dafny method form and cannot appear in this "
+        + "specification or binder-scoped expression."
     case .unrepresentableName(let qualifiedName, let span):
       "\(location(span)): '\(qualifiedName)' cannot be spelled as a Dafny identifier."
     case .duplicateFunctionName(let qualifiedName, let other):
       "'\(qualifiedName)' and '\(other)' both become the same Dafny name; one of them must "
         + "be renamed before either can be verified."
+    case .supportNameCollision(let name, let user):
+      "'\(user)' becomes the Dafny name '\(name)', which is required by generated module "
+        + "support; rename the Swift declaration."
+    case .declarationOutsideSourceSet(let sourcePath):
+      "A generated declaration is owned by '\(sourcePath)', which is absent from the "
+        + "module's source-file table."
     }
   }
 

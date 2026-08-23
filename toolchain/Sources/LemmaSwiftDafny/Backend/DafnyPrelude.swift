@@ -29,6 +29,28 @@ struct DafnyPreludeRequirements {
     integerTypes.isEmpty && checkedOperators.isEmpty && !needsOptional
       && !needsTruncatingDivision && !needsTruncatingRemainder
   }
+
+  /// Every top-level name the rendered support artifact defines. User declarations are checked
+  /// against this set after requirements are known, before any project artifact is accepted.
+  var declaredNames: Set<String> {
+    var names: Set<String> = []
+    if needsOptional { names.formUnion(["Option", "None", "Some"]) }
+    if needsTruncatingDivision { names.insert("JSTruncDiv") }
+    if needsTruncatingRemainder { names.insert("JSRem") }
+    for type in integerTypes {
+      names.formUnion(["\(type.name)Min", "\(type.name)Max", "In\(type.name)"])
+    }
+    if checkedOperators.contains(where: \.needsAbsoluteValue) { names.insert("AbsInt") }
+    for type in Set(
+      checkedOperators.compactMap {
+        $0.needsSignedBitPatternConversion ? $0.type : nil
+      })
+    {
+      names.insert("\(type.name)Bits")
+    }
+    names.formUnion(checkedOperators.map(\.name))
+    return names
+  }
 }
 
 /// One checked arithmetic operator, specialised to the integer type it works on.

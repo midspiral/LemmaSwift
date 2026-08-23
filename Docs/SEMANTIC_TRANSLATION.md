@@ -45,7 +45,9 @@ Swift source → Raw IR → Typed IR → Verification IR
                                   Dafny emission
                                       │
                                       ▼
-                     .dfy.gen + .dfy + proof-manifest.json
+                    source-owned .dfy.gen + .dfy pairs
+                       + one support .dfy + dfyconfig.toml
+                       + proof-manifest.json
 ```
 
 The frontend and semantic resolver still type Swift `Int` and `UInt8` as bounded source-language
@@ -53,13 +55,29 @@ types. The selected interpretation is attached during verification lowering, car
 `VerificationModule`, and consumed by the Dafny backend. This keeps source typing separate from the
 claim a proof run chooses to establish.
 
-Typed IR and Verification IR each store datatypes and callables in one tagged declaration
-sequence. The resolver orders source files deterministically by path and declarations within each
-file by their UTF-8 source positions; lowering and Dafny emission retain that sequence unchanged.
+Every configured source is parsed and retained as a path/hash input. Before type resolution,
+LemmaSwift selects every `//@ verify` declaration as a root and follows calls and type references
+to reachable `//@ extern` callables and struct shapes. A call to an unannotated or contract-only
+declaration still fails closed; an unrelated app declaration outside the admitted subset does not
+become a proof obligation merely because it shares the Swift module.
+
+Typed IR and Verification IR each store the resulting datatypes and callables in one tagged
+declaration sequence. The resolver orders source files deterministically by path and declarations
+within each file by their UTF-8 source positions; lowering and Dafny emission retain that sequence
+unchanged.
 Consequently a Swift function, struct, and second function remain in that order in the generated
 Dafny instead of being regrouped or alphabetized. Swift has no meaningful declaration order
-between different files, so path order is the stable module-wide convention until per-source
-emission is rebuilt from a module-wide graph.
+between different files, so path order is the stable module-wide convention. Name allocation,
+declaration shape, helper requirements, and dependency analysis all run over that complete graph
+before output is partitioned by owner source.
+
+Per-source files are editing and ownership boundaries, not Dafny namespaces. Their declarations
+are emitted at the project top level, while demand-driven helpers are emitted once in
+`__LemmaSwiftSupport.dfy`. The configured module's `dfyconfig.toml` explicitly names the support
+file and every owned manual `.dfy`; generated baselines and unrelated files are not inputs. Dafny
+therefore resolves cross-file and mutually recursive declarations as one program without a
+per-file import graph. Different configured modules receive different project files and are
+verified separately.
 
 The workspace copies the selection into every source unit, generated artifact report, and manifest
 entry. Changing it produces `staleIntegerModel` until the proofs are regenerated. The generated
@@ -340,6 +358,14 @@ name is `res'` so it cannot capture or shadow source meaning. Swift returns stay
 returns (`return expression;`). A return whose expression calls another statement-form method is
 the exception: Dafny requires the call as an assignment statement followed by a bare `return;`.
 
+Statement-form calls nested in executable expressions are normalized into fresh temporaries in
+Swift's left-to-right evaluation order. `&&` and `||` keep their short-circuit boundary: a lifted
+right-hand call remains inside a generated branch. A method-valued `while` condition is evaluated
+inside the loop before the source body, so its postcondition remains available without being lost
+at an invariant boundary. Calls from specifications still require logical function form; an
+imperative declaration must be marked `pure` and emitted as `function by method` to be usable
+there.
+
 For loops use Dafny counted loops. A Swift closed range `a...b` traps when `a > b`, whereas a naive
 `for i := a to b + 1` translation would admit some reversed endpoints. LemmaSwift emits the
 stronger `a <= b` assertion. A sequence iteration binds a snapshot before entering the loop, as
@@ -417,9 +443,9 @@ establishes that every admitted Swift call computes that result without overflow
 
 ## 12. Current boundaries and next steps
 
-The profile split described here is implemented. Two generated shapes are intentionally still
-transitional: checked arithmetic uses named wrappers, and proofs use a file-local Dafny module.
-These are current behavior, not compatibility commitments.
+The profile split and whole-module project layout described here are implemented. The remaining
+transitional generated shape is the checked profile's named arithmetic wrappers. This is current
+behavior, not a compatibility commitment.
 
 [GEN.md](../GEN.md) is the roadmap for making shared constructs resemble LemmaScript more closely,
 then rebuilding the checked profile without contaminating mathematical specifications. The

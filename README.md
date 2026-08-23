@@ -56,6 +56,18 @@ Specification arithmetic stays mathematical in both profiles. A postcondition su
 `ensures \result == value + 1` describes a mathematical result; overflow checks come from the
 Swift body that computes it.
 
+A configured Swift module is also the compilation and verification unit. LemmaSwift parses all
+of its Swift files together, treats every `//@ verify` declaration as a root, and resolves those
+roots with reachable trusted callables and struct shapes in one symbol table. Unrelated app code
+still contributes module provenance and freshness inputs, but does not have to fit the verification
+subset. Cross-file and mutually recursive declarations are then partitioned back into one
+additions-only proof pair per owning source. Shared helpers live once in
+`proofRoot/__LemmaSwiftSupport.dfy`; `proofRoot/dfyconfig.toml` explicitly
+lists that support file and the owned manual `.dfy` files. It never loads `.dfy.gen` baselines,
+stale proofs, or another configured module through a recursive glob. One `check` can verify every
+configured module, but it invokes Dafny separately for each project so their namespaces do not
+collide. Naming a source path selects its complete owning module, not an isolated file.
+
 Annotations may be written immediately above a declaration or at the uninterrupted beginning of
 its body; the two placements compose. Loop invariants work both before the loop and at the start of
 its body. Typed binders (`forall(index: nat, ...)`) and `//@ type index nat` use the same `int`/`nat`
@@ -71,7 +83,7 @@ Three things it deliberately does *not* say:
 - **Nothing about calls that break your preconditions.** Those are outside the promise.
 - **Nothing you did not write down.** The proof is only as strong as the contract.
 - **Trusted parts stay trusted.** A `//@ extern` contract is assumed, not proved, which is why
-  every generated proof lists them in its own header.
+  its owning generated artifact lists it in the header and the manifest records cross-file use.
 
 Within the selected profile, this is a claim about *your* Swift semantics rather than a
 similar-looking program. Swift `/` truncates toward zero where Dafny's is Euclidean; indexing
@@ -98,7 +110,7 @@ done about each.
 |---|---|
 | `lemmaswift check` | resolve, lower, emit Dafny, and prove it. Exits zero only if every obligation was discharged. |
 | `lemmaswift regen` | render the proofs without proving them |
-| `lemmaswift freshness` | do the committed proofs still match their sources? |
+| `lemmaswift freshness` | do source, transitive dependency, support, config, and proof hashes still match the manifest? |
 | `lemmaswift extract` / `info` | inspect what the frontend sees, as JSON |
 
 ## Layout

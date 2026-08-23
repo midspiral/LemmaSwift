@@ -21,7 +21,8 @@ struct DafnyFunctionPrinter {
       )
     }
     let shape = function.dafnyDeclarationShape(statementFormCallees: statementFormCallees)
-    let resultName = shape == .method
+    let resultName =
+      shape == .method
       ? function.methodResultName(callableNames: callableNames)
       : nil
     let context = DafnyFunctionContext(
@@ -82,6 +83,10 @@ struct DafnyFunctionPrinter {
       byMethodResultType: shape == .functionByMethod ? returnSpelling : nil,
       knownDatatypes: knownDatatypes,
       datatypeFields: datatypeFields,
+      temporaryNames: DafnyTemporaryNameGenerator(
+        function: function,
+        callableNames: callableNames
+      ),
       printer: printer
     )
     let body = try methodPrinter.render(function.body, indent: "  ")
@@ -130,8 +135,9 @@ struct DafnyFunctionPrinter {
   }
 
   private func renderReturnType(_ function: VerificationFunction) throws -> String {
-    guard let returnSpelling = function.returnIntegerType?.rawValue
-      ?? DafnyType.spelling(of: function.returnType, known: knownDatatypes)
+    guard
+      let returnSpelling = function.returnIntegerType?.rawValue
+        ?? DafnyType.spelling(of: function.returnType, known: knownDatatypes)
     else {
       throw DafnyBackendError.unsupportedType(
         description: DafnyType.description(of: function.returnType),

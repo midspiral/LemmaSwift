@@ -28,22 +28,30 @@ struct PlannedProofArtifact: Sendable {
 }
 
 struct ProofArtifactPlanner: Sendable {
-  let renderer: any DafnyArtifactRenderer
   /// Manifest paths are recorded relative to this directory.
   let workspaceRoot: URL
   /// Regeneration carries manual additions onto freshly rendered text; a plain
   /// run leaves an existing proof exactly as the author left it.
   let regeneration: Bool
 
-  func plan(for record: ProofSourceRecord) throws -> PlannedProofArtifact {
+  func plan(
+    for record: ProofSourceRecord,
+    rendered: RenderedDafnySource,
+    dependencyHash: String
+  ) throws -> PlannedProofArtifact {
     let slot = ProofArtifactSlot(paths: record.paths)
-    let generatedText = try renderedText(for: record.unit)
+    let generatedText = try ProofGeneratedText.normalize(
+      rendered.text,
+      source: record.unit.relativeSourcePath
+    )
     let proof = try resolveProof(in: slot, rendered: generatedText)
     let entry = manifestEntry(
       for: record,
       slot: slot,
       generatedText: generatedText,
-      proof: proof
+      proof: proof,
+      rendered: rendered,
+      dependencyHash: dependencyHash
     )
     return PlannedProofArtifact(
       generatedURL: slot.generatedURL,
@@ -54,21 +62,6 @@ struct ProofArtifactPlanner: Sendable {
       artifact: artifact(from: entry, seeded: proof.seeded),
       changedPaths: changedPaths(in: slot, generatedText: generatedText, proof: proof)
     )
-  }
-
-  private func renderedText(for unit: DafnyProofSourceUnit) throws -> String {
-    try normalizedGeneratedText(try renderer.render(unit), source: unit.relativeSourcePath)
-  }
-
-  /// Line endings are normalized and exactly one trailing newline is guaranteed,
-  /// so a renderer's formatting habits cannot make an unchanged proof look stale.
-  private func normalizedGeneratedText(_ text: String, source: String) throws -> String {
-    let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-    guard !normalized.contains("\0") else {
-      throw ProofGenerationError.invalidGeneratedText(source: source, reason: "NUL byte")
-    }
-    let body = normalized.hasSuffix("\n") ? String(normalized.dropLast()) : normalized
-    return body + "\n"
   }
 
   /// The three ways a proof file comes about: seeded from the generated text,
@@ -90,7 +83,8 @@ struct ProofArtifactPlanner: Sendable {
     }
     // Without an old generated artifact the freshly rendered text is the best
     // baseline available to judge the existing proof against.
-    try validateAdditions(existingProof, over: slot.oldGenerated ?? rendered, path: slot.proofURL.path)
+    try validateAdditions(
+      existingProof, over: slot.oldGenerated ?? rendered, path: slot.proofURL.path)
     return ResolvedProof(text: existingProof, seeded: false)
   }
 
@@ -105,7 +99,9 @@ struct ProofArtifactPlanner: Sendable {
     for record: ProofSourceRecord,
     slot: ProofArtifactSlot,
     generatedText: String,
-    proof: ResolvedProof
+    proof: ResolvedProof,
+    rendered: RenderedDafnySource,
+    dependencyHash: String
   ) -> ProofManifestEntry {
     let unit = record.unit
     let sourceURL = URL(fileURLWithPath: record.paths.sourcePath)
@@ -117,7 +113,9 @@ struct ProofArtifactPlanner: Sendable {
       proofPath: proofRelativePath(slot.proofURL, to: workspaceRoot),
       sourceHash: unit.sourceHash,
       contractHash: unit.contractHash,
-      dependencyHash: unit.dependencyHash,
+      dependencyHash: dependencyHash,
+      declarationSymbolIDs: rendered.declarationSymbolIDs,
+      dependencies: rendered.dependencies,
       generatedHash: ProofHashing.text(generatedText),
       proofHash: proof.text.map(ProofHashing.text)
     )
@@ -149,6 +147,20 @@ struct ProofArtifactPlanner: Sendable {
     if slot.oldGenerated != generatedText { paths.append(slot.generatedURL.path) }
     if slot.existingProof != proof.text { paths.append(slot.proofURL.path) }
     return paths
+  }
+}
+
+/// Line endings are normalized and exactly one trailing newline is guaranteed, so neither a
+/// renderer's formatting habits nor the platform can create false artifact drift.
+enum ProofGeneratedText {
+  static func normalize(_ text: String, source: String) throws -> String {
+    let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+      .replacingOccurrences(of: "\r", with: "\n")
+    guard !normalized.contains("\0") else {
+      throw ProofGenerationError.invalidGeneratedText(source: source, reason: "NUL byte")
+    }
+    let body = normalized.hasSuffix("\n") ? String(normalized.dropLast()) : normalized
+    return body + "\n"
   }
 }
 

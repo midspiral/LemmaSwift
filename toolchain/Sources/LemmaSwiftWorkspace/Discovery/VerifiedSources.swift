@@ -1,191 +1,173 @@
-// Which Swift files ask to be verified. Two stages need that answer with
-// different guarantees: generation needs them ordered, hashed and path-mapped
-// before anything is rendered, while the freshness check only re-scans to see
-// what exists today. They live together so the directive rule they must agree on
-// is written once, in view of both.
+// Discovers configured Swift modules for proof generation. Compilation is module-wide: every
+// Swift file is offered to the frontend exactly once, and the renderer decides which owner
+// sources contribute declarations after parsing and semantic resolution.
 
 import Foundation
 import LemmaSwiftCompiler
 
-/// One source that opted in, paired with the artifact paths it maps to.
+/// One source in a configured module, paired with its deterministic proof paths.
 struct ProofSourceRecord: Sendable {
   let unit: DafnyProofSourceUnit
   let paths: ProofArtifactPaths
 }
 
-/// Phase one of generation. Nothing is rendered or written here — the whole set is
-/// collected and ordered first, so a run is reproducible and can still fail with
-/// zero files touched.
-struct ProofSourceCollector: Sendable {
+/// The complete source set and path map for one configured Swift module.
+struct ProofModuleRecord: Sendable {
+  let module: ModuleConfiguration
+  let unit: DafnyProofModuleUnit
+  let sourcesByRelativePath: [String: ProofSourceRecord]
+  let proofRootURL: URL
+}
+
+/// Phase one of generation. It performs no rendering and no writes. Modules and their files are
+/// fully collected first so a later compiler error still leaves the workspace untouched.
+struct ProofModuleCollector: Sendable {
   let configuration: LemmaSwiftConfiguration
 
-  /// Modules are visited in name order and files in path order, and the result is
-  /// re-sorted by module then source path, so the manifest never depends on the
-  /// order the file system happened to enumerate.
-  func collect() throws -> [ProofSourceRecord] {
-    var records: [ProofSourceRecord] = []
+  func collect() throws -> [ProofModuleRecord] {
+    var result: [ProofModuleRecord] = []
     var claimedSourcePaths = Set<String>()
 
     for module in configuration.modules.sorted(by: { $0.name < $1.name }) {
-      records += try verifiedRecords(in: module, claiming: &claimedSourcePaths)
+      result.append(try record(for: module, claiming: &claimedSourcePaths))
     }
-    return sortedByModuleThenSourcePath(records)
+    return result
   }
 
-  /// One module's opted-in sources, in path order. The claimed set is threaded
-  /// through every module rather than reset per module, so a source two modules
-  /// both cover fails the run instead of belonging to whichever came last.
-  private func verifiedRecords(
-    in module: ModuleConfiguration,
+  private func record(
+    for module: ModuleConfiguration,
     claiming claimedSourcePaths: inout Set<String>
-  ) throws -> [ProofSourceRecord] {
-    let sourceRoot = try verifiedSourceRoot(for: module)
+  ) throws -> ProofModuleRecord {
+    let sourceRoot = try sourceRoot(for: module)
     var records: [ProofSourceRecord] = []
+
     for sourceURL in try swiftFiles(in: sourceRoot) {
       let source = try String(contentsOf: sourceURL, encoding: .utf8)
-      guard declaresVerifyDirective(in: source) else { continue }
       let paths = try ProofPathMapper().paths(
         for: sourceURL,
         module: module,
         configuration: configuration
       )
-      try claim(paths.sourcePath, of: sourceURL, in: &claimedSourcePaths)
+      try claim(sourceURL, in: &claimedSourcePaths)
       records.append(
-        try record(for: sourceURL, text: source, module: module, under: sourceRoot, paths: paths)
+        ProofSourceRecord(
+          unit: DafnyProofSourceUnit(
+            moduleName: module.name,
+            integerModel: module.integerModel,
+            sourceURL: sourceURL,
+            relativeSourcePath: proofRelativePath(sourceURL, to: sourceRoot),
+            sourceText: source,
+            sourceHash: try ProofHashing.file(sourceURL),
+            contractHash: ProofHashing.contractText(in: source)
+          ),
+          paths: paths
+        )
       )
     }
-    return records
+
+    return ProofModuleRecord(
+      module: module,
+      unit: DafnyProofModuleUnit(
+        moduleName: module.name,
+        integerModel: module.integerModel,
+        sources: records.map(\.unit)
+      ),
+      sourcesByRelativePath: Dictionary(
+        uniqueKeysWithValues: records.map { ($0.unit.relativeSourcePath, $0) }
+      ),
+      proofRootURL: configuration.absoluteURL(for: module.proofRoot).standardizedFileURL
+    )
   }
 
-  private func verifiedSourceRoot(for module: ModuleConfiguration) throws -> URL {
-    let sourceRoot = configuration.absoluteURL(for: module.sourceRoot).standardizedFileURL
+  private func sourceRoot(for module: ModuleConfiguration) throws -> URL {
+    let root = configuration.absoluteURL(for: module.sourceRoot).standardizedFileURL
     var isDirectory: ObjCBool = false
-    guard FileManager.default.fileExists(atPath: sourceRoot.path, isDirectory: &isDirectory),
+    guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDirectory),
       isDirectory.boolValue
     else {
-      throw WorkspaceError.pathDoesNotExist(sourceRoot.path)
+      throw WorkspaceError.pathDoesNotExist(root.path)
     }
-    return sourceRoot
+    return root
   }
 
   private func swiftFiles(in root: URL) throws -> [URL] {
-    guard let enumerator = FileManager.default.enumerator(
-      at: root,
-      includingPropertiesForKeys: [.isRegularFileKey],
-      options: [.skipsHiddenFiles, .skipsPackageDescendants]
-    ) else { throw WorkspaceError.unreadableSource(root.path) }
+    guard
+      let enumerator = FileManager.default.enumerator(
+        at: root,
+        includingPropertiesForKeys: [.isRegularFileKey],
+        options: [.skipsHiddenFiles, .skipsPackageDescendants]
+      )
+    else { throw WorkspaceError.unreadableSource(root.path) }
+
     return enumerator.compactMap { item in
       guard let url = item as? URL, url.pathExtension == "swift" else { return nil }
       return url.standardizedFileURL
     }.sorted { $0.path < $1.path }
   }
 
-  /// Overlapping module source roots would give one source two proof homes, so the
-  /// second claim is a configuration error rather than a silently dropped file.
-  private func claim(
-    _ sourcePath: String,
-    of sourceURL: URL,
-    in claimed: inout Set<String>
-  ) throws {
-    guard claimed.insert(sourcePath).inserted else {
+  /// Overlapping roots would compile the same source into two configured modules. That is an
+  /// ownership error even if only one module currently selects a declaration in it.
+  private func claim(_ sourceURL: URL, in claimed: inout Set<String>) throws {
+    guard claimed.insert(sourceURL.standardizedFileURL.path).inserted else {
       throw ProofGenerationError.unsupportedConfiguration(
         "A Swift source belongs to more than one configured module: \(sourceURL.path)"
       )
     }
   }
-
-  private func record(
-    for sourceURL: URL,
-    text source: String,
-    module: ModuleConfiguration,
-    under sourceRoot: URL,
-    paths: ProofArtifactPaths
-  ) throws -> ProofSourceRecord {
-    ProofSourceRecord(
-      unit: DafnyProofSourceUnit(
-        moduleName: module.name,
-        integerModel: module.integerModel,
-        sourceURL: sourceURL,
-        relativeSourcePath: proofRelativePath(sourceURL, to: sourceRoot),
-        sourceText: source,
-        sourceHash: try ProofHashing.file(sourceURL),
-        contractHash: ProofHashing.contractText(in: source)
-      ),
-      paths: paths
-    )
-  }
-
-  private func sortedByModuleThenSourcePath(_ records: [ProofSourceRecord]) -> [ProofSourceRecord] {
-    records.sorted {
-      if $0.unit.moduleName != $1.unit.moduleName { return $0.unit.moduleName < $1.unit.moduleName }
-      return $0.unit.relativeSourcePath < $1.unit.relativeSourcePath
-    }
-  }
 }
 
-/// What the freshness check needs to know about a source on disk: its identity in
-/// the manifest and the three hashes a manifest row compares against.
+/// The current hashes for a source on disk. Freshness selects rows from the manifest and uses
+/// these records to recompute both direct and transitive dependency identities.
 struct FreshnessSourceRecord: Sendable {
   let moduleName: String
   let integerModel: VerificationIntegerModel
+  let relativeSourcePath: String
   let sourcePath: String
   let sourceHash: String
   let contractHash: String
-  let dependencyHash: String
 }
 
-/// Finds the sources that ask to be verified today, independently of the manifest,
-/// so a source added since the last run shows up as a missing entry. Deliberately
-/// keeps raw enumeration order: the checker sorts its own results.
 struct FreshnessSourceScanner: Sendable {
   let configuration: LemmaSwiftConfiguration
 
   func scan() throws -> [FreshnessSourceRecord] {
     var records: [FreshnessSourceRecord] = []
-    for module in configuration.modules {
+    for module in configuration.modules.sorted(by: { $0.name < $1.name }) {
       let root = configuration.absoluteURL(for: module.sourceRoot).standardizedFileURL
-      guard let enumerator = FileManager.default.enumerator(
-        at: root,
-        includingPropertiesForKeys: [.isRegularFileKey],
-        options: [.skipsHiddenFiles, .skipsPackageDescendants]
-      ) else { throw WorkspaceError.unreadableSource(root.path) }
+      var isDirectory: ObjCBool = false
+      guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDirectory),
+        isDirectory.boolValue
+      else { throw WorkspaceError.pathDoesNotExist(root.path) }
+      guard
+        let enumerator = FileManager.default.enumerator(
+          at: root,
+          includingPropertiesForKeys: [.isRegularFileKey],
+          options: [.skipsHiddenFiles, .skipsPackageDescendants]
+        )
+      else { throw WorkspaceError.unreadableSource(root.path) }
+
       for case let sourceURL as URL in enumerator where sourceURL.pathExtension == "swift" {
         let source = try String(contentsOf: sourceURL, encoding: .utf8)
-        guard declaresVerifyDirective(in: source) else { continue }
-        records.append(try record(for: sourceURL, text: source, module: module))
+        _ = try ProofPathMapper().paths(
+          for: sourceURL,
+          module: module,
+          configuration: configuration
+        )
+        records.append(
+          FreshnessSourceRecord(
+            moduleName: module.name,
+            integerModel: module.integerModel,
+            relativeSourcePath: proofRelativePath(sourceURL, to: root),
+            sourcePath: proofRelativePath(sourceURL, to: configuration.baseDirectory),
+            sourceHash: try ProofHashing.file(sourceURL),
+            contractHash: ProofHashing.contractText(in: source)
+          )
+        )
       }
     }
-    return records
-  }
-
-  private func record(
-    for sourceURL: URL,
-    text source: String,
-    module: ModuleConfiguration
-  ) throws -> FreshnessSourceRecord {
-    // The mapping is discarded, but the call must stay: it throws when a source
-    // sits outside its module, and the freshness check has to fail the same way
-    // generation would rather than reporting a fresh workspace.
-    _ = try ProofPathMapper().paths(for: sourceURL, module: module, configuration: configuration)
-    let sourceHash = try ProofHashing.file(sourceURL)
-    return FreshnessSourceRecord(
-      moduleName: module.name,
-      integerModel: module.integerModel,
-      sourcePath: proofRelativePath(sourceURL, to: configuration.baseDirectory),
-      sourceHash: sourceHash,
-      contractHash: ProofHashing.contractText(in: source),
-      dependencyHash: sourceHash
-    )
-  }
-}
-
-/// A source opts in with a `//@ verify` line. Bare `verify` and `verify <options>`
-/// both count; nothing else does.
-private func declaresVerifyDirective(in source: String) -> Bool {
-  source.split(whereSeparator: \.isNewline).contains { rawLine in
-    let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard line.hasPrefix("//@") else { return false }
-    let directive = line.dropFirst(3).trimmingCharacters(in: .whitespaces)
-    return directive == "verify" || directive.hasPrefix("verify ")
+    return records.sorted {
+      if $0.moduleName != $1.moduleName { return $0.moduleName < $1.moduleName }
+      return $0.sourcePath < $1.sourcePath
+    }
   }
 }

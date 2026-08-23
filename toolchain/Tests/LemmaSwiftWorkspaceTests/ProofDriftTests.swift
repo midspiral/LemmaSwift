@@ -47,12 +47,14 @@ func aChangedContractReachesTheFileTheProverReads() throws {
   _ = try workspace.generator(emitting: "lemma Score()\n  ensures true\n{\n}\n").generate()
 
   // The author adds a proof of their own, which must survive what follows.
-  let withAddition = try String(contentsOf: workspace.proofURL, encoding: .utf8)
+  let withAddition =
+    try String(contentsOf: workspace.proofURL, encoding: .utf8)
     + "\n// hand-written\nlemma Extra() {}\n"
   try withAddition.write(to: workspace.proofURL, atomically: true, encoding: .utf8)
 
   // The contract changes: the emitted text now carries an obligation it did not before.
-  let changed = workspace.generator(emitting: "lemma Score()\n  ensures true\n  ensures 1 <= 2\n{\n}\n")
+  let changed = workspace.generator(
+    emitting: "lemma Score()\n  ensures true\n  ensures 1 <= 2\n{\n}\n")
   _ = try changed.regenerate()
 
   let proof = try String(contentsOf: workspace.proofURL, encoding: .utf8)
@@ -70,7 +72,8 @@ func generateLeavesAnExistingProofAloneSoCheckMustRegenerate() throws {
   // generate() is the no-clobber path and deliberately does NOT carry new text forward.
   // Pinned so nobody "simplifies" check back onto it: that is exactly the defect this
   // pair of tests exists to prevent.
-  let changed = workspace.generator(emitting: "lemma Score()\n  ensures true\n  ensures 1 <= 2\n{\n}\n")
+  let changed = workspace.generator(
+    emitting: "lemma Score()\n  ensures true\n  ensures 1 <= 2\n{\n}\n")
   _ = try changed.generate()
 
   let proof = try String(contentsOf: workspace.proofURL, encoding: .utf8)
@@ -104,7 +107,8 @@ func aHandWrittenAdditionSurvivesRepeatedRegenerationExactlyOnce() throws {
   let generator = workspace.generator(emitting: "lemma Score()\n  ensures true\n{\n}\n")
   _ = try generator.generate()
 
-  let withAddition = try String(contentsOf: workspace.proofURL, encoding: .utf8)
+  let withAddition =
+    try String(contentsOf: workspace.proofURL, encoding: .utf8)
     + "\nlemma Hand() {}\n"
   try withAddition.write(to: workspace.proofURL, atomically: true, encoding: .utf8)
 
@@ -113,4 +117,46 @@ func aHandWrittenAdditionSurvivesRepeatedRegenerationExactlyOnce() throws {
 
   let proof = try String(contentsOf: workspace.proofURL, encoding: .utf8)
   #expect(proof.components(separatedBy: "lemma Hand()").count - 1 == 1)
+}
+
+@Test
+func regenerationUnwrapsLegacyFileModulesWithoutLosingProofAdditions() throws {
+  let oldGenerated = """
+    // Generated
+
+    module Core_Score {
+      function Score(): int {
+        1
+      }
+    }
+    """
+  let oldProof = """
+    // Generated
+
+    module Core_Score {
+      function Score(): int {
+        1
+      }
+
+      lemma HandWritten() {
+        assert Score() == 1;
+      }
+    }
+    """
+  let newGenerated = """
+    // Generated
+
+    function Score(): int {
+      1
+    }
+    """
+
+  let merged = try ProofAdditionsOnly.merge(
+    oldGenerated: oldGenerated,
+    oldProof: oldProof,
+    newGenerated: newGenerated
+  )
+  #expect(!merged.contains("module Core_Score"))
+  #expect(merged.contains("lemma HandWritten()"))
+  #expect(ProofAdditionsOnly.validate(generated: newGenerated, proof: merged).isValid)
 }

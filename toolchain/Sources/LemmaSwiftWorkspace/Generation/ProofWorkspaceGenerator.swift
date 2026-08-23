@@ -1,21 +1,16 @@
-// The public face of proof generation, and the three-phase pipeline behind it:
-// collect every verified source, plan every artifact, then commit. The phases are
-// ordered for safety, not style — nothing is written until every source has been
-// planned and every additions-only check has passed.
+// The public face of proof generation, and the module-wide collect/plan/commit pipeline behind
+// it. No output is written until every selected configured module has parsed, resolved, lowered,
+// rendered, passed ownership checks, and satisfied the additions-only rule.
 
 import Foundation
 
-/// The knobs a run records into its manifest. `toolVersion` and `dafnyVersion` are
-/// part of freshness: changing either makes existing proofs stale on purpose.
 public struct ProofGenerationOptions: Equatable, Sendable {
   public let toolVersion: String
   public let dafnyVersion: String
-  /// Pins the manifest somewhere explicit; nil places it beside the generated config.
   public let manifestRelativePath: String?
   public let configFileName: String
-  /// When non-empty, only these sources are rendered — matched against a source's path as the
-  /// workspace records it, so a caller can pass what it read off the command line. Everything
-  /// else in the workspace is left exactly as it was, including its manifest rows.
+  /// A path selects its owning configured module. The complete module is still compiled and its
+  /// complete Dafny project is verified; source-at-a-time semantic narrowing is unsound in Swift.
   public let onlySourcePaths: Set<String>
 
   public init(
@@ -35,20 +30,33 @@ public struct ProofGenerationOptions: Equatable, Sendable {
 
 public struct ProofWorkspaceGenerator: Sendable {
   public let configuration: LemmaSwiftConfiguration
-  public let renderer: any DafnyArtifactRenderer
+  public let moduleRenderer: any DafnyModuleArtifactRenderer
   public let options: ProofGenerationOptions
 
+  public init(
+    configuration: LemmaSwiftConfiguration,
+    moduleRenderer: any DafnyModuleArtifactRenderer,
+    options: ProofGenerationOptions = ProofGenerationOptions()
+  ) {
+    self.configuration = configuration
+    self.moduleRenderer = moduleRenderer
+    self.options = options
+  }
+
+  /// Compatibility seam for focused workspace tests. Product generation calls the module
+  /// initializer above and cannot accidentally resolve files one at a time.
   public init(
     configuration: LemmaSwiftConfiguration,
     renderer: any DafnyArtifactRenderer,
     options: ProofGenerationOptions = ProofGenerationOptions()
   ) {
-    self.configuration = configuration
-    self.renderer = renderer
-    self.options = options
+    self.init(
+      configuration: configuration,
+      moduleRenderer: SourceRendererModuleAdapter(renderer: renderer),
+      options: options
+    )
   }
 
-  /// Uses the default renderer, which fails until the Dafny emitter exists.
   public init(
     configuration: LemmaSwiftConfiguration,
     options: ProofGenerationOptions = ProofGenerationOptions()
@@ -60,136 +68,376 @@ public struct ProofWorkspaceGenerator: Sendable {
     )
   }
 
-  /// Writes artifacts, preserving any existing manual proof as the author left it.
   public func generate() throws -> ProofGenerationReport {
     try generate(regeneration: false, write: true)
   }
 
-  /// Writes artifacts, carrying manual additions forward onto new generated text.
   public func regenerate() throws -> ProofGenerationReport {
     try generate(regeneration: true, write: true)
   }
 
-  /// Reports what a `generate()` would change without touching the workspace.
   public func genCheck() throws -> ProofGenerationReport {
     try generate(regeneration: false, write: false)
   }
 
-  /// The writing entry point with the merge behaviour chosen at the call site,
-  /// for callers that carry `regeneration` as data rather than branching on it.
   public func generate(regeneration: Bool) throws -> ProofGenerationReport {
     try generate(regeneration: regeneration, write: true)
   }
 
   private func generate(regeneration: Bool, write: Bool) throws -> ProofGenerationReport {
-    let base = configuration.baseDirectory.standardizedFileURL
-    let manifestURL = ProofTreeLayout(configuration: configuration)
-      .manifestURL(override: options.manifestRelativePath)
-    // Read before anything is committed: the stale-entry report describes the
-    // manifest this run replaces.
-    let oldManifest = (try? ProofManifest.load(from: manifestURL))
+    let workspaceRoot = configuration.baseDirectory.standardizedFileURL
+    let layout = ProofTreeLayout(configuration: configuration)
+    let manifestURL = layout.manifestURL(override: options.manifestRelativePath)
+    let oldManifest = try? ProofManifest.load(from: manifestURL)
+    try validatePartialVersion(oldManifest)
 
-    let plans = try plannedArtifacts(regeneration: regeneration, workspaceRoot: base)
-    let manifest = proofManifest(for: plans)
-    let configURLs = Set(proofConfigURLs()).sorted(by: { $0.path < $1.path })
-    let changedPaths = try commitPlans(
-      plans,
-      manifest: manifest,
-      manifestURL: manifestURL,
-      configURLs: configURLs,
-      write: write
+    let collected = try ProofModuleCollector(configuration: configuration).collect()
+    let selected = try narrowed(collected)
+    let planned = try plannedArtifacts(
+      selected,
+      regeneration: regeneration,
+      workspaceRoot: workspaceRoot,
+      layout: layout
+    )
+    try validateOutputOwnership(sourcePlans: planned.sources, modulePlans: planned.modules)
+
+    let manifest = proofManifest(
+      sourcePlans: planned.sources,
+      modulePlans: planned.modules,
+      oldManifest: oldManifest,
+      selectedModuleNames: Set(selected.map { $0.module.name })
+    )
+    let committer = ProofWorkspaceCommitter(manifestURL: manifestURL, write: write)
+    var changedPaths = planned.sources.flatMap(\.changedPaths)
+    changedPaths += planned.modules.flatMap(\.changedPaths)
+    changedPaths += try committer.commit(
+      plans: planned.sources,
+      modulePlans: planned.modules,
+      manifest: manifest
     )
 
     return ProofGenerationReport(
-      artifacts: plans.map(\.artifact),
+      artifacts: planned.sources.map(\.artifact),
       staleManifestEntries: staleEntries(of: oldManifest, notIn: manifest.entries),
       manifestURL: manifestURL,
-      configURLs: configURLs,
+      configURLs: planned.modules.map(\.configURL).sorted { $0.path < $1.path },
       changedPaths: changedPaths
     )
   }
 
-  /// Phases one and two together: collect every verified source, then decide the
-  /// bytes of its artifacts. Neither phase writes, so a failure anywhere in here
-  /// leaves the workspace exactly as it was found.
   private func plannedArtifacts(
+    _ modules: [ProofModuleRecord],
     regeneration: Bool,
-    workspaceRoot: URL
-  ) throws -> [PlannedProofArtifact] {
-    let collected = try ProofSourceCollector(configuration: configuration).collect()
-    // Narrowing happens after collection, not during it, so a path that matches nothing is
-    // reported as such rather than silently verifying an empty workspace.
-    let records = try narrowed(collected)
+    workspaceRoot: URL,
+    layout: ProofTreeLayout
+  ) throws -> (sources: [PlannedProofArtifact], modules: [PlannedProofModuleArtifact]) {
     let planner = ProofArtifactPlanner(
-      renderer: renderer,
       workspaceRoot: workspaceRoot,
       regeneration: regeneration
     )
-    return try records.map { try planner.plan(for: $0) }
-  }
+    var sourcePlans: [PlannedProofArtifact] = []
+    var modulePlans: [PlannedProofModuleArtifact] = []
 
-  private func proofManifest(for plans: [PlannedProofArtifact]) -> ProofManifest {
-    ProofManifest(
-      toolVersion: options.toolVersion,
-      dafnyVersion: options.dafnyVersion,
-      entries: plans.map(\.manifestEntry)
+    for record in modules {
+      let rendered = try moduleRenderer.render(record.unit)
+      try validate(rendered, against: record)
+
+      for source in rendered.sources {
+        guard let owner = record.sourcesByRelativePath[source.relativeSourcePath] else {
+          throw ProofGenerationError.unsupportedConfiguration(
+            "Dafny renderer assigned declarations to unknown source "
+              + "'\(source.relativeSourcePath)' in module '\(record.module.name)'."
+          )
+        }
+        sourcePlans.append(
+          try planner.plan(
+            for: owner,
+            rendered: source,
+            dependencyHash: try dependencyHash(
+              source.dependencies,
+              in: record
+            )
+          )
+        )
+      }
+
+      modulePlans.append(
+        try planModule(
+          record,
+          rendered: rendered,
+          sourcePlans: Array(sourcePlans.suffix(rendered.sources.count)),
+          workspaceRoot: workspaceRoot,
+          layout: layout
+        )
+      )
+    }
+
+    return (
+      sources: sourcePlans.sorted {
+        if $0.manifestEntry.moduleName != $1.manifestEntry.moduleName {
+          return $0.manifestEntry.moduleName < $1.manifestEntry.moduleName
+        }
+        return $0.manifestEntry.sourcePath < $1.manifestEntry.sourcePath
+      },
+      modules: modulePlans.sorted { $0.manifestModule.moduleName < $1.manifestModule.moduleName }
     )
   }
 
-  /// The records a run should render, given `onlySourcePaths`. A requested path that matches no
-  /// verified source is an error: silently proving nothing would report success.
-  private func narrowed(_ records: [ProofSourceRecord]) throws -> [ProofSourceRecord] {
-    guard !options.onlySourcePaths.isEmpty else { return records }
-    let selected = records.filter { record in
-      options.onlySourcePaths.contains { requested in
+  private func validate(
+    _ rendered: RenderedDafnyModule,
+    against record: ProofModuleRecord
+  ) throws {
+    guard rendered.moduleName == record.module.name else {
+      throw ProofGenerationError.unsupportedConfiguration(
+        "Dafny renderer returned module '\(rendered.moduleName)' while rendering "
+          + "'\(record.module.name)'."
+      )
+    }
+
+    var sourcePaths = Set<String>()
+    var ownedSymbols = Set<String>()
+    for source in rendered.sources {
+      guard sourcePaths.insert(source.relativeSourcePath).inserted else {
+        throw ProofGenerationError.unsupportedConfiguration(
+          "Dafny renderer returned source '\(source.relativeSourcePath)' more than once in "
+            + "module '\(record.module.name)'."
+        )
+      }
+      guard record.sourcesByRelativePath[source.relativeSourcePath] != nil else {
+        throw ProofGenerationError.unsupportedConfiguration(
+          "Dafny renderer returned source '\(source.relativeSourcePath)' outside module "
+            + "'\(record.module.name)'."
+        )
+      }
+      guard !source.declarationSymbolIDs.isEmpty else {
+        throw ProofGenerationError.unsupportedConfiguration(
+          "Dafny renderer returned an owner artifact with no declarations for "
+            + "'\(source.relativeSourcePath)'."
+        )
+      }
+      for symbolID in source.declarationSymbolIDs {
+        guard ownedSymbols.insert(symbolID).inserted else {
+          throw ProofGenerationError.unsupportedConfiguration(
+            "Dafny declaration '\(symbolID)' has more than one owner in module "
+              + "'\(record.module.name)'."
+          )
+        }
+      }
+      for dependency in source.dependencies {
+        guard record.sourcesByRelativePath[dependency.relativeSourcePath] != nil else {
+          throw ProofGenerationError.unsupportedConfiguration(
+            "Dafny dependency '\(dependency.symbolID)' names unknown source "
+              + "'\(dependency.relativeSourcePath)'."
+          )
+        }
+      }
+    }
+
+    let referencedSymbols = Set(rendered.sources.flatMap(\.dependencies).map(\.symbolID))
+    guard referencedSymbols.isSubset(of: ownedSymbols) else {
+      let missing = referencedSymbols.subtracting(ownedSymbols).sorted().joined(separator: ", ")
+      throw ProofGenerationError.unsupportedConfiguration(
+        "Dafny dependencies have no declaration owner in module '\(record.module.name)': "
+          + missing
+      )
+    }
+  }
+
+  private func dependencyHash(
+    _ dependencies: [RenderedDafnyDependency],
+    in record: ProofModuleRecord
+  ) throws -> String {
+    var lines = ["integerModel=\(record.module.integerModel.rawValue)"]
+    for dependency in dependencies.sorted(by: dependencyOrder) {
+      guard let source = record.sourcesByRelativePath[dependency.relativeSourcePath]?.unit else {
+        throw ProofGenerationError.unsupportedConfiguration(
+          "Cannot hash dependency '\(dependency.symbolID)' without source "
+            + "'\(dependency.relativeSourcePath)'."
+        )
+      }
+      lines.append(
+        [
+          dependency.symbolID,
+          dependency.kind.rawValue,
+          dependency.relativeSourcePath,
+          source.sourceHash,
+          source.contractHash,
+        ].joined(separator: "\u{1f}")
+      )
+    }
+    return ProofHashing.text(lines.joined(separator: "\n"))
+  }
+
+  private func dependencyOrder(
+    _ lhs: RenderedDafnyDependency,
+    _ rhs: RenderedDafnyDependency
+  ) -> Bool {
+    if lhs.relativeSourcePath != rhs.relativeSourcePath {
+      return lhs.relativeSourcePath < rhs.relativeSourcePath
+    }
+    if lhs.symbolID != rhs.symbolID { return lhs.symbolID < rhs.symbolID }
+    return lhs.kind.rawValue < rhs.kind.rawValue
+  }
+
+  private func planModule(
+    _ record: ProofModuleRecord,
+    rendered: RenderedDafnyModule,
+    sourcePlans: [PlannedProofArtifact],
+    workspaceRoot: URL,
+    layout: ProofTreeLayout
+  ) throws -> PlannedProofModuleArtifact {
+    let supportURL = layout.supportURL(for: record.module)
+    let configURL = layout.configURL(for: record.module, named: options.configFileName)
+    let supportText = try ProofGeneratedText.normalize(
+      rendered.supportText,
+      source: "\(record.module.name) shared support"
+    )
+
+    guard !sourcePlans.contains(where: { $0.proofURL.standardizedFileURL == supportURL }) else {
+      throw ProofGenerationError.unsupportedConfiguration(
+        "Module '\(record.module.name)' maps a source proof onto reserved support artifact "
+          + "\(supportURL.path)."
+      )
+    }
+
+    let proofInputs = try sourcePlans.map {
+      try childPath($0.proofURL, relativeTo: record.proofRootURL)
+    }
+    let supportInput = try childPath(supportURL, relativeTo: record.proofRootURL)
+    let projectInputs = Array(Set([supportInput] + proofInputs)).sorted()
+    let configText = try DfyConfigGenerator.render(
+      moduleName: record.module.name,
+      includes: projectInputs,
+      dafnyVersion: options.dafnyVersion
+    )
+
+    let sourceInputs = record.unit.sources.map {
+      ProofManifestSourceInput(
+        relativeSourcePath: $0.relativeSourcePath,
+        sourcePath: proofRelativePath($0.sourceURL, to: workspaceRoot),
+        sourceHash: $0.sourceHash,
+        contractHash: $0.contractHash
+      )
+    }
+    let manifestModule = ProofManifestModule(
+      moduleName: record.module.name,
+      integerModel: record.module.integerModel,
+      supportPath: proofRelativePath(supportURL, to: workspaceRoot),
+      supportHash: ProofHashing.text(supportText),
+      configPath: proofRelativePath(configURL, to: workspaceRoot),
+      configHash: ProofHashing.text(configText),
+      projectInputs: projectInputs,
+      sourceInputs: sourceInputs
+    )
+    var changedPaths: [String] = []
+    if (try? String(contentsOf: supportURL, encoding: .utf8)) != supportText {
+      changedPaths.append(supportURL.path)
+    }
+    if (try? String(contentsOf: configURL, encoding: .utf8)) != configText {
+      changedPaths.append(configURL.path)
+    }
+    return PlannedProofModuleArtifact(
+      supportURL: supportURL,
+      supportText: supportText,
+      configURL: configURL,
+      configText: configText,
+      manifestModule: manifestModule,
+      changedPaths: changedPaths
+    )
+  }
+
+  private func childPath(_ child: URL, relativeTo parent: URL) throws -> String {
+    let childPath = child.standardizedFileURL.path
+    let parentPath = parent.standardizedFileURL.path
+    guard childPath.hasPrefix(parentPath + "/") else {
+      throw ProofGenerationError.unsupportedConfiguration(
+        "Dafny project input '\(childPath)' is outside configured proof root '\(parentPath)'."
+      )
+    }
+    return String(childPath.dropFirst(parentPath.count + 1))
+  }
+
+  private func validateOutputOwnership(
+    sourcePlans: [PlannedProofArtifact],
+    modulePlans: [PlannedProofModuleArtifact]
+  ) throws {
+    var owners: [String: String] = [:]
+    func claim(_ url: URL, owner: String) throws {
+      let path = url.standardizedFileURL.path
+      if let existing = owners[path] {
+        throw ProofGenerationError.unsupportedConfiguration(
+          "Proof output '\(path)' is owned by both \(existing) and \(owner)."
+        )
+      }
+      owners[path] = owner
+    }
+    for plan in sourcePlans {
+      try claim(plan.generatedURL, owner: "generated source \(plan.manifestEntry.sourcePath)")
+      try claim(plan.proofURL, owner: "manual source \(plan.manifestEntry.sourcePath)")
+    }
+    for plan in modulePlans {
+      try claim(plan.supportURL, owner: "module \(plan.manifestModule.moduleName) support")
+      try claim(plan.configURL, owner: "module \(plan.manifestModule.moduleName) config")
+    }
+  }
+
+  private func proofManifest(
+    sourcePlans: [PlannedProofArtifact],
+    modulePlans: [PlannedProofModuleArtifact],
+    oldManifest: ProofManifest?,
+    selectedModuleNames: Set<String>
+  ) -> ProofManifest {
+    var entries = sourcePlans.map(\.manifestEntry)
+    var modules = modulePlans.map(\.manifestModule)
+    if !options.onlySourcePaths.isEmpty, let oldManifest {
+      entries += oldManifest.entries.filter { !selectedModuleNames.contains($0.moduleName) }
+      modules += oldManifest.modules.filter { !selectedModuleNames.contains($0.moduleName) }
+    }
+    return ProofManifest(
+      toolVersion: options.toolVersion,
+      dafnyVersion: options.dafnyVersion,
+      modules: modules,
+      entries: entries
+    )
+  }
+
+  /// Requested source paths select complete configured modules. A nonmatching path is an error,
+  /// since silently compiling no module would make `check` claim success about nothing.
+  private func narrowed(_ modules: [ProofModuleRecord]) throws -> [ProofModuleRecord] {
+    guard !options.onlySourcePaths.isEmpty else { return modules }
+    func contains(_ requested: String, in module: ProofModuleRecord) -> Bool {
+      module.sourcesByRelativePath.values.contains { record in
         record.unit.relativeSourcePath == requested
           || record.paths.sourcePath == requested
           || record.paths.sourcePath.hasSuffix("/" + requested)
       }
     }
-    guard !selected.isEmpty else {
+    let unmatched = options.onlySourcePaths.filter { requested in
+      !modules.contains { contains(requested, in: $0) }
+    }
+    guard unmatched.isEmpty else {
       throw ProofGenerationError.unsupportedConfiguration(
-        "No verified source matches "
-          + options.onlySourcePaths.sorted().joined(separator: ", ")
-          + ". A source must carry '//@ verify' to be verified."
+        "No configured Swift module contains " + unmatched.sorted().joined(separator: ", ") + "."
       )
+    }
+    let selected = modules.filter { module in
+      options.onlySourcePaths.contains { contains($0, in: module) }
     }
     return selected
   }
 
-  private func proofConfigURLs() -> [URL] {
-    ProofTreeLayout(configuration: configuration).configURLs(named: options.configFileName)
+  private func validatePartialVersion(_ oldManifest: ProofManifest?) throws {
+    guard !options.onlySourcePaths.isEmpty, let oldManifest else { return }
+    guard oldManifest.toolVersion == options.toolVersion,
+      oldManifest.dafnyVersion == options.dafnyVersion
+    else {
+      throw ProofGenerationError.unsupportedConfiguration(
+        "A path-filtered generation cannot carry unselected modules across a tool or Dafny "
+          + "version change; run the complete workspace once."
+      )
+    }
   }
 
-  /// Phase three. The config is rendered here, ahead of the committer, so an
-  /// unsupported Dafny version aborts the run with zero files touched.
-  private func commitPlans(
-    _ plans: [PlannedProofArtifact],
-    manifest: ProofManifest,
-    manifestURL: URL,
-    configURLs: [URL],
-    write: Bool
-  ) throws -> [String] {
-    let configContent = try DfyConfigGenerator.render(
-      configuration: configuration,
-      dafnyVersion: options.dafnyVersion
-    )
-    let committer = ProofWorkspaceCommitter(
-      manifestURL: manifestURL,
-      configURLs: configURLs,
-      write: write
-    )
-    var changedPaths = plans.flatMap(\.changedPaths)
-    changedPaths += try committer.commit(
-      plans: plans,
-      manifest: manifest,
-      configContent: configContent
-    )
-    return changedPaths
-  }
-
-  /// Rows of the previous manifest that this run no longer produces: their source
-  /// was deleted, renamed, or stopped asking to be verified.
   private func staleEntries(
     of oldManifest: ProofManifest?,
     notIn entries: [ProofManifestEntry]

@@ -3,20 +3,18 @@
 // Integer model: mathematical; Swift overflow safety not verified.
 // Source: AppendOne.swift (3cbb4f215181501a0e90b680590c991174e5a8eb2d7d84442881a55f047271e6)
 
-module LemmaSwiftExamples_AppendOne {
-  function appending(value: int, values: seq<int>): seq<int>
-  {
-  }
-  by method {
-    var result: seq<int> := values;
-    result := result + [value];
-    return result;
-  }
+function appending(value: int, values: seq<int>): seq<int>
+{
+}
+by method {
+  var result: seq<int> := values;
+  result := result + [value];
+  return result;
+}
 
-  lemma appending_ensures(value: int, values: seq<int>)
-    ensures (|appending(value, values)| == (|values| + 1))
-    ensures (forall index: nat :: ((index < |values|) ==> (appending(value, values)[index] == values[index])))
-    ensures (appending(value, values)[|values|] == value)
-  {
-  }
+lemma appending_ensures(value: int, values: seq<int>)
+  ensures (|appending(value, values)| == (|values| + 1))
+  ensures (forall index: nat :: ((index < |values|) ==> (appending(value, values)[index] == values[index])))
+  ensures (appending(value, values)[|values|] == value)
+{
 }

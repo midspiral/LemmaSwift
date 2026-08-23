@@ -3,37 +3,28 @@
 // Integer model: mathematical; Swift overflow safety not verified.
 // Source: Parity.swift (76e4870ee667daf80a4bf2d563c2235d2bbe278532bb3a3433613ed347af0cb2)
 
-module LemmaSwiftExamples_Parity {
-  function JSRem(a: int, b: int): int
-    requires b != 0
-  {
-    var r := (if a < 0 then -a else a) % (if b < 0 then -b else b);
-    if a < 0 then -r else r
-  }
+function isEven(value: int): bool
+  requires (value >= 0)
+{
+  (JSRem(value, 2) == 0)
+}
 
-  function isEven(value: int): bool
-    requires (value >= 0)
-  {
-    (JSRem(value, 2) == 0)
-  }
+lemma isEven_ensures(value: int)
+  requires (value >= 0)
+  ensures (isEven(value) <==> (JSRem(value, 2) == 0))
+{
+}
 
-  lemma isEven_ensures(value: int)
-    requires (value >= 0)
-    ensures (isEven(value) <==> (JSRem(value, 2) == 0))
-  {
-  }
+function haveSameParity(left: int, right: int): bool
+  requires (left >= 0)
+  requires (right >= 0)
+{
+  (JSRem(left, 2) == JSRem(right, 2))
+}
 
-  function haveSameParity(left: int, right: int): bool
-    requires (left >= 0)
-    requires (right >= 0)
-  {
-    (JSRem(left, 2) == JSRem(right, 2))
-  }
-
-  lemma haveSameParity_ensures(left: int, right: int)
-    requires (left >= 0)
-    requires (right >= 0)
-    ensures (haveSameParity(left, right) <==> ((JSRem(left, 2) == 0) <==> (JSRem(right, 2) == 0)))
-  {
-  }
+lemma haveSameParity_ensures(left: int, right: int)
+  requires (left >= 0)
+  requires (right >= 0)
+  ensures (haveSameParity(left, right) <==> ((JSRem(left, 2) == 0) <==> (JSRem(right, 2) == 0)))
+{
 }

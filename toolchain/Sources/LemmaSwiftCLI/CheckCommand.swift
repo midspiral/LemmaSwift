@@ -33,16 +33,15 @@ enum CheckCommand {
     return try verify(report.configURLs, options: inputs.options)
   }
 
-  /// Paths narrow which sources are rendered. Verification still runs over the whole tree,
-  /// because Dafny verifies a directory and a subset of one proves nothing about the rest —
-  /// narrowing shortens the edit loop, it does not shrink the claim.
+  /// A path selects its whole configured module. Every source in that module participates in
+  /// compilation and the complete explicit-input project is verified in one Dafny invocation.
   private static func generate(
     configuration: LemmaSwiftConfiguration,
     options: Options
   ) throws -> ProofGenerationReport {
     let generator = ProofWorkspaceGenerator(
       configuration: configuration,
-      renderer: ClosureDafnyArtifactRenderer(render),
+      moduleRenderer: ClosureDafnyModuleArtifactRenderer(render),
       options: ProofGenerationOptions(
         toolVersion: LemmaSwiftVersion.current,
         dafnyVersion: DafnyBackend.supportedDafnyVersion,
@@ -57,18 +56,46 @@ enum CheckCommand {
     return try generator.regenerate()
   }
 
-  /// One source's worth of the pipeline. Runs per file rather than per module so a proof
-  /// lands beside the source it is about and goes stale with that source alone.
-  private static let render: @Sendable (DafnyProofSourceUnit) throws -> String = { unit in
-    let raw = SwiftSourceFrontend().parse(
-      source: unit.sourceText,
-      sourcePath: unit.relativeSourcePath,
-      moduleName: unit.moduleName
-    )
+  /// The configured module is the compilation unit. Source ownership is recovered only after
+  /// resolution, lowering, global name allocation, and dependency analysis have all completed.
+  private static let render: @Sendable (DafnyProofModuleUnit) throws -> RenderedDafnyModule = {
+    unit in
+    let frontend = SwiftSourceFrontend()
+    let rawFiles = unit.sources.map {
+      frontend.parse(
+        source: $0.sourceText,
+        sourcePath: $0.relativeSourcePath,
+        moduleName: unit.moduleName
+      )
+    }
     let typed = try SemanticResolver(defaultModuleName: unit.moduleName)
-      .resolveOrThrow(RawExtractionBundle(files: [raw]))
+      .resolveOrThrow(RawExtractionBundle(files: rawFiles))
     let lowered = try VerificationLowerer(integerModel: unit.integerModel).lowerOrThrow(typed)
-    return try DafnyBackend().emit(lowered)
+    let plan = try DafnyBackend().emissionPlan(lowered)
+    return RenderedDafnyModule(
+      moduleName: plan.moduleName,
+      supportText: plan.supportText,
+      sources: plan.sources.map { source in
+        RenderedDafnySource(
+          relativeSourcePath: source.sourcePath,
+          declarationSymbolIDs: source.declarationSymbolIDs,
+          dependencies: source.dependencies.map { dependency in
+            let kind: RenderedDafnyDependencyKind
+            switch dependency.kind {
+            case .datatype: kind = .datatype
+            case .verifiedCallable: kind = .verifiedCallable
+            case .trustedCallable: kind = .trustedCallable
+            }
+            return RenderedDafnyDependency(
+              symbolID: dependency.symbolID,
+              relativeSourcePath: dependency.sourcePath,
+              kind: kind
+            )
+          },
+          text: source.text
+        )
+      }
+    )
   }
 
   /// A newly seeded `.dfy` is called out: nothing has reviewed it, and the next run will

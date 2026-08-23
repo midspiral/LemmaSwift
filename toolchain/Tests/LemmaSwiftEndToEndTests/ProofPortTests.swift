@@ -49,18 +49,9 @@ private func proofPortBlock(_ id: String, in proof: String) throws -> String {
       $0.trimmingCharacters(in: .whitespaces) == end
     })
   else { throw ProofPortFixtureError.missingMarker(end) }
-  return try dedentedPortBlock(lines[(first + 1)..<last])
-}
-
-private func dedentedPortBlock(_ lines: ArraySlice<String>) throws -> String {
-  let dedented = try lines.map { line in
-    guard line.hasPrefix("  ") else { throw ProofPortFixtureError.invalidIndentation(line) }
-    return String(line.dropFirst(2))
-  }
-  return dedented.joined(separator: "\n") + "\n"
+  return lines[(first + 1)..<last].joined(separator: "\n") + "\n"
 }
 
 private enum ProofPortFixtureError: Error {
-  case invalidIndentation(String)
   case missingMarker(String)
 }

@@ -5,10 +5,9 @@
     "revision": "98b94126e37afb46903889b7b5d39347c6db559d"
   },
   "normalization": {
-    "version": 1,
+    "version": 2,
     "ignoredDifferences": [
       "Leading generated provenance comments and adjacent blank lines.",
-      "The LemmaSwift file-local module wrapper and its two-space indentation.",
       "Whitespace between Dafny tokens.",
       "Identifier tokens listed in each pair's identifierMap."
     ]
@@ -22,7 +21,7 @@
       "swiftProof": "Proofs/LemmaSwiftExamples/IsSorted.dfy",
       "identifierMap": [],
       "knownDifferences": [
-        "LemmaSwift adds only its file-module indentation and proof-port markers.",
+        "LemmaSwift adds only the proof-port markers.",
         "This Phase 0 smoke port is independent of the generated isSorted declaration."
       ]
     }
@@ -47,7 +46,7 @@
         "LemmaSwift's explicit pure annotation keeps the imperative implementation in function-by-method form."
       ],
       "normalizedComparison": {
-        "sha256": "199aa8a157a5b3e3850eab14af7cdce567d1ceee4114560d11df3cda2bdae908",
+        "sha256": "752137e7ddec42272f83d815dfea09c846080a4c7e5050a6567e3c2e21a0e3f6",
         "swiftTokenCount": 131,
         "lemmaScriptTokenCount": 93,
         "editDistance": 88
@@ -71,7 +70,7 @@
         "LemmaSwift's explicit pure annotation keeps the imperative implementation in function-by-method form."
       ],
       "normalizedComparison": {
-        "sha256": "9a3cf4903439db6392ab43305a8d03c919f7f8cda91e5a16b48b7a0158f7bfce",
+        "sha256": "f0a1ac62bbc598a5d5021425fb310cc463040f913145e437909c3ff8280274c4",
         "swiftTokenCount": 112,
         "lemmaScriptTokenCount": 73,
         "editDistance": 68
@@ -95,7 +94,7 @@
         "LemmaSwift's explicit pure annotation keeps the imperative implementation in function-by-method form."
       ],
       "normalizedComparison": {
-        "sha256": "a756bc615eb43909011d3a419e0c78fae15cd33f030503fb627021f6b8e79922",
+        "sha256": "82dfffe7eb4cd83f8cece371ea5076f30f4b7a306797ff9cd5888d75a08a3945",
         "swiftTokenCount": 237,
         "lemmaScriptTokenCount": 267,
         "editDistance": 171
@@ -119,7 +118,7 @@
         "LemmaSwift's explicit pure annotation keeps the imperative implementation in function-by-method form."
       ],
       "normalizedComparison": {
-        "sha256": "14e9c3f260bd41a5f8f68a70c46819dafbbc437c1b6d8a3e33316e2d14eb32cc",
+        "sha256": "66a055326195f4f744c8d581f2478832f4c29f031ac58bd3fc405d3b4cedccd2",
         "swiftTokenCount": 219,
         "lemmaScriptTokenCount": 216,
         "editDistance": 162
@@ -144,7 +143,7 @@
         "LemmaSwift's explicit pure annotation keeps the imperative implementation in function-by-method form."
       ],
       "normalizedComparison": {
-        "sha256": "b11a08af7b7b0efee25123195d3983194c8e81d5a9e0e88c854875d4fa7c1528",
+        "sha256": "97eeefcaf39b65c4fd66da912f419cc2003ffb6fa574bc88dabd05a9b97c1969",
         "swiftTokenCount": 230,
         "lemmaScriptTokenCount": 192,
         "editDistance": 139
@@ -164,12 +163,14 @@
         { "swift": "haveSameParity.left", "lemmaScript": "sameParity.x" },
         { "swift": "haveSameParity.right", "lemmaScript": "sameParity.y" }
       ],
-      "knownDifferences": [],
+      "knownDifferences": [
+        "LemmaSwift owns the shared JSRem helper in the module support artifact rather than this source-owned fragment."
+      ],
       "normalizedComparison": {
-        "sha256": "e337f1789460d1112f78b8e23f8fa21f7764c890562b25f16a4f6caec987a68a",
-        "swiftTokenCount": 215,
+        "sha256": "d140a223105c153446f7ece87a0e8e81a7c3fc88ee45b96f7aae32f0807566b4",
+        "swiftTokenCount": 160,
         "lemmaScriptTokenCount": 215,
-        "editDistance": 1
+        "editDistance": 56
       }
     }
   ]

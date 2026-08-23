@@ -5,6 +5,7 @@ import Foundation
 import LemmaSwiftCompiler
 import LemmaSwiftDafny
 import LemmaSwiftSwiftFrontend
+import LemmaSwiftWorkspace
 import Testing
 
 // Most of this historical corpus pins the stronger checked encoding. Tests of the product default
@@ -20,6 +21,78 @@ private func emitDafny(
     .resolveOrThrow(RawExtractionBundle(files: [raw]))
   let lowered = try VerificationLowerer(integerModel: integerModel).lowerOrThrow(typed)
   return try DafnyBackend().emit(lowered)
+}
+
+private func emitDafnyPlan(
+  for sources: [(path: String, text: String)],
+  integerModel: VerificationIntegerModel = .mathematical
+) throws -> DafnyModuleEmissionPlan {
+  let rawFiles = sources.map {
+    SwiftSourceFrontend().parse(source: $0.text, sourcePath: $0.path, moduleName: "Core")
+  }
+  let typed = try SemanticResolver(defaultModuleName: "Core")
+    .resolveOrThrow(RawExtractionBundle(files: rawFiles))
+  let lowered = try VerificationLowerer(integerModel: integerModel).lowerOrThrow(typed)
+  return try DafnyBackend().emissionPlan(lowered)
+}
+
+private func verifyDafnyText(_ text: String) throws -> DafnyProcessResult {
+  let root = FileManager.default.temporaryDirectory
+    .appendingPathComponent("LemmaSwift-emission-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+  try text.write(
+    to: root.appendingPathComponent("Generated.dfy"),
+    atomically: true,
+    encoding: .utf8
+  )
+  let configURL = root.appendingPathComponent("dfyconfig.toml")
+  try """
+  includes = ["Generated.dfy"]
+
+  [options]
+  allow-warnings = false
+  """.write(to: configURL, atomically: true, encoding: .utf8)
+  return try DafnyRunner().verify(configurationURL: configURL)
+}
+
+private let workspaceModuleRenderer = ClosureDafnyModuleArtifactRenderer { unit in
+  let frontend = SwiftSourceFrontend()
+  let rawFiles = unit.sources.map {
+    frontend.parse(
+      source: $0.sourceText,
+      sourcePath: $0.relativeSourcePath,
+      moduleName: unit.moduleName
+    )
+  }
+  let typed = try SemanticResolver(defaultModuleName: unit.moduleName)
+    .resolveOrThrow(RawExtractionBundle(files: rawFiles))
+  let lowered = try VerificationLowerer(integerModel: unit.integerModel).lowerOrThrow(typed)
+  let plan = try DafnyBackend().emissionPlan(lowered)
+  return RenderedDafnyModule(
+    moduleName: plan.moduleName,
+    supportText: plan.supportText,
+    sources: plan.sources.map {
+      RenderedDafnySource(
+        relativeSourcePath: $0.sourcePath,
+        declarationSymbolIDs: $0.declarationSymbolIDs,
+        dependencies: $0.dependencies.map {
+          let kind: RenderedDafnyDependencyKind
+          switch $0.kind {
+          case .datatype: kind = .datatype
+          case .verifiedCallable: kind = .verifiedCallable
+          case .trustedCallable: kind = .trustedCallable
+          }
+          return RenderedDafnyDependency(
+            symbolID: $0.symbolID,
+            relativeSourcePath: $0.sourcePath,
+            kind: kind
+          )
+        },
+        text: $0.text
+      )
+    }
+  )
 }
 
 @Test
@@ -167,9 +240,10 @@ func splitsCheckedHelperContractsButNotNestedConjunctions() throws {
     integerModel: .swiftChecked
   )
 
-  #expect(dafny.contains(
-    "requires right != 0\n    requires InInt64(left)\n    requires InInt64(right)"
-  ))
+  #expect(
+    dafny.contains(
+      "requires right != 0\n    requires InInt64(left)\n    requires InInt64(right)"
+    ))
   #expect(dafny.contains("requires !(left == Int64Min && right == -1)"))
   #expect(!dafny.contains("requires InInt64(left) && InInt64(right)"))
 }
@@ -209,8 +283,8 @@ func preservesSourceDeclarationOrderAcrossDatatypesAndFunctions() throws {
       //@ contract Deliberately sorts first by name, but appears last in source.
       //@ pure
       //@ verify
-      public func alpha(value: Int) -> Int {
-        return value
+      public func alpha(value: Middle) -> Int {
+        return value.value
       }
       """,
     integerModel: .mathematical
@@ -297,8 +371,9 @@ func emitsSequencesWithLengthAndElementObligations() throws {
   // and `count` would otherwise be unrepresentable.
   #expect(dafny.contains("requires (InInt64(|values|))"))
   // Every element carries its element type's obligation.
-  #expect(dafny.contains(
-    "forall lemmaIndex0 :: 0 <= lemmaIndex0 < |values| ==> InInt64(values[lemmaIndex0])"))
+  #expect(
+    dafny.contains(
+      "forall lemmaIndex0 :: 0 <= lemmaIndex0 < |values| ==> InInt64(values[lemmaIndex0])"))
   // Dafny's native indexing carries the same in-range proof obligation as Swift's subscript.
   #expect(dafny.contains("values[0]"))
   #expect(!dafny.contains("SeqIndex"))
@@ -383,9 +458,10 @@ func emitsSwiftTypeInvariantsForMutableLocalsAtLoops() throws {
   )
 
   #expect(dafny.contains("invariant (InInt64(index))"))
-  #expect(dafny.contains(
-    "invariant (InInt64(|result|))\n      invariant (forall lemmaIndex0 :: 0 <= lemmaIndex0 < |result| ==> InInt64(result[lemmaIndex0]))"
-  ))
+  #expect(
+    dafny.contains(
+      "invariant (InInt64(|result|))\n      invariant (forall lemmaIndex0 :: 0 <= lemmaIndex0 < |result| ==> InInt64(result[lemmaIndex0]))"
+    ))
 }
 
 @Test
@@ -425,21 +501,26 @@ func splitsOnlyTopLevelContractConjunctionsInWellFormednessOrder() throws {
     integerModel: .mathematical
   )
 
-  #expect(dafny.contains(
-    "requires (0 <= value)\n    requires (value <= limit)\n    requires (limit <= 100)"
-  ))
-  #expect(dafny.contains(
-    "requires (enabled ==> ((0 <= value) && (value <= limit)))"
-  ))
-  #expect(dafny.contains(
-    "ensures (Rules_bounded(value, limit, enabled) >= 0)\n    ensures (Rules_bounded(value, limit, enabled) <= limit)"
-  ))
-  #expect(dafny.contains(
-    "requires (0 <= index)\n    requires (index < |values|)\n    requires (values[index] >= 0)"
-  ))
-  #expect(dafny.contains(
-    "ensures (0 <= Rules_firstIndex(values))\n    ensures (Rules_firstIndex(values) < |values|)\n    ensures (values[Rules_firstIndex(values)] == values[0])"
-  ))
+  #expect(
+    dafny.contains(
+      "requires (0 <= value)\n    requires (value <= limit)\n    requires (limit <= 100)"
+    ))
+  #expect(
+    dafny.contains(
+      "requires (enabled ==> ((0 <= value) && (value <= limit)))"
+    ))
+  #expect(
+    dafny.contains(
+      "ensures (Rules_bounded(value, limit, enabled) >= 0)\n    ensures (Rules_bounded(value, limit, enabled) <= limit)"
+    ))
+  #expect(
+    dafny.contains(
+      "requires (0 <= index)\n    requires (index < |values|)\n    requires (values[index] >= 0)"
+    ))
+  #expect(
+    dafny.contains(
+      "ensures (0 <= Rules_firstIndex(values))\n    ensures (Rules_firstIndex(values) < |values|)\n    ensures (values[Rules_firstIndex(values)] == values[0])"
+    ))
 }
 
 @Test
@@ -476,45 +557,339 @@ func emitsFixedWidthBitMasksAndBoundedLeftShifts() throws {
 }
 
 @Test
-func twoVerifiedFilesDoNotCollideInOneDafnyProgram() throws {
-  // dfyconfig globs the whole proof tree into a single Dafny program, and every file carries
-  // its own integer prelude. Without per-file modules the second file fails to resolve with
-  // "Duplicate member name: AddInt64" — so the toolchain worked only for exactly one source.
-  func emit(named name: String) throws -> String {
-    let source = """
-      public enum Rules {
-        //@ contract Adds one to a bounded count.
+func modulePlanOwnsEveryDeclarationAndSharedHelperExactlyOnce() throws {
+  let plan = try emitDafnyPlan(
+    for: [
+      (
+        "Alpha.swift",
+        """
+        //@ pure
+        //@ verify
+        //@ requires divisor != 0
+        public func quotient(value: Int, divisor: Int) -> Int {
+          return value / divisor
+        }
+        """
+      ),
+      (
+        "Beta.swift",
+        """
+        //@ pure
+        //@ verify
+        //@ requires divisor != 0
+        public func adjusted(value: Int, divisor: Int) -> Int {
+          return quotient(value: value, divisor: divisor) + 1
+        }
+        """
+      ),
+    ]
+  )
+
+  #expect(plan.sources.map(\.sourcePath) == ["Alpha.swift", "Beta.swift"])
+  #expect(plan.supportText.components(separatedBy: "function JSTruncDiv").count - 1 == 1)
+  #expect(plan.sources.allSatisfy { !$0.text.contains("function JSTruncDiv") })
+  #expect(plan.sources.allSatisfy { !$0.text.contains("module Core_") })
+  let ownedSymbols = plan.sources.flatMap(\.declarationSymbolIDs)
+  #expect(Set(ownedSymbols).count == ownedSymbols.count)
+  #expect(plan.sources[1].dependencies.contains { $0.sourcePath == "Alpha.swift" })
+}
+
+@Test
+func completeModuleIgnoresUnreachableApplicationDeclarations() throws {
+  let plan = try emitDafnyPlan(
+    for: [
+      (
+        "Verified.swift",
+        """
+        public enum Rules {
+          //@ pure
+          //@ verify
+          //@ ensures \\result == value
+          public static func identity(value: Int) -> Int {
+            value
+          }
+        }
+        """
+      ),
+      (
+        "Application.swift",
+        """
+        public protocol WordGameService {
+          //@ extern
+          //@ ensures \\result >= 0
+          func load() async throws -> Int
+        }
+
+        public struct ApplicationState {
+          public let service: any WordGameService
+          public let route: AppRoute
+        }
+        """
+      ),
+    ]
+  )
+
+  #expect(plan.sources.map(\.sourcePath) == ["Verified.swift"])
+  #expect(plan.sources[0].text.contains("function Rules_identity"))
+  #expect(!plan.supportText.contains("WordGameService_load"))
+  // The unrelated file is still part of the complete-module provenance even though none of its
+  // declarations enter the proof model.
+  #expect(plan.supportText.contains("Source: Application.swift"))
+}
+
+@Test
+func reachableUnsupportedExternStillFailsClosed() throws {
+  #expect(throws: SemanticResolutionError.self) {
+    _ = try emitDafnyPlan(
+      for: [
+        (
+          "Verified.swift",
+          """
+          public enum Rules {
+            //@ pure
+            //@ verify
+            public static func current() -> Int {
+              Clock.tick()
+            }
+          }
+          """
+        ),
+        (
+          "Clock.swift",
+          """
+          public protocol Clock {
+            //@ extern
+            static func tick() async -> Int
+          }
+          """
+        ),
+      ]
+    )
+  }
+}
+
+@Test
+func wholeModuleProjectVerifiesCrossFileMutualRecursionInOneDafnyInvocation() throws {
+  let plan = try emitDafnyPlan(
+    for: [
+      (
+        "Even.swift",
+        """
         //@ pure
         //@ verify
         //@ requires value >= 0
-        //@ requires value <= 100
-        //@ ensures \\result >= value
-        public static func bumped(value: Int) -> Int {
-          return value + 1
+        //@ decreases value
+        public func isEven(_ value: Int) -> Bool {
+          if value == 0 {
+            return true
+          }
+          return isOdd(value - 1)
         }
-      }
-      """
-    let raw = SwiftSourceFrontend().parse(source: source, sourcePath: name, moduleName: "Core")
-    let typed = try SemanticResolver(defaultModuleName: "Core")
-      .resolveOrThrow(RawExtractionBundle(files: [raw]))
-    return try DafnyBackend().emit(
-      try VerificationLowerer(integerModel: .swiftChecked).lowerOrThrow(typed)
+        """
+      ),
+      (
+        "Odd.swift",
+        """
+        //@ pure
+        //@ verify
+        //@ requires value >= 0
+        //@ decreases value
+        public func isOdd(_ value: Int) -> Bool {
+          if value == 0 {
+            return false
+          }
+          return isEven(value - 1)
+        }
+        """
+      ),
+    ]
+  )
+
+  let root = FileManager.default.temporaryDirectory
+    .appendingPathComponent("LemmaSwift-module-linkage-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+  try plan.supportText.write(
+    to: root.appendingPathComponent("__LemmaSwiftSupport.dfy"),
+    atomically: true,
+    encoding: .utf8
+  )
+  for source in plan.sources {
+    let name = URL(fileURLWithPath: source.sourcePath).deletingPathExtension().lastPathComponent
+    try source.text.write(
+      to: root.appendingPathComponent("\(name).dfy"),
+      atomically: true,
+      encoding: .utf8
     )
   }
+  let config = """
+    includes = ["Even.dfy", "Odd.dfy", "__LemmaSwiftSupport.dfy"]
 
-  let first = try emit(named: "Alpha.swift")
-  let second = try emit(named: "Beta.swift")
+    [options]
+    allow-warnings = false
+    """
+  let configURL = root.appendingPathComponent("dfyconfig.toml")
+  try config.write(to: configURL, atomically: true, encoding: .utf8)
 
-  #expect(first.contains("module Core_Alpha {"))
-  #expect(second.contains("module Core_Beta {"))
-
-  // The prelude may repeat, but only inside a module — never at top level, where it would
-  // collide with the other file's copy.
-  for text in [first, second] {
-    let topLevel = text.split(separator: "\n", omittingEmptySubsequences: false)
-      .filter { $0.hasPrefix("function ") || $0.hasPrefix("const ") || $0.hasPrefix("ghost ") }
-    #expect(topLevel.isEmpty, "declarations must be nested in a module, found: \(topLevel)")
+  let result = try DafnyRunner().verify(configurationURL: configURL)
+  #expect(result.succeeded, "\(result.stdout)\n\(result.stderr)")
+  #expect(result.stdout.contains("0 errors"))
+  for source in plan.sources {
+    #expect(source.dependencies.contains { $0.sourcePath == "Even.swift" })
+    #expect(source.dependencies.contains { $0.sourcePath == "Odd.swift" })
   }
+}
+
+@Test
+func dafnyRejectsLoadingADeclarationTwice() throws {
+  let root = FileManager.default.temporaryDirectory
+    .appendingPathComponent("LemmaSwift-duplicate-owner-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+  for name in ["First", "Second"] {
+    try "function duplicate(value: int): int { value }\n".write(
+      to: root.appendingPathComponent("\(name).dfy"),
+      atomically: true,
+      encoding: .utf8
+    )
+  }
+  let configURL = root.appendingPathComponent("dfyconfig.toml")
+  try """
+  includes = ["First.dfy", "Second.dfy"]
+
+  [options]
+  allow-warnings = false
+  """.write(to: configURL, atomically: true, encoding: .utf8)
+
+  let result = try DafnyRunner().verify(configurationURL: configURL)
+  #expect(!result.succeeded)
+  #expect((result.stdout + result.stderr).contains("Duplicate member name"))
+}
+
+@Test
+func workspaceWritesExplicitIndependentModuleProjectsAndVerifiesEachOnce() throws {
+  let root = FileManager.default.temporaryDirectory
+    .appendingPathComponent("LemmaSwift-module-workspace-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: root) }
+  for directory in ["Sources/Core", "Sources/Other", "Proofs/Core"] {
+    try FileManager.default.createDirectory(
+      at: root.appendingPathComponent(directory),
+      withIntermediateDirectories: true
+    )
+  }
+  try """
+  //@ pure
+  //@ verify
+  //@ requires right != 0
+  public func quotient(_ left: Int, _ right: Int) -> Int {
+    left / right
+  }
+  """.write(
+    to: root.appendingPathComponent("Sources/Core/Arithmetic.swift"),
+    atomically: true,
+    encoding: .utf8
+  )
+  try """
+  //@ pure
+  //@ verify
+  //@ requires divisor != 0
+  public func delegated(_ value: Int, _ divisor: Int) -> Int {
+    quotient(value, divisor)
+  }
+  """.write(
+    to: root.appendingPathComponent("Sources/Core/Caller.swift"),
+    atomically: true,
+    encoding: .utf8
+  )
+  // The same Dafny-facing name is legal in another configured module because its project is
+  // verified independently.
+  try """
+  //@ pure
+  //@ verify
+  public func quotient(_ left: Int, _ right: Int) -> Int {
+    left + right
+  }
+  """.write(
+    to: root.appendingPathComponent("Sources/Other/Arithmetic.swift"),
+    atomically: true,
+    encoding: .utf8
+  )
+  try "method Stale() {}\n".write(
+    to: root.appendingPathComponent("Proofs/Core/Stale.dfy"),
+    atomically: true,
+    encoding: .utf8
+  )
+
+  let configuration = try LemmaSwiftConfiguration.parse(
+    """
+    version = 1
+    [[modules]]
+    name = "Core"
+    sourceRoot = "Sources/Core"
+    proofRoot = "Proofs/Core"
+
+    [[modules]]
+    name = "Other"
+    sourceRoot = "Sources/Other"
+    proofRoot = "Proofs/Other"
+    """,
+    baseDirectory: root
+  )
+  let report = try ProofWorkspaceGenerator(
+    configuration: configuration,
+    moduleRenderer: workspaceModuleRenderer
+  ).regenerate()
+
+  #expect(
+    report.configURLs == [
+      root.appendingPathComponent("Proofs/Core/dfyconfig.toml"),
+      root.appendingPathComponent("Proofs/Other/dfyconfig.toml"),
+    ])
+  let coreConfig = try String(contentsOf: report.configURLs[0], encoding: .utf8)
+  #expect(coreConfig.contains("Arithmetic.dfy"))
+  #expect(coreConfig.contains("Caller.dfy"))
+  #expect(coreConfig.contains("__LemmaSwiftSupport.dfy"))
+  #expect(!coreConfig.contains(".dfy.gen"))
+  #expect(!coreConfig.contains("Stale.dfy"))
+  #expect(!coreConfig.contains("**/*.dfy"))
+
+  let coreSupport = try String(
+    contentsOf: root.appendingPathComponent("Proofs/Core/__LemmaSwiftSupport.dfy"),
+    encoding: .utf8
+  )
+  #expect(coreSupport.components(separatedBy: "function JSTruncDiv").count - 1 == 1)
+
+  for configURL in report.configURLs {
+    let result = try DafnyRunner().verify(configurationURL: configURL)
+    #expect(result.succeeded, "\(configURL.path)\n\(result.stdout)\n\(result.stderr)")
+  }
+
+  let manifest = try ProofManifest.load(from: report.manifestURL)
+  #expect(manifest.modules.map(\.moduleName) == ["Core", "Other"])
+  let caller = try #require(
+    manifest.entries.first { $0.sourcePath.hasSuffix("Sources/Core/Caller.swift") }
+  )
+  #expect(caller.dependencies.contains { $0.relativeSourcePath == "Arithmetic.swift" })
+  #expect(try ProofWorkspaceFreshnessChecker(configuration: configuration).check().isFresh)
+
+  let arithmeticURL = root.appendingPathComponent("Sources/Core/Arithmetic.swift")
+  let arithmetic = try String(contentsOf: arithmeticURL, encoding: .utf8)
+  try arithmetic.replacingOccurrences(of: "left / right", with: "0 + left / right").write(
+    to: arithmeticURL,
+    atomically: true,
+    encoding: .utf8
+  )
+  let stale = try ProofWorkspaceFreshnessChecker(configuration: configuration).check()
+  let staleCaller = try #require(
+    stale.results.first { $0.sourcePath.hasSuffix("Sources/Core/Caller.swift") }
+  )
+  #expect(staleCaller.issues.contains(.staleDependencyHash))
+  #expect(
+    stale.results.first { $0.sourcePath.hasSuffix("Sources/Other/Arithmetic.swift") }?.isFresh
+      == true
+  )
+  #expect(stale.moduleResults.first { $0.moduleName == "Core" }?.isFresh == false)
+  #expect(stale.moduleResults.first { $0.moduleName == "Other" }?.isFresh == true)
 }
 
 @Test
@@ -603,6 +978,85 @@ func emitsValueReturningMethodCallsAsStatements() throws {
   #expect(dafny.contains("method Rules_viaMethod"))
   #expect(dafny.contains("var result: int;"))
   #expect(dafny.contains("result := Rules_bumped(value);"))
+}
+
+@Test
+func liftsNestedMethodCallsIntoLeftToRightTemporaries() throws {
+  let dafny = try emitDafny(
+    for: """
+      //@ verify
+      public func stepped(_ value: Int) -> Int {
+        var result = value
+        result = result + 1
+        return result
+      }
+
+      //@ pure
+      //@ verify
+      public func added(_ left: Int, _ right: Int) -> Int {
+        left + right
+      }
+
+      //@ verify
+      public func nested(_ left: Int, _ right: Int) -> Int {
+        return added(stepped(stepped(left)), stepped(right))
+      }
+      """,
+    integerModel: .mathematical
+  )
+
+  let first = try #require(dafny.range(of: "callResult0 := stepped(left);"))
+  let second = try #require(dafny.range(of: "callResult1 := stepped(callResult0);"))
+  let third = try #require(dafny.range(of: "callResult2 := stepped(right);"))
+  let final = try #require(dafny.range(of: "return added(callResult1, callResult2);"))
+  #expect(first.lowerBound < second.lowerBound)
+  #expect(second.lowerBound < third.lowerBound)
+  #expect(third.lowerBound < final.lowerBound)
+
+  let result = try verifyDafnyText(dafny)
+  #expect(result.succeeded, "\(result.stdout)\n\(result.stderr)")
+}
+
+@Test
+func liftedMethodCallsPreserveShortCircuitingAndLoopConditionOrder() throws {
+  let dafny = try emitDafny(
+    for: """
+      //@ verify
+      //@ ensures \\result == (left < right)
+      public func isBelow(_ left: Int, _ right: Int) -> Bool {
+        var observed = left
+        observed = observed + 0
+        return observed < right
+      }
+
+      //@ verify
+      public func bothBelow(_ first: Int, _ second: Int, _ limit: Int) -> Bool {
+        return isBelow(first, limit) && isBelow(second, limit)
+      }
+
+      //@ verify
+      //@ requires limit >= 0
+      public func count(to limit: Int) -> Int {
+        var index = 0
+        //@ invariant 0 <= index
+        //@ decreases limit - index
+        while isBelow(index, limit) {
+          //@ assert index < limit
+          index = index + 1
+        }
+        return index
+      }
+      """,
+    integerModel: .mathematical
+  )
+
+  #expect(dafny.contains("if callResult"))
+  #expect(dafny.contains("while true"))
+  let conditionCalls = dafny.components(separatedBy: "isBelow(index, limit)").count - 1
+  #expect(conditionCalls == 1, "the loop condition remains inside the iteration")
+
+  let result = try verifyDafnyText(dafny)
+  #expect(result.succeeded, "\(result.stdout)\n\(result.stderr)")
 }
 
 @Test
@@ -947,29 +1401,30 @@ func freshensMethodResultAwayFromCalledDeclarations() throws {
 
 @Test
 func emitsTailCallsToValueReturningMethods() throws {
-  let dafny = try emitDafny(for: """
-    public enum Rules {
-      //@ contract Reassigns, so it becomes a method.
-      //@ verify
-      //@ requires value >= 0
-      //@ ensures \\result >= 0
-      public static func bumped(value: Int) -> Int {
-        var total = value
-        if value >= 1 {
-          total = value
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Reassigns, so it becomes a method.
+        //@ verify
+        //@ requires value >= 0
+        //@ ensures \\result >= 0
+        public static func bumped(value: Int) -> Int {
+          var total = value
+          if value >= 1 {
+            total = value
+          }
+          return total
         }
-        return total
-      }
 
-      //@ contract Tries to call it.
-      //@ verify
-      //@ requires value >= 0
-      //@ ensures \\result >= 0
-      public static func caller(value: Int) -> Int {
-        return Rules.bumped(value: value)
+        //@ contract Tries to call it.
+        //@ verify
+        //@ requires value >= 0
+        //@ ensures \\result >= 0
+        public static func caller(value: Int) -> Int {
+          return Rules.bumped(value: value)
+        }
       }
-    }
-    """)
+      """)
   #expect(dafny.contains("method Rules_bumped"))
   #expect(dafny.contains("method Rules_caller"))
   #expect(dafny.contains("res := Rules_bumped(value);\n    return;"))
@@ -1147,9 +1602,10 @@ func emitsUserDefinedStructsAsDatatypesCarryingTheirFieldsObligations() throws {
   #expect(dafny.contains("score.total"))
   // A Dafny datatype's fields are unbounded, so Swift's bounds have to cross the type boundary
   // explicitly — without this, arithmetic on a field cannot be shown to stay in range.
-  #expect(dafny.contains(
-    "requires (InInt64(score.made))\n    requires (InInt64(score.total))"
-  ))
+  #expect(
+    dafny.contains(
+      "requires (InInt64(score.made))\n    requires (InInt64(score.total))"
+    ))
 }
 
 @Test
@@ -1331,9 +1787,10 @@ func emitsInstanceMethodsAsFunctionsOfTheirReceiver() throws {
   // A prover has no notion of a receiver, so the method is verified as a function of the value it
   // is called on — sound precisely because the subset admits only immutable structs.
   #expect(dafny.contains("function Score_remaining(self: Score): int"))
-  #expect(dafny.contains(
-    "requires (InInt64(self.made))\n    requires (InInt64(self.total))"
-  ))
+  #expect(
+    dafny.contains(
+      "requires (InInt64(self.made))\n    requires (InInt64(self.total))"
+    ))
   #expect(dafny.contains("SubtractInt64(self.total, self.made)"))
 }
 
@@ -1450,17 +1907,16 @@ func emitsTrustedDeclarationsAsAxiomsAndRecordsThem() throws {
         //@ extern
         //@ contract The current tick, never negative.
         //@ ensures \\result >= 0
-        func tick() -> Int
+        static func tick() -> Int
       }
 
       public enum Rules {
-        //@ contract Passes a bound through.
+        //@ contract Returns the trusted clock tick.
         //@ pure
         //@ verify
-        //@ requires bound >= 1
         //@ ensures \\result >= 0
-        public static func next(bound: Int) -> Int {
-          return bound
+        public static func next() -> Int {
+          return Clock.tick()
         }
       }
       """

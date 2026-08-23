@@ -11,6 +11,7 @@ struct DafnyMethodPrinter {
   let byMethodResultType: String?
   let knownDatatypes: Set<String>
   let datatypeFields: [String: [VerificationParameter]]
+  var temporaryNames: DafnyTemporaryNameGenerator
   var printer: DafnyExpressionPrinter
 
   /// Renders a statement list as Dafny statements. Unlike the function form there is no
@@ -43,31 +44,41 @@ struct DafnyMethodPrinter {
     switch statement {
     case .local(let name, let type, let integerType, let isMutable, let initializer, let span):
       register(type)
-      guard let spelling = integerType?.rawValue
-        ?? DafnyType.spelling(of: type, known: knownDatatypes)
+      guard
+        let spelling = integerType?.rawValue
+          ?? DafnyType.spelling(of: type, known: knownDatatypes)
       else {
         throw DafnyBackendError.unsupportedType(
           description: DafnyType.description(of: type), span: span
         )
       }
+      let normalized = try normalizeAssignable(initializer, indent: indent)
       let rendered: String
-      if let call = try printer.renderStatementFormCall(initializer) {
-        rendered = "\(indent)var \(name): \(spelling);\n\(indent)\(name) := \(call);\n"
+      if let call = try printer.renderStatementFormCall(normalized.expression) {
+        rendered =
+          normalized.prefix
+          + "\(indent)var \(name): \(spelling);\n\(indent)\(name) := \(call);\n"
       } else {
-        rendered = "\(indent)var \(name): \(spelling) := \(try printer.render(initializer));\n"
+        rendered =
+          normalized.prefix
+          + "\(indent)var \(name): \(spelling) := "
+          + "\(try printer.render(normalized.expression));\n"
       }
       if isMutable { mutableLocals[name] = type }
       return rendered
 
     case .assignment(let name, let value, _):
-      if let call = try printer.renderStatementFormCall(value) {
-        return "\(indent)\(name) := \(call);\n"
+      let normalized = try normalizeAssignable(value, indent: indent)
+      if let call = try printer.renderStatementFormCall(normalized.expression) {
+        return normalized.prefix + "\(indent)\(name) := \(call);\n"
       }
-      return "\(indent)\(name) := \(try printer.render(value));\n"
+      return normalized.prefix
+        + "\(indent)\(name) := \(try printer.render(normalized.expression));\n"
 
     case .sequenceAppend(let name, let value, _):
-      let renderedValue = try printer.render(value)
-      var output = ""
+      let normalized = try normalize(value, indent: indent)
+      let renderedValue = try printer.render(normalized.expression)
+      var output = normalized.prefix
       if printer.integerModel == .swiftChecked {
         // Dafny sequences are unbounded, while Swift Array.count is an Int. Keep that mismatch a
         // local proof obligation without hiding the native concatenation behind a helper term.
@@ -79,7 +90,10 @@ struct DafnyMethodPrinter {
       return output
 
     case .ifElse(let condition, let thenBody, let elseBody, _):
-      var output = "\(indent)if \(try printer.render(condition)) {\n"
+      let normalized = try normalize(condition, indent: indent)
+      var output =
+        normalized.prefix
+        + "\(indent)if \(try printer.render(normalized.expression)) {\n"
       var thenLocals = mutableLocals
       output += try render(thenBody, indent: indent + "  ", mutableLocals: &thenLocals)
       if elseBody.isEmpty {
@@ -98,21 +112,30 @@ struct DafnyMethodPrinter {
           description: "a return with no value", span: span
         )
       }
-      if let call = try printer.renderStatementFormCall(value) {
+      let normalized = try normalizeAssignable(value, indent: indent)
+      if let call = try printer.renderStatementFormCall(normalized.expression) {
         if let resultType = byMethodResultType {
-          return "\(indent)var \(resultName): \(resultType);\n"
+          return normalized.prefix
+            + "\(indent)var \(resultName): \(resultType);\n"
             + "\(indent)\(resultName) := \(call);\n"
             + "\(indent)return \(resultName);\n"
         }
-        return "\(indent)\(resultName) := \(call);\n\(indent)return;\n"
+        return normalized.prefix
+          + "\(indent)\(resultName) := \(call);\n\(indent)return;\n"
       }
       // Dafny assigns the single out-parameter from the return expression. Keeping the source
       // return intact is both simpler and the shape LemmaScript emits. A method call is the one
       // exception above: calls are statements in Dafny and therefore still need an assignment.
-      return "\(indent)return \(try printer.render(value));\n"
+      return normalized.prefix
+        + "\(indent)return \(try printer.render(normalized.expression));\n"
 
     case .whileLoop(let condition, let invariants, let decreases, let body, _):
-      var output = "\(indent)while \(try printer.render(condition))\n"
+      let normalizedCondition = try normalize(condition, indent: indent + "  ")
+      let liftsCondition = !normalizedCondition.prefix.isEmpty
+      var output =
+        liftsCondition
+        ? "\(indent)while true\n"
+        : "\(indent)while \(try printer.render(normalizedCondition.expression))\n"
       output += automaticTypeInvariants(for: mutableLocals, indent: indent + "  ")
       for invariant in invariants {
         for conjunct in try printer.renderSpecificationConjuncts(invariant) {
@@ -126,6 +149,15 @@ struct DafnyMethodPrinter {
         output += "\(indent)  decreases \(try printer.renderSpecification(decreases))\n"
       }
       output += "\(indent){\n"
+      if liftsCondition {
+        // The condition is evaluated inside the iteration so the callee's postcondition remains
+        // available to the body. Hoisting it into a loop guard variable would cross an invariant
+        // boundary and Dafny would correctly forget the relationship the method just proved.
+        output += normalizedCondition.prefix
+        output += "\(indent)  if !(\(try printer.render(normalizedCondition.expression))) {\n"
+        output += "\(indent)    break;\n"
+        output += "\(indent)  }\n"
+      }
       var bodyLocals = mutableLocals
       output += try render(body, indent: indent + "  ", mutableLocals: &bodyLocals)
       output += "\(indent)}\n"
@@ -146,9 +178,11 @@ struct DafnyMethodPrinter {
       let index, _, let lowerBound, let upperBound, let upperIsInclusive, let element,
       let invariants, let body, _
     ):
-      var output = ""
-      let lowerText = try printer.render(lowerBound)
-      let upperText = try printer.render(upperBound)
+      let normalizedLower = try normalize(lowerBound, indent: indent)
+      let normalizedUpper = try normalize(upperBound, indent: indent)
+      var output = normalizedLower.prefix + normalizedUpper.prefix
+      let lowerText = try printer.render(normalizedLower.expression)
+      let upperText = try printer.render(normalizedUpper.expression)
 
       // Swift's `a...b` traps when a > b. Dafny's `for i := a to b + 1` only needs a <= b + 1,
       // which `5...4` satisfies — it verifies clean there and traps in Swift. The stricter bound
@@ -159,7 +193,11 @@ struct DafnyMethodPrinter {
 
       // Swift iterates a snapshot: the sequence is read once, before the first iteration.
       if let element {
-        output += "\(indent)var \(element.name)Source := \(try printer.render(element.sequence));\n"
+        let normalizedSequence = try normalize(element.sequence, indent: indent)
+        output += normalizedSequence.prefix
+        output +=
+          "\(indent)var \(element.name)Source := "
+          + "\(try printer.render(normalizedSequence.expression));\n"
       }
 
       let upperExpression = upperIsInclusive ? "\(upperText) + 1" : upperText
@@ -187,10 +225,308 @@ struct DafnyMethodPrinter {
       )
 
     case .expression(let expression):
+      let normalized = try normalize(expression, indent: indent)
+      if !normalized.prefix.isEmpty {
+        // Capturing the final value in a generated local preserves every call and its order. The
+        // value is deliberately unused, exactly like the source expression statement.
+        return normalized.prefix
+      }
       throw DafnyBackendError.unsupportedStatement(
         description: "a discarded expression", span: expression.span
       )
     }
+  }
+
+  /// Leaves a root method call available for direct assignment to the statement's destination,
+  /// while still lifting any method calls nested inside its arguments. Every other expression is
+  /// fully normalized.
+  private mutating func normalizeAssignable(
+    _ expression: VerificationExpression,
+    indent: String
+  ) throws -> NormalizedExecutableExpression {
+    guard case .call(let symbolID, let kind, let arguments) = expression.kind,
+      printer.statementFormCallees.contains(symbolID)
+    else { return try normalize(expression, indent: indent) }
+
+    let normalized = try normalize(arguments, indent: indent)
+    return NormalizedExecutableExpression(
+      prefix: normalized.prefix,
+      expression: VerificationExpression(
+        kind: .call(symbolID: symbolID, kind: kind, arguments: normalized.expressions),
+        type: expression.type,
+        span: expression.span
+      )
+    )
+  }
+
+  /// Converts nested calls to Dafny methods into ordered statement temporaries and returns a pure
+  /// expression over those temporaries. Traversal order is Swift evaluation order. Logical `&&`
+  /// and `||` retain short-circuiting by evaluating a lifted right side inside a generated branch.
+  private mutating func normalize(
+    _ expression: VerificationExpression,
+    indent: String
+  ) throws -> NormalizedExecutableExpression {
+    func rebuilt(_ kind: VerificationExpressionKind) -> VerificationExpression {
+      VerificationExpression(kind: kind, type: expression.type, span: expression.span)
+    }
+
+    switch expression.kind {
+    case .booleanLiteral, .integerLiteral, .nilLiteral, .variable, .result, .stringLiteral,
+      .characterLiteral:
+      return NormalizedExecutableExpression(prefix: "", expression: expression)
+
+    case .sequenceLiteral(let elements):
+      let normalized = try normalize(elements, indent: indent)
+      return NormalizedExecutableExpression(
+        prefix: normalized.prefix,
+        expression: rebuilt(.sequenceLiteral(normalized.expressions))
+      )
+
+    case .setLiteral(let elements):
+      let normalized = try normalize(elements, indent: indent)
+      return NormalizedExecutableExpression(
+        prefix: normalized.prefix,
+        expression: rebuilt(.setLiteral(normalized.expressions))
+      )
+
+    case .unary(let operation, let operand):
+      let normalized = try normalize(operand, indent: indent)
+      return NormalizedExecutableExpression(
+        prefix: normalized.prefix,
+        expression: rebuilt(.unary(operator: operation, operand: normalized.expression))
+      )
+
+    case .binary(
+      let operation, let left, let right, let requiresOverflowCheck, let requiresNonZeroCheck
+    ):
+      if operation == .logicalAnd || operation == .logicalOr {
+        return try normalizeShortCircuit(
+          expression,
+          operation: operation,
+          left: left,
+          right: right,
+          requiresOverflowCheck: requiresOverflowCheck,
+          requiresNonZeroCheck: requiresNonZeroCheck,
+          indent: indent
+        )
+      }
+      let normalizedLeft = try normalize(left, indent: indent)
+      let normalizedRight = try normalize(right, indent: indent)
+      return NormalizedExecutableExpression(
+        prefix: normalizedLeft.prefix + normalizedRight.prefix,
+        expression: rebuilt(
+          .binary(
+            operator: operation,
+            left: normalizedLeft.expression,
+            right: normalizedRight.expression,
+            requiresOverflowCheck: requiresOverflowCheck,
+            requiresNonZeroCheck: requiresNonZeroCheck
+          )
+        )
+      )
+
+    case .sequenceCount(let sequence):
+      let normalized = try normalize(sequence, indent: indent)
+      return NormalizedExecutableExpression(
+        prefix: normalized.prefix,
+        expression: rebuilt(.sequenceCount(normalized.expression))
+      )
+
+    case .subscriptAccess(let sequence, let index):
+      let normalizedSequence = try normalize(sequence, indent: indent)
+      let normalizedIndex = try normalize(index, indent: indent)
+      return NormalizedExecutableExpression(
+        prefix: normalizedSequence.prefix + normalizedIndex.prefix,
+        expression: rebuilt(
+          .subscriptAccess(
+            sequence: normalizedSequence.expression,
+            index: normalizedIndex.expression
+          )
+        )
+      )
+
+    case .call(let symbolID, let kind, let arguments):
+      let normalized = try normalize(arguments, indent: indent)
+      let call = rebuilt(
+        .call(symbolID: symbolID, kind: kind, arguments: normalized.expressions)
+      )
+      guard printer.statementFormCallees.contains(symbolID) else {
+        return NormalizedExecutableExpression(prefix: normalized.prefix, expression: call)
+      }
+      return try capture(call, after: normalized.prefix, indent: indent)
+
+    case .fieldAccess(let base, let field):
+      let normalized = try normalize(base, indent: indent)
+      return NormalizedExecutableExpression(
+        prefix: normalized.prefix,
+        expression: rebuilt(.fieldAccess(base: normalized.expression, field: field))
+      )
+
+    case .text(let operation, let operands):
+      let normalized = try normalize(operands, indent: indent)
+      return NormalizedExecutableExpression(
+        prefix: normalized.prefix,
+        expression: rebuilt(.text(operation, operands: normalized.expressions))
+      )
+
+    case .constructor(let name, let arguments):
+      let normalized = try normalize(arguments, indent: indent)
+      return NormalizedExecutableExpression(
+        prefix: normalized.prefix,
+        expression: rebuilt(.constructor(name: name, arguments: normalized.expressions))
+      )
+
+    case .dictionaryLiteral(let entries):
+      var prefix = ""
+      var normalizedEntries: [VerificationDictionaryEntry] = []
+      for entry in entries {
+        let key = try normalize(entry.key, indent: indent)
+        let value = try normalize(entry.value, indent: indent)
+        prefix += key.prefix + value.prefix
+        normalizedEntries.append(
+          VerificationDictionaryEntry(key: key.expression, value: value.expression)
+        )
+      }
+      return NormalizedExecutableExpression(
+        prefix: prefix,
+        expression: rebuilt(.dictionaryLiteral(normalizedEntries))
+      )
+
+    case .dictionaryLookup(let dictionary, let key, let fallback):
+      let normalizedDictionary = try normalize(dictionary, indent: indent)
+      let normalizedKey = try normalize(key, indent: indent)
+      let normalizedFallback = try fallback.map { try normalize($0, indent: indent) }
+      return NormalizedExecutableExpression(
+        prefix: normalizedDictionary.prefix + normalizedKey.prefix
+          + (normalizedFallback?.prefix ?? ""),
+        expression: rebuilt(
+          .dictionaryLookup(
+            dictionary: normalizedDictionary.expression,
+            key: normalizedKey.expression,
+            default: normalizedFallback?.expression
+          )
+        )
+      )
+
+    case .dictionaryKeys(let dictionary):
+      let normalized = try normalize(dictionary, indent: indent)
+      return NormalizedExecutableExpression(
+        prefix: normalized.prefix,
+        expression: rebuilt(.dictionaryKeys(normalized.expression))
+      )
+
+    case .collectionContains(let collection, let element):
+      let normalizedCollection = try normalize(collection, indent: indent)
+      let normalizedElement = try normalize(element, indent: indent)
+      return NormalizedExecutableExpression(
+        prefix: normalizedCollection.prefix + normalizedElement.prefix,
+        expression: rebuilt(
+          .collectionContains(
+            collection: normalizedCollection.expression,
+            element: normalizedElement.expression
+          )
+        )
+      )
+
+    case .quantifier, .sequenceQuantifier:
+      // A call under a binder cannot be hoisted outside that binder. These forms are
+      // specification-only in the accepted Swift subset; ordinary rendering diagnoses any
+      // statement-form callee rather than changing its quantifier semantics.
+      return NormalizedExecutableExpression(prefix: "", expression: expression)
+    }
+  }
+
+  private mutating func normalize(
+    _ expressions: [VerificationExpression],
+    indent: String
+  ) throws -> (prefix: String, expressions: [VerificationExpression]) {
+    var prefix = ""
+    var result: [VerificationExpression] = []
+    for expression in expressions {
+      let normalized = try normalize(expression, indent: indent)
+      prefix += normalized.prefix
+      result.append(normalized.expression)
+    }
+    return (prefix, result)
+  }
+
+  private mutating func normalizeShortCircuit(
+    _ original: VerificationExpression,
+    operation: VerificationBinaryOperator,
+    left: VerificationExpression,
+    right: VerificationExpression,
+    requiresOverflowCheck: Bool,
+    requiresNonZeroCheck: Bool,
+    indent: String
+  ) throws -> NormalizedExecutableExpression {
+    let normalizedLeft = try normalize(left, indent: indent)
+    let normalizedRight = try normalize(right, indent: indent + "  ")
+    guard !normalizedRight.prefix.isEmpty else {
+      return NormalizedExecutableExpression(
+        prefix: normalizedLeft.prefix,
+        expression: VerificationExpression(
+          kind: .binary(
+            operator: operation,
+            left: normalizedLeft.expression,
+            right: normalizedRight.expression,
+            requiresOverflowCheck: requiresOverflowCheck,
+            requiresNonZeroCheck: requiresNonZeroCheck
+          ),
+          type: original.type,
+          span: original.span
+        )
+      )
+    }
+
+    let temporary = temporaryNames.next()
+    let test = operation == .logicalAnd ? temporary : "!\(temporary)"
+    var prefix = normalizedLeft.prefix
+    prefix +=
+      "\(indent)var \(temporary): bool := "
+      + "\(try printer.render(normalizedLeft.expression));\n"
+    prefix += "\(indent)if \(test) {\n"
+    prefix += normalizedRight.prefix
+    prefix += "\(indent)  \(temporary) := \(try printer.render(normalizedRight.expression));\n"
+    prefix += "\(indent)}\n"
+    return NormalizedExecutableExpression(
+      prefix: prefix,
+      expression: VerificationExpression(
+        kind: .variable(temporary),
+        type: original.type,
+        span: original.span
+      )
+    )
+  }
+
+  private mutating func capture(
+    _ call: VerificationExpression,
+    after prefix: String,
+    indent: String
+  ) throws -> NormalizedExecutableExpression {
+    register(call.type)
+    guard let spelling = DafnyType.spelling(of: call.type, known: knownDatatypes) else {
+      throw DafnyBackendError.unsupportedType(
+        description: DafnyType.description(of: call.type),
+        span: call.span
+      )
+    }
+    guard let renderedCall = try printer.renderStatementFormCall(call) else {
+      throw DafnyBackendError.unsupportedExpression(
+        description: "a statement-form call temporary",
+        span: call.span
+      )
+    }
+    let temporary = temporaryNames.next()
+    return NormalizedExecutableExpression(
+      prefix: prefix
+        + "\(indent)var \(temporary): \(spelling);\n"
+        + "\(indent)\(temporary) := \(renderedCall);\n",
+      expression: VerificationExpression(
+        kind: .variable(temporary),
+        type: call.type,
+        span: call.span
+      )
+    )
   }
 
   /// Swift type bounds are invariants of execution, not algorithmic facts an author should have
@@ -224,6 +560,11 @@ struct DafnyMethodPrinter {
     }
     if DafnyType.mentionsOptional(type) { printer.requirements.requireOptional() }
   }
+}
+
+private struct NormalizedExecutableExpression {
+  let prefix: String
+  let expression: VerificationExpression
 }
 
 extension Array where Element == VerificationStatement {

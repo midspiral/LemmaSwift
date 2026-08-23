@@ -34,10 +34,10 @@ enum DafnyComparisonNormalizer {
   ) throws -> (swift: [String], lemmaScript: [String]) {
     let replacements = try identifierReplacements(from: identifierMap)
     let originalSwiftTokens = DafnyComparisonTokenizer.tokens(
-      in: try generatedBody(lemmaSwift, removingLemmaSwiftModule: true)
+      in: generatedBody(lemmaSwift)
     )
     let lemmaScriptTokens = DafnyComparisonTokenizer.tokens(
-      in: try generatedBody(lemmaScript, removingLemmaSwiftModule: false)
+      in: generatedBody(lemmaScript)
     )
     try validate(replacements, in: originalSwiftTokens, and: lemmaScriptTokens)
     let swiftTokens = originalSwiftTokens.map { replacements[$0] ?? $0 }
@@ -77,17 +77,13 @@ enum DafnyComparisonNormalizer {
     )
   }
 
-  private static func generatedBody(
-    _ generated: String,
-    removingLemmaSwiftModule: Bool
-  ) throws -> String {
+  private static func generatedBody(_ generated: String) -> String {
     var lines = generated.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     removeLeadingHeader(from: &lines)
     while lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true {
       lines.removeLast()
     }
-    guard removingLemmaSwiftModule else { return lines.joined(separator: "\n") }
-    return try removeModuleWrapper(from: lines)
+    return lines.joined(separator: "\n")
   }
 
   private static func removeLeadingHeader(from lines: inout [String]) {
@@ -96,26 +92,6 @@ enum DafnyComparisonNormalizer {
       guard trimmed.isEmpty || trimmed.hasPrefix("//") else { return }
       lines.removeFirst()
     }
-  }
-
-  private static func removeModuleWrapper(from lines: [String]) throws -> String {
-    guard
-      let first = lines.first?.trimmingCharacters(in: .whitespaces),
-      first.hasPrefix("module "),
-      first.hasSuffix(" {"),
-      lines.last?.trimmingCharacters(in: .whitespaces) == "}"
-    else {
-      throw DafnyComparisonNormalizationError.expectedLemmaSwiftModule
-    }
-
-    return try lines.dropFirst().dropLast().map { line in
-      if line.isEmpty { return "" }
-      guard line.hasPrefix("  ") else {
-        throw DafnyComparisonNormalizationError.invalidModuleIndentation(line)
-      }
-      return String(line.dropFirst(2))
-    }
-    .joined(separator: "\n")
   }
 
   private static func identifierReplacements(
@@ -166,8 +142,6 @@ enum DafnyComparisonNormalizer {
 
 private enum DafnyComparisonNormalizationError: Error {
   case ambiguousIdentifier(String, String, String)
-  case expectedLemmaSwiftModule
-  case invalidModuleIndentation(String)
   case missingCanonicalIdentifier(String)
   case unusedIdentifier(String)
 }

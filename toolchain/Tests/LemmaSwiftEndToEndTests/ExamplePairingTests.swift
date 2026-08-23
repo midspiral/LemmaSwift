@@ -65,7 +65,7 @@ private func expectManifestMetadata(_ manifest: ExamplePairManifest) {
   #expect(manifest.schemaVersion == 3)
   #expect(manifest.lemmaScript.repository == "https://github.com/midspiral/LemmaScript.git")
   #expect(isLowercaseHex(manifest.lemmaScript.revision, count: 40))
-  #expect(manifest.normalization.version == 1)
+  #expect(manifest.normalization.version == 2)
   #expect(!manifest.normalization.ignoredDifferences.isEmpty)
 }
 

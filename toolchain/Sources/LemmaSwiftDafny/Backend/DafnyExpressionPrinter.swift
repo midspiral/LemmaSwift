@@ -256,8 +256,9 @@ struct DafnyExpressionPrinter {
       throw DafnyBackendError.calleeIsStatementForm(symbolID: symbolID, span: span)
     }
     guard let name = callableNames[symbolID] else {
-      // Emission is per file, and each file is its own Dafny module, so a callee outside this
-      // module has no name here. Refusing beats emitting a call that would not resolve.
+      // The complete configured module is named before emission. A missing entry therefore means
+      // the callee lies outside that compilation unit; inventing an import or an assumption would
+      // silently change the proof claim.
       throw DafnyBackendError.calleeOutsideModule(symbolID: symbolID, span: span)
     }
     let rendered = try arguments.map { try render($0) }
@@ -299,8 +300,8 @@ struct DafnyExpressionPrinter {
   }
 }
 
-private extension VerificationExpression {
-  var topLevelConjuncts: [VerificationExpression] {
+extension VerificationExpression {
+  fileprivate var topLevelConjuncts: [VerificationExpression] {
     guard case .binary(let operation, let left, let right, _, _) = kind,
       operation == .logicalAnd
     else { return [self] }

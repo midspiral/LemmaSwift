@@ -44,17 +44,17 @@ default output and aligned its structure; the remaining gap still makes the next
 
 | Example | old checked baseline | current mathematical | LemmaScript `.dfy.gen` |
 |---|---:|---:|---:|
-| Clamp | 31 lines | 21 lines | 16 lines |
-| IsSorted | 67 lines | 26 lines | 23 lines |
-| LinearSearch | 75 lines | 27 lines | 25 lines |
-| Maximum | 70 lines | 28 lines | 23 lines |
-| Parity / Iff | 51 lines | 28 lines | 34 lines |
+| Clamp | 31 lines | 26 lines | 16 lines |
+| IsSorted | 67 lines | 30 lines | 23 lines |
+| LinearSearch | 75 lines | 30 lines | 25 lines |
+| Maximum | 70 lines | 33 lines | 23 lines |
+| Parity / Iff | 51 lines | 30 lines | 34 lines |
 
 Default mathematical generation no longer emits `InInt64`, checked ordinary-arithmetic wrappers,
 `SeqIndex`, `SeqExtensional`, or `SeqAppend`. It also keeps datatypes and callables in their shared
-Swift source order, names method results `res`, and preserves direct return expressions. Its main
-remaining structural divergence is one isolated Dafny module per Swift file, which both indents
-proofs and prevents cross-file resolution.
+Swift source order, names method results `res`, and preserves direct return expressions. Phase 3
+removed the isolated per-file Dafny modules: source-owned declarations now link at the top level of
+one explicit-input project per configured Swift module.
 
 `swiftChecked` still retains boundary clauses, arithmetic wrappers, and generated range
 invariants. Indexing and append are native Dafny syntax; append's length-overflow check is an
@@ -321,9 +321,10 @@ The target pipeline is:
 
 1. Parse every Swift source in the configured module once, then select verification roots from
    parsed annotations rather than text scans.
-2. Resolve the roots and their reachable verified callables and referenced types in one
-   module-wide symbol table. A reachable callable is never silently converted into an external
-   assumption when its verification status is missing.
+2. Treat every `//@ verify` declaration as a root and make all roots visible to one another in one
+   module-wide symbol table. Admit `//@ extern` callables and struct shapes only when a root or an
+   already reachable dependency references them. An unannotated or contract-only callee is never
+   silently converted into an external assumption.
 3. Build one module-wide semantic dependency graph, including mutually recursive groups.
 4. Lower one module-wide Verification IR in which every declaration retains exactly one owning
    Swift source and its authored source order.
@@ -410,14 +411,25 @@ implemented in this repository:
 - Typed and Verification IR carry one mixed declaration sequence, and Dafny emission preserves
   Swift declaration order across datatypes and callables (files remain path-ordered);
 - statement-form methods name their result `res`, freshen it to `res'` when the method's source
-  scope already uses `res`, and emit direct return expressions whenever Dafny permits them; and
+  scope already uses `res`, and emit direct return expressions whenever Dafny permits them;
+- configured Swift modules parse all source files together, retain every file as proof
+  provenance, and resolve selected roots plus reachable trusted/type dependencies; unrelated app
+  declarations do not enlarge the verification subset;
+- the resulting module is lowered once, names and declaration shapes are allocated globally, and
+  every emitted declaration has exactly one source owner;
+- shared support is emitted once per configured module, whose exact proof inputs are listed in a
+  project-local `dfyconfig.toml` and verified in one Dafny invocation;
+- executable method calls nested in expressions are lifted to deterministic left-to-right
+  temporaries while short-circuit and loop-condition evaluation order is preserved;
+- SCC-collapsed dependency closures feed manifest schema 3 hashes, while support, config, and
+  complete module inputs are freshness-checked separately; and
 - `SeqIndex`, `SeqExtensional`, and `SeqAppend` have been removed from generated output.
 
 Phase 1 is implemented and its checked-in proof workspaces have been regenerated. Phase 0 is also
 complete: it has an exhaustive, revision-pinned pair manifest and local LemmaScript
 source/generated snapshots for every standalone example. Token-aware golden signatures compare
-each pair directly, ignoring only the documented provenance, module-wrapper, whitespace, and
-identifier differences; no normalized file copies are stored. A zero-renaming port of
+each pair directly, ignoring only the documented provenance, whitespace, and identifier
+differences; no normalized file copies are stored. A zero-renaming port of
 `distinct_seq_in_set_bound` from LemmaScript's `toposort.dfy` lives as an additions-only block in
 the `IsSorted.dfy` workspace. Its upstream path and exact block digest are pinned in the comparison
 manifest, and an end-to-end test checks both the digest and additions-only property before Dafny
@@ -490,6 +502,17 @@ Phase 5.
 Exit: splitting a verified program across Swift files does not change what can be expressed or
 proved; the module verifies as one Dafny program in which every declaration occurs exactly once;
 and changing a callee invalidates every affected caller without invalidating unrelated modules.
+
+Phase 3 is implemented. Executable Dafny 4.11.0 fixtures cover cross-file calls, cross-file mutual
+recursion, single-owner shared support, duplicate-declaration rejection, explicit project inputs,
+and independent configured-module namespaces. The CLI compiles complete configured modules,
+writes one generated-only support artifact and one exact-input project per module, and verifies
+each project once. Manifest schema 3 records declaration ownership and SCC-aware transitive
+dependency identities; freshness recomputes dependency, module-input, support, and config hashes.
+The checked-in example workspace has been migrated from file-local wrappers and verifies as one
+module project while preserving its hand-written proof addition. The app-scale `Core` fixture also
+pins reachability: its many unrelated unsupported declarations remain complete-module freshness
+inputs without becoming semantic obligations.
 
 ### Phase 4 — Rebuild Swift-checked generation cleanly
 

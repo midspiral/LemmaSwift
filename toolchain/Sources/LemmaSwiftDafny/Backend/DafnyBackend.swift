@@ -14,69 +14,175 @@ public struct DafnyBackend: Sendable {
 
   public init() {}
 
-  /// Emits one `.dfy` for a whole module, or throws naming the first construct it cannot
-  /// represent. Failing closed matters more here than elsewhere: emitting an approximation
-  /// would produce a proof about something other than the Swift it came from.
+  /// Emits a flattened view of one whole module. The workspace uses `emissionPlan(_:)` to keep
+  /// source ownership separate; this form is useful to tests and callers that want one string.
   public func emit(_ module: VerificationModule) throws -> String {
-    var callableNames: [String: String] = [:]
-    for function in module.functions {
-      if let name = DafnyIdentifier.mangled(function.qualifiedName) {
-        callableNames[function.symbolID] = name
+    let rendered = try renderModule(module)
+    let contents =
+      DafnyPrelude.render(rendered.requirements)
+      + rendered.declarations.map(\.text).joined(separator: "\n")
+    return header(for: module, sourceFiles: module.sourceFiles, trusted: module.functions)
+      + "module \(standaloneModuleName(for: module)) {\n"
+      + indented(contents)
+      + "}\n"
+  }
+
+  /// Plans the project from the complete Verification IR before emitting any source artifact.
+  /// Every declaration is rendered once under its Swift source owner; shared requirements are
+  /// emitted once at module scope, and dependency closures are computed through recursive SCCs.
+  public func emissionPlan(_ module: VerificationModule) throws -> DafnyModuleEmissionPlan {
+    let rendered = try renderModule(module)
+    let sourceFiles = Dictionary(
+      module.sourceFiles.map { ($0.sourcePath, $0) }, uniquingKeysWith: { first, _ in first }
+    )
+    let dependencyGraph = DafnyDependencyGraph(module: module)
+    let grouped = Dictionary(grouping: rendered.declarations, by: \.sourcePath)
+    var sourceEmissions: [DafnySourceEmission] = []
+
+    for sourcePath in grouped.keys.sorted() {
+      guard let sourceFile = sourceFiles[sourcePath], let declarations = grouped[sourcePath]
+      else {
+        throw DafnyBackendError.declarationOutsideSourceSet(sourcePath: sourcePath)
       }
+      let symbols = declarations.map(\.symbolID)
+      let trusted = module.functions.filter {
+        $0.sourcePath == sourcePath && $0.isTrusted
+      }
+      sourceEmissions.append(
+        DafnySourceEmission(
+          sourcePath: sourcePath,
+          sourceHash: sourceFile.sourceHash,
+          declarationSymbolIDs: symbols,
+          dependencies: dependencyGraph.dependencies(forOwnedSymbols: symbols),
+          text: header(for: module, sourceFiles: [sourceFile], trusted: trusted)
+            + declarations.map(\.text).joined(separator: "\n")
+        )
+      )
     }
+
+    return DafnyModuleEmissionPlan(
+      moduleName: module.name,
+      integerModel: module.integerModel,
+      supportText: supportHeader(for: module) + DafnyPrelude.render(rendered.requirements),
+      sources: sourceEmissions
+    )
+  }
+
+  private func renderModule(_ module: VerificationModule) throws -> RenderedDafnyModule {
+    let callableNames = try callableNameTable(for: module.functions)
     let statementFormCallees = statementFormSymbols(in: module.functions)
     let knownDatatypes = Set(module.datatypes.map(\.qualifiedName))
-    let companionNames = companionLemmaNames(
+    try validateUserDeclarationNames(
+      functions: module.functions,
+      datatypes: module.datatypes,
+      callableNames: callableNames
+    )
+
+    let provisionalCompanions = companionLemmaNames(
       functions: module.functions,
       callableNames: callableNames,
       datatypes: module.datatypes,
-      statementFormCallees: statementFormCallees
+      statementFormCallees: statementFormCallees,
+      additionalTaken: []
+    )
+    let provisional = try renderDeclarations(
+      module,
+      callableNames: callableNames,
+      companionNames: provisionalCompanions,
+      statementFormCallees: statementFormCallees,
+      knownDatatypes: knownDatatypes
+    )
+    let supportNames = provisional.requirements.declaredNames
+    try validateSupportNames(
+      supportNames,
+      functions: module.functions,
+      datatypes: module.datatypes,
+      callableNames: callableNames
+    )
+    let finalCompanions = companionLemmaNames(
+      functions: module.functions,
+      callableNames: callableNames,
+      datatypes: module.datatypes,
+      statementFormCallees: statementFormCallees,
+      additionalTaken: supportNames
+    )
+    guard finalCompanions != provisionalCompanions else { return provisional }
+    return try renderDeclarations(
+      module,
+      callableNames: callableNames,
+      companionNames: finalCompanions,
+      statementFormCallees: statementFormCallees,
+      knownDatatypes: knownDatatypes
+    )
+  }
+
+  private func renderDeclarations(
+    _ module: VerificationModule,
+    callableNames: [String: String],
+    companionNames: [String: String],
+    statementFormCallees: Set<String>,
+    knownDatatypes: Set<String>
+  ) throws -> RenderedDafnyModule {
+    let datatypeFields = Dictionary(
+      module.datatypes.map { ($0.qualifiedName, $0.fields) },
+      uniquingKeysWith: { first, _ in first }
     )
     var printer = DafnyFunctionPrinter(
       callableNames: callableNames,
       companionNames: companionNames,
       knownDatatypes: knownDatatypes,
-      datatypeFields: Dictionary(
-        module.datatypes.map { ($0.qualifiedName, $0.fields) },
-        uniquingKeysWith: { first, _ in first }
-      ),
+      datatypeFields: datatypeFields,
       statementFormCallees: statementFormCallees,
       integerModel: module.integerModel
     )
-    var renderedDeclarations: [String] = []
-    var namesSeen: [String: String] = [:]
+    registerDatatypeRequirements(
+      module.datatypes,
+      datatypeFields: datatypeFields,
+      integerModel: module.integerModel,
+      requirements: &printer.requirements
+    )
+    var renderedDeclarations: [RenderedDafnyDeclaration] = []
 
     for declaration in module.declarations {
       switch declaration {
       case .datatype(let datatype):
         renderedDeclarations.append(
-          try datatypeDeclaration(datatype, knownDatatypes: knownDatatypes)
+          RenderedDafnyDeclaration(
+            symbolID: datatype.symbolID,
+            sourcePath: datatype.span.file,
+            text: try datatypeDeclaration(datatype, knownDatatypes: knownDatatypes)
+          )
         )
       case .function(let function):
-        if let name = DafnyIdentifier.mangled(function.qualifiedName) {
-          if let existing = namesSeen[name], existing != function.qualifiedName {
-            throw DafnyBackendError.duplicateFunctionName(
-              qualifiedName: function.qualifiedName,
-              other: existing
-            )
-          }
-          namesSeen[name] = function.qualifiedName
-        }
-        renderedDeclarations.append(try printer.render(function))
+        renderedDeclarations.append(
+          RenderedDafnyDeclaration(
+            symbolID: function.symbolID,
+            sourcePath: function.sourcePath,
+            text: try printer.render(function)
+          )
+        )
       }
     }
+    return RenderedDafnyModule(
+      declarations: renderedDeclarations,
+      requirements: printer.requirements
+    )
+  }
 
-    // Every proof file carries its own prelude, and dfyconfig globs the whole tree into one
-    // Dafny program, so the preludes would collide on `AddInt64` and friends the moment a
-    // second file is verified. Wrapping each file in its own Dafny module keeps the names
-    // file-local, which also means a proof file stands alone when read.
-    let contents =
-      DafnyPrelude.render(printer.requirements)
-      + renderedDeclarations.joined(separator: "\n")
-    return header(for: module)
-      + "module \(moduleName(for: module)) {\n"
-      + indented(contents)
-      + "}\n"
+  private func callableNameTable(
+    for functions: [VerificationFunction]
+  ) throws -> [String: String] {
+    var result: [String: String] = [:]
+    for function in functions {
+      guard let name = DafnyIdentifier.mangled(function.qualifiedName) else {
+        throw DafnyBackendError.unrepresentableName(
+          qualifiedName: function.qualifiedName,
+          span: function.span
+        )
+      }
+      result[function.symbolID] = name
+    }
+    return result
   }
 
   /// A declaration needs method form when its own body mutates state, or when it calls another
@@ -94,8 +200,7 @@ public struct DafnyBackend: Sendable {
     while changed {
       changed = false
       for function in functions
-      where !function.forcePure && !symbols.contains(function.symbolID)
-      {
+      where !function.forcePure && !symbols.contains(function.symbolID) {
         guard !function.body.calledSymbolIDs.isDisjoint(with: symbols) else { continue }
         symbols.insert(function.symbolID)
         changed = true
@@ -111,10 +216,12 @@ public struct DafnyBackend: Sendable {
     functions: [VerificationFunction],
     callableNames: [String: String],
     datatypes: [VerificationDatatype],
-    statementFormCallees: Set<String>
+    statementFormCallees: Set<String>,
+    additionalTaken: Set<String>
   ) -> [String: String] {
     var taken = Set(callableNames.values)
     taken.formUnion(datatypes.compactMap { DafnyIdentifier.mangled($0.qualifiedName) })
+    taken.formUnion(additionalTaken)
     var result: [String: String] = [:]
     for function in functions {
       let shape = function.dafnyDeclarationShape(statementFormCallees: statementFormCallees)
@@ -128,6 +235,83 @@ public struct DafnyBackend: Sendable {
       result[function.symbolID] = candidate
     }
     return result
+  }
+
+  private func validateUserDeclarationNames(
+    functions: [VerificationFunction],
+    datatypes: [VerificationDatatype],
+    callableNames: [String: String]
+  ) throws {
+    var owners: [String: String] = [:]
+    for datatype in datatypes {
+      guard let name = DafnyIdentifier.mangled(datatype.qualifiedName) else {
+        throw DafnyBackendError.unrepresentableName(
+          qualifiedName: datatype.qualifiedName,
+          span: datatype.span
+        )
+      }
+      try claim(name: name, owner: datatype.qualifiedName, in: &owners)
+    }
+    for function in functions {
+      guard let name = callableNames[function.symbolID] else {
+        throw DafnyBackendError.unrepresentableName(
+          qualifiedName: function.qualifiedName,
+          span: function.span
+        )
+      }
+      try claim(name: name, owner: function.qualifiedName, in: &owners)
+    }
+  }
+
+  private func validateSupportNames(
+    _ supportNames: Set<String>,
+    functions: [VerificationFunction],
+    datatypes: [VerificationDatatype],
+    callableNames: [String: String]
+  ) throws {
+    var users: [String: String] = [:]
+    for datatype in datatypes {
+      if let name = DafnyIdentifier.mangled(datatype.qualifiedName) {
+        users[name] = datatype.qualifiedName
+      }
+    }
+    for function in functions {
+      if let name = callableNames[function.symbolID] {
+        users[name] = function.qualifiedName
+      }
+    }
+    for name in supportNames.sorted() {
+      if let user = users[name] {
+        throw DafnyBackendError.supportNameCollision(name: name, user: user)
+      }
+    }
+  }
+
+  private func claim(
+    name: String,
+    owner: String,
+    in owners: inout [String: String]
+  ) throws {
+    if let existing = owners[name] {
+      throw DafnyBackendError.duplicateFunctionName(qualifiedName: owner, other: existing)
+    }
+    owners[name] = owner
+  }
+
+  private func registerDatatypeRequirements(
+    _ datatypes: [VerificationDatatype],
+    datatypeFields: [String: [VerificationParameter]],
+    integerModel: VerificationIntegerModel,
+    requirements: inout DafnyPreludeRequirements
+  ) {
+    for field in datatypes.flatMap(\.fields) {
+      if integerModel == .swiftChecked {
+        for integer in DafnyType.integerTypes(in: field.type, datatypes: datatypeFields) {
+          requirements.require(integer)
+        }
+      }
+      if DafnyType.mentionsOptional(field.type) { requirements.requireOptional() }
+    }
   }
 
   /// Names the sources the module was built from, so a proof file can be traced back without
@@ -154,9 +338,53 @@ public struct DafnyBackend: Sendable {
     return "datatype \(name) = \(name)(\(fields.joined(separator: ", ")))\n"
   }
 
-  /// Named after the Swift module and the source file, so a reader can map a Dafny module
-  /// back to the file it came from, and two files never claim the same name.
-  private func moduleName(for module: VerificationModule) -> String {
+  private func header(
+    for module: VerificationModule,
+    sourceFiles: [VerificationSourceFile],
+    trusted: [VerificationFunction]
+  ) -> String {
+    var output = "// Generated by LemmaSwift \(LemmaSwiftVersion.current). Do not edit.\n"
+    output += "// Module: \(module.name)\n"
+    switch module.integerModel {
+    case .mathematical:
+      output += "// Integer model: mathematical; Swift overflow safety not verified.\n"
+    case .swiftChecked:
+      output += "// Integer model: swiftChecked; Swift overflow safety is a proof obligation.\n"
+    }
+    for file in sourceFiles {
+      output += "// Source: \(file.sourcePath) (\(file.sourceHash))\n"
+    }
+
+    // A proof is only as good as what it assumed. Trusted callables are listed in the artifact
+    // itself so a reader sees the holes without consulting anything else.
+    let trustedNames = trusted.filter(\.isTrusted).map(\.qualifiedName).sorted()
+    if !trustedNames.isEmpty {
+      output += "//\n// TRUSTED, NOT PROVED — contracts taken as axioms:\n"
+      for name in trustedNames { output += "//   \(name)\n" }
+    }
+    output += "\n"
+    return output
+  }
+
+  private func supportHeader(for module: VerificationModule) -> String {
+    var output = "// Generated by LemmaSwift \(LemmaSwiftVersion.current). Do not edit.\n"
+    output += "// Module: \(module.name)\n"
+    output += "// Artifact: shared support; included exactly once by dfyconfig.toml.\n"
+    switch module.integerModel {
+    case .mathematical:
+      output += "// Integer model: mathematical; Swift overflow safety not verified.\n"
+    case .swiftChecked:
+      output += "// Integer model: swiftChecked; Swift overflow safety is a proof obligation.\n"
+    }
+    for file in module.sourceFiles {
+      output += "// Source: \(file.sourcePath) (\(file.sourceHash))\n"
+    }
+    return output + "\n"
+  }
+
+  /// The monolithic `emit` convenience remains self-contained. Workspace artifacts deliberately
+  /// do not use this wrapper: their declarations share one project-level default module.
+  private func standaloneModuleName(for module: VerificationModule) -> String {
     let base = DafnyIdentifier.mangled(module.name) ?? "LemmaSwift"
     guard let sourcePath = module.sourceFiles.first?.sourcePath, module.sourceFiles.count == 1
     else { return base }
@@ -171,28 +399,15 @@ public struct DafnyBackend: Sendable {
       .map { $0.isEmpty ? "" : "  \($0)" }
       .joined(separator: "\n")
   }
+}
 
-  private func header(for module: VerificationModule) -> String {
-    var output = "// Generated by LemmaSwift \(LemmaSwiftVersion.current). Do not edit.\n"
-    output += "// Module: \(module.name)\n"
-    switch module.integerModel {
-    case .mathematical:
-      output += "// Integer model: mathematical; Swift overflow safety not verified.\n"
-    case .swiftChecked:
-      output += "// Integer model: swiftChecked; Swift overflow safety is a proof obligation.\n"
-    }
-    for file in module.sourceFiles {
-      output += "// Source: \(file.sourcePath) (\(file.sourceHash))\n"
-    }
+private struct RenderedDafnyDeclaration {
+  let symbolID: String
+  let sourcePath: String
+  let text: String
+}
 
-    // A proof is only as good as what it assumed. Trusted callables are listed in the artifact
-    // itself so a reader sees the holes without consulting anything else.
-    let trusted = module.functions.filter(\.isTrusted).map(\.qualifiedName).sorted()
-    if !trusted.isEmpty {
-      output += "//\n// TRUSTED, NOT PROVED — contracts taken as axioms:\n"
-      for name in trusted { output += "//   \(name)\n" }
-    }
-    output += "\n"
-    return output
-  }
+private struct RenderedDafnyModule {
+  let declarations: [RenderedDafnyDeclaration]
+  let requirements: DafnyPreludeRequirements
 }

@@ -86,27 +86,23 @@ private func normalizedAgainstSurfaceReference(
       IdentifierMapping(swiftName: "renamed", lemmaScript: "original"),
       IdentifierMapping(swiftName: "renamed.value", lemmaScript: "original.x"),
     ],
-    version: 1
+    version: 2
   )
 }
 
 private let lemmaSwiftSurfaceFixture = """
   // LemmaSwift provenance differs.
-  module Example_File {
-    function renamed(value: int): int
-    {
-      value
-    }
+  function renamed(value: int): int
+  {
+    value
   }
   """
 
 private let lemmaSwiftSemanticChangeFixture = """
   // LemmaSwift provenance differs.
-  module Example_File {
-    function renamed(value: int): int
-    {
-      value + 1
-    }
+  function renamed(value: int): int
+  {
+    value + 1
   }
   """
 

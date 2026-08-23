@@ -67,6 +67,7 @@ let package = Package(
       name: "LemmaSwiftEndToEndTests",
       dependencies: [
         "LemmaSwiftCompiler",
+        "LemmaSwiftDafny",
         "LemmaSwiftSwiftFrontend",
         "LemmaSwiftWorkspace",
       ]

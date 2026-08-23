@@ -20,6 +20,34 @@ extension VerificationFunction {
       || contract.decreases?.usesDafnyName(name, callableNames: callableNames) == true
       || body.usesDafnyName(name, callableNames: callableNames)
   }
+
+  fileprivate func methodTemporaryName(
+    index: Int,
+    callableNames: [String: String]
+  ) -> String {
+    var candidate = "callResult\(index)"
+    while usesDafnyName(candidate, callableNames: callableNames) { candidate += "'" }
+    return candidate
+  }
+}
+
+/// Deterministic names for ordered call temporaries. The numeric stem separates generated
+/// temporaries from one another; primes freshen a stem away from every source and generated name
+/// the function already uses.
+struct DafnyTemporaryNameGenerator {
+  let function: VerificationFunction
+  let callableNames: [String: String]
+  private var nextIndex = 0
+
+  init(function: VerificationFunction, callableNames: [String: String]) {
+    self.function = function
+    self.callableNames = callableNames
+  }
+
+  mutating func next() -> String {
+    defer { nextIndex += 1 }
+    return function.methodTemporaryName(index: nextIndex, callableNames: callableNames)
+  }
 }
 
 extension Array where Element == VerificationStatement {

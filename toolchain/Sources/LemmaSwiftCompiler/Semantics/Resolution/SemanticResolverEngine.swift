@@ -37,14 +37,15 @@ struct SemanticResolverEngine {
     validateBundleSchema()
     appendRawDiagnostics()
     let moduleName = resolveModuleName()
+    let verificationBundle = VerificationReachability(rawBundle: rawBundle).filteredBundle()
     // Names are predeclared before their fields resolve: `State` may contain `[Item]`, and a
     // recursive container such as `[Node]` is a valid Swift value type even though neither type
     // can be completed if name lookup waits for the other's fields.
-    nominals.register(nominalStubs(in: rawBundle))
+    nominals.register(nominalStubs(in: verificationBundle))
     // Completed user-defined types are registered before signatures, because a signature may
     // name one and field access needs the finished shape.
-    nominals.register(nominalTypes(in: rawBundle))
-    let signatures = signatureResolver.predeclareSelectedFunctions(in: rawBundle)
+    nominals.register(nominalTypes(in: verificationBundle))
+    let signatures = signatureResolver.predeclareSelectedFunctions(in: verificationBundle)
     // Registered before any body is resolved, so a function may call one declared later in the
     // file — declaration order in Swift does not constrain call order.
     callables.register(
@@ -113,7 +114,8 @@ struct SemanticResolverEngine {
     guard rawBundle.schemaVersion == RawSourceFile.schemaVersion else {
       sink.diagnostic(
         code: "semantic.unsupported-raw-schema",
-        message: "Raw IR schema v\(rawBundle.schemaVersion) is unsupported; expected v\(RawSourceFile.schemaVersion).",
+        message:
+          "Raw IR schema v\(rawBundle.schemaVersion) is unsupported; expected v\(RawSourceFile.schemaVersion).",
         span: nil
       )
       return
@@ -121,7 +123,8 @@ struct SemanticResolverEngine {
     for file in rawBundle.files where file.schemaVersion != RawSourceFile.schemaVersion {
       sink.diagnostic(
         code: "semantic.unsupported-raw-file-schema",
-        message: "Raw source '\(file.sourcePath)' uses schema v\(file.schemaVersion); expected v\(RawSourceFile.schemaVersion).",
+        message:
+          "Raw source '\(file.sourcePath)' uses schema v\(file.schemaVersion); expected v\(RawSourceFile.schemaVersion).",
         span: nil
       )
     }
@@ -138,7 +141,8 @@ struct SemanticResolverEngine {
     if names.count > 1 {
       sink.diagnostic(
         code: "semantic.mixed-modules",
-        message: "A semantic compilation accepts one module at a time; found \(names.sorted().joined(separator: ", ")).",
+        message:
+          "A semantic compilation accepts one module at a time; found \(names.sorted().joined(separator: ", ")).",
         span: nil
       )
     }

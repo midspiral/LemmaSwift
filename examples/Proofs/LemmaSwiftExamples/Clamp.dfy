@@ -3,29 +3,27 @@
 // Integer model: mathematical; Swift overflow safety not verified.
 // Source: Clamp.swift (b974f7903f77c56c3b208024d235d3e27044c66f68d2ac6d5fb1366d2067cdea)
 
-module LemmaSwiftExamples_Clamp {
-  function clamp(value: int, lowerBound: int, upperBound: int): int
-    requires (lowerBound <= upperBound)
-  {
-    if value < lowerBound then lowerBound
-    else if value > upperBound then upperBound
-    else value
+function clamp(value: int, lowerBound: int, upperBound: int): int
+  requires (lowerBound <= upperBound)
+{
+  if value < lowerBound then lowerBound
+  else if value > upperBound then upperBound
+  else value
+}
+by method {
+  var result: int := value;
+  if (result < lowerBound) {
+    result := lowerBound;
   }
-  by method {
-    var result: int := value;
-    if (result < lowerBound) {
-      result := lowerBound;
-    }
-    if (result > upperBound) {
-      result := upperBound;
-    }
-    return result;
+  if (result > upperBound) {
+    result := upperBound;
   }
+  return result;
+}
 
-  lemma clamp_ensures(value: int, lowerBound: int, upperBound: int)
-    requires (lowerBound <= upperBound)
-    ensures (lowerBound <= clamp(value, lowerBound, upperBound))
-    ensures (clamp(value, lowerBound, upperBound) <= upperBound)
-  {
-  }
+lemma clamp_ensures(value: int, lowerBound: int, upperBound: int)
+  requires (lowerBound <= upperBound)
+  ensures (lowerBound <= clamp(value, lowerBound, upperBound))
+  ensures (clamp(value, lowerBound, upperBound) <= upperBound)
+{
 }

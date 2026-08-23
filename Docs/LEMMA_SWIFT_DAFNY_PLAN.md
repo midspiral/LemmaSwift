@@ -12,6 +12,11 @@
 > [GEN.md §7](../GEN.md#7-module-and-artifact-layout): Phase 3 emits every declaration exactly
 > once, emits shared support once per configured Swift module, lists project inputs explicitly,
 > and verifies each configured module as one Dafny program without a per-source import graph.
+> That Phase 3 contract is implemented as of 2026-08-23: module-wide resolution/lowering,
+> source-owned top-level fragments, generated-only shared support, exact-input per-module Dafny
+> projects, ordered statement-call temporaries, and SCC-aware dependency freshness are current
+> behavior. The defect tables and PR sequence below remain an intentionally unedited historical
+> snapshot, not a list of current gaps.
 
 Historical snapshot status (2026-08-17): **pre-1.0, not shippable.** At that time the pipeline was
 severed between Verification IR and Dafny text, and no Dafny had been executed in the repository.

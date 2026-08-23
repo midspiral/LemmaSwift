@@ -140,9 +140,9 @@ enum LemmaSwiftCommand {
 
     check runs the whole pipeline: it resolves and lowers the annotated Swift,
     emits Dafny into the configured proof root, and runs Dafny over it. It exits
-    zero only when Dafny proved every obligation. Naming files narrows what is
-    rendered, which shortens the edit loop; Dafny still verifies the whole tree,
-    because proving part of one says nothing about the rest.
+    zero only when Dafny proved every obligation. Naming a file selects its whole
+    configured module: all module sources are compiled together and that module's
+    complete explicit-input Dafny project is verified.
 
     regen renders without proving. freshness asks whether the committed proofs
     still match their sources, and is what a build gates on.

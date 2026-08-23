@@ -3,33 +3,31 @@
 // Integer model: mathematical; Swift overflow safety not verified.
 // Source: Maximum.swift (f71da1b5340ad171325fb2825c7663d417919e255f1498f64f787fb271411d51)
 
-module LemmaSwiftExamples_Maximum {
-  function maximum(values: seq<int>): int
-    requires (|values| > 0)
+function maximum(values: seq<int>): int
+  requires (|values| > 0)
+{
+}
+by method {
+  var result: int := values[0];
+  var index: nat := 1;
+  while (index < |values|)
+    invariant (1 <= index)
+    invariant (index <= |values|)
+    invariant (forall visited: nat :: ((visited < index) ==> (values[visited] <= result)))
+    invariant (exists visited: nat :: ((visited < index) && (values[visited] == result)))
+    decreases (|values| - index)
   {
-  }
-  by method {
-    var result: int := values[0];
-    var index: nat := 1;
-    while (index < |values|)
-      invariant (1 <= index)
-      invariant (index <= |values|)
-      invariant (forall visited: nat :: ((visited < index) ==> (values[visited] <= result)))
-      invariant (exists visited: nat :: ((visited < index) && (values[visited] == result)))
-      decreases (|values| - index)
-    {
-      if (values[index] > result) {
-        result := values[index];
-      }
-      index := (index + 1);
+    if (values[index] > result) {
+      result := values[index];
     }
-    return result;
+    index := (index + 1);
   }
+  return result;
+}
 
-  lemma maximum_ensures(values: seq<int>)
-    requires (|values| > 0)
-    ensures (forall index: nat :: ((index < |values|) ==> (values[index] <= maximum(values))))
-    ensures (exists index: nat :: ((index < |values|) && (values[index] == maximum(values))))
-  {
-  }
+lemma maximum_ensures(values: seq<int>)
+  requires (|values| > 0)
+  ensures (forall index: nat :: ((index < |values|) ==> (values[index] <= maximum(values))))
+  ensures (exists index: nat :: ((index < |values|) && (values[index] == maximum(values))))
+{
 }

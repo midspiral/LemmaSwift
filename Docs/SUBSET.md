@@ -147,7 +147,8 @@ dialect.
 
 `//@ extern` marks a declaration as trusted: its contract is emitted as a Dafny axiom, so callers
 must discharge its preconditions while nothing checks that the implementation honours what it
-promises. Every generated proof lists its trusted declarations in its own header.
+promises. Its owning generated artifact lists the trusted declaration in its header, and the
+manifest records dependencies from callers in other source files.
 
 `//@ assume` is the other place a proof asserts without checking, and is emitted as
 `assume {:axiom}` so the choice is explicit.
