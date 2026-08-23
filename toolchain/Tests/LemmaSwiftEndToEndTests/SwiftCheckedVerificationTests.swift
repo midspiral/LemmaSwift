@@ -48,6 +48,19 @@ private func runDafny(
   return try DafnyRunner().run(operation, configurationURL: configurationURL)
 }
 
+/// Keeps the compiler from diagnosing deliberate constant trap boundaries while still executing
+/// Swift's own reporting-overflow operations in the compiled test binary.
+@inline(never)
+private func compiledSwiftDivisionRemainderOverflow<T: FixedWidthInteger>(
+  _ left: T,
+  _ right: T
+) -> (division: Bool, remainder: Bool) {
+  (
+    left.dividedReportingOverflow(by: right).overflow,
+    left.remainderReportingOverflow(dividingBy: right).overflow
+  )
+}
+
 private let safeSwiftCheckedSource = """
   public struct ByteRows {
     public let rows: [[UInt8]]
@@ -237,6 +250,223 @@ func trappingSwiftCheckedMatrixRejectsEveryIntendedRuntimeTrap() throws {
   let transcript = verification.stdout + verification.stderr
   #expect(!verification.succeeded, "\(transcript)")
   #expect(transcript.contains("5 errors"), "\(transcript)")
+}
+
+@Test
+func directMinimumAndSafeDivisionRemainderBoundariesVerify() throws {
+  let dafny = try emitSwiftDafny(
+    """
+    //@ pure
+    //@ verify
+    //@ ensures \\result == -9223372036854775808
+    public func directMinimumLiteral() -> Int {
+      return -9_223_372_036_854_775_808
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires left == -9223372036854775808
+    //@ requires right == 1
+    //@ ensures \\result == -9223372036854775808
+    public func divideMinimumByOne(_ left: Int, _ right: Int) -> Int {
+      return left / right
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires left == -9223372036854775808
+    //@ requires right == 1
+    //@ ensures \\result == 0
+    public func remainderMinimumByOne(_ left: Int, _ right: Int) -> Int {
+      return left % right
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires left == 9223372036854775807
+    //@ requires right == -1
+    //@ ensures \\result == -9223372036854775807
+    public func divideMaximumByNegativeOne(_ left: Int, _ right: Int) -> Int {
+      return left / right
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires left == 9223372036854775807
+    //@ requires right == -1
+    //@ ensures \\result == 0
+    public func remainderMaximumByNegativeOne(_ left: Int, _ right: Int) -> Int {
+      return left % right
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires left == -7
+    //@ requires right == 3
+    //@ ensures \\result == -2
+    public func divideNegativeByPositive(_ left: Int, _ right: Int) -> Int {
+      return left / right
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires left == -7
+    //@ requires right == 3
+    //@ ensures \\result == -1
+    public func remainderNegativeByPositive(_ left: Int, _ right: Int) -> Int {
+      return left % right
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires left == 7
+    //@ requires right == -3
+    //@ ensures \\result == -2
+    public func dividePositiveByNegative(_ left: Int, _ right: Int) -> Int {
+      return left / right
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires left == 7
+    //@ requires right == -3
+    //@ ensures \\result == 1
+    public func remainderPositiveByNegative(_ left: Int, _ right: Int) -> Int {
+      return left % right
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires left == -7
+    //@ requires right == -3
+    //@ ensures \\result == 2
+    public func divideNegativeByNegative(_ left: Int, _ right: Int) -> Int {
+      return left / right
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires left == -7
+    //@ requires right == -3
+    //@ ensures \\result == -1
+    public func remainderNegativeByNegative(_ left: Int, _ right: Int) -> Int {
+      return left % right
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires left == 255
+    //@ requires right == 1
+    //@ ensures \\result == 255
+    public func divideMaximumByteByOne(_ left: UInt8, _ right: UInt8) -> UInt8 {
+      return left / right
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires left == 255
+    //@ requires right == 1
+    //@ ensures \\result == 0
+    public func remainderMaximumByteByOne(_ left: UInt8, _ right: UInt8) -> UInt8 {
+      return left % right
+    }
+    """
+  )
+
+  #expect(dafny.contains("(-9223372036854775808)"))
+  #expect(!dafny.contains("NegateInt64(9223372036854775808)"))
+  #expect(dafny.contains("DivideInt64("))
+  #expect(dafny.contains("RemainderInt64("))
+  #expect(dafny.contains("DivideUInt8("))
+  #expect(dafny.contains("RemainderUInt8("))
+
+  let verification = try runDafny(.verify, on: dafny)
+  #expect(verification.succeeded, "\(verification.stdout)\n\(verification.stderr)")
+  #expect(verification.stdout.contains("0 errors"))
+}
+
+@Test
+func divisionAndRemainderRuntimeBoundariesFailClosed() throws {
+  let dafny = try emitSwiftDafny(
+    """
+    //@ pure
+    //@ verify
+    //@ requires right == 0
+    public func divideByZero(_ left: Int, _ right: Int) -> Int {
+      return left / right
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires right == 0
+    public func remainderByZero(_ left: Int, _ right: Int) -> Int {
+      return left % right
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires left == -9223372036854775808
+    //@ requires right == -1
+    public func divideMinimumByNegativeOneDirect(_ left: Int, _ right: Int) -> Int {
+      return left / right
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires left == -9223372036854775808
+    //@ requires right == -1
+    public func remainderMinimumByNegativeOne(_ left: Int, _ right: Int) -> Int {
+      return left % right
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires right == 0
+    public func divideByteByZero(_ left: UInt8, _ right: UInt8) -> UInt8 {
+      return left / right
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires right == 0
+    public func remainderByteByZero(_ left: UInt8, _ right: UInt8) -> UInt8 {
+      return left % right
+    }
+    """
+  )
+
+  let verification = try runDafny(.verify, on: dafny)
+  let transcript = verification.stdout + verification.stderr
+  #expect(!verification.succeeded, "\(transcript)")
+  #expect(transcript.contains("6 errors"), "\(transcript)")
+}
+
+@Test
+func compiledSwiftPinsTheSameDivisionAndRemainderBoundaries() {
+  let directMinimum: Int = -9_223_372_036_854_775_808
+  #expect(directMinimum == Int.min)
+
+  let safeSignedCases: [(left: Int, right: Int, quotient: Int, remainder: Int)] = [
+    (.min, 1, .min, 0),
+    (.max, -1, -.max, 0),
+    (-7, 3, -2, -1),
+    (7, -3, -2, 1),
+    (-7, -3, 2, -1),
+  ]
+  for boundary in safeSignedCases {
+    #expect(boundary.left / boundary.right == boundary.quotient)
+    #expect(boundary.left % boundary.right == boundary.remainder)
+  }
+  #expect(UInt8.max / 1 == UInt8.max)
+  #expect(UInt8.max % 1 == 0)
+
+  let signedZero = compiledSwiftDivisionRemainderOverflow(Int.max, 0)
+  let signedMinimum = compiledSwiftDivisionRemainderOverflow(Int.min, -1)
+  #expect(signedZero.division && signedZero.remainder)
+  #expect(signedMinimum.division && signedMinimum.remainder)
+
+  let byteZero = compiledSwiftDivisionRemainderOverflow(UInt8.max, 0)
+  #expect(byteZero.division && byteZero.remainder)
 }
 
 @Test

@@ -57,6 +57,20 @@ extension SpecificationExpressionParser {
   private mutating func parseUnary(_ token: SpecificationToken) throws -> SpecificationExpression {
     guard case .symbol(let operation) = token.kind else { preconditionFailure() }
     advance()
+    // Match Swift's special literal rule before the positive 2^63 magnitude reaches the Int64
+    // IR carrier. Parenthesising the magnitude does not enter this path, just as it does not make
+    // that otherwise overflowing positive literal valid Swift.
+    if operation == "-", case .integer(let magnitude) = current.kind,
+      ASCII.isInt64MinimumMagnitude(magnitude)
+    {
+      let end = current.end
+      advance()
+      return SpecificationExpression(
+        kind: .integerLiteral,
+        value: String(Int64.min),
+        span: RelativeSourceSpan(startUTF8Offset: token.start, endUTF8Offset: end)
+      )
+    }
     let operand = try parseExpression(minimumPrecedence: 9)
     return SpecificationExpression(
       kind: .unary,

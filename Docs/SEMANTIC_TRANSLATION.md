@@ -126,6 +126,11 @@ still has an in-range precondition, division still requires a nonzero divisor, d
 remainder truncate toward zero, closed ranges retain Swift's construction check, and bitwise
 operations retain fixed-width bit-pattern behavior.
 
+Swift's direct `-9223372036854775808` spelling is parsed as one `Int64.min` literal before the
+positive magnitude reaches the IR's `Int64` carrier. Valid underscore grouping is normalized the
+same way. The value therefore emits directly in both profiles rather than becoming executable
+unary negation; the parenthesized `-(9223372036854775808)` form remains rejected as it is by Swift.
+
 ### 3.2 Swift-checked mode
 
 This profile retains the current explicit encoding of Swift bounds. A Swift integer becomes Dafny

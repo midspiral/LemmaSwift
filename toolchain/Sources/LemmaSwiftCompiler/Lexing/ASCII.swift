@@ -3,6 +3,10 @@
 // Identifier spelling is a lexical fact both languages agree on, which is why it is
 // shared — unlike operator precedence, which each grammar deliberately owns itself.
 enum ASCII {
+  /// The one decimal magnitude that does not fit in `Int64` but does form a valid `Int64`
+  /// literal when Swift applies a directly adjacent prefix minus.
+  private static let int64MinimumMagnitude = "9223372036854775808"
+
   static func isDigit(_ byte: UInt8) -> Bool {
     byte >= 48 && byte <= 57
   }
@@ -37,5 +41,12 @@ enum ASCII {
     }
     guard bytes.allSatisfy({ isDigit($0) || $0 == 95 }) else { return nil }
     return String(decoding: bytes.filter { $0 != 95 }, as: UTF8.self)
+  }
+
+  /// Whether `text` is the positive magnitude in Swift's direct `Int64.min` literal spelling.
+  /// Keeping this beside decimal normalization makes body and specification parsing accept the
+  /// same underscore-grouped forms without admitting any other out-of-range magnitude.
+  static func isInt64MinimumMagnitude(_ text: String) -> Bool {
+    normalizedDecimalDigits(text) == int64MinimumMagnitude
   }
 }

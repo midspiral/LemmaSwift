@@ -48,6 +48,64 @@ func resolvesPureScalarContractsAndLowersOverflowChecks() throws {
 }
 
 @Test
+func carriesTheDirectSignedMinimumAsALiteralThroughTypedAndVerificationIR() throws {
+  let function = makeFunction(
+    symbolID: "Core::minimum()",
+    name: "minimum",
+    parameters: [],
+    returnType: namedType("Int"),
+    annotations: try annotations(
+      "//@ pure",
+      "//@ verify",
+      "//@ ensures \\result == -9223372036854775808"
+    ),
+    bodyTokens: ["{", "return", "-", "9_223_372_036_854_775_808", "}"]
+  )
+
+  let typed = try SemanticResolver().resolveOrThrow(bundle(containing: function))
+  let typedFunction = try #require(typed.functions.first)
+  guard case .return(.some(let typedResult), _) = typedFunction.body.first,
+    case .integerLiteral(let typedValue) = typedResult.kind
+  else {
+    Issue.record("Expected Int.min to reach Typed IR as one integer literal.")
+    return
+  }
+  #expect(typedValue == Int64.min)
+
+  let verification = try VerificationLowerer(integerModel: .swiftChecked).lowerOrThrow(typed)
+  let verificationFunction = try #require(verification.functions.first)
+  guard case .return(.some(let verificationResult), _) = verificationFunction.body.first,
+    case .integerLiteral(let verificationValue) = verificationResult.kind
+  else {
+    Issue.record("Expected Int.min to reach Verification IR as one integer literal.")
+    return
+  }
+  #expect(verificationValue == Int64.min)
+}
+
+@Test
+func doesNotFoldParenthesizedOrLargerOutOfRangeMagnitudes() throws {
+  let cases = [
+    ("parenthesized", ["-", "(", "9223372036854775808", ")"]),
+    ("tooSmall", ["-", "9223372036854775809"]),
+  ]
+  for (name, expressionTokens) in cases {
+    let function = makeFunction(
+      symbolID: "Core::\(name)()",
+      name: name,
+      parameters: [],
+      returnType: namedType("Int"),
+      annotations: try annotations("//@ verify"),
+      bodyTokens: ["{", "return"] + expressionTokens + ["}"]
+    )
+
+    let result = SemanticResolver().resolve(bundle(containing: function))
+    #expect(!result.succeeded)
+    #expect(result.diagnostics.contains { $0.code == "semantic.expression.unsupported" })
+  }
+}
+
+@Test
 func resolvesSequenceCountAndSubscriptInContractsAndBodies() throws {
   let function = makeFunction(
     symbolID: "Core::at(_:_:)",

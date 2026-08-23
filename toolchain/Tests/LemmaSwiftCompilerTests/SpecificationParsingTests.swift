@@ -108,6 +108,19 @@ func acceptsReadableDecimalSeparators() throws {
 }
 
 @Test
+func foldsOnlyTheDirectSignedMinimumSpellingIntoALiteral() throws {
+  for spelling in ["-9223372036854775808", "-9_223_372_036_854_775_808"] {
+    let expression = try SpecificationParser().parse(spelling)
+    #expect(expression.kind == .integerLiteral)
+    #expect(expression.value == String(Int64.min))
+  }
+
+  let parenthesisedMagnitude = try SpecificationParser().parse("-(9223372036854775808)")
+  #expect(parenthesisedMagnitude.kind == .unary)
+  #expect(parenthesisedMagnitude.children.first?.value == "9223372036854775808")
+}
+
+@Test
 func rejectsMisplacedDecimalSeparators() {
   #expect(throws: SpecificationParseError.self) {
     try SpecificationParser().parse("value <= 100__000")

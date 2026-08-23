@@ -204,7 +204,7 @@ The positive and negative modules are now permanent regression tests in
 [SwiftCheckedVerificationTests.swift](toolchain/Tests/LemmaSwiftEndToEndTests/SwiftCheckedVerificationTests.swift).
 The safe fixture must pass the actual verifier and report zero audit findings; the trap fixture
 must make the actual verifier report all five intended errors. The subset-type experiments remain
-throwaway design fixtures. Compiled-Swift differential boundaries are still outstanding under
+throwaway design fixtures. Bitwise and shift differential boundaries are still outstanding under
 SWC-007.
 
 ### 5.4 Recursive carrier matrix
@@ -221,6 +221,25 @@ target-language feasibility fixture. The permanent matrix covers:
 The generated validity declarations are least predicates with only positive recursive uses. This
 handles every admitted sequence/optional nesting without an axiom or a fragile syntactic
 termination guess.
+
+### 5.5 Direct minimum and division/remainder boundary matrix
+
+The permanent boundary matrix now sends the direct decimal and underscore-grouped `Int.min`
+spellings through the Swift frontend, both IR layers, and Dafny. The safe verifier fixture covers:
+
+- `Int.min / 1` and `Int.min % 1`;
+- `Int.max / -1` and `Int.max % -1`;
+- every sign combination needed to pin truncation toward zero and the dividend-signed remainder;
+  and
+- `UInt8.max / 1` and `UInt8.max % 1`.
+
+Dafny accepts that module with zero errors. A paired negative module fixes the divisor to zero for
+both operations and both admitted integer types, and fixes signed operands to `Int.min` and `-1`
+for both operations. Dafny reports exactly the six intended helper-precondition failures.
+
+The test binary also executes the same safe operations in compiled Swift. Its reporting-overflow
+operations confirm all six trap boundaries, so division and remainder no longer depend on a
+target-language-only expectation.
 
 ## 6. Confirmed issues and resolutions
 
@@ -268,18 +287,19 @@ the module project loads each declaration once and verifies the component togeth
 mode emits no predicate for an integer-only recursive carrier, so it does not accidentally narrow
 that abstraction, but it does recursively preserve restrictions such as the ASCII string model.
 
-### SWC-002 — the direct `Int.min` literal is rejected
+### SWC-002 — the direct `Int.min` literal is rejected — resolved
 
-Severity: medium; valid-source coverage and boundary testing.
+Historical severity: medium. Resolved 2026-08-23.
 
-Swift accepts `-9223372036854775808` as an `Int` literal. LemmaSwift parses the positive magnitude
-first, cannot store `9223372036854775808` in its `Int64` literal node, and reports the token as
-outside the subset. This affects executable bodies and annotations even though `Int.min` is the
-most important checked-division boundary.
+Swift accepts `-9223372036854775808` as an `Int` literal. The old parser read the positive
+magnitude first, could not store `9223372036854775808` in its `Int64` literal node, and reported
+the token as outside the subset.
 
-Fix: recognize the one signed-minimum spelling as a literal during prefix parsing and carry the
-already-negated `Int64.min` value into Typed and Verification IR. It must not be emitted as a
-runtime negation of an unrepresentable positive value.
+Body and specification prefix parsing now recognize exactly that directly prefixed decimal
+magnitude, including valid underscore grouping, and carry the already-negative `Int64.min` value
+through Typed and Verification IR. It emits as a negative literal rather than runtime negation,
+so `swiftChecked` does not invent a trap for forming `Int.min`. The broader
+`-(9223372036854775808)` shape remains rejected, matching Swift.
 
 ### SWC-003 — valid Swift shift counts are deliberately excluded
 
@@ -362,16 +382,15 @@ Severity: medium; assurance.
 
 The core audit matrix in §5 is now checked in and invokes Dafny for both acceptance and rejection.
 It covers the arithmetic helpers, append, nested integer carriers, direct and loop conditions,
-short-circuiting, and a zero-finding trust audit. Much of the historical `swiftChecked` corpus
-still asserts strings, however, and there is no differential boundary suite against compiled
-Swift.
+short-circuiting, and a zero-finding trust audit. Division and remainder now also have a permanent
+Dafny/compiled-Swift boundary matrix. Much of the historical `swiftChecked` corpus still asserts
+strings, however, and bitwise and shift boundaries have not been compared against compiled Swift.
 
 Remaining work:
 
 1. add actual-prover acceptance and rejection fixtures for the remaining trapping constructs,
    including subscripting and closed ranges;
-2. compare division, remainder, bitwise operations, and shifts against compiled Swift boundary
-   cases.
+2. compare bitwise operations and shifts against compiled Swift boundary cases.
 
 ## 7. What is not currently an issue
 
@@ -391,12 +410,11 @@ Remaining work:
 
 ## 8. Recommended sequence
 
-1. Admit the direct `Int.min` literal and pin all division/remainder boundaries.
-2. Make checked helper contracts self-contained.
-3. Improve source provenance for Dafny failures.
-4. Complete the compiled-Swift differential matrix, expanding shift counts only if the case
-   studies need them.
-5. Run the mathematical and checked case studies, measure the proof costs in SWC-006, and revisit
+1. Make checked helper contracts self-contained.
+2. Improve source provenance for Dafny failures.
+3. Complete the remaining actual-prover trap fixtures and compiled-Swift differential matrix.
+   Expand shift counts only if the case studies need them.
+4. Run the mathematical and checked case studies, measure the proof costs in SWC-006, and revisit
    subset types only with that evidence.
 
 The default decision remains: retain the existing checked helpers. A future encoding must prove

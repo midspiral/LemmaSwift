@@ -121,9 +121,9 @@ Arithmetic (`+ - * / %`, unary `-`), bitwise AND (`&`), left shift (`<<`), compa
 `||`, `!`, calls to verified functions, sequence `count`/`length` and subscripting, struct field
 reads, and instance dispatch. Decimal integer literals may use Swift-style `_` separators.
 
-The direct signed-minimum spelling `-9223372036854775808` currently exceeds the parser's positive
-literal carrier before unary `-` is applied and is rejected, although Swift accepts it. This is
-tracked as SWC-002 in [DESIGN_SWIFT_CHECKED.md](../DESIGN_SWIFT_CHECKED.md).
+The direct signed-minimum spelling `-9223372036854775808`, including valid underscore grouping,
+is recognized as one literal and is not treated as runtime negation. Parenthesizing its positive
+magnitude as `-(9223372036854775808)` remains outside the subset, matching Swift's rejection.
 
 Bitwise operations use the integer type's fixed-width bit pattern, including signed two's
 complement conversion. Left shift currently admits only `0 <= amount < bitWidth`; proving that
