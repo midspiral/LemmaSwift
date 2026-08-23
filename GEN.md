@@ -534,6 +534,11 @@ subset-type rewrite.
 - Measure proof size, verification time, and handwritten proof friction on the case studies before
   reconsidering subset types.
 
+The core SWC-007 audit matrix is now executable: its safe arithmetic, bitwise, control-flow,
+append, and nested-carrier fixture must verify with zero audit findings, while its five deliberate
+traps must all be rejected. Subscripting and closed-range fixtures, compiled-Swift differential
+boundaries, and the recursive-carrier diagnostic remain.
+
 Exit: the existing `swiftChecked` claim has a permanent executable evidence matrix; every admitted
 value shape terminates compilation or fails with a source diagnostic; and any representation
 change is supported by a measured case-study improvement rather than output aesthetics alone.

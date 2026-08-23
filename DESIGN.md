@@ -679,7 +679,7 @@ Deliberately recorded rather than papered over. Each is a design commitment not 
 | **Diagnostics have string codes, not stable `LSW####` codes**, and no generated catalogue | Codes can be renamed silently; no `Docs/DIAGNOSTICS.md` | throughout |
 | **Recursive carrier bounds are expanded without cycle detection.** A Swift-valid struct containing `[Self]` exits generation with status 139 | Recursive values crash instead of verifying or failing closed; see SWC-001 | `DafnyType.integerPositions`, `DafnyType.integerTypes` |
 | **Checked-operation failures have no Swift source map.** Dafny reports the generated helper call and support precondition | Users must manually trace an overflow obligation back to the source operator; see SWC-004 | Dafny emission and runner |
-| **The `swiftChecked` operator matrix is not a permanent prover/differential suite.** Most historical checks pin emitted text | A backend change can retain the expected spelling while changing boundary behavior; see SWC-007 | end-to-end tests |
+| **The `swiftChecked` core Dafny matrix is permanent, but the compiled-Swift differential and remaining trap matrix are incomplete.** Most historical checks still pin emitted text | A backend change can retain the expected spelling while changing an uncovered boundary behavior; see SWC-007 | end-to-end tests |
 | **`check-generation-drift.sh` cannot fail.** It diffs `example/Wordle.xcodeproj`, which `.gitignore` excludes | A green light wired to nothing | `scripts/check-generation-drift.sh` |
 | **CI installs Dafny via Homebrew**, not from a checksummed pinned archive; GitHub Actions are floating tags, not commit SHAs | Supply-chain substitution would not fail loudly | `.github/workflows/ci.yml` |
 

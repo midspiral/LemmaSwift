@@ -15,9 +15,10 @@ array bounds, conditions, short-circuit expressions, or loop conditions in the c
 non-recursive subset. The helper representation is more verbose than mathematical mode, but that
 alone is not a reason to replace it.
 
-Work on `swiftChecked` should first fix the confirmed issues in §6 and turn the exploratory
-validation in §5 into permanent tests. A different representation should be adopted only if it
-has a measured proof-usability or correctness advantage on the case studies.
+Work on `swiftChecked` should continue from the permanent core validation matrix described in §5,
+fix the confirmed issues in §6, and complete the remaining boundary tests. A different
+representation should be adopted only if it has a measured proof-usability or correctness
+advantage on the case studies.
 
 ## 2. Proof claim
 
@@ -199,8 +200,12 @@ the generated helper preconditions or append assertion, not unrelated postcondit
 - A larger subset-type feasibility fixture verified **56 obligations, 0 errors**. The alternative
   is possible; the audit does not establish that it is better.
 
-These were throwaway design fixtures, not committed regression tests. Making the evidence
-persistent is itself issue SWC-007.
+The positive and negative modules are now permanent regression tests in
+[SwiftCheckedVerificationTests.swift](toolchain/Tests/LemmaSwiftEndToEndTests/SwiftCheckedVerificationTests.swift).
+The safe fixture must pass the actual verifier and report zero audit findings; the trap fixture
+must make the actual verifier report all five intended errors. The subset-type experiments remain
+throwaway design fixtures. Compiled-Swift differential boundaries and the recursive-carrier
+diagnostic are still outstanding under SWC-007.
 
 ## 6. Confirmed issues
 
@@ -323,21 +328,23 @@ logically necessary with unbounded Dafny representations, but it:
 These are real costs, not a correctness defect. Compare proof size, verification time, and manual
 proof edits on Equality, EvenTab, and Todo before choosing subset types or another representation.
 
-### SWC-007 — checked semantics lack a permanent executable matrix
+### SWC-007 — the permanent executable matrix is incomplete
 
 Severity: medium; assurance.
 
-Existing tests cover range traversal and pin generated helper text, but much of the historical
-`swiftChecked` end-to-end corpus asserts strings rather than invoking Dafny. The audit matrix in
-§5 is not yet checked in, and there is no differential boundary suite against compiled Swift.
+The core audit matrix in §5 is now checked in and invokes Dafny for both acceptance and rejection.
+It covers the arithmetic helpers, append, nested integer carriers, direct and loop conditions,
+short-circuiting, and a zero-finding trust audit. Much of the historical `swiftChecked` corpus
+still asserts strings, however, and there is no differential boundary suite against compiled
+Swift.
 
-Fix:
+Remaining work:
 
-1. add positive and negative Dafny fixtures for every admitted trapping operator and placement;
-2. assert short-circuit and loop-condition behavior with the actual prover;
-3. compare division, remainder, bitwise operations, and shifts against compiled Swift boundary
+1. add actual-prover acceptance and rejection fixtures for the remaining trapping constructs,
+   including subscripting and closed ranges;
+2. compare division, remainder, bitwise operations, and shifts against compiled Swift boundary
    cases; and
-4. add a regression test requiring a diagnostic, never a crash, for recursive carriers.
+3. add a regression test requiring a diagnostic, never a crash, for recursive carriers.
 
 ## 7. What is not currently an issue
 
@@ -355,14 +362,14 @@ Fix:
 
 ## 8. Recommended sequence
 
-1. Commit the executable validation matrix from SWC-007.
-2. Make recursive carriers fail closed with a diagnostic, then design full recursive validity as
+1. Make recursive carriers fail closed with a diagnostic, then design full recursive validity as
    part of the subset expansion needed by Equality.
-3. Admit the direct `Int.min` literal and pin all division/remainder boundaries.
-4. Make checked helper contracts self-contained.
-5. Improve source provenance for Dafny failures.
-6. Expand shift counts only if the case studies need them.
-7. Run the mathematical and checked case studies, measure the proof costs in SWC-006, and revisit
+2. Admit the direct `Int.min` literal and pin all division/remainder boundaries.
+3. Make checked helper contracts self-contained.
+4. Improve source provenance for Dafny failures.
+5. Complete the compiled-Swift differential matrix, expanding shift counts only if the case
+   studies need them.
+6. Run the mathematical and checked case studies, measure the proof costs in SWC-006, and revisit
    subset types only with that evidence.
 
 The default decision remains: retain the existing checked helpers. A future encoding must prove
