@@ -151,14 +151,18 @@ precondition is the corresponding runtime-safety condition:
 
 ```dafny
 function AddInt64(left: int, right: int): int
+  requires InInt64(left)
+  requires InInt64(right)
   requires InInt64(left + right)
 {
   left + right
 }
 ```
 
-Thus a body expression `value + 1` becomes `AddInt64(value, 1)`, and Dafny must prove that the
-result fits. The helper encoding is the current design baseline. The
+Thus a body expression `value + 1` becomes `AddInt64(value, 1)`, and Dafny must prove both operands
+are Swift values and that the result fits. Subtract, multiply, and negate state the same complete
+domain locally; division, remainder, bitwise, and shift helpers already do so. The helper encoding
+is the current design baseline. The
 [Swift-checked design audit](../DESIGN_SWIFT_CHECKED.md) validates its core behavior, records its
 confirmed limitations, and explains why a boundary-only subset-type replacement would miss
 intermediate overflow.

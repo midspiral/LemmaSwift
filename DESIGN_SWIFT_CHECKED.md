@@ -88,6 +88,8 @@ runtime check:
 
 ```dafny
 function AddInt64(left: int, right: int): int
+  requires InInt64(left)
+  requires InInt64(right)
   requires InInt64(left + right)
 {
   left + right
@@ -100,7 +102,7 @@ subtraction.
 
 | Swift operation | Dafny encoding |
 |---|---|
-| `+`, `-`, `*`, unary `-` | checked helper requiring the result to fit |
+| `+`, `-`, `*`, unary `-` | checked helper requiring bounded operands and a fitting result |
 | `/`, `%` | truncation-toward-zero helper; nonzero divisor and `Int.min / -1` obligations |
 | `&` | fixed-width bit-vector helper |
 | `<<` | fixed-width helper, currently restricted to `0 <= amount < bitWidth` |
@@ -241,6 +243,19 @@ The test binary also executes the same safe operations in compiled Swift. Its re
 operations confirm all six trap boundaries, so division and remainder no longer depend on a
 target-language-only expectation.
 
+### 5.6 Checked-helper operand-domain matrix
+
+Add, subtract, multiply, and negate now state their complete input domains explicitly. Binary
+helpers require both operands to satisfy the corresponding `In<Type>` predicate before requiring
+the mathematical result to fit; negate requires its operand before requiring its negation to fit.
+Division, remainder, bitwise, and shift helpers already carried operand-domain preconditions.
+
+A permanent target-language regression calls the four ordinary helpers seven ways: each binary
+operand position and the negate operand receive an out-of-domain mathematical integer chosen so
+the operation's result still fits. Dafny reports exactly seven failures. The full generated
+positive suite continues to verify, showing that admitted parameters, literals, intermediate
+results, calls, collection elements, and loop-carried values establish the strengthened domain.
+
 ## 6. Confirmed issues and resolutions
 
 No confirmed issue below shows an unsafe ordinary arithmetic program being accepted. They are
@@ -340,25 +355,24 @@ Fix: preserve a generated-line-to-`SourceSpan` map, or emit stable source marker
 Dafny diagnostics before presenting them. The original Dafny transcript may still be retained for
 debugging.
 
-### SWC-005 — ordinary helper contracts do not constrain their operands
+### SWC-005 — ordinary helper contracts do not constrain their operands — resolved
 
-Severity: low today; soundness hardening for future extensions and handwritten additions.
+Historical severity: low. Resolved 2026-08-23.
 
-`AddInt64`, `SubtractInt64`, `MultiplyInt64`, and `NegateInt64` require only that their result fit.
-For example, Dafny verifies:
+`AddInt64`, `SubtractInt64`, `MultiplyInt64`, and `NegateInt64` formerly required only that their
+result fit. For example, Dafny verified:
 
 ```dafny
 AddInt64(Int64Max + 1, -1) == Int64Max
 ```
 
-even though the left operand is not a Swift `Int`. Generated programs remain protected because
-all admitted value origins are supposed to establish their range first, and division/remainder
-already require bounded operands. The ordinary helper contracts nevertheless depend on that
-global invariant instead of stating their own domain.
+even though the left operand is not a Swift `Int`. Generated programs were protected only by the
+global invariant that every admitted value origin established its range.
 
-Fix: add operand-range preconditions to every checked helper and prove that existing generated
-call sites discharge them. This is redundant in a correct pipeline, which is exactly why it is a
-cheap defense against a future missing value-origin obligation.
+The ordinary helpers now require every operand to be bounded as well as requiring the result to
+fit. The seven-case negative regression in §5.6 proves the old hole is closed, while the complete
+generated test suite proves existing call sites discharge the stronger contracts. This redundant
+local check is a defense against any future missing value-origin obligation.
 
 ### SWC-006 — range facts enlarge the handwritten proof surface
 
@@ -410,11 +424,10 @@ Remaining work:
 
 ## 8. Recommended sequence
 
-1. Make checked helper contracts self-contained.
-2. Improve source provenance for Dafny failures.
-3. Complete the remaining actual-prover trap fixtures and compiled-Swift differential matrix.
+1. Improve source provenance for Dafny failures.
+2. Complete the remaining actual-prover trap fixtures and compiled-Swift differential matrix.
    Expand shift counts only if the case studies need them.
-4. Run the mathematical and checked case studies, measure the proof costs in SWC-006, and revisit
+3. Run the mathematical and checked case studies, measure the proof costs in SWC-006, and revisit
    subset types only with that evidence.
 
 The default decision remains: retain the existing checked helpers. A future encoding must prove

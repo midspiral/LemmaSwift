@@ -45,6 +45,43 @@ func sharedPreludeDefinitionsMatchLemmaScriptNamesAndContracts() {
 }
 
 @Test
+func ordinaryCheckedHelpersConstrainEveryOperandAndTheirResult() {
+  let int64 = DafnyIntegerType(bits: 64, isSigned: true)
+  var requirements = DafnyPreludeRequirements()
+  for operation in [
+    DafnyCheckedOperator.Operation.add,
+    .subtract,
+    .multiply,
+    .negate,
+  ] {
+    requirements.require(DafnyCheckedOperator(operation: operation, type: int64))
+  }
+
+  let prelude = DafnyPrelude.render(requirements)
+  for (name, symbol) in [("Add", "+"), ("Subtract", "-"), ("Multiply", "*")] {
+    #expect(
+      prelude.contains(
+        """
+        function \(name)Int64(left: int, right: int): int
+          requires InInt64(left)
+          requires InInt64(right)
+          requires InInt64(left \(symbol) right)
+        """
+      )
+    )
+  }
+  #expect(
+    prelude.contains(
+      """
+      function NegateInt64(value: int): int
+        requires InInt64(value)
+        requires InInt64(-value)
+      """
+    )
+  )
+}
+
+@Test
 func emitsOnlyProvenanceForAModuleWithNothingToProve() throws {
   let dafny = try DafnyBackend().emit(VerificationModule(name: "Core", sourceFiles: []))
 

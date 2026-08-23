@@ -4,9 +4,10 @@
 
 import Foundation
 import LemmaSwiftCompiler
-import LemmaSwiftDafny
 import LemmaSwiftSwiftFrontend
 import Testing
+
+@testable import LemmaSwiftDafny
 
 private func emitSwiftDafny(
   _ source: String,
@@ -250,6 +251,93 @@ func trappingSwiftCheckedMatrixRejectsEveryIntendedRuntimeTrap() throws {
   let transcript = verification.stdout + verification.stderr
   #expect(!verification.succeeded, "\(transcript)")
   #expect(transcript.contains("5 errors"), "\(transcript)")
+}
+
+@Test
+func ordinaryCheckedHelpersRejectOutOfDomainOperandsEvenWhenTheResultFits() throws {
+  let int64 = DafnyIntegerType(bits: 64, isSigned: true)
+  var requirements = DafnyPreludeRequirements()
+  for operation in [
+    DafnyCheckedOperator.Operation.add,
+    .subtract,
+    .multiply,
+    .negate,
+  ] {
+    requirements.require(DafnyCheckedOperator(operation: operation, type: int64))
+  }
+  let dafny =
+    DafnyPrelude.render(requirements)
+      + """
+      function invalidAddLeft(): int {
+        AddInt64(Int64Max + 1, -1)
+      }
+
+      function invalidAddRight(): int {
+        AddInt64(Int64Max, Int64Min - 1)
+      }
+
+      function invalidSubtractLeft(): int {
+        SubtractInt64(Int64Max + 1, 1)
+      }
+
+      function invalidSubtractRight(): int {
+        SubtractInt64(Int64Min, Int64Min - 1)
+      }
+
+      function invalidMultiplyLeft(): int {
+        MultiplyInt64(Int64Max + 1, 0)
+      }
+
+      function invalidMultiplyRight(): int {
+        MultiplyInt64(0, Int64Max + 1)
+      }
+
+      function invalidNegateOperand(): int {
+        NegateInt64(Int64Max + 1)
+      }
+      """
+
+  let verification = try runDafny(.verify, on: dafny)
+  let transcript = verification.stdout + verification.stderr
+  #expect(!verification.succeeded, "\(transcript)")
+  #expect(transcript.contains("7 errors"), "\(transcript)")
+}
+
+@Test
+func generatedOperandOriginsDischargeSelfContainedHelperContracts() throws {
+  let dafny = try emitSwiftDafny(
+    """
+    public struct Box {
+      public let value: Int
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires -10 <= value && value <= 10
+    //@ ensures \\result == value + 1
+    public func boundedIncrement(_ value: Int) -> Int {
+      return value + 1
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires -10 <= base && base <= 10
+    //@ requires values.length > 0
+    //@ requires -10 <= values[0] && values[0] <= 10
+    //@ requires -10 <= box.value && box.value <= 10
+    public func combineOrigins(_ base: Int, _ values: [Int], _ box: Box) -> Int {
+      let fromCall = boundedIncrement(base)
+      let fromCarriers = values[0] + box.value
+      return fromCall + fromCarriers
+    }
+    """
+  )
+
+  #expect(dafny.contains("AddInt64(values[0], box.value)"))
+  #expect(dafny.contains("AddInt64(fromCall, fromCarriers)"))
+  let verification = try runDafny(.verify, on: dafny)
+  #expect(verification.succeeded, "\(verification.stdout)\n\(verification.stderr)")
+  #expect(verification.stdout.contains("0 errors"))
 }
 
 @Test

@@ -151,6 +151,8 @@ enum DafnyPrelude {
       let symbol = operation.operation == .add ? "+" : operation.operation == .subtract ? "-" : "*"
       return """
         function \(operation.name)(left: int, right: int): int
+          requires In\(type.name)(left)
+          requires In\(type.name)(right)
           requires In\(type.name)(left \(symbol) right)
         {
           left \(symbol) right
@@ -161,6 +163,7 @@ enum DafnyPrelude {
     case .negate:
       return """
         function \(operation.name)(value: int): int
+          requires In\(type.name)(value)
           requires In\(type.name)(-value)
         {
           -value

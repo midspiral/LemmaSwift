@@ -540,7 +540,9 @@ have matching safe and trapping Dafny fixtures plus compiled-Swift boundary test
 and closed-range fixtures and the bitwise/shift differential boundaries remain. Recursive
 carriers are implemented with least validity predicates and are verified for self recursion,
 mutual recursion across files, nested array/optional wrappers, construction, projection, both
-integer profiles, and a zero-finding audit.
+integer profiles, and a zero-finding audit. Ordinary checked helpers now require bounded operands
+as well as fitting results; a seven-case negative Dafny regression proves those local domains are
+effective while the complete positive suite continues to verify.
 
 Exit: the existing `swiftChecked` claim has a permanent executable evidence matrix; every admitted
 value shape terminates compilation or fails with a source diagnostic; and any representation
