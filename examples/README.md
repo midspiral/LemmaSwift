@@ -16,6 +16,7 @@ source and generated proof is paired with exact, revision-pinned LemmaScript sou
 snapshots. The manifest also records identifier mappings and known differences, including the
 `AppendOne.swift` pairing with LemmaScript's record-wrapped `nestedPush` append case. See
 [`Comparison/README.md`](Comparison/README.md) for the update rules.
+Normalized goldens are compact signatures in that manifest, not another copy of either output.
 
 From the repository root:
 

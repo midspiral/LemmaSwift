@@ -365,8 +365,9 @@ implemented in this repository:
 
 Phase 1 is implemented and its checked-in proof workspaces have been regenerated. Phase 0 now has
 an exhaustive, revision-pinned pair manifest and local LemmaScript source/generated snapshots for
-every standalone example. Normalized golden comparisons and proof-port fixtures remain
-outstanding.
+every standalone example. Token-aware golden signatures compare each pair directly, ignoring only
+the documented provenance, module-wrapper, whitespace, and identifier differences; no normalized
+file copies are stored. The hand-written proof-addition port remains outstanding.
 
 ### Phase 0 — Establish the comparison baseline
 

@@ -2,19 +2,24 @@ import Foundation
 import LemmaSwiftCompiler
 import Testing
 
-private struct ExamplePairManifest: Decodable {
+struct ExamplePairManifest: Decodable {
   let schemaVersion: Int
   let lemmaScript: LemmaScriptPin
+  let normalization: ComparisonNormalizationPolicy
   let pairs: [ExamplePair]
 }
 
-private struct LemmaScriptPin: Decodable {
+struct LemmaScriptPin: Decodable {
   let repository: String
   let revision: String
-  let commonDifferences: [String]
 }
 
-private struct ExamplePair: Decodable {
+struct ComparisonNormalizationPolicy: Decodable {
+  let version: Int
+  let ignoredDifferences: [String]
+}
+
+struct ExamplePair: Decodable {
   let id: String
   let swiftSource: String
   let swiftGenerated: String
@@ -24,9 +29,10 @@ private struct ExamplePair: Decodable {
   let lemmaScriptGeneratedSHA256: String
   let identifierMap: [IdentifierMapping]
   let knownDifferences: [String]
+  let normalizedComparison: NormalizedComparisonExpectation
 }
 
-private struct IdentifierMapping: Decodable {
+struct IdentifierMapping: Decodable {
   let swiftName: String
   let lemmaScript: String
 
@@ -36,78 +42,54 @@ private struct IdentifierMapping: Decodable {
   }
 }
 
+struct NormalizedComparisonExpectation: Decodable {
+  let sha256: String
+  let swiftTokenCount: Int
+  let lemmaScriptTokenCount: Int
+  let editDistance: Int
+}
+
 @Test
 func everyExampleHasAPinnedLemmaScriptPair() throws {
   let examplesRoot = repositoryRoot().appending(path: "examples", directoryHint: .isDirectory)
-  let manifestURL = examplesRoot.appending(path: "Comparison/pairs.json")
-  let manifest = try JSONDecoder().decode(
-    ExamplePairManifest.self,
-    from: Data(contentsOf: manifestURL)
-  )
-
-  #expect(manifest.schemaVersion == 1)
-  #expect(manifest.lemmaScript.repository == "https://github.com/midspiral/LemmaScript.git")
-  #expect(isLowercaseHex(manifest.lemmaScript.revision, count: 40))
-  #expect(!manifest.lemmaScript.commonDifferences.isEmpty)
-
-  let pairIDs = manifest.pairs.map(\.id)
-  #expect(Set(pairIDs).count == pairIDs.count)
-  #expect(Set(manifest.pairs.map(\.lemmaScriptSource)).count == manifest.pairs.count)
-  #expect(Set(manifest.pairs.map(\.lemmaScriptGenerated)).count == manifest.pairs.count)
-
-  let pairedSwiftSources = Set(manifest.pairs.map(\.swiftSource))
-  let pairedSwiftGenerated = Set(manifest.pairs.map(\.swiftGenerated))
-  let swiftSources = try examplePaths(
-    below: examplesRoot.appending(
-      path: "Sources/LemmaSwiftExamples",
-      directoryHint: .isDirectory
-    ),
-    relativeToExamples: "Sources/LemmaSwiftExamples",
-    suffix: ".swift"
-  )
-  let swiftGenerated = try examplePaths(
-    below: examplesRoot.appending(
-      path: "Proofs/LemmaSwiftExamples",
-      directoryHint: .isDirectory
-    ),
-    relativeToExamples: "Proofs/LemmaSwiftExamples",
-    suffix: ".dfy.gen"
-  )
-  #expect(pairedSwiftSources == swiftSources)
-  #expect(pairedSwiftGenerated == swiftGenerated)
-
+  let manifest = try loadPairManifest(below: examplesRoot)
+  expectManifestMetadata(manifest)
+  try expectPairCoverage(manifest.pairs, below: examplesRoot)
   for pair in manifest.pairs {
-    #expect(!pair.identifierMap.isEmpty)
-    #expect(!pair.knownDifferences.isEmpty)
-    #expect(Set(pair.identifierMap.map(\.swiftName)).count == pair.identifierMap.count)
-    #expect(pair.identifierMap.allSatisfy { !$0.lemmaScript.isEmpty })
-    #expect(
-      URL(fileURLWithPath: pair.swiftGenerated).lastPathComponent
-        == URL(fileURLWithPath: pair.swiftSource).deletingPathExtension().lastPathComponent
-        + ".dfy.gen"
-    )
-    #expect(
-      URL(fileURLWithPath: pair.lemmaScriptGenerated).lastPathComponent
-        == URL(fileURLWithPath: pair.lemmaScriptSource).deletingPathExtension().lastPathComponent
-        + ".dfy.gen"
-    )
-
-    expectFile(pair.swiftSource, existsBelow: examplesRoot)
-    expectFile(pair.swiftGenerated, existsBelow: examplesRoot)
-    try expectPinnedFile(
-      pair.lemmaScriptSource,
-      digest: pair.lemmaScriptSourceSHA256,
-      below: examplesRoot
-    )
-    try expectPinnedFile(
-      pair.lemmaScriptGenerated,
-      digest: pair.lemmaScriptGeneratedSHA256,
-      below: examplesRoot
-    )
+    try expectPair(pair, below: examplesRoot)
   }
 }
 
-private func repositoryRoot() -> URL {
+private func expectManifestMetadata(_ manifest: ExamplePairManifest) {
+  #expect(manifest.schemaVersion == 2)
+  #expect(manifest.lemmaScript.repository == "https://github.com/midspiral/LemmaScript.git")
+  #expect(isLowercaseHex(manifest.lemmaScript.revision, count: 40))
+  #expect(manifest.normalization.version == 1)
+  #expect(!manifest.normalization.ignoredDifferences.isEmpty)
+}
+
+private func expectPairCoverage(
+  _ pairs: [ExamplePair],
+  below examplesRoot: URL
+) throws {
+  let swiftSources = try examplePaths(
+    below: examplesRoot,
+    directory: "Sources/LemmaSwiftExamples",
+    suffix: ".swift"
+  )
+  let swiftGenerated = try examplePaths(
+    below: examplesRoot,
+    directory: "Proofs/LemmaSwiftExamples",
+    suffix: ".dfy.gen"
+  )
+  #expect(Set(pairs.map(\.id)).count == pairs.count)
+  #expect(Set(pairs.map(\.lemmaScriptSource)).count == pairs.count)
+  #expect(Set(pairs.map(\.lemmaScriptGenerated)).count == pairs.count)
+  #expect(Set(pairs.map(\.swiftSource)) == swiftSources)
+  #expect(Set(pairs.map(\.swiftGenerated)) == swiftGenerated)
+}
+
+func repositoryRoot() -> URL {
   URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent()
     .deletingLastPathComponent()
@@ -116,17 +98,59 @@ private func repositoryRoot() -> URL {
 }
 
 private func examplePaths(
-  below directory: URL,
-  relativeToExamples prefix: String,
+  below examplesRoot: URL,
+  directory: String,
   suffix: String
 ) throws -> Set<String> {
-  Set(
+  let directoryURL = examplesRoot.appending(path: directory, directoryHint: .isDirectory)
+  return Set(
     try FileManager.default.contentsOfDirectory(
-      at: directory,
+      at: directoryURL,
       includingPropertiesForKeys: nil
     )
     .filter { $0.lastPathComponent.hasSuffix(suffix) }
-    .map { "\(prefix)/\($0.lastPathComponent)" }
+    .map { "\(directory)/\($0.lastPathComponent)" }
+  )
+}
+
+private func expectPair(_ pair: ExamplePair, below examplesRoot: URL) throws {
+  expectPairMetadata(pair)
+  expectMatchingStems(pair)
+  expectFile(pair.swiftSource, existsBelow: examplesRoot)
+  expectFile(pair.swiftGenerated, existsBelow: examplesRoot)
+  try expectPinnedFile(
+    pair.lemmaScriptSource,
+    digest: pair.lemmaScriptSourceSHA256,
+    below: examplesRoot
+  )
+  try expectPinnedFile(
+    pair.lemmaScriptGenerated,
+    digest: pair.lemmaScriptGeneratedSHA256,
+    below: examplesRoot
+  )
+}
+
+private func expectPairMetadata(_ pair: ExamplePair) {
+  #expect(pair.identifierMap.allSatisfy { !$0.swiftName.isEmpty })
+  #expect(pair.knownDifferences.allSatisfy { !$0.isEmpty })
+  #expect(Set(pair.identifierMap.map(\.swiftName)).count == pair.identifierMap.count)
+  #expect(pair.identifierMap.allSatisfy { !$0.lemmaScript.isEmpty })
+  #expect(isLowercaseHex(pair.normalizedComparison.sha256, count: 64))
+  #expect(pair.normalizedComparison.swiftTokenCount >= 0)
+  #expect(pair.normalizedComparison.lemmaScriptTokenCount >= 0)
+  #expect(pair.normalizedComparison.editDistance >= 0)
+}
+
+private func expectMatchingStems(_ pair: ExamplePair) {
+  #expect(
+    URL(fileURLWithPath: pair.swiftGenerated).lastPathComponent
+      == URL(fileURLWithPath: pair.swiftSource).deletingPathExtension().lastPathComponent
+      + ".dfy.gen"
+  )
+  #expect(
+    URL(fileURLWithPath: pair.lemmaScriptGenerated).lastPathComponent
+      == URL(fileURLWithPath: pair.lemmaScriptSource).deletingPathExtension().lastPathComponent
+      + ".dfy.gen"
   )
 }
 

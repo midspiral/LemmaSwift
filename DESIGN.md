@@ -529,6 +529,12 @@ standalone Swift example and generated proof to occur exactly once in
 `examples/Comparison/pairs.json`, then checks the revision-pinned LemmaScript source and Dafny
 snapshots against their recorded digests.
 
+`normalizedDafnyPairsMatchReviewedGoldenSignatures` compares those generated artifacts without
+creating another snapshot tree. Its token-aware normalizer removes only the manifest's documented
+provenance, temporary module wrapper, whitespace, and identifier mappings. A combined digest,
+token counts, and token edit distance pin every other difference, including contracts and control
+flow.
+
 `scripts/check-modularity.sh` reports proposed structural budgets of 200 lines per file and 20 per
 function. The current tree predates enforcement and exceeds both limits, so the script is a debt
 report rather than a passing CI gate; §12 records that gap.

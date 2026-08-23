@@ -1,11 +1,16 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "lemmaScript": {
     "repository": "https://github.com/midspiral/LemmaScript.git",
-    "revision": "98b94126e37afb46903889b7b5d39347c6db559d",
-    "commonDifferences": [
-      "LemmaSwift emits a provenance header and one file-local module wrapper.",
-      "LemmaSwift emits explicit local types and additional unambiguous parentheses."
+    "revision": "98b94126e37afb46903889b7b5d39347c6db559d"
+  },
+  "normalization": {
+    "version": 1,
+    "ignoredDifferences": [
+      "Leading generated provenance comments and adjacent blank lines.",
+      "The LemmaSwift file-local module wrapper and its two-space indentation.",
+      "Whitespace between Dafny tokens.",
+      "Identifier tokens listed in each pair's identifierMap."
     ]
   },
   "pairs": [
@@ -25,7 +30,13 @@
       "knownDifferences": [
         "LemmaScript exercises append through a Bag field.",
         "The Swift fixture additionally specifies preservation of the input prefix."
-      ]
+      ],
+      "normalizedComparison": {
+        "sha256": "78f734c5cbefc0cc1728410152b7ca92108f9282467814f18174eae3285e21aa",
+        "swiftTokenCount": 108,
+        "lemmaScriptTokenCount": 93,
+        "editDistance": 72
+      }
     },
     {
       "id": "clamp",
@@ -42,7 +53,13 @@
       ],
       "knownDifferences": [
         "The first postcondition writes the same comparison in the opposite direction."
-      ]
+      ],
+      "normalizedComparison": {
+        "sha256": "82eb78c3af90694da8213ba9b2beceba4eba9d2a1993c10f935291fcb4db17cb",
+        "swiftTokenCount": 75,
+        "lemmaScriptTokenCount": 73,
+        "editDistance": 5
+      }
     },
     {
       "id": "is-sorted",
@@ -60,7 +77,13 @@
       "knownDifferences": [
         "Swift uses an early return where LemmaScript uses a result flag and break.",
         "LemmaScript nat binders make nonnegativity bounds implicit."
-      ]
+      ],
+      "normalizedComparison": {
+        "sha256": "570bc2d901ce0da5b27de0f80641816fa8bc0c4f0980edc84456acf46b87f473",
+        "swiftTokenCount": 241,
+        "lemmaScriptTokenCount": 267,
+        "editDistance": 112
+      }
     },
     {
       "id": "linear-search",
@@ -78,7 +101,13 @@
       "knownDifferences": [
         "Swift returns a match directly where LemmaScript assigns a result and breaks.",
         "LemmaScript nat binders make nonnegativity bounds implicit."
-      ]
+      ],
+      "normalizedComparison": {
+        "sha256": "b6175f0fac136978f47fc126b90e3e7c3cbcb8e9523f0fb8dcacd10fda8afb4e",
+        "swiftTokenCount": 200,
+        "lemmaScriptTokenCount": 216,
+        "editDistance": 72
+      }
     },
     {
       "id": "maximum",
@@ -97,7 +126,13 @@
       ],
       "knownDifferences": [
         "LemmaScript nat binders make nonnegativity bounds implicit."
-      ]
+      ],
+      "normalizedComparison": {
+        "sha256": "e2acc9478a2aca6c120fd3bb1696d8a7f1c11a30eeae207c359b931a9545fd2c",
+        "swiftTokenCount": 236,
+        "lemmaScriptTokenCount": 192,
+        "editDistance": 54
+      }
     },
     {
       "id": "parity",
@@ -115,7 +150,13 @@
       ],
       "knownDifferences": [
         "LemmaScript emits companion lemmas for pure-function postconditions."
-      ]
+      ],
+      "normalizedComparison": {
+        "sha256": "c525a9ced251e5a30e729747cfd740394bad0e88b5799ffd04a712f5aac4a189",
+        "swiftTokenCount": 175,
+        "lemmaScriptTokenCount": 215,
+        "editDistance": 68
+      }
     }
   ]
 }
