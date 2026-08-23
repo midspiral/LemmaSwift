@@ -176,18 +176,17 @@ This is a verification profile, not an invisible axiom and not Swift wrapping ar
 This profile proves the stronger runtime claim: every supported trapping arithmetic operation is
 safe for every input satisfying the author's contract.
 
-The current forest of synthetic clauses is not the target encoding. Swift type facts should be
-carried by Dafny types where possible:
+The implemented baseline represents Swift integers as Dafny `int`, carries their bounds in
+generated predicates, and routes executable trapping arithmetic through checked helpers. The
+[Swift-checked design audit](DESIGN_SWIFT_CHECKED.md) found that this encoding catches
+intermediate overflow, including in conditions and short-circuit expressions. It remains the
+chosen encoding until case-study evidence justifies replacing it.
 
-- a subset type for 64-bit `Int` values;
-- subset types for narrower integers such as `UInt8`;
-- a bounded sequence type when Swift `Array.count` must remain representable; and
-- those types recursively in optionals, arrays, and datatype fields.
-
-Executable arithmetic then creates an explicit coercion, local binding, or assertion at the
-operation that can trap. This keeps the mathematical expression visible to Dafny without turning
-every use into `AddInt64(...)`. Checks are required even when an expression is used only in a
-condition and never assigned back to a bounded local.
+Subset types are a candidate, not a target commitment. Boundary subset types alone are
+insufficient: `(value + 1) - 1` can have a representable final result after Swift would already
+have trapped. A sound subset encoding must also introduce a bounded temporary at every executable
+arithmetic node and preserve evaluation order. That extra normalization is accepted only if it
+measurably improves proofs.
 
 The profile must cover:
 
@@ -245,10 +244,13 @@ not enter contracts, executable terms, or subsequent proof steps.
 
 ### 5.3 Arithmetic
 
-Mathematical-mode arithmetic is native Dafny arithmetic. Swift-checked arithmetic should expose a
-local range obligation while leaving the underlying term recognizable. Named helpers remain only
-for genuinely different operations, including truncating division/remainder and fixed-width
-bitwise behavior.
+Mathematical-mode arithmetic is native Dafny arithmetic. Swift-checked arithmetic uses checked
+helpers because native Dafny arithmetic does not create Swift's overflow obligation. This is a
+justified semantic helper, unlike the removed indexing and append wrappers. A local-assertion or
+typed-temporary encoding remains possible, but must preserve every intermediate and conditional
+check and demonstrate a case-study benefit before replacing the helper baseline. Helpers remain
+unconditionally necessary for genuinely different operations, including truncating
+division/remainder and fixed-width bitwise behavior.
 
 ### 5.4 Target shape
 
@@ -514,18 +516,27 @@ module project while preserving its hand-written proof addition. The app-scale `
 pins reachability: its many unrelated unsupported declarations remain complete-module freshness
 inputs without becoming semantic obligations.
 
-### Phase 4 — Rebuild Swift-checked generation cleanly
+### Phase 4 — Validate and harden Swift-checked generation
 
-- Replace synthetic boundary clauses with subset-type encodings where Dafny permits them.
-- Insert executable overflow obligations at every trapping operation, including expressions used
-  only in conditions.
-- Bound constructed and extended arrays without introducing `SeqAppend` into proof terms.
-- Verify nested optionals, arrays, and structs carry all reachable bounds.
-- Add boundary tests for every arithmetic operator and integer type.
-- Differentially test emitted operator semantics against compiled Swift at boundary values.
+The design gate is [DESIGN_SWIFT_CHECKED.md](DESIGN_SWIFT_CHECKED.md). Its audit retains the
+current helper encoding and records the confirmed issues; Phase 4 does not begin with a wholesale
+subset-type rewrite.
 
-Exit: `swiftChecked` proves the strong no-overflow claim without making ordinary contracts look
-unlike their LemmaScript equivalents.
+- Commit executable positive and negative Dafny fixtures for every admitted trapping operator and
+  control-flow placement.
+- Differentially test division, remainder, bitwise operations, and shifts against compiled Swift
+  at boundary values.
+- Make recursive compound-value traversal fail closed with a diagnostic, then design cycle-safe
+  validity before admitting recursive carriers.
+- Accept Swift's direct `Int.min` literal spelling.
+- Make ordinary checked-helper contracts state bounded operands as well as bounded results.
+- Preserve Swift source locations through Dafny overflow diagnostics.
+- Measure proof size, verification time, and handwritten proof friction on the case studies before
+  reconsidering subset types.
+
+Exit: the existing `swiftChecked` claim has a permanent executable evidence matrix; every admitted
+value shape terminates compilation or fails with a source diagnostic; and any representation
+change is supported by a measured case-study improvement rather than output aesthetics alone.
 
 ### Phase 5 — Expand ports, then the subset
 

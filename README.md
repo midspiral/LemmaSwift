@@ -54,7 +54,8 @@ integerModel = "mathematical" # or "swiftChecked"
 
 Specification arithmetic stays mathematical in both profiles. A postcondition such as
 `ensures \result == value + 1` describes a mathematical result; overflow checks come from the
-Swift body that computes it.
+Swift body that computes it. [DESIGN_SWIFT_CHECKED.md](DESIGN_SWIFT_CHECKED.md) records the
+executable validation, known limitations, and hardening plan for the checked profile.
 
 A configured Swift module is also the compilation and verification unit. LemmaSwift parses all
 of its Swift files together, treats every `//@ verify` declaration as a root, and resolves those

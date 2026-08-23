@@ -26,6 +26,11 @@ A declaration is verified when it carries `//@ verify`. Without it a contract is
 | structs whose stored properties are all verified types | enums, classes |
 | `String`, **over ASCII only** — see below | |
 
+Recursive value carriers are not yet supported safely. In particular, a struct containing
+`[Self]` currently reaches a known cycle in bound derivation; it is tracked as SWC-001 in
+[DESIGN_SWIFT_CHECKED.md](../DESIGN_SWIFT_CHECKED.md) and must become a source diagnostic before
+such declarations can be considered admitted.
+
 ### Integer verification is profile-based
 
 Every admitted Swift integer type is spelled as Dafny `int`. What the proof claims about that
@@ -112,6 +117,10 @@ the assignment requires the new length to fit Swift `Int`.
 Arithmetic (`+ - * / %`, unary `-`), bitwise AND (`&`), left shift (`<<`), comparison, `&&`,
 `||`, `!`, calls to verified functions, sequence `count`/`length` and subscripting, struct field
 reads, and instance dispatch. Decimal integer literals may use Swift-style `_` separators.
+
+The direct signed-minimum spelling `-9223372036854775808` currently exceeds the parser's positive
+literal carrier before unary `-` is applied and is rejected, although Swift accepts it. This is
+tracked as SWC-002 in [DESIGN_SWIFT_CHECKED.md](../DESIGN_SWIFT_CHECKED.md).
 
 Bitwise operations use the integer type's fixed-width bit pattern, including signed two's
 complement conversion. Left shift currently admits only `0 <= amount < bitWidth`; proving that

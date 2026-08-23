@@ -153,8 +153,10 @@ function AddInt64(left: int, right: int): int
 ```
 
 Thus a body expression `value + 1` becomes `AddInt64(value, 1)`, and Dafny must prove that the
-result fits. The current helper-heavy output is an implementation state, not the long-term target;
-[GEN.md](../GEN.md) tracks replacing it with a less intrusive checked encoding.
+result fits. The helper encoding is the current design baseline. The
+[Swift-checked design audit](../DESIGN_SWIFT_CHECKED.md) validates its core behavior, records its
+confirmed limitations, and explains why a boundary-only subset-type replacement would miss
+intermediate overflow.
 
 ### 3.3 Specifications are mathematical in both modes
 
@@ -443,11 +445,11 @@ establishes that every admitted Swift call computes that result without overflow
 
 ## 12. Current boundaries and next steps
 
-The profile split and whole-module project layout described here are implemented. The remaining
-transitional generated shape is the checked profile's named arithmetic wrappers. This is current
-behavior, not a compatibility commitment.
+The profile split and whole-module project layout described here are implemented. Checked
+arithmetic helpers remain the selected baseline, not merely a compatibility shape. The
+[design audit](../DESIGN_SWIFT_CHECKED.md) lists the validation still to commit and the concrete
+correctness, coverage, and usability issues to fix before reconsidering that representation.
 
-[GEN.md](../GEN.md) is the roadmap for making shared constructs resemble LemmaScript more closely,
-then rebuilding the checked profile without contaminating mathematical specifications. The
-toolchain is unreleased, so generated files, IR schemas, and manifests may change directly as each
-step lands; reference documentation and checked-in examples are updated in the same change.
+[GEN.md](../GEN.md) sequences that hardening and the later subset expansion. The toolchain is
+unreleased, so generated files, IR schemas, and manifests may change directly when evidence
+supports a better translation; reference documentation and checked-in examples change with it.

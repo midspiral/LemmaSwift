@@ -1,0 +1,370 @@
+# Swift-checked verification design audit
+
+Status: design baseline for review. This document describes the implemented `swiftChecked`
+encoding, records the evidence collected against Dafny 4.11.0 and Swift 6.1.2, and names concrete
+problems before proposing structural change. It does **not** approve a subset-type rewrite.
+
+Last validated: 2026-08-23 on 64-bit Apple Swift, with Dafny 4.11.0.
+
+## 1. Decision
+
+Keep the current `int` + range-predicate + checked-helper encoding as the baseline.
+
+No soundness failure was found for ordinary arithmetic, division/remainder, array append, nested
+array bounds, conditions, short-circuit expressions, or loop conditions in the currently admitted
+non-recursive subset. The helper representation is more verbose than mathematical mode, but that
+alone is not a reason to replace it.
+
+Work on `swiftChecked` should first fix the confirmed issues in §6 and turn the exploratory
+validation in §5 into permanent tests. A different representation should be adopted only if it
+has a measured proof-usability or correctness advantage on the case studies.
+
+## 2. Proof claim
+
+For a configured module using:
+
+```toml
+integerModel = "swiftChecked"
+```
+
+a successful check claims that, for every call whose inputs satisfy the generated Swift-type
+obligations and the author's `requires` clauses:
+
+1. every supported executable trapping operation is safe;
+2. every modeled non-overflow trap, such as division by zero or invalid subscripting, is absent;
+3. the result is representable by its supported Swift type; and
+4. the mathematical result satisfies the author's `ensures` clauses.
+
+The claim assumes 64-bit Swift `Int`, matching the documented subset and the current Apple case
+studies. It does not cover memory exhaustion, allocation failure, unsupported Swift constructs,
+compiler bugs, `//@ extern` implementations, or facts introduced with `//@ assume`. Trusted facts
+remain visible in generated artifacts and Dafny's audit.
+
+Specifications are mathematical in both integer profiles. An authored clause such as:
+
+```swift
+//@ ensures \result == value + 1
+```
+
+means mathematical addition. Only the executable Swift body receives overflow obligations.
+
+## 3. Current encoding
+
+### 3.1 Values carry explicit obligations
+
+Supported Swift integers are represented by Dafny `int`. Their finite-width meaning is stated by
+generated predicates:
+
+```dafny
+const Int64Min: int := -9223372036854775808
+const Int64Max: int :=  9223372036854775807
+
+ghost predicate InInt64(value: int) {
+  Int64Min <= value <= Int64Max
+}
+```
+
+The backend derives obligations at every reachable position:
+
+| Swift value | Generated obligation |
+|---|---|
+| `Int` | `InInt64(value)` |
+| `UInt8` | `InUInt8(value)` |
+| `[T]` | bounded `count`, plus `T`'s obligations for every element |
+| `T?` | `T`'s obligations when the value is `Some` |
+| struct | every stored property's obligations |
+| mutable local crossing a loop | the same obligations as generated loop invariants |
+
+Parameters receive `requires` clauses and results receive `ensures` clauses. Calls therefore
+transfer the Swift-type facts between generated declarations. Array literals, struct
+construction, local initialization, and assignment must establish the corresponding facts from
+their operands.
+
+### 3.2 Executable arithmetic makes traps into preconditions
+
+Ordinary executable arithmetic calls a generated helper whose precondition is the missing Swift
+runtime check:
+
+```dafny
+function AddInt64(left: int, right: int): int
+  requires InInt64(left + right)
+{
+  left + right
+}
+```
+
+Thus `(value + 1) - 1` becomes nested checked calls. The inner addition must fit even if the final
+mathematical value is representable; this matches Swift, which traps before evaluating the outer
+subtraction.
+
+| Swift operation | Dafny encoding |
+|---|---|
+| `+`, `-`, `*`, unary `-` | checked helper requiring the result to fit |
+| `/`, `%` | truncation-toward-zero helper; nonzero divisor and `Int.min / -1` obligations |
+| `&` | fixed-width bit-vector helper |
+| `<<` | fixed-width helper, currently restricted to `0 <= amount < bitWidth` |
+| `array[index]` | native `sequence[index]`, whose Dafny well-formedness check proves the bounds |
+| `array.append(value)` | native concatenation preceded by an assertion that the new count fits |
+| closed range construction | explicit `lower <= upper` assertion |
+
+Division/remainder and bitwise helpers remain justified even outside overflow checking because
+native Dafny operations do not have Swift's semantics.
+
+### 3.3 Control flow keeps executable obligations conditional
+
+The expression printer distinguishes executable expressions from specifications. Arithmetic in
+an `if` or `while` condition uses checked helpers; arithmetic in an invariant or postcondition is
+mathematical.
+
+Dafny's well-formedness rules keep a helper precondition on the right side of `&&` or `||`
+conditional on that side being evaluated. When statement-form calls require lifting, the backend
+uses an explicit branch and keeps the same short-circuit rule. Loop-condition temporaries are
+evaluated inside each iteration, after the invariant is available.
+
+An empty logical body of a generated `function by method` is intentional. It is an additions-only
+proof hole for the agent to fill with the mathematical definition. Dafny then proves that the
+checked imperative implementation computes that definition.
+
+## 4. Why helpers remain a reasonable baseline
+
+The current representation has one important property: every arithmetic syntax node carries its
+own proof obligation without first converting the whole executable body to typed temporaries.
+That is especially useful for nested expressions and short-circuit conditions.
+
+A subset type on only parameters and final results is insufficient. Dafny 4.11.0 verifies this
+shape:
+
+```dafny
+type SwiftInt8 = value: int | -128 <= value <= 127 witness 0
+
+function FinalRangeOnly(value: SwiftInt8): SwiftInt8
+  requires value == 127
+{
+  (value + 1) - 1
+}
+```
+
+The final result is `127`, so the subtype constraint holds, but Swift traps at `value + 1`.
+Making subset types sound therefore also requires a bounded temporary at **every** executable
+arithmetic node, including branch-local and loop-condition expressions:
+
+```dafny
+var incremented: SwiftInt8 := value + 1;
+```
+
+That alternative is feasible—Dafny rejects the unsafe temporary—but it replaces a local helper
+rule with pervasive executable-expression normalization. It is not automatically cleaner, and it
+does not by itself solve recursive carrier validity, source diagnostics, or unsupported Swift
+syntax.
+
+## 5. Validation performed
+
+The audit used Swift sources accepted by `swiftc -typecheck`, the current LemmaSwift pipeline, and
+the pinned Dafny 4.11.0 verifier.
+
+### 5.1 Positive matrix
+
+One `swiftChecked` module exercised:
+
+- safe `Int` addition, subtraction, multiplication, negation, division, and remainder;
+- safe `UInt8` addition;
+- bitwise AND and an admitted left shift;
+- an arithmetic operation used only in an `if`/boolean condition;
+- guarded right operands of both `&&` and `||`;
+- arithmetic reevaluated in a `while` condition;
+- array append and its count obligation; and
+- a struct containing nested `[[UInt8]]` values.
+
+Dafny completed **309 verified, 0 errors**.
+
+### 5.2 Negative matrix
+
+A second module deliberately attempted:
+
+- an overflowing intermediate whose final mathematical result fits;
+- the same overflow on an evaluated `&&` right operand;
+- append at `Int.max` count;
+- `Int.min / -1`; and
+- `UInt8.max + 1`.
+
+Dafny reported one failure for each intended trap: **42 verified, 5 errors**. The failures were
+the generated helper preconditions or append assertion, not unrelated postconditions.
+
+### 5.3 Trust and alternative checks
+
+- `dafny audit` reported **0 findings** for the positive module.
+- A boundary-only subset-type encoding incorrectly verified the overflowing-intermediate example.
+- Adding a typed temporary made Dafny reject that example, an unguarded short-circuit hoist, and
+  append at maximum count.
+- A larger subset-type feasibility fixture verified **56 obligations, 0 errors**. The alternative
+  is possible; the audit does not establish that it is better.
+
+These were throwaway design fixtures, not committed regression tests. Making the evidence
+persistent is itself issue SWC-007.
+
+## 6. Confirmed issues
+
+No confirmed issue below shows an unsafe ordinary arithmetic program being accepted. They are
+fail-closed crashes, valid Swift programs outside the modeled domain, fragile helper contracts,
+or material proof-usability costs.
+
+### SWC-001 — recursive carrier traversal crashes
+
+Severity: high. Affects both profiles, and blocks the recursive values needed by later case-study
+ports.
+
+This Swift program type-checks:
+
+```swift
+public struct Node {
+  public let value: Int
+  public let children: [Node]
+}
+
+//@ pure
+//@ verify
+public func identity(_ node: Node) -> Node { node }
+```
+
+Generation exits with status 139 and no diagnostic. `DafnyType.integerPositions` and
+`DafnyType.integerTypes` recursively expand named fields without tracking nominal cycles. Merely
+stopping at the second `Node` would be unsound in `swiftChecked`, because descendant values and
+array lengths would then be unconstrained.
+
+Near-term fix: reject recursive carrier cycles with a source-located diagnostic instead of
+crashing. Full support requires a validated recursive validity predicate or another representation
+that constrains every reachable value without infinite syntactic expansion.
+
+### SWC-002 — the direct `Int.min` literal is rejected
+
+Severity: medium; valid-source coverage and boundary testing.
+
+Swift accepts `-9223372036854775808` as an `Int` literal. LemmaSwift parses the positive magnitude
+first, cannot store `9223372036854775808` in its `Int64` literal node, and reports the token as
+outside the subset. This affects executable bodies and annotations even though `Int.min` is the
+most important checked-division boundary.
+
+Fix: recognize the one signed-minimum spelling as a literal during prefix parsing and carry the
+already-negated `Int64.min` value into Typed and Verification IR. It must not be emitted as a
+runtime negation of an unrepresentable positive value.
+
+### SWC-003 — valid Swift shift counts are deliberately excluded
+
+Severity: medium; semantic coverage, already disclosed in the subset reference.
+
+Swift defines left shift for negative and oversized counts. On the audited toolchain:
+
+```text
+Int64(1) << -1 == 0
+Int64(1) << 64 == 0
+Int64(1) << 65 == 0
+```
+
+The generated helper requires `0 <= amount < 64`, so contracts fixing `amount` to `-1` or `64`
+fail verification even though the Swift calls are defined. This restriction is sound but narrower
+than Swift.
+
+Before expanding it, pin Swift's negative-shift reversal and large-magnitude behavior for signed
+and unsigned operands, including an `Int.min` shift amount. Equality's current bit-mask kernel
+already proves small nonnegative amounts, so this does not block that case study.
+
+### SWC-004 — overflow diagnostics lose the Swift source location
+
+Severity: medium; proof usability.
+
+Verification failures currently point to a generated `.dfy` call such as:
+
+```text
+Rules.dfy(...): function precondition could not be proved
+__LemmaSwiftSupport.dfy(...): requires InInt64(left + right)
+```
+
+The relevant `SourceSpan` exists in Verification IR but is not represented in emitted text or a
+diagnostic map. Helper-heavy output makes this particularly painful because the related location
+is often the shared support artifact rather than the Swift operator.
+
+Fix: preserve a generated-line-to-`SourceSpan` map, or emit stable source markers and translate
+Dafny diagnostics before presenting them. The original Dafny transcript may still be retained for
+debugging.
+
+### SWC-005 — ordinary helper contracts do not constrain their operands
+
+Severity: low today; soundness hardening for future extensions and handwritten additions.
+
+`AddInt64`, `SubtractInt64`, `MultiplyInt64`, and `NegateInt64` require only that their result fit.
+For example, Dafny verifies:
+
+```dafny
+AddInt64(Int64Max + 1, -1) == Int64Max
+```
+
+even though the left operand is not a Swift `Int`. Generated programs remain protected because
+all admitted value origins are supposed to establish their range first, and division/remainder
+already require bounded operands. The ordinary helper contracts nevertheless depend on that
+global invariant instead of stating their own domain.
+
+Fix: add operand-range preconditions to every checked helper and prove that existing generated
+call sites discharge them. This is redundant in a correct pipeline, which is exactly why it is a
+cheap defense against a future missing value-origin obligation.
+
+### SWC-006 — range facts enlarge the handwritten proof surface
+
+Severity: ergonomic; measure on case studies before redesigning.
+
+A `ByteRows` parameter containing `[[UInt8]]` generates separate clauses for the outer length,
+every inner length, and every element. The clauses recur on results and companion lemmas. This is
+logically necessary with unbounded Dafny representations, but it:
+
+- lengthens signatures and loop invariants;
+- gives handwritten Dafny lemmas more preconditions to discharge;
+- reserves support names such as `InInt64` and `AddInt64`; and
+- makes checked generated bodies less textually similar to LemmaScript.
+
+These are real costs, not a correctness defect. Compare proof size, verification time, and manual
+proof edits on Equality, EvenTab, and Todo before choosing subset types or another representation.
+
+### SWC-007 — checked semantics lack a permanent executable matrix
+
+Severity: medium; assurance.
+
+Existing tests cover range traversal and pin generated helper text, but much of the historical
+`swiftChecked` end-to-end corpus asserts strings rather than invoking Dafny. The audit matrix in
+§5 is not yet checked in, and there is no differential boundary suite against compiled Swift.
+
+Fix:
+
+1. add positive and negative Dafny fixtures for every admitted trapping operator and placement;
+2. assert short-circuit and loop-condition behavior with the actual prover;
+3. compare division, remainder, bitwise operations, and shifts against compiled Swift boundary
+   cases; and
+4. add a regression test requiring a diagnostic, never a crash, for recursive carriers.
+
+## 7. What is not currently an issue
+
+- **Arithmetic in conditions is checked.** Both direct and loop conditions were verified.
+- **Short-circuiting is preserved.** Conditional contracts for `&&` and `||` verified without
+  requiring the unexecuted operand to be safe.
+- **Intermediate overflow is not hidden by a fitting result.** Nested helpers rejected it.
+- **Append checks the new count.** Appending at `Int.max` was rejected.
+- **Specifications remain mathematical.** Helpers appear only in executable rendering.
+- **The checked prelude adds no trust.** The audited fixture had no axioms or assumptions.
+- **An empty `function by method` logical body is not an emitter bug.** It is the intended manual
+  proof target.
+- **The 64-bit `Int` model is deliberate.** Supporting another Swift target width would require a
+  separate configured proof claim, not silent host inference.
+
+## 8. Recommended sequence
+
+1. Commit the executable validation matrix from SWC-007.
+2. Make recursive carriers fail closed with a diagnostic, then design full recursive validity as
+   part of the subset expansion needed by Equality.
+3. Admit the direct `Int.min` literal and pin all division/remainder boundaries.
+4. Make checked helper contracts self-contained.
+5. Improve source provenance for Dafny failures.
+6. Expand shift counts only if the case studies need them.
+7. Run the mathematical and checked case studies, measure the proof costs in SWC-006, and revisit
+   subset types only with that evidence.
+
+The default decision remains: retain the existing checked helpers. A future encoding must prove
+the same operation-by-operation safety, preserve Swift evaluation order, keep specifications
+mathematical, improve at least one measured case-study outcome, and introduce no new trusted fact.

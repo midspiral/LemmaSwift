@@ -2,7 +2,8 @@
 
 How the toolchain is built and why it is built that way. This describes the design as
 implemented on the current tree, with `file` citations you can follow. The forward-looking
-generation roadmap lives in [GEN.md](GEN.md). The older
+generation roadmap lives in [GEN.md](GEN.md), and the checked-integer design audit lives in
+[DESIGN_SWIFT_CHECKED.md](DESIGN_SWIFT_CHECKED.md). The older
 [engineering plan](Docs/LEMMA_SWIFT_DAFNY_PLAN.md) is retained as historical context only.
 
 Verified against the working tree on 2026-08-23. Local Swift 6.1.2, Dafny 4.11.0
@@ -676,8 +677,12 @@ Deliberately recorded rather than papered over. Each is a design commitment not 
 | **No separate audit manifest.** Trust is recorded in the emitted header, not in a machine-readable `audit-manifest.json` with author and reason | An assumption count cannot be asserted against an allowlist in CI | — |
 | **SHA-256 is hand-rolled** with thin coverage of the multi-block padding path | A padding bug would produce stable-but-wrong digests, so freshness checks would keep passing | `Hashing/SourceDigest.swift` |
 | **Diagnostics have string codes, not stable `LSW####` codes**, and no generated catalogue | Codes can be renamed silently; no `Docs/DIAGNOSTICS.md` | throughout |
+| **Recursive carrier bounds are expanded without cycle detection.** A Swift-valid struct containing `[Self]` exits generation with status 139 | Recursive values crash instead of verifying or failing closed; see SWC-001 | `DafnyType.integerPositions`, `DafnyType.integerTypes` |
+| **Checked-operation failures have no Swift source map.** Dafny reports the generated helper call and support precondition | Users must manually trace an overflow obligation back to the source operator; see SWC-004 | Dafny emission and runner |
+| **The `swiftChecked` operator matrix is not a permanent prover/differential suite.** Most historical checks pin emitted text | A backend change can retain the expected spelling while changing boundary behavior; see SWC-007 | end-to-end tests |
 | **`check-generation-drift.sh` cannot fail.** It diffs `example/Wordle.xcodeproj`, which `.gitignore` excludes | A green light wired to nothing | `scripts/check-generation-drift.sh` |
 | **CI installs Dafny via Homebrew**, not from a checksummed pinned archive; GitHub Actions are floating tags, not commit SHAs | Supply-chain substitution would not fail loudly | `.github/workflows/ci.yml` |
 
 Sequencing for closing these is in
-[Docs/LEMMA_SWIFT_DAFNY_PLAN.md §14–15](Docs/LEMMA_SWIFT_DAFNY_PLAN.md).
+[Docs/LEMMA_SWIFT_DAFNY_PLAN.md §14–15](Docs/LEMMA_SWIFT_DAFNY_PLAN.md). Checked-profile issues and
+their validation evidence are detailed in [DESIGN_SWIFT_CHECKED.md](DESIGN_SWIFT_CHECKED.md).
