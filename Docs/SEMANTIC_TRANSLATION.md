@@ -256,8 +256,29 @@ Nesting composes. A sequence of structs containing integers receives both its le
 quantified field bound. Quantifier binders are numbered by depth so nested sequences do not shadow
 one another.
 
+A recursive struct cannot be described by infinitely expanding those paths. When a recursive
+datatype component can reach an actual restriction, LemmaSwift emits one source-owned least
+predicate per component member:
+
+```dafny
+least predicate ValidNode(node: Node) {
+  InInt64(node.value)
+  && InInt64(|node.children|)
+  && forall i | 0 <= i < |node.children| :: ValidNode(node.children[i])
+}
+```
+
+Least predicates express the positive inductive definition directly and remain valid through
+deeper shapes such as `[[Node?]]`, where a simple `decreases node` clause is insufficient for
+Dafny's syntactic termination check. Parameters require the predicate, results ensure it, and
+constructors, projections, calls, assignments, and loop invariants transfer it like any other
+generated type obligation. Mutually recursive predicates are emitted with their owning datatypes
+and verified together by the one module project.
+
 Mathematical mode runs the same traversal but omits integer and length bounds. Restrictions not
-about overflow, notably the current string restriction, remain.
+about overflow, notably the current string restriction, remain. An integer-only recursive carrier
+therefore receives no unnecessary validity precondition, while a recursive carrier containing
+text preserves the ASCII restriction at every descendant.
 
 An admitted Swift optional uses the same shared helper declaration as LemmaScript:
 
@@ -332,8 +353,8 @@ its own equality is refused rather than silently given Dafny datatype equality.
 
 An admitted Swift struct becomes a one-constructor Dafny datatype, and a stored-property read
 becomes a datatype destructor. In `swiftChecked`, the range traversal in §5 reaches through every
-field. In mathematical mode, the datatype still carries the same mathematical values but no
-integer range clauses are added.
+field, using a named validity predicate at recursive boundaries. In mathematical mode, the
+datatype still carries the same mathematical values but no integer range clauses are added.
 
 Instance methods are translated as declarations with a leading `self` parameter. This is faithful
 for the current immutable-struct subset; mutating and reference-identity semantics remain refused.
@@ -447,8 +468,8 @@ establishes that every admitted Swift call computes that result without overflow
 
 The profile split and whole-module project layout described here are implemented. Checked
 arithmetic helpers remain the selected baseline, not merely a compatibility shape. The
-[design audit](../DESIGN_SWIFT_CHECKED.md) lists the validation still to commit and the concrete
-correctness, coverage, and usability issues to fix before reconsidering that representation.
+[design audit](../DESIGN_SWIFT_CHECKED.md) records the permanent validation matrix and the concrete
+coverage and usability issues still to fix before reconsidering that representation.
 
 [GEN.md](../GEN.md) sequences that hardening and the later subset expansion. The toolchain is
 unreleased, so generated files, IR schemas, and manifests may change directly when evidence

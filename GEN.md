@@ -526,8 +526,7 @@ subset-type rewrite.
   control-flow placement.
 - Differentially test division, remainder, bitwise operations, and shifts against compiled Swift
   at boundary values.
-- Make recursive compound-value traversal fail closed with a diagnostic, then design cycle-safe
-  validity before admitting recursive carriers.
+- Represent recursive compound values with cycle-safe, source-owned validity predicates.
 - Accept Swift's direct `Int.min` literal spelling.
 - Make ordinary checked-helper contracts state bounded operands as well as bounded results.
 - Preserve Swift source locations through Dafny overflow diagnostics.
@@ -536,8 +535,10 @@ subset-type rewrite.
 
 The core SWC-007 audit matrix is now executable: its safe arithmetic, bitwise, control-flow,
 append, and nested-carrier fixture must verify with zero audit findings, while its five deliberate
-traps must all be rejected. Subscripting and closed-range fixtures, compiled-Swift differential
-boundaries, and the recursive-carrier diagnostic remain.
+traps must all be rejected. Subscripting and closed-range fixtures and compiled-Swift differential
+boundaries remain. Recursive carriers are implemented with least validity predicates and are
+verified for self recursion, mutual recursion across files, nested array/optional wrappers,
+construction, projection, both integer profiles, and a zero-finding audit.
 
 Exit: the existing `swiftChecked` claim has a permanent executable evidence matrix; every admitted
 value shape terminates compilation or fails with a source diagnostic; and any representation

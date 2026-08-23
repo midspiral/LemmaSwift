@@ -8,7 +8,10 @@ import LemmaSwiftDafny
 import LemmaSwiftSwiftFrontend
 import Testing
 
-private func emitSwiftCheckedDafny(_ source: String) throws -> String {
+private func emitSwiftDafny(
+  _ source: String,
+  integerModel: VerificationIntegerModel = .swiftChecked
+) throws -> String {
   let raw = SwiftSourceFrontend().parse(
     source: source,
     sourcePath: "SwiftCheckedMatrix.swift",
@@ -16,7 +19,7 @@ private func emitSwiftCheckedDafny(_ source: String) throws -> String {
   )
   let typed = try SemanticResolver(defaultModuleName: "SwiftCheckedMatrix")
     .resolveOrThrow(RawExtractionBundle(files: [raw]))
-  let lowered = try VerificationLowerer(integerModel: .swiftChecked).lowerOrThrow(typed)
+  let lowered = try VerificationLowerer(integerModel: integerModel).lowerOrThrow(typed)
   return try DafnyBackend().emit(lowered)
 }
 
@@ -189,7 +192,7 @@ private let trappingSwiftCheckedSource = """
 
 @Test
 func safeSwiftCheckedMatrixVerifiesAndAuditsWithoutTrust() throws {
-  let dafny = try emitSwiftCheckedDafny(safeSwiftCheckedSource)
+  let dafny = try emitSwiftDafny(safeSwiftCheckedSource)
 
   for expectedOperation in [
     "AddInt64(",
@@ -218,7 +221,7 @@ func safeSwiftCheckedMatrixVerifiesAndAuditsWithoutTrust() throws {
 
 @Test
 func trappingSwiftCheckedMatrixRejectsEveryIntendedRuntimeTrap() throws {
-  let dafny = try emitSwiftCheckedDafny(trappingSwiftCheckedSource)
+  let dafny = try emitSwiftDafny(trappingSwiftCheckedSource)
 
   for declaration in [
     "overflowingIntermediate",
@@ -234,4 +237,114 @@ func trappingSwiftCheckedMatrixRejectsEveryIntendedRuntimeTrap() throws {
   let transcript = verification.stdout + verification.stderr
   #expect(!verification.succeeded, "\(transcript)")
   #expect(transcript.contains("5 errors"), "\(transcript)")
+}
+
+@Test
+func recursiveSwiftCheckedCarriersVerifyThroughEverySupportedWrapper() throws {
+  let dafny = try emitSwiftDafny(
+    """
+    public struct Node {
+      public let value: Int
+      public let children: [Node]
+    }
+
+    public struct WrappedNode {
+      public let value: UInt8
+      public let children: [[WrappedNode?]]
+    }
+
+    public struct Left {
+      public let value: Int
+      public let rights: [Right]
+    }
+
+    public struct Right {
+      public let value: UInt8
+      public let lefts: [Left]
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires node.children.length > 0
+    public func firstChild(_ node: Node) -> Node {
+      return node.children[0]
+    }
+
+    //@ pure
+    //@ verify
+    public func makeNode(_ value: Int, _ children: [Node]) -> Node {
+      return Node(value: value, children: children)
+    }
+
+    //@ pure
+    //@ verify
+    public func preserveWrapped(_ node: WrappedNode) -> WrappedNode {
+      return node
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires left.rights.length > 0
+    public func firstRight(_ left: Left) -> Right {
+      return left.rights[0]
+    }
+    """
+  )
+
+  for predicate in ["ValidNode", "ValidWrappedNode", "ValidLeft", "ValidRight"] {
+    #expect(dafny.contains("least predicate \(predicate)("), "missing \(predicate)")
+  }
+  #expect(dafny.contains("requires (ValidNode(node))"))
+  #expect(dafny.contains("ensures (ValidNode(firstChild(node)))"))
+  #expect(dafny.contains("ValidWrappedNode(subject.children[lemmaIndex0][lemmaIndex1].value)"))
+  #expect(dafny.contains("ValidRight(subject.rights[lemmaIndex0])"))
+  #expect(dafny.contains("ValidLeft(subject.lefts[lemmaIndex0])"))
+
+  let verification = try runDafny(.verify, on: dafny)
+  #expect(verification.succeeded, "\(verification.stdout)\n\(verification.stderr)")
+  #expect(verification.stdout.contains("0 errors"))
+
+  let audit = try runDafny(.audit, on: dafny)
+  let auditTranscript = audit.stdout + audit.stderr
+  #expect(audit.succeeded, "\(auditTranscript)")
+  #expect(auditTranscript.contains("auditor completed with 0 findings"), "\(auditTranscript)")
+}
+
+@Test
+func mathematicalRecursiveCarriersRemainUnrestrictedExceptForTextValidity() throws {
+  let dafny = try emitSwiftDafny(
+    """
+    public struct PlainNode {
+      public let value: Int
+      public let children: [PlainNode]
+    }
+
+    public struct TextNode {
+      public let title: String
+      public let children: [TextNode]
+    }
+
+    //@ pure
+    //@ verify
+    public func preservePlain(_ node: PlainNode) -> PlainNode {
+      return node
+    }
+
+    //@ pure
+    //@ verify
+    public func preserveText(_ node: TextNode) -> TextNode {
+      return node
+    }
+    """,
+    integerModel: .mathematical
+  )
+
+  #expect(!dafny.contains("ValidPlainNode"))
+  #expect(dafny.contains("least predicate ValidTextNode("))
+  #expect(dafny.contains("requires (ValidTextNode(node))"))
+  #expect(!dafny.contains("InInt64"))
+
+  let verification = try runDafny(.verify, on: dafny)
+  #expect(verification.succeeded, "\(verification.stdout)\n\(verification.stderr)")
+  #expect(verification.stdout.contains("0 errors"))
 }

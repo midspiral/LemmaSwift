@@ -11,9 +11,9 @@ Last validated: 2026-08-23 on 64-bit Apple Swift, with Dafny 4.11.0.
 Keep the current `int` + range-predicate + checked-helper encoding as the baseline.
 
 No soundness failure was found for ordinary arithmetic, division/remainder, array append, nested
-array bounds, conditions, short-circuit expressions, or loop conditions in the currently admitted
-non-recursive subset. The helper representation is more verbose than mathematical mode, but that
-alone is not a reason to replace it.
+array bounds, recursive value carriers, conditions, short-circuit expressions, or loop conditions
+in the currently admitted subset. The helper representation is more verbose than mathematical
+mode, but that alone is not a reason to replace it.
 
 Work on `swiftChecked` should continue from the permanent core validation matrix described in §5,
 fix the confirmed issues in §6, and complete the remaining boundary tests. A different
@@ -155,8 +155,8 @@ var incremented: SwiftInt8 := value + 1;
 
 That alternative is feasible—Dafny rejects the unsafe temporary—but it replaces a local helper
 rule with pervasive executable-expression normalization. It is not automatically cleaner, and it
-does not by itself solve recursive carrier validity, source diagnostics, or unsupported Swift
-syntax.
+would not by itself have solved recursive carrier validity, source diagnostics, or unsupported
+Swift syntax.
 
 ## 5. Validation performed
 
@@ -204,19 +204,33 @@ The positive and negative modules are now permanent regression tests in
 [SwiftCheckedVerificationTests.swift](toolchain/Tests/LemmaSwiftEndToEndTests/SwiftCheckedVerificationTests.swift).
 The safe fixture must pass the actual verifier and report zero audit findings; the trap fixture
 must make the actual verifier report all five intended errors. The subset-type experiments remain
-throwaway design fixtures. Compiled-Swift differential boundaries and the recursive-carrier
-diagnostic are still outstanding under SWC-007.
+throwaway design fixtures. Compiled-Swift differential boundaries are still outstanding under
+SWC-007.
 
-## 6. Confirmed issues
+### 5.4 Recursive carrier matrix
+
+Recursive structs now run through the same frontend and Dafny verifier rather than a hand-written
+target-language feasibility fixture. The permanent matrix covers:
+
+- a self-recursive `Node` containing `[Node]`, including construction and returning a child;
+- a recursive carrier nested through `[[Node?]]`;
+- mutually recursive structs, including ownership split across Swift source files;
+- both integer profiles, including recursive ASCII validity in mathematical mode; and
+- `dafny audit`, which reports zero findings for the recursive checked fixture.
+
+The generated validity declarations are least predicates with only positive recursive uses. This
+handles every admitted sequence/optional nesting without an axiom or a fragile syntactic
+termination guess.
+
+## 6. Confirmed issues and resolutions
 
 No confirmed issue below shows an unsafe ordinary arithmetic program being accepted. They are
-fail-closed crashes, valid Swift programs outside the modeled domain, fragile helper contracts,
-or material proof-usability costs.
+resolved implementation failures, valid Swift programs outside the modeled domain, fragile helper
+contracts, or material proof-usability costs.
 
-### SWC-001 — recursive carrier traversal crashes
+### SWC-001 — recursive carrier traversal crashes — resolved
 
-Severity: high. Affects both profiles, and blocks the recursive values needed by later case-study
-ports.
+Historical severity: high. Resolved 2026-08-23.
 
 This Swift program type-checks:
 
@@ -231,14 +245,28 @@ public struct Node {
 public func identity(_ node: Node) -> Node { node }
 ```
 
-Generation exits with status 139 and no diagnostic. `DafnyType.integerPositions` and
-`DafnyType.integerTypes` recursively expand named fields without tracking nominal cycles. Merely
-stopping at the second `Node` would be unsound in `swiftChecked`, because descendant values and
-array lengths would then be unconstrained.
+The old implementation exited with status 139 because `DafnyType.integerPositions` and
+`DafnyType.integerTypes` recursively expanded named fields without tracking nominal cycles. Merely
+stopping at the second `Node` would have been unsound in `swiftChecked`, because descendant values
+and array lengths would then have been unconstrained.
 
-Near-term fix: reject recursive carrier cycles with a source-located diagnostic instead of
-crashing. Full support requires a validated recursive validity predicate or another representation
-that constrains every reachable value without infinite syntactic expansion.
+The bounded-integer collector is now cycle-safe. The backend computes the recursive datatype
+components that can reach an actual type restriction and gives each member a fresh, source-owned
+least predicate. For example:
+
+```dafny
+least predicate ValidNode(node: Node) {
+  InInt64(node.value)
+  && InInt64(|node.children|)
+  && forall i | 0 <= i < |node.children| :: ValidNode(node.children[i])
+}
+```
+
+Parameters, results, constructors, projections, and loop-carried locals use `ValidNode` at the
+recursive boundary. Mutually recursive predicates may live in different source-owned proof files;
+the module project loads each declaration once and verifies the component together. Mathematical
+mode emits no predicate for an integer-only recursive carrier, so it does not accidentally narrow
+that abstraction, but it does recursively preserve restrictions such as the ASCII string model.
 
 ### SWC-002 — the direct `Int.min` literal is rejected
 
@@ -343,8 +371,7 @@ Remaining work:
 1. add actual-prover acceptance and rejection fixtures for the remaining trapping constructs,
    including subscripting and closed ranges;
 2. compare division, remainder, bitwise operations, and shifts against compiled Swift boundary
-   cases; and
-3. add a regression test requiring a diagnostic, never a crash, for recursive carriers.
+   cases.
 
 ## 7. What is not currently an issue
 
@@ -353,6 +380,8 @@ Remaining work:
   requiring the unexecuted operand to be safe.
 - **Intermediate overflow is not hidden by a fitting result.** Nested helpers rejected it.
 - **Append checks the new count.** Appending at `Int.max` was rejected.
+- **Recursive value carriers are supported.** Cycle-safe least predicates constrain every
+  descendant through admitted array and optional nesting without adding trust.
 - **Specifications remain mathematical.** Helpers appear only in executable rendering.
 - **The checked prelude adds no trust.** The audited fixture had no axioms or assumptions.
 - **An empty `function by method` logical body is not an emitter bug.** It is the intended manual
@@ -362,14 +391,12 @@ Remaining work:
 
 ## 8. Recommended sequence
 
-1. Make recursive carriers fail closed with a diagnostic, then design full recursive validity as
-   part of the subset expansion needed by Equality.
-2. Admit the direct `Int.min` literal and pin all division/remainder boundaries.
-3. Make checked helper contracts self-contained.
-4. Improve source provenance for Dafny failures.
-5. Complete the compiled-Swift differential matrix, expanding shift counts only if the case
+1. Admit the direct `Int.min` literal and pin all division/remainder boundaries.
+2. Make checked helper contracts self-contained.
+3. Improve source provenance for Dafny failures.
+4. Complete the compiled-Swift differential matrix, expanding shift counts only if the case
    studies need them.
-6. Run the mathematical and checked case studies, measure the proof costs in SWC-006, and revisit
+5. Run the mathematical and checked case studies, measure the proof costs in SWC-006, and revisit
    subset types only with that evidence.
 
 The default decision remains: retain the existing checked helpers. A future encoding must prove

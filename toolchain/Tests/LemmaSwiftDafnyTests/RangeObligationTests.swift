@@ -16,6 +16,18 @@ private func field(_ name: String, _ type: VerificationType) -> VerificationPara
   VerificationParameter(name: name, type: type, span: span)
 }
 
+private func datatype(
+  _ name: String,
+  fields: [VerificationParameter]
+) -> VerificationDatatype {
+  VerificationDatatype(
+    symbolID: "Core::\(name)",
+    qualifiedName: name,
+    fields: fields,
+    span: span
+  )
+}
+
 /// A struct with one Int field and one field that is a sequence of Int.
 private let datatypes: [String: [VerificationParameter]] = [
   "Row": [field("value", .boundedInteger(bits: 64, signed: true))],
@@ -190,4 +202,101 @@ func predicatesAreDeclaredForIntegersReachedThroughAStruct() {
   // signature could require `InInt64(p.value)` while the prelude never defined `InInt64`.
   let types = DafnyType.integerTypes(in: .named("Row"), datatypes: datatypes)
   #expect(types.contains(DafnyIntegerType(bits: 64, isSigned: true)))
+}
+
+@Test
+func recursiveDatatypeCollectionTerminatesWithoutLosingIntegerTypes() {
+  let recursiveFields = [
+    "Node": [
+      field("value", .boundedInteger(bits: 64, signed: true)),
+      field("children", .sequence(.named("Node"))),
+    ]
+  ]
+
+  let types = DafnyType.integerTypes(in: .named("Node"), datatypes: recursiveFields)
+  #expect(types == [DafnyIntegerType(bits: 64, isSigned: true)])
+}
+
+@Test
+func checkedRecursiveDatatypesUseNamedValidityPredicates() throws {
+  let node = datatype(
+    "Node",
+    fields: [
+      field("value", .boundedInteger(bits: 64, signed: true)),
+      field("children", .sequence(.sequence(.optional(.named("Node"))))),
+    ]
+  )
+  let fields = [node.qualifiedName: node.fields]
+  let predicateNames = try DafnyDatatypeValidity.predicateNames(
+    datatypes: [node],
+    integerModel: .swiftChecked,
+    additionalTaken: []
+  )
+
+  #expect(predicateNames == ["Node": "ValidNode"])
+  #expect(
+    DafnyType.integerPositions(
+      of: .named("Node"),
+      about: "node",
+      datatypes: fields,
+      datatypeValidityPredicates: predicateNames,
+      integerModel: .swiftChecked
+    ) == ["ValidNode(node)"]
+  )
+
+  let nestedChildren = DafnyType.integerPositions(
+    of: node.fields[1].type,
+    about: "node.children",
+    datatypes: fields,
+    datatypeValidityPredicates: predicateNames,
+    integerModel: .swiftChecked
+  )
+  #expect(nestedChildren.contains("InInt64(|node.children|)"))
+  #expect(nestedChildren.contains { $0.contains("lemmaIndex0") && $0.contains("lemmaIndex1") })
+  #expect(nestedChildren.contains { $0.contains("ValidNode(") })
+}
+
+@Test
+func mathematicalRecursiveDatatypesNeedValidityOnlyForNonIntegerRestrictions() throws {
+  let integerNode = datatype(
+    "IntegerNode",
+    fields: [
+      field("value", .boundedInteger(bits: 64, signed: true)),
+      field("children", .sequence(.named("IntegerNode"))),
+    ]
+  )
+  let textNode = datatype(
+    "TextNode",
+    fields: [
+      field("label", .string),
+      field("children", .sequence(.named("TextNode"))),
+    ]
+  )
+
+  let predicateNames = try DafnyDatatypeValidity.predicateNames(
+    datatypes: [integerNode, textNode],
+    integerModel: .mathematical,
+    additionalTaken: []
+  )
+  #expect(predicateNames["IntegerNode"] == nil)
+  #expect(predicateNames["TextNode"] == "ValidTextNode")
+}
+
+@Test
+func mutuallyRecursiveValidityNamesAreFreshenedAwayFromUserDeclarations() throws {
+  let left = datatype(
+    "Left",
+    fields: [field("rights", .sequence(.named("Right")))]
+  )
+  let right = datatype(
+    "Right",
+    fields: [field("lefts", .sequence(.named("Left")))]
+  )
+
+  let predicateNames = try DafnyDatatypeValidity.predicateNames(
+    datatypes: [left, right],
+    integerModel: .swiftChecked,
+    additionalTaken: ["ValidLeft"]
+  )
+  #expect(predicateNames == ["Left": "ValidLeft'", "Right": "ValidRight"])
 }

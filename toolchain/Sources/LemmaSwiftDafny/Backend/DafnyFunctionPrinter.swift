@@ -9,6 +9,9 @@ struct DafnyFunctionPrinter {
   let knownDatatypes: Set<String>
   /// A datatype's fields, so a value of that type carries its fields' range obligations.
   let datatypeFields: [String: [VerificationParameter]]
+  /// Recursive datatypes carry their descendant obligations through named least predicates
+  /// instead of an impossible infinite expansion of field paths.
+  let datatypeValidityPredicates: [String: String]
   let statementFormCallees: Set<String>
   let integerModel: VerificationIntegerModel
   var requirements = DafnyPreludeRequirements()
@@ -83,6 +86,7 @@ struct DafnyFunctionPrinter {
       byMethodResultType: shape == .functionByMethod ? returnSpelling : nil,
       knownDatatypes: knownDatatypes,
       datatypeFields: datatypeFields,
+      datatypeValidityPredicates: datatypeValidityPredicates,
       temporaryNames: DafnyTemporaryNameGenerator(
         function: function,
         callableNames: callableNames
@@ -161,6 +165,7 @@ struct DafnyFunctionPrinter {
       for: function.returnType,
       about: context.selfApplication,
       datatypes: datatypeFields,
+      datatypeValidityPredicates: datatypeValidityPredicates,
       integerModel: integerModel
     ) {
       clauses += "  ensures \(obligation)\n"
@@ -184,6 +189,7 @@ struct DafnyFunctionPrinter {
         for: parameter.type,
         about: parameter.name,
         datatypes: datatypeFields,
+        datatypeValidityPredicates: datatypeValidityPredicates,
         integerModel: integerModel
       ) {
         clauses += "  requires \(obligation)\n"

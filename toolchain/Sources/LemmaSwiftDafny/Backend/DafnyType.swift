@@ -72,8 +72,28 @@ enum DafnyType {
     of type: VerificationType,
     about subject: String,
     datatypes: [String: [VerificationParameter]] = [:],
+    datatypeValidityPredicates: [String: String] = [:],
+    integerModel: VerificationIntegerModel
+  ) -> [String] {
+    integerPositions(
+      of: type,
+      about: subject,
+      datatypes: datatypes,
+      datatypeValidityPredicates: datatypeValidityPredicates,
+      integerModel: integerModel,
+      depth: 0,
+      expandingDatatypes: []
+    )
+  }
+
+  private static func integerPositions(
+    of type: VerificationType,
+    about subject: String,
+    datatypes: [String: [VerificationParameter]],
+    datatypeValidityPredicates: [String: String],
     integerModel: VerificationIntegerModel,
-    depth: Int = 0
+    depth: Int,
+    expandingDatatypes: Set<String>
   ) -> [String] {
     switch type {
     case .boundedInteger(let bits, let signed):
@@ -92,8 +112,10 @@ enum DafnyType {
         of: element,
         about: "\(subject)[\(binder)]",
         datatypes: datatypes,
+        datatypeValidityPredicates: datatypeValidityPredicates,
         integerModel: integerModel,
-        depth: depth + 1
+        depth: depth + 1,
+        expandingDatatypes: expandingDatatypes
       )
       let quantified = elementPositions.map {
         "forall \(binder) :: 0 <= \(binder) < |\(subject)| ==> \($0)"
@@ -106,11 +128,24 @@ enum DafnyType {
         of: wrapped,
         about: "\(subject).value",
         datatypes: datatypes,
+        datatypeValidityPredicates: datatypeValidityPredicates,
         integerModel: integerModel,
-        depth: depth
+        depth: depth,
+        expandingDatatypes: expandingDatatypes
       ).map { "\(subject).Some? ==> \($0)" }
 
     case .named(let name):
+      // Recursive carriers cannot be flattened into a finite list of field paths. Their plan
+      // supplies a named least predicate that recursively constrains every descendant instead.
+      if let predicate = datatypeValidityPredicates[name] {
+        return ["\(predicate)(\(subject))"]
+      }
+      // A recursive component with no semantic restriction needs no predicate. Stopping only
+      // that constraint-free cycle is sound; the module planner assigns a predicate to every
+      // recursive component that can reach an integer, length, string, or character obligation.
+      guard !expandingDatatypes.contains(name) else { return [] }
+      var nestedExpansion = expandingDatatypes
+      nestedExpansion.insert(name)
       // A Dafny datatype's fields are unbounded while a Swift struct's are not, so the bounds
       // have to cross the type boundary explicitly.
       return (datatypes[name] ?? []).flatMap {
@@ -118,8 +153,10 @@ enum DafnyType {
           of: $0.type,
           about: "\(subject).\($0.name)",
           datatypes: datatypes,
+          datatypeValidityPredicates: datatypeValidityPredicates,
           integerModel: integerModel,
-          depth: depth
+          depth: depth,
+          expandingDatatypes: nestedExpansion
         )
       }
 
@@ -161,12 +198,14 @@ enum DafnyType {
     for type: VerificationType,
     about subject: String,
     datatypes: [String: [VerificationParameter]] = [:],
+    datatypeValidityPredicates: [String: String] = [:],
     integerModel: VerificationIntegerModel
   ) -> [String] {
     let positions = integerPositions(
       of: type,
       about: subject,
       datatypes: datatypes,
+      datatypeValidityPredicates: datatypeValidityPredicates,
       integerModel: integerModel
     )
     return positions.map { "(\($0))" }
@@ -202,28 +241,56 @@ extension DafnyType {
     in type: VerificationType,
     datatypes: [String: [VerificationParameter]] = [:]
   ) -> Set<DafnyIntegerType> {
+    var expandedDatatypes = Set<String>()
+    return integerTypes(
+      in: type,
+      datatypes: datatypes,
+      expandedDatatypes: &expandedDatatypes
+    )
+  }
+
+  private static func integerTypes(
+    in type: VerificationType,
+    datatypes: [String: [VerificationParameter]],
+    expandedDatatypes: inout Set<String>
+  ) -> Set<DafnyIntegerType> {
     switch type {
     case .boundedInteger(let bits, let signed):
-      [DafnyIntegerType(bits: bits, isSigned: signed)]
+      return [DafnyIntegerType(bits: bits, isSigned: signed)]
     case .sequence(let element):
       // Int64 is always needed for the length bound, whatever the elements are.
-      integerTypes(in: element, datatypes: datatypes)
-        .union([DafnyIntegerType(bits: 64, isSigned: true)])
+      return integerTypes(
+        in: element,
+        datatypes: datatypes,
+        expandedDatatypes: &expandedDatatypes
+      )
+      .union([DafnyIntegerType(bits: 64, isSigned: true)])
     case .optional(let element):
-      integerTypes(in: element, datatypes: datatypes)
+      return integerTypes(
+        in: element,
+        datatypes: datatypes,
+        expandedDatatypes: &expandedDatatypes
+      )
     case .string:
       // The length bound is an Int64 obligation, so that predicate has to exist.
-      [DafnyIntegerType(bits: 64, isSigned: true)]
+      return [DafnyIntegerType(bits: 64, isSigned: true)]
     case .character, .dictionary, .set:
-      []
+      return []
     case .named(let name):
       // A struct's fields need their predicates defined too. `integerPositions` recurses here, so
       // without the same recursion a signature could name a predicate the prelude never emitted.
-      (datatypes[name] ?? []).reduce(into: Set<DafnyIntegerType>()) {
-        $0.formUnion(integerTypes(in: $1.type, datatypes: datatypes))
+      guard expandedDatatypes.insert(name).inserted else { return [] }
+      return (datatypes[name] ?? []).reduce(into: Set<DafnyIntegerType>()) {
+        $0.formUnion(
+          integerTypes(
+            in: $1.type,
+            datatypes: datatypes,
+            expandedDatatypes: &expandedDatatypes
+          )
+        )
       }
     case .boolean, .void:
-      []
+      return []
     }
   }
 

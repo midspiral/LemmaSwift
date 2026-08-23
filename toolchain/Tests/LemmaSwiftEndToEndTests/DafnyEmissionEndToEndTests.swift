@@ -741,6 +741,80 @@ func wholeModuleProjectVerifiesCrossFileMutualRecursionInOneDafnyInvocation() th
 }
 
 @Test
+func wholeModuleProjectVerifiesCrossFileRecursiveCarrierValidityOnce() throws {
+  let plan = try emitDafnyPlan(
+    for: [
+      (
+        "Left.swift",
+        """
+        public struct Left {
+          public let value: Int
+          public let rights: [Right]
+        }
+
+        //@ pure
+        //@ verify
+        //@ requires left.rights.length > 0
+        public func firstRight(_ left: Left) -> Right {
+          return left.rights[0]
+        }
+        """
+      ),
+      (
+        "Right.swift",
+        """
+        public struct Right {
+          public let value: UInt8
+          public let lefts: [Left]
+        }
+        """
+      ),
+    ],
+    integerModel: .swiftChecked
+  )
+
+  let left = try #require(plan.sources.first { $0.sourcePath == "Left.swift" })
+  let right = try #require(plan.sources.first { $0.sourcePath == "Right.swift" })
+  #expect(left.text.contains("least predicate ValidLeft("))
+  #expect(!left.text.contains("least predicate ValidRight("))
+  #expect(right.text.contains("least predicate ValidRight("))
+  #expect(!right.text.contains("least predicate ValidLeft("))
+
+  let root = FileManager.default.temporaryDirectory
+    .appendingPathComponent("LemmaSwift-recursive-carrier-linkage-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+  try plan.supportText.write(
+    to: root.appendingPathComponent("__LemmaSwiftSupport.dfy"),
+    atomically: true,
+    encoding: .utf8
+  )
+  for source in plan.sources {
+    let name = URL(fileURLWithPath: source.sourcePath).deletingPathExtension().lastPathComponent
+    try source.text.write(
+      to: root.appendingPathComponent("\(name).dfy"),
+      atomically: true,
+      encoding: .utf8
+    )
+  }
+  let configurationURL = root.appendingPathComponent("dfyconfig.toml")
+  try """
+  includes = ["Left.dfy", "Right.dfy", "__LemmaSwiftSupport.dfy"]
+
+  [options]
+  allow-warnings = false
+  """.write(to: configurationURL, atomically: true, encoding: .utf8)
+
+  let result = try DafnyRunner().verify(configurationURL: configurationURL)
+  #expect(result.succeeded, "\(result.stdout)\n\(result.stderr)")
+  #expect(result.stdout.contains("0 errors"))
+  for source in plan.sources {
+    #expect(source.dependencies.contains { $0.sourcePath == "Left.swift" })
+    #expect(source.dependencies.contains { $0.sourcePath == "Right.swift" })
+  }
+}
+
+@Test
 func dafnyRejectsLoadingADeclarationTwice() throws {
   let root = FileManager.default.temporaryDirectory
     .appendingPathComponent("LemmaSwift-duplicate-owner-\(UUID().uuidString)")

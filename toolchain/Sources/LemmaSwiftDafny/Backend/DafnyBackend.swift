@@ -78,17 +78,23 @@ public struct DafnyBackend: Sendable {
       callableNames: callableNames
     )
 
+    let provisionalValidityPredicates = try DafnyDatatypeValidity.predicateNames(
+      datatypes: module.datatypes,
+      integerModel: module.integerModel,
+      additionalTaken: Set(callableNames.values)
+    )
     let provisionalCompanions = companionLemmaNames(
       functions: module.functions,
       callableNames: callableNames,
       datatypes: module.datatypes,
       statementFormCallees: statementFormCallees,
-      additionalTaken: []
+      additionalTaken: Set(provisionalValidityPredicates.values)
     )
     let provisional = try renderDeclarations(
       module,
       callableNames: callableNames,
       companionNames: provisionalCompanions,
+      datatypeValidityPredicates: provisionalValidityPredicates,
       statementFormCallees: statementFormCallees,
       knownDatatypes: knownDatatypes
     )
@@ -99,18 +105,27 @@ public struct DafnyBackend: Sendable {
       datatypes: module.datatypes,
       callableNames: callableNames
     )
+    let finalValidityPredicates = try DafnyDatatypeValidity.predicateNames(
+      datatypes: module.datatypes,
+      integerModel: module.integerModel,
+      additionalTaken: supportNames.union(callableNames.values)
+    )
     let finalCompanions = companionLemmaNames(
       functions: module.functions,
       callableNames: callableNames,
       datatypes: module.datatypes,
       statementFormCallees: statementFormCallees,
-      additionalTaken: supportNames
+      additionalTaken: supportNames.union(finalValidityPredicates.values)
     )
-    guard finalCompanions != provisionalCompanions else { return provisional }
+    guard
+      finalCompanions != provisionalCompanions
+        || finalValidityPredicates != provisionalValidityPredicates
+    else { return provisional }
     return try renderDeclarations(
       module,
       callableNames: callableNames,
       companionNames: finalCompanions,
+      datatypeValidityPredicates: finalValidityPredicates,
       statementFormCallees: statementFormCallees,
       knownDatatypes: knownDatatypes
     )
@@ -120,6 +135,7 @@ public struct DafnyBackend: Sendable {
     _ module: VerificationModule,
     callableNames: [String: String],
     companionNames: [String: String],
+    datatypeValidityPredicates: [String: String],
     statementFormCallees: Set<String>,
     knownDatatypes: Set<String>
   ) throws -> RenderedDafnyModule {
@@ -132,6 +148,7 @@ public struct DafnyBackend: Sendable {
       companionNames: companionNames,
       knownDatatypes: knownDatatypes,
       datatypeFields: datatypeFields,
+      datatypeValidityPredicates: datatypeValidityPredicates,
       statementFormCallees: statementFormCallees,
       integerModel: module.integerModel
     )
@@ -150,7 +167,13 @@ public struct DafnyBackend: Sendable {
           RenderedDafnyDeclaration(
             symbolID: datatype.symbolID,
             sourcePath: datatype.span.file,
-            text: try datatypeDeclaration(datatype, knownDatatypes: knownDatatypes)
+            text: try datatypeDeclaration(
+              datatype,
+              knownDatatypes: knownDatatypes,
+              datatypeFields: datatypeFields,
+              validityPredicateNames: datatypeValidityPredicates,
+              integerModel: module.integerModel
+            )
           )
         )
       case .function(let function):
@@ -320,7 +343,10 @@ public struct DafnyBackend: Sendable {
   /// which is how a Swift struct's memberwise shape reads once storage and mutability are gone.
   private func datatypeDeclaration(
     _ datatype: VerificationDatatype,
-    knownDatatypes: Set<String>
+    knownDatatypes: Set<String>,
+    datatypeFields: [String: [VerificationParameter]],
+    validityPredicateNames: [String: String],
+    integerModel: VerificationIntegerModel
   ) throws -> String {
     guard let name = DafnyIdentifier.mangled(datatype.qualifiedName) else {
       throw DafnyBackendError.unrepresentableName(
@@ -335,7 +361,29 @@ public struct DafnyBackend: Sendable {
       }
       return "\(field.name): \(spelling)"
     }
-    return "datatype \(name) = \(name)(\(fields.joined(separator: ", ")))\n"
+    var output = "datatype \(name) = \(name)(\(fields.joined(separator: ", ")))\n"
+    guard let predicateName = validityPredicateNames[datatype.qualifiedName] else {
+      return output
+    }
+
+    let subject = "subject"
+    let constraints = datatype.fields.flatMap { field in
+      DafnyType.integerPositions(
+        of: field.type,
+        about: "\(subject).\(field.name)",
+        datatypes: datatypeFields,
+        datatypeValidityPredicates: validityPredicateNames,
+        integerModel: integerModel
+      )
+    }
+    output += "\nleast predicate \(predicateName)(\(subject): \(name))\n{\n"
+    if constraints.isEmpty {
+      output += "  true\n"
+    } else {
+      output += constraints.map { "  (\($0))" }.joined(separator: "\n  && ") + "\n"
+    }
+    output += "}\n"
+    return output
   }
 
   private func header(

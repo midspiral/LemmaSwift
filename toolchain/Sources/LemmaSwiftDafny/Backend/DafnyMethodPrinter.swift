@@ -11,6 +11,7 @@ struct DafnyMethodPrinter {
   let byMethodResultType: String?
   let knownDatatypes: Set<String>
   let datatypeFields: [String: [VerificationParameter]]
+  let datatypeValidityPredicates: [String: String]
   var temporaryNames: DafnyTemporaryNameGenerator
   var printer: DafnyExpressionPrinter
 
@@ -544,6 +545,7 @@ struct DafnyMethodPrinter {
         for: type,
         about: name,
         datatypes: datatypeFields,
+        datatypeValidityPredicates: datatypeValidityPredicates,
         integerModel: printer.integerModel
       ) {
         output += "\(indent)invariant \(obligation)\n"

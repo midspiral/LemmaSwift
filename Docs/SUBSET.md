@@ -23,13 +23,16 @@ A declaration is verified when it carries `//@ verify`. Without it a contract is
 | `Int` (64-bit), `UInt8` | other widths, `Float`, `Double` |
 | `[T]` for a verified `T` | `Dictionary`, `Set` |
 | `T?` for a verified `T` | tuples, closures |
-| structs whose stored properties are all verified types | enums, classes |
+| structs whose stored properties are all verified types, including recursive carriers through admitted containers | enums, classes |
 | `String`, **over ASCII only** — see below | |
 
-Recursive value carriers are not yet supported safely. In particular, a struct containing
-`[Self]` currently reaches a known cycle in bound derivation; it is tracked as SWC-001 in
-[DESIGN_SWIFT_CHECKED.md](../DESIGN_SWIFT_CHECKED.md) and must become a source diagnostic before
-such declarations can be considered admitted.
+Recursive value carriers are supported through admitted containers, including `[Node]` and nested
+forms such as `[[Node?]]`. LemmaSwift emits cycle-safe least predicates for every recursive
+component that can reach a generated type restriction. In `swiftChecked`, those predicates bound
+every descendant integer and array length. Mathematical mode adds no predicate to an integer-only
+recursive value, but recursively retains restrictions unrelated to overflow, such as ASCII text.
+Self-recursive and mutually recursive structs may be split across Swift files in one configured
+module.
 
 ### Integer verification is profile-based
 
