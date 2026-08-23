@@ -4,9 +4,12 @@
 // typo fails at load time instead of silently dropping a module from the pipeline.
 
 import Foundation
+import LemmaSwiftCompiler
 
 struct ConfigurationParser {
-  private static let moduleKeys: Set<String> = ["name", "sourceRoot", "proofRoot"]
+  private static let moduleKeys: Set<String> = [
+    "name", "sourceRoot", "proofRoot", "integerModel",
+  ]
 
   private let baseDirectory: URL
   private var modules: [ModuleConfiguration] = []
@@ -115,7 +118,26 @@ struct ConfigurationParser {
     guard let proofRoot = values["proofRoot"], !proofRoot.isEmpty else {
       throw WorkspaceError.invalidConfiguration("Module '\(name)' is missing 'proofRoot'.")
     }
-    modules.append(ModuleConfiguration(name: name, sourceRoot: sourceRoot, proofRoot: proofRoot))
+    let integerModel: VerificationIntegerModel
+    if let spelling = values["integerModel"] {
+      guard let parsed = VerificationIntegerModel(rawValue: spelling) else {
+        throw WorkspaceError.invalidConfiguration(
+          "Module '\(name)' has invalid integerModel '\(spelling)'; "
+            + "expected 'mathematical' or 'swiftChecked'."
+        )
+      }
+      integerModel = parsed
+    } else {
+      integerModel = .mathematical
+    }
+    modules.append(
+      ModuleConfiguration(
+        name: name,
+        sourceRoot: sourceRoot,
+        proofRoot: proofRoot,
+        integerModel: integerModel
+      )
+    )
     currentModule = nil
   }
 

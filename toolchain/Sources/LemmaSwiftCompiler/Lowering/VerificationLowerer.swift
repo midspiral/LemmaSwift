@@ -12,8 +12,11 @@ public struct VerificationLowerer: Sendable {
   /// starts so a nominal type can be lowered to a name rather than to an identifier nothing
   /// downstream could print.
   var nominalNames: [String: String] = [:]
+  let integerModel: VerificationIntegerModel
 
-  public init() {}
+  public init(integerModel: VerificationIntegerModel = .mathematical) {
+    self.integerModel = integerModel
+  }
 
   /// Lowers every function in the module, keeping the module only when no error survived.
   public func lower(_ typedModule: TypedModule) -> VerificationLoweringResult {
@@ -30,8 +33,31 @@ public struct VerificationLowerer: Sendable {
 
   private func lowerConfigured(_ typedModule: TypedModule) -> VerificationLoweringResult {
     var diagnostics: [CompilerDiagnostic] = []
-    let functions = typedModule.functions.compactMap { function in
-      lower(function, diagnostics: &diagnostics)
+    var declarations: [VerificationDeclaration] = []
+    for declaration in typedModule.declarations {
+      switch declaration {
+      case .datatype(let datatype):
+        declarations.append(
+          .datatype(
+            VerificationDatatype(
+              symbolID: datatype.symbolID,
+              qualifiedName: datatype.qualifiedName,
+              fields: datatype.fields.map {
+                VerificationParameter(
+                  name: $0.localName,
+                  type: lower($0.type),
+                  integerType: $0.integerType,
+                  span: $0.span
+                )
+              },
+              span: datatype.span
+            )
+          )
+        )
+      case .function(let function):
+        guard let lowered = lower(function, diagnostics: &diagnostics) else { continue }
+        declarations.append(.function(lowered))
+      }
     }
     let orderedDiagnostics = diagnostics.sortedForDeterminism()
     guard !orderedDiagnostics.contains(where: { $0.severity == .error }) else {
@@ -40,20 +66,11 @@ public struct VerificationLowerer: Sendable {
     return VerificationLoweringResult(
       module: VerificationModule(
         name: typedModule.name,
+        integerModel: integerModel,
         sourceFiles: typedModule.sourceFiles.map {
           VerificationSourceFile(sourcePath: $0.sourcePath, sourceHash: $0.sourceHash)
         },
-        datatypes: typedModule.datatypes.map { datatype in
-          VerificationDatatype(
-            symbolID: datatype.symbolID,
-            qualifiedName: datatype.qualifiedName,
-            fields: datatype.fields.map {
-              VerificationParameter(name: $0.localName, type: lower($0.type), span: $0.span)
-            },
-            span: datatype.span
-          )
-        },
-        functions: functions
+        declarations: declarations
       ),
       diagnostics: orderedDiagnostics
     )
@@ -89,15 +106,22 @@ public struct VerificationLowerer: Sendable {
       symbolID: function.symbolID,
       qualifiedName: function.qualifiedName,
       parameters: function.parameters.map {
-        VerificationParameter(name: $0.localName, type: lower($0.type), span: $0.span)
+        VerificationParameter(
+          name: $0.localName,
+          type: lower($0.type),
+          integerType: $0.integerType,
+          span: $0.span
+        )
       },
       returnType: lower(function.returnType),
+      returnIntegerType: function.returnIntegerType,
       contract: VerificationContract(
         requires: requires,
         ensures: ensures,
         decreases: decreases
       ),
       body: body,
+      forcePure: function.forcePure,
       isTrusted: function.isTrusted,
       sourcePath: function.sourcePath,
       sourceHash: function.sourceHash,

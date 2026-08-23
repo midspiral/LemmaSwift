@@ -26,7 +26,7 @@ extension DeclarationScanner {
         attributes: attributeNames(node.attributes),
         signature: signature,
         annotations: annotations,
-        body: rawBody(of: node.body),
+        body: rawBody(of: node.body, excluding: annotations),
         span: sourceMapper.span(of: node)
       )
     )
@@ -58,7 +58,7 @@ extension DeclarationScanner {
         attributes: attributeNames(node.attributes),
         signature: signature,
         annotations: annotations,
-        body: rawBody(of: node.body),
+        body: rawBody(of: node.body, excluding: annotations),
         span: sourceMapper.span(of: node)
       )
     )
@@ -73,9 +73,13 @@ extension DeclarationScanner {
 
   /// A missing body is recorded as `.absent` rather than as an empty one, so a protocol
   /// requirement is distinguishable from a function whose body happens to be empty.
-  private func rawBody(of body: CodeBlockSyntax?) -> RawBody {
+  private func rawBody(
+    of body: CodeBlockSyntax?,
+    excluding annotations: [RawAnnotation]
+  ) -> RawBody {
     guard let body else { return RawBody(status: .absent, syntax: nil) }
-    return adopt(syntaxBuilder.rawBody(body))
+    let offsets = Set(annotations.map { $0.span.start.utf8Offset })
+    return adopt(syntaxBuilder.rawBody(body, excludingAnnotationOffsets: offsets))
   }
 
   private func collectCallable(_ parts: CallableDeclarationParts) {

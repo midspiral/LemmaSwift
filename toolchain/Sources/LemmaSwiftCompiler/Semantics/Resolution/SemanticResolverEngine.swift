@@ -37,14 +37,15 @@ struct SemanticResolverEngine {
     validateBundleSchema()
     appendRawDiagnostics()
     let moduleName = resolveModuleName()
+    let verificationBundle = VerificationReachability(rawBundle: rawBundle).filteredBundle()
     // Names are predeclared before their fields resolve: `State` may contain `[Item]`, and a
     // recursive container such as `[Node]` is a valid Swift value type even though neither type
     // can be completed if name lookup waits for the other's fields.
-    nominals.register(nominalStubs(in: rawBundle))
+    nominals.register(nominalStubs(in: verificationBundle))
     // Completed user-defined types are registered before signatures, because a signature may
     // name one and field access needs the finished shape.
-    nominals.register(nominalTypes(in: rawBundle))
-    let signatures = signatureResolver.predeclareSelectedFunctions(in: rawBundle)
+    nominals.register(nominalTypes(in: verificationBundle))
+    let signatures = signatureResolver.predeclareSelectedFunctions(in: verificationBundle)
     // Registered before any body is resolved, so a function may call one declared later in the
     // file — declaration order in Swift does not constrain call order.
     callables.register(
@@ -72,7 +73,8 @@ struct SemanticResolverEngine {
     }
 
     var functions: [TypedFunction] = []
-    for signature in signatures.sorted(by: Self.signatureOrder) where !duplicateIDs.contains(signature.declaration.symbolID) {
+    for signature in signatures
+    where !duplicateIDs.contains(signature.declaration.symbolID) {
       if let function = functionResolver.resolve(signature) {
         functions.append(function)
       }
@@ -91,15 +93,18 @@ struct SemanticResolverEngine {
         symbolID: $0.symbolID,
         qualifiedName: $0.qualifiedName,
         fields: $0.fields,
-        span: $0.fields[0].span
+        span: $0.span
       )
     }
     return SemanticResolutionResult(
       module: TypedModule(
         name: moduleName,
         sourceFiles: sourceFiles,
-        datatypes: datatypes,
-        functions: functions
+        declarations: sourceOrderedDeclarations(
+          datatypes: datatypes,
+          functions: functions,
+          sourceFiles: sourceFiles
+        )
       ),
       diagnostics: orderedDiagnostics
     )
@@ -109,7 +114,8 @@ struct SemanticResolverEngine {
     guard rawBundle.schemaVersion == RawSourceFile.schemaVersion else {
       sink.diagnostic(
         code: "semantic.unsupported-raw-schema",
-        message: "Raw IR schema v\(rawBundle.schemaVersion) is unsupported; expected v\(RawSourceFile.schemaVersion).",
+        message:
+          "Raw IR schema v\(rawBundle.schemaVersion) is unsupported; expected v\(RawSourceFile.schemaVersion).",
         span: nil
       )
       return
@@ -117,7 +123,8 @@ struct SemanticResolverEngine {
     for file in rawBundle.files where file.schemaVersion != RawSourceFile.schemaVersion {
       sink.diagnostic(
         code: "semantic.unsupported-raw-file-schema",
-        message: "Raw source '\(file.sourcePath)' uses schema v\(file.schemaVersion); expected v\(RawSourceFile.schemaVersion).",
+        message:
+          "Raw source '\(file.sourcePath)' uses schema v\(file.schemaVersion); expected v\(RawSourceFile.schemaVersion).",
         span: nil
       )
     }
@@ -134,24 +141,15 @@ struct SemanticResolverEngine {
     if names.count > 1 {
       sink.diagnostic(
         code: "semantic.mixed-modules",
-        message: "A semantic compilation accepts one module at a time; found \(names.sorted().joined(separator: ", ")).",
+        message:
+          "A semantic compilation accepts one module at a time; found \(names.sorted().joined(separator: ", ")).",
         span: nil
       )
     }
     if let defaultModuleName { return defaultModuleName }
     return names.sorted().first ?? "Main"
   }
-
-  private static func signatureOrder(
-    _ left: ResolvedFunctionSignature,
-    _ right: ResolvedFunctionSignature
-  ) -> Bool {
-    left.declaration.symbolID == right.declaration.symbolID
-      ? left.file.sourcePath < right.file.sourcePath
-      : left.declaration.symbolID < right.declaration.symbolID
-  }
 }
-
 
 // MARK: - User-defined types
 
@@ -164,6 +162,7 @@ extension SemanticResolverEngine {
         symbolID: structure.symbolID,
         qualifiedName: structure.qualifiedName,
         fields: [],
+        span: structure.span,
         isComplete: false,
         hasUserDefinedInitializer: hasUserDefinedInitializer(
           for: structure, declarations: declarations),
@@ -203,6 +202,7 @@ extension SemanticResolverEngine {
         symbolID: structure.symbolID,
         qualifiedName: structure.qualifiedName,
         fields: fields,
+        span: structure.span,
         isComplete: true,
         hasUserDefinedInitializer: hasUserDefinedInitializer(
           for: structure, declarations: declarations),

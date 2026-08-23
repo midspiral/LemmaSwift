@@ -8,12 +8,14 @@ struct FunctionSignatureResolver {
   let nominals: NominalTable
   let types: SemanticTypeResolver
 
-  /// Files and declarations are visited in a total, content-derived order so that the
-  /// diagnostics of an unordered bundle still come out the same way every run.
-  func predeclareSelectedFunctions(in rawBundle: RawExtractionBundle) -> [ResolvedFunctionSignature] {
+  /// Files use a total, content-derived order. Within each file declarations follow their
+  /// source positions, with content-derived tie breakers for malformed or synthetic Raw IR.
+  func predeclareSelectedFunctions(
+    in rawBundle: RawExtractionBundle
+  ) -> [ResolvedFunctionSignature] {
     var results: [ResolvedFunctionSignature] = []
     for file in filesInDeterministicOrder(rawBundle) {
-      for declaration in selectedDeclarationsInDeterministicOrder(file) {
+      for declaration in selectedDeclarationsInSourceOrder(file) {
         guard let signature = predeclare(declaration, in: file) else { continue }
         results.append(signature)
       }
@@ -29,12 +31,16 @@ struct FunctionSignatureResolver {
     }
   }
 
-  private func selectedDeclarationsInDeterministicOrder(_ file: RawSourceFile) -> [RawDeclaration] {
+  private func selectedDeclarationsInSourceOrder(_ file: RawSourceFile) -> [RawDeclaration] {
     file.declarations
       .sorted { left, right in
-        left.symbolID == right.symbolID
-          ? left.span.start.utf8Offset < right.span.start.utf8Offset
-          : left.symbolID < right.symbolID
+        if left.span.start.utf8Offset != right.span.start.utf8Offset {
+          return left.span.start.utf8Offset < right.span.start.utf8Offset
+        }
+        if left.span.end.utf8Offset != right.span.end.utf8Offset {
+          return left.span.end.utf8Offset < right.span.end.utf8Offset
+        }
+        return left.symbolID < right.symbolID
       }
       // Trusted declarations are predeclared alongside verified ones: a caller has to see
       // an extern's contract to discharge its preconditions.
@@ -51,7 +57,8 @@ struct FunctionSignatureResolver {
     guard validateDeclaration(declaration, signature: signature) else { return nil }
     // The parameter list is resolved before the return type so that both report, even when
     // the parameters have already failed.
-    let parameters = resolveParameters(signature.parameters)
+    let refinements = integerRefinements(in: declaration)
+    let parameters = resolveParameters(signature.parameters, refinements: refinements)
     guard let returnType = types.resolveType(signature.returnType, span: declaration.span) else { return nil }
     guard parameters.isComplete else { return nil }
     guard let receiver = receiverParameter(for: declaration) else { return nil }
@@ -59,7 +66,9 @@ struct FunctionSignatureResolver {
       file: file,
       declaration: declaration,
       parameters: receiver + parameters.resolved,
-      returnType: returnType
+      returnType: returnType,
+      returnIntegerType: refinements["\\result"]?.type,
+      integerRefinements: refinements
     )
   }
 
@@ -138,7 +147,10 @@ struct FunctionSignatureResolver {
     return true
   }
 
-  private func resolveParameters(_ parameters: [RawParameter]) -> ResolvedParameterList {
+  private func resolveParameters(
+    _ parameters: [RawParameter],
+    refinements: [String: RawTypeRefinement]
+  ) -> ResolvedParameterList {
     var result = ResolvedParameterList()
     var names: Set<String> = []
     for parameter in parameters {
@@ -164,11 +176,26 @@ struct FunctionSignatureResolver {
           externalName: parameter.externalName,
           localName: parameter.localName,
           type: type,
+          integerType: refinements[parameter.localName]?.type,
           span: parameter.span
         )
       )
     }
     return result
+  }
+
+  /// Duplicate targets are already frontend errors. Keeping the first here lets resolution
+  /// continue far enough to report unrelated semantic problems without allowing a later duplicate
+  /// to change the type chosen for the declaration.
+  private func integerRefinements(
+    in declaration: RawDeclaration
+  ) -> [String: RawTypeRefinement] {
+    var refinements: [String: RawTypeRefinement] = [:]
+    for refinement in declaration.annotations.compactMap(\.typeRefinement)
+    where refinements[refinement.target] == nil {
+      refinements[refinement.target] = refinement
+    }
+    return refinements
   }
 }
 
@@ -179,6 +206,8 @@ struct ResolvedFunctionSignature: Sendable {
   let declaration: RawDeclaration
   let parameters: [TypedParameter]
   let returnType: SemanticType
+  let returnIntegerType: IntegerVerificationType?
+  let integerRefinements: [String: RawTypeRefinement]
 }
 
 /// The outcome of typing a parameter list. `resolved` deliberately omits the parameters that

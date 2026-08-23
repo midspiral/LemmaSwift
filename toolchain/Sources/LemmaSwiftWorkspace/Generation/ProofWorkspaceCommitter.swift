@@ -1,7 +1,8 @@
 // Phase three of generation: the only place in the target that writes. Every
-// artifact is already planned by the time this runs, so a failing run leaves the
-// workspace untouched. With `write` off it performs the same comparisons and
-// reports what would change — that is how `genCheck` proves a tree is up to date.
+// artifact is already planned by the time this runs. Planning failures write nothing; a commit
+// failure may leave complete atomic artifacts behind, but the manifest is written last so they
+// are necessarily reported stale. With `write` off it performs the same comparisons and reports
+// what would change — that is how `genCheck` proves a tree is up to date.
 
 import Foundation
 
@@ -10,25 +11,43 @@ struct PendingProofWrite: Sendable {
   let data: Data
 }
 
+struct PlannedProofModuleArtifact: Sendable {
+  let supportURL: URL
+  let supportText: String
+  let configURL: URL
+  let configText: String
+  let manifestModule: ProofManifestModule
+  let changedPaths: [String]
+
+  var pendingWrites: [PendingProofWrite] {
+    [
+      PendingProofWrite(url: supportURL, data: Data(supportText.utf8)),
+      PendingProofWrite(url: configURL, data: Data(configText.utf8)),
+    ]
+  }
+}
+
 struct ProofWorkspaceCommitter: Sendable {
   let manifestURL: URL
-  /// Already de-duplicated and path-sorted, so the committed files and the
-  /// reported files can never disagree.
-  let configURLs: [URL]
   let write: Bool
 
-  /// Returns the paths whose content this commit changed, manifest before configs.
+  /// Returns the shared files whose content changed. Source plans and module plans have already
+  /// compared their own artifacts; the manifest is committed last so a crash can only leave an
+  /// observably stale manifest, never a fresh-looking record of a partial project.
   func commit(
     plans: [PlannedProofArtifact],
-    manifest: ProofManifest,
-    configContent: String
+    modulePlans: [PlannedProofModuleArtifact],
+    manifest: ProofManifest
   ) throws -> [String] {
     if write {
       for pending in plans.flatMap(\.pendingWrites) {
         try AtomicFileWriter.write(pending.data, to: pending.url)
       }
+      for pending in modulePlans.flatMap(\.pendingWrites) {
+        try AtomicFileWriter.write(pending.data, to: pending.url)
+      }
     }
-    return try commitManifest(manifest) + commitConfigs(configContent)
+    return try commitManifest(manifest)
   }
 
   private func commitManifest(_ manifest: ProofManifest) throws -> [String] {
@@ -41,7 +60,8 @@ struct ProofWorkspaceCommitter: Sendable {
       return changedPaths
     }
     if let oldManifestData = try? Data(contentsOf: manifestURL),
-      oldManifestData != (try? manifest.encoded()) {
+      oldManifestData != (try? manifest.encoded())
+    {
       return [manifestURL.path]
     }
     // A manifest that is not there yet is a change, even though nothing differs.
@@ -51,19 +71,6 @@ struct ProofWorkspaceCommitter: Sendable {
     return []
   }
 
-  private func commitConfigs(_ configContent: String) throws -> [String] {
-    var changedPaths: [String] = []
-    for configURL in configURLs {
-      if write {
-        let oldData = try? Data(contentsOf: configURL)
-        if oldData != Data(configContent.utf8) { changedPaths.append(configURL.path) }
-        try AtomicFileWriter.write(Data(configContent.utf8), to: configURL)
-      } else if (try? Data(contentsOf: configURL)) != Data(configContent.utf8) {
-        changedPaths.append(configURL.path)
-      }
-    }
-    return changedPaths
-  }
 }
 
 /// Writes through a temporary sibling and swaps it in, so a crash or a concurrent
@@ -79,7 +86,8 @@ enum AtomicFileWriter {
       .appendingPathComponent(".\(destination.lastPathComponent).tmp-\(UUID().uuidString)")
     try data.write(to: temporary, options: .atomic)
     if manager.fileExists(atPath: destination.path) {
-      _ = try manager.replaceItemAt(destination, withItemAt: temporary, backupItemName: nil, options: [])
+      _ = try manager.replaceItemAt(
+        destination, withItemAt: temporary, backupItemName: nil, options: [])
     } else {
       try manager.moveItem(at: temporary, to: destination)
     }

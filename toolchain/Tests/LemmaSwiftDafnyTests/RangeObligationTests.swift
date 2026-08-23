@@ -16,6 +16,18 @@ private func field(_ name: String, _ type: VerificationType) -> VerificationPara
   VerificationParameter(name: name, type: type, span: span)
 }
 
+private func datatype(
+  _ name: String,
+  fields: [VerificationParameter]
+) -> VerificationDatatype {
+  VerificationDatatype(
+    symbolID: "Core::\(name)",
+    qualifiedName: name,
+    fields: fields,
+    span: span
+  )
+}
+
 /// A struct with one Int field and one field that is a sequence of Int.
 private let datatypes: [String: [VerificationParameter]] = [
   "Row": [field("value", .boundedInteger(bits: 64, signed: true))],
@@ -23,7 +35,12 @@ private let datatypes: [String: [VerificationParameter]] = [
 ]
 
 private func positions(_ type: VerificationType) -> [String] {
-  DafnyType.integerPositions(of: type, about: "subject", datatypes: datatypes)
+  DafnyType.integerPositions(
+    of: type,
+    about: "subject",
+    datatypes: datatypes,
+    integerModel: .swiftChecked
+  )
 }
 
 @Test
@@ -45,7 +62,8 @@ func typesWithNoBoundsCarryNoObligation() {
 func aSequenceBoundsItsLengthAndEveryElement() {
   let result = positions(.sequence(.boundedInteger(bits: 64, signed: true)))
   #expect(result.contains("InInt64(|subject|)"))
-  #expect(result.contains("forall lemmaIndex0 :: 0 <= lemmaIndex0 < |subject| ==> InInt64(SeqIndex(subject, lemmaIndex0))"))
+  #expect(result.contains(
+    "forall lemmaIndex0 :: 0 <= lemmaIndex0 < |subject| ==> InInt64(subject[lemmaIndex0])"))
 }
 
 @Test
@@ -59,13 +77,13 @@ func boundsReachThroughEveryNesting() {
   let sequenceOfStructs = positions(.sequence(.named("Row")))
   #expect(sequenceOfStructs.contains("InInt64(|subject|)"))
   #expect(sequenceOfStructs.contains(
-    "forall lemmaIndex0 :: 0 <= lemmaIndex0 < |subject| ==> InInt64(SeqIndex(subject, lemmaIndex0).value)"))
+    "forall lemmaIndex0 :: 0 <= lemmaIndex0 < |subject| ==> InInt64(subject[lemmaIndex0].value)"))
 
   // Struct holding a sequence: the field's length and elements both.
   let structOfSequence = positions(.named("Bag"))
   #expect(structOfSequence.contains("InInt64(|subject.items|)"))
   #expect(structOfSequence.contains(
-    "forall lemmaIndex0 :: 0 <= lemmaIndex0 < |subject.items| ==> InUInt8(SeqIndex(subject.items, lemmaIndex0))"))
+    "forall lemmaIndex0 :: 0 <= lemmaIndex0 < |subject.items| ==> InUInt8(subject.items[lemmaIndex0])"))
 
   // Optional of struct: guarded by the discriminator rather than asserted unconditionally.
   let optionalStruct = positions(.optional(.named("Row")))
@@ -102,27 +120,62 @@ func nestedSequencesBindADistinctIndexAtEachDepth() {
   // `rows[i][i]` — the diagonal — and left every other element unbounded. Silent, and exactly the
   // class of gap this traversal exists to prevent.
   let nested = VerificationType.sequence(.sequence(.boundedInteger(bits: 64, signed: true)))
-  let result = DafnyType.integerPositions(of: nested, about: "rows")
+  let result = DafnyType.integerPositions(
+    of: nested,
+    about: "rows",
+    integerModel: .swiftChecked
+  )
   let innermost = result.last ?? ""
 
   #expect(innermost.contains("lemmaIndex0"))
   #expect(innermost.contains("lemmaIndex1"))
-  #expect(!innermost.contains("SeqIndex(SeqIndex(rows, lemmaIndex0), lemmaIndex0)"))
-  #expect(innermost.contains("SeqIndex(SeqIndex(rows, lemmaIndex0), lemmaIndex1)"))
+  #expect(!innermost.contains("rows[lemmaIndex0][lemmaIndex0]"))
+  #expect(innermost.contains("rows[lemmaIndex0][lemmaIndex1]"))
 }
 
 @Test
 func stringsExcludeCarriageReturnNotJustNonASCII() {
   // "a\r\nb" is 3 Swift Characters and 4 Dafny chars, and every scalar is ASCII — so admitting CR
   // would make `s.count == |s|` false for a string the obligation accepted.
-  let positions = DafnyType.integerPositions(of: .string, about: "text")
+  let positions = DafnyType.integerPositions(
+    of: .string,
+    about: "text",
+    integerModel: .swiftChecked
+  )
   let elementBound = positions.last ?? ""
   #expect(elementBound.contains("< 128"))
   #expect(elementBound.contains("!= 13"))
 }
 
 @Test
-func rangeFormulaKeepsSiblingBoundsOutsideSequenceQuantifiers() {
+func mathematicalModeOmitsRangeBoundsButKeepsStringRestrictions() {
+  let integer = VerificationType.boundedInteger(bits: 64, signed: true)
+  #expect(
+    DafnyType.integerPositions(
+      of: integer,
+      about: "value",
+      integerModel: .mathematical
+    ).isEmpty
+  )
+  #expect(
+    DafnyType.integerPositions(
+      of: .sequence(integer),
+      about: "values",
+      integerModel: .mathematical
+    ).isEmpty
+  )
+
+  let stringPositions = DafnyType.integerPositions(
+    of: .string,
+    about: "text",
+    integerModel: .mathematical
+  )
+  #expect(!stringPositions.contains { $0.contains("InInt64") })
+  #expect(stringPositions.contains { $0.contains("< 128") && $0.contains("!= 13") })
+}
+
+@Test
+func rangeClausesKeepSiblingBoundsOutsideSequenceQuantifiers() {
   let type = VerificationType.named("Envelope")
   let fields = [
     "Envelope": [
@@ -130,10 +183,17 @@ func rangeFormulaKeepsSiblingBoundsOutsideSequenceQuantifiers() {
       field("next", .boundedInteger(bits: 64, signed: true)),
     ]
   ]
-  let formula = DafnyType.rangeObligation(for: type, about: "subject", datatypes: fields) ?? ""
+  let clauses = DafnyType.rangeObligations(
+    for: type,
+    about: "subject",
+    datatypes: fields,
+    integerModel: .swiftChecked
+  )
 
-  #expect(formula.contains(") && (forall lemmaIndex0"))
-  #expect(formula.hasSuffix("&& (InInt64(subject.next))"))
+  #expect(clauses.count == 3)
+  #expect(clauses[0] == "(InInt64(|subject.items|))")
+  #expect(clauses[1].contains("forall lemmaIndex0"))
+  #expect(clauses[2] == "(InInt64(subject.next))")
 }
 
 @Test
@@ -142,4 +202,101 @@ func predicatesAreDeclaredForIntegersReachedThroughAStruct() {
   // signature could require `InInt64(p.value)` while the prelude never defined `InInt64`.
   let types = DafnyType.integerTypes(in: .named("Row"), datatypes: datatypes)
   #expect(types.contains(DafnyIntegerType(bits: 64, isSigned: true)))
+}
+
+@Test
+func recursiveDatatypeCollectionTerminatesWithoutLosingIntegerTypes() {
+  let recursiveFields = [
+    "Node": [
+      field("value", .boundedInteger(bits: 64, signed: true)),
+      field("children", .sequence(.named("Node"))),
+    ]
+  ]
+
+  let types = DafnyType.integerTypes(in: .named("Node"), datatypes: recursiveFields)
+  #expect(types == [DafnyIntegerType(bits: 64, isSigned: true)])
+}
+
+@Test
+func checkedRecursiveDatatypesUseNamedValidityPredicates() throws {
+  let node = datatype(
+    "Node",
+    fields: [
+      field("value", .boundedInteger(bits: 64, signed: true)),
+      field("children", .sequence(.sequence(.optional(.named("Node"))))),
+    ]
+  )
+  let fields = [node.qualifiedName: node.fields]
+  let predicateNames = try DafnyDatatypeValidity.predicateNames(
+    datatypes: [node],
+    integerModel: .swiftChecked,
+    additionalTaken: []
+  )
+
+  #expect(predicateNames == ["Node": "ValidNode"])
+  #expect(
+    DafnyType.integerPositions(
+      of: .named("Node"),
+      about: "node",
+      datatypes: fields,
+      datatypeValidityPredicates: predicateNames,
+      integerModel: .swiftChecked
+    ) == ["ValidNode(node)"]
+  )
+
+  let nestedChildren = DafnyType.integerPositions(
+    of: node.fields[1].type,
+    about: "node.children",
+    datatypes: fields,
+    datatypeValidityPredicates: predicateNames,
+    integerModel: .swiftChecked
+  )
+  #expect(nestedChildren.contains("InInt64(|node.children|)"))
+  #expect(nestedChildren.contains { $0.contains("lemmaIndex0") && $0.contains("lemmaIndex1") })
+  #expect(nestedChildren.contains { $0.contains("ValidNode(") })
+}
+
+@Test
+func mathematicalRecursiveDatatypesNeedValidityOnlyForNonIntegerRestrictions() throws {
+  let integerNode = datatype(
+    "IntegerNode",
+    fields: [
+      field("value", .boundedInteger(bits: 64, signed: true)),
+      field("children", .sequence(.named("IntegerNode"))),
+    ]
+  )
+  let textNode = datatype(
+    "TextNode",
+    fields: [
+      field("label", .string),
+      field("children", .sequence(.named("TextNode"))),
+    ]
+  )
+
+  let predicateNames = try DafnyDatatypeValidity.predicateNames(
+    datatypes: [integerNode, textNode],
+    integerModel: .mathematical,
+    additionalTaken: []
+  )
+  #expect(predicateNames["IntegerNode"] == nil)
+  #expect(predicateNames["TextNode"] == "ValidTextNode")
+}
+
+@Test
+func mutuallyRecursiveValidityNamesAreFreshenedAwayFromUserDeclarations() throws {
+  let left = datatype(
+    "Left",
+    fields: [field("rights", .sequence(.named("Right")))]
+  )
+  let right = datatype(
+    "Right",
+    fields: [field("lefts", .sequence(.named("Left")))]
+  )
+
+  let predicateNames = try DafnyDatatypeValidity.predicateNames(
+    datatypes: [left, right],
+    integerModel: .swiftChecked,
+    additionalTaken: ["ValidLeft"]
+  )
+  #expect(predicateNames == ["Left": "ValidLeft'", "Right": "ValidRight"])
 }

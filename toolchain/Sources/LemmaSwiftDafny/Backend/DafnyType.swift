@@ -1,7 +1,6 @@
-// How a verification type is spelled in Dafny, and what has to be proved about a value of
-// that type. Swift's fixed-width integers become Dafny's unbounded `int` plus an explicit
-// range predicate, so every place a Swift program would trap becomes a proof obligation
-// rather than silently wrapping.
+// How a verification type is spelled in Dafny, and what has to be proved about a value of that
+// type. Both integer profiles spell Swift integers as `int`; swiftChecked additionally derives
+// range obligations at every reachable integer position, while mathematical mode omits them.
 
 import LemmaSwiftCompiler
 
@@ -57,11 +56,9 @@ enum DafnyType {
     }
   }
 
-  /// The range obligation a value of this type carries, expressed about `subject`, or nil when the
-  /// type constrains nothing. A sequence of bounded integers constrains every element, which is
-  /// why this returns a quantified formula rather than a simple predicate call.
-  /// Every place inside a value where a Swift bound has to be restated in Dafny, as the Dafny
-  /// expression that reaches it.
+  /// Every place inside a value where a semantic restriction has to be restated in Dafny, as the
+  /// expression that reaches it. Integer and length bounds are included only in swiftChecked;
+  /// restrictions unrelated to overflow, such as the ASCII string model, apply in both profiles.
   ///
   /// This exists as one enumeration rather than as a formula built per type form, because the
   /// same gap appeared three times while this backend was written: a sequence's length, a
@@ -75,10 +72,32 @@ enum DafnyType {
     of type: VerificationType,
     about subject: String,
     datatypes: [String: [VerificationParameter]] = [:],
-    depth: Int = 0
+    datatypeValidityPredicates: [String: String] = [:],
+    integerModel: VerificationIntegerModel
+  ) -> [String] {
+    integerPositions(
+      of: type,
+      about: subject,
+      datatypes: datatypes,
+      datatypeValidityPredicates: datatypeValidityPredicates,
+      integerModel: integerModel,
+      depth: 0,
+      expandingDatatypes: []
+    )
+  }
+
+  private static func integerPositions(
+    of type: VerificationType,
+    about subject: String,
+    datatypes: [String: [VerificationParameter]],
+    datatypeValidityPredicates: [String: String],
+    integerModel: VerificationIntegerModel,
+    depth: Int,
+    expandingDatatypes: Set<String>
   ) -> [String] {
     switch type {
     case .boundedInteger(let bits, let signed):
+      guard integerModel == .swiftChecked else { return [] }
       return ["In\(DafnyIntegerType(bits: bits, isSigned: signed).name)(\(subject))"]
 
     case .sequence(let element):
@@ -91,26 +110,54 @@ enum DafnyType {
       let binder = "lemmaIndex\(depth)"
       let elementPositions = integerPositions(
         of: element,
-        about: "SeqIndex(\(subject), \(binder))",
+        about: "\(subject)[\(binder)]",
         datatypes: datatypes,
-        depth: depth + 1
+        datatypeValidityPredicates: datatypeValidityPredicates,
+        integerModel: integerModel,
+        depth: depth + 1,
+        expandingDatatypes: expandingDatatypes
       )
       let quantified = elementPositions.map {
         "forall \(binder) :: 0 <= \(binder) < |\(subject)| ==> \($0)"
       }
-      return ["InInt64(|\(subject)|)"] + quantified
+      let lengthBound = integerModel == .swiftChecked ? ["InInt64(|\(subject)|)"] : []
+      return lengthBound + quantified
 
     case .optional(let wrapped):
       return integerPositions(
-        of: wrapped, about: "\(subject).value", datatypes: datatypes, depth: depth)
-        .map { "\(subject).Some? ==> \($0)" }
+        of: wrapped,
+        about: "\(subject).value",
+        datatypes: datatypes,
+        datatypeValidityPredicates: datatypeValidityPredicates,
+        integerModel: integerModel,
+        depth: depth,
+        expandingDatatypes: expandingDatatypes
+      ).map { "\(subject).Some? ==> \($0)" }
 
     case .named(let name):
+      // Recursive carriers cannot be flattened into a finite list of field paths. Their plan
+      // supplies a named least predicate that recursively constrains every descendant instead.
+      if let predicate = datatypeValidityPredicates[name] {
+        return ["\(predicate)(\(subject))"]
+      }
+      // A recursive component with no semantic restriction needs no predicate. Stopping only
+      // that constraint-free cycle is sound; the module planner assigns a predicate to every
+      // recursive component that can reach an integer, length, string, or character obligation.
+      guard !expandingDatatypes.contains(name) else { return [] }
+      var nestedExpansion = expandingDatatypes
+      nestedExpansion.insert(name)
       // A Dafny datatype's fields are unbounded while a Swift struct's are not, so the bounds
       // have to cross the type boundary explicitly.
       return (datatypes[name] ?? []).flatMap {
         integerPositions(
-          of: $0.type, about: "\(subject).\($0.name)", datatypes: datatypes, depth: depth)
+          of: $0.type,
+          about: "\(subject).\($0.name)",
+          datatypes: datatypes,
+          datatypeValidityPredicates: datatypeValidityPredicates,
+          integerModel: integerModel,
+          depth: depth,
+          expandingDatatypes: nestedExpansion
+        )
       }
 
     case .string:
@@ -124,10 +171,10 @@ enum DafnyType {
       // Character and TWO Dafny chars while both scalars are ASCII, so admitting it would make
       // `s.count == |s|` false for a string the obligation accepted.
       let binder = "lemmaIndex\(depth)"
-      return [
-        "InInt64(|\(subject)|)",
+      let lengthBound = integerModel == .swiftChecked ? ["InInt64(|\(subject)|)"] : []
+      return lengthBound + [
         "forall \(binder) :: 0 <= \(binder) < |\(subject)| ==> "
-          + "\(subject)[\(binder)] as int < 128 && \(subject)[\(binder)] as int != 13",
+          + "\(subject)[\(binder)] as int < 128 && \(subject)[\(binder)] as int != 13"
       ]
 
     case .character:
@@ -144,22 +191,27 @@ enum DafnyType {
     }
   }
 
-  /// The obligations of `integerPositions`, as one Dafny formula. Nil when a value of this type
-  /// carries no bounds at all.
-  static func rangeObligation(
+  /// The obligations of `integerPositions`, each as its own Dafny clause in traversal order.
+  /// Keeping them separate avoids quantifier scope swallowing a later sibling obligation and
+  /// matches the one-top-level-conjunct-per-clause shape used for authored specifications.
+  static func rangeObligations(
     for type: VerificationType,
     about subject: String,
-    datatypes: [String: [VerificationParameter]] = [:]
-  ) -> String? {
-    let positions = integerPositions(of: type, about: subject, datatypes: datatypes)
-    // A Dafny quantifier extends as far right as possible. Without one pair of parentheses per
-    // position, `lengthBound && forall i :: elementBound && siblingFieldBound` places the sibling
-    // field inside the quantifier. For an empty sequence that silently drops the sibling's Swift
-    // range obligation altogether.
-    return positions.isEmpty ? nil : positions.map { "(\($0))" }.joined(separator: " && ")
+    datatypes: [String: [VerificationParameter]] = [:],
+    datatypeValidityPredicates: [String: String] = [:],
+    integerModel: VerificationIntegerModel
+  ) -> [String] {
+    let positions = integerPositions(
+      of: type,
+      about: subject,
+      datatypes: datatypes,
+      datatypeValidityPredicates: datatypeValidityPredicates,
+      integerModel: integerModel
+    )
+    return positions.map { "(\($0))" }
   }
 
-  /// Non-nil exactly when values of this type carry a range obligation.
+  /// The checked-integer descriptor when this is a scalar bounded integer type.
   static func integer(_ type: VerificationType) -> DafnyIntegerType? {
     guard case .boundedInteger(let bits, let signed) = type else { return nil }
     return DafnyIntegerType(bits: bits, isSigned: signed)
@@ -189,28 +241,56 @@ extension DafnyType {
     in type: VerificationType,
     datatypes: [String: [VerificationParameter]] = [:]
   ) -> Set<DafnyIntegerType> {
+    var expandedDatatypes = Set<String>()
+    return integerTypes(
+      in: type,
+      datatypes: datatypes,
+      expandedDatatypes: &expandedDatatypes
+    )
+  }
+
+  private static func integerTypes(
+    in type: VerificationType,
+    datatypes: [String: [VerificationParameter]],
+    expandedDatatypes: inout Set<String>
+  ) -> Set<DafnyIntegerType> {
     switch type {
     case .boundedInteger(let bits, let signed):
-      [DafnyIntegerType(bits: bits, isSigned: signed)]
+      return [DafnyIntegerType(bits: bits, isSigned: signed)]
     case .sequence(let element):
       // Int64 is always needed for the length bound, whatever the elements are.
-      integerTypes(in: element, datatypes: datatypes)
-        .union([DafnyIntegerType(bits: 64, isSigned: true)])
+      return integerTypes(
+        in: element,
+        datatypes: datatypes,
+        expandedDatatypes: &expandedDatatypes
+      )
+      .union([DafnyIntegerType(bits: 64, isSigned: true)])
     case .optional(let element):
-      integerTypes(in: element, datatypes: datatypes)
+      return integerTypes(
+        in: element,
+        datatypes: datatypes,
+        expandedDatatypes: &expandedDatatypes
+      )
     case .string:
       // The length bound is an Int64 obligation, so that predicate has to exist.
-      [DafnyIntegerType(bits: 64, isSigned: true)]
+      return [DafnyIntegerType(bits: 64, isSigned: true)]
     case .character, .dictionary, .set:
-      []
+      return []
     case .named(let name):
       // A struct's fields need their predicates defined too. `integerPositions` recurses here, so
       // without the same recursion a signature could name a predicate the prelude never emitted.
-      (datatypes[name] ?? []).reduce(into: Set<DafnyIntegerType>()) {
-        $0.formUnion(integerTypes(in: $1.type, datatypes: datatypes))
+      guard expandedDatatypes.insert(name).inserted else { return [] }
+      return (datatypes[name] ?? []).reduce(into: Set<DafnyIntegerType>()) {
+        $0.formUnion(
+          integerTypes(
+            in: $1.type,
+            datatypes: datatypes,
+            expandedDatatypes: &expandedDatatypes
+          )
+        )
       }
     case .boolean, .void:
-      []
+      return []
     }
   }
 
@@ -219,27 +299,6 @@ extension DafnyType {
     case .optional: true
     case .sequence(let element): mentionsOptional(element)
     case .boolean, .boundedInteger, .void, .named, .string, .character, .dictionary, .set:
-      false
-    }
-  }
-
-  /// Whether spelling this type's automatic range obligation uses `SeqIndex`, including through
-  /// a user datatype. This is separate from integer discovery: `[Bool]` still uses a checked
-  /// element representation if a later nested type obligation reaches it.
-  static func mentionsSequence(
-    _ type: VerificationType,
-    datatypes: [String: [VerificationParameter]] = [:]
-  ) -> Bool {
-    switch type {
-    case .sequence:
-      true
-    case .optional(let wrapped):
-      mentionsSequence(wrapped, datatypes: datatypes)
-    case .named(let name):
-      (datatypes[name] ?? []).contains {
-        mentionsSequence($0.type, datatypes: datatypes)
-      }
-    case .boolean, .boundedInteger, .void, .string, .character, .dictionary, .set:
       false
     }
   }

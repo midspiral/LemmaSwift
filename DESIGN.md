@@ -2,13 +2,12 @@
 
 How the toolchain is built and why it is built that way. This describes the design as
 implemented on the current tree, with `file` citations you can follow. The forward-looking
-engineering plan lives in [Docs/LEMMA_SWIFT_DAFNY_PLAN.md](Docs/LEMMA_SWIFT_DAFNY_PLAN.md);
-where this document and that one disagree about present behaviour, this one is the record of
-what the code does.
+generation roadmap lives in [GEN.md](GEN.md), and the checked-integer design audit lives in
+[DESIGN_SWIFT_CHECKED.md](DESIGN_SWIFT_CHECKED.md). The older
+[engineering plan](Docs/LEMMA_SWIFT_DAFNY_PLAN.md) is retained as historical context only.
 
-Verified against the working tree on 2026-08-18. Toolchain: 5 library/executable targets,
-11,280 lines across 102 source files, 1,700 lines across 15 test files, 60 tests. Local
-Swift 6.1.2, Dafny 4.11.0 (`/opt/homebrew/bin/dafny`).
+Verified against the working tree on 2026-08-23. Local Swift 6.1.2, Dafny 4.11.0
+(`/opt/homebrew/bin/dafny`).
 
 ---
 
@@ -72,8 +71,9 @@ Two design consequences worth naming:
   touching them — the seam is `SourceFrontend`
   ([toolchain/Sources/LemmaSwiftCompiler/Pipeline/SourceFrontend.swift](toolchain/Sources/LemmaSwiftCompiler/Pipeline/SourceFrontend.swift)).
 - **The workspace does not depend on the Dafny backend.** It takes an injected
-  `DafnyArtifactRenderer`, so proof-tree machinery is testable without emitting real Dafny, and
-  a second prover backend needs no workspace change.
+  `DafnyModuleArtifactRenderer`, so proof-tree machinery is testable without emitting real Dafny,
+  and a second prover backend needs no workspace change. The renderer receives the complete
+  configured module and returns source-owned fragments plus one shared support artifact.
 
 ### 2.1 Libraries
 
@@ -111,9 +111,9 @@ no XCTest. It ships with the toolchain, so it adds no package dependency.
 
 | Not used | Instead | Rationale |
 |---|---|---|
-| swift-argument-parser | ~50-line hand-rolled parser ([CLI/CommandOptions.swift](toolchain/Sources/LemmaSwiftCLI/CommandOptions.swift)) | One fewer pinned dependency in a tool whose output is a trust claim; the CLI surface is five commands and four flags |
+| swift-argument-parser | hand-rolled parser ([CLI/CommandOptions.swift](toolchain/Sources/LemmaSwiftCLI/CommandOptions.swift)) | One fewer pinned dependency in a tool whose output is a trust claim; the CLI surface remains small and fixed |
 | CryptoKit / swift-crypto | Hand-rolled SHA-256 ([Hashing/SourceDigest.swift](toolchain/Sources/LemmaSwiftCompiler/Hashing/SourceDigest.swift)) | Keeps `LemmaSwiftCompiler` platform-neutral and dependency-free — but the digest is in the trusted computing base and its coverage is thin, which is why this is listed as a gap in §12, not just a choice |
-| A TOML library | Hand-written parser ([Configuration/ConfigurationParser.swift](toolchain/Sources/LemmaSwiftWorkspace/Configuration/ConfigurationParser.swift)) | `lemmaswift.toml` accepts one top-level `version` key and exactly three module keys (`name`, `sourceRoot`, `proofRoot`); and `dfyconfig.toml` is *rendered as literal text*, never encoded, so its bytes cannot shift under a library upgrade |
+| A TOML library | Hand-written parser ([Configuration/ConfigurationParser.swift](toolchain/Sources/LemmaSwiftWorkspace/Configuration/ConfigurationParser.swift)) | `lemmaswift.toml` accepts one top-level `version` key and four module keys (`name`, `sourceRoot`, `proofRoot`, `integerModel`); and `dfyconfig.toml` is *rendered as literal text*, never encoded, so its bytes cannot shift under a library upgrade |
 | A diff/merge library | `ProofAdditionsOnly` | The additions-only rule is a subsequence check, not a general diff, and it must have exactly the semantics I8 states |
 
 **External binaries** the toolchain shells out to, not linked: Dafny 4.11.0 (which brings Boogie
@@ -139,13 +139,14 @@ declaration's body syntax into Raw IR so no later stage needs swift-syntax.
 
 Three things happen here and nowhere else:
 
-1. **Annotation attachment.** `//@` comment blocks bind to exactly one declaration or
-   statement. Three placements exist: `declarationLeading` (canonical), `bodyPrefix` (the
-   LemmaScript migration dialect), and `statementLeading` — the last is what carries a loop's
-   `invariant`/`decreases` and an inline `assert`/`assume`
+1. **Annotation attachment.** `//@` comment blocks bind to exactly one construct or proof point.
+   Three placements exist: `declarationLeading`, permanent `bodyPrefix`, and `statementLeading`.
+   Declaration-leading and body-prefix clauses compose for the same declaration; loop clauses
+   likewise compose before and inside a loop. At a nested boundary, the enclosing construct owns
+   its body prefix, matching LemmaScript. Statement-leading carries inline `assert`/`assume`
    ([Annotations/RawAnnotation.swift](toolchain/Sources/LemmaSwiftCompiler/Annotations/RawAnnotation.swift)).
-   Detached, duplicated, mixed-placement, and malformed blocks are errors.
-2. **Attachment rules.** Six rules run in a fixed order and every violation is reported —
+   Detached, duplicated, multiply-defined singleton, and malformed blocks are errors.
+2. **Attachment rules.** Seven rules run in a fixed order and every violation is reported —
    validation never stops at the first failure, because an author fixing one misuse should see
    all of them in one run
    ([Annotations/AnnotationRules.swift](toolchain/Sources/LemmaSwiftSwiftFrontend/Annotations/AnnotationRules.swift)).
@@ -176,12 +177,14 @@ different propositions
 ([Annotations/SpecificationParser.swift](toolchain/Sources/LemmaSwiftCompiler/Annotations/SpecificationParser.swift)).
 
 The grammar is versioned as `specificationLanguageVersion` on every Raw source file
-(currently `"lemmaswift-spec-0.1"`), which is the compatibility gate for contract text.
+(currently `"lemmaswift-spec-0.2"`), which is the compatibility gate for contract text. Version
+0.2 adds typed `int`/`nat` quantifier binders, equality-alias normalization, and the shared
+conformance corpus under `examples/Comparison`.
 
 ### 3.3 Raw IR
 
 Swift-shaped, source-accurate, no resolved semantics. `Codable`, versioned
-(`RawSourceFile.schemaVersion == 2`), deterministic under encoding, inspectable via
+(`RawSourceFile.schemaVersion == 3`), deterministic under encoding, inspectable via
 `lemmaswift extract`, and composed of expression nodes rather than opaque strings
 ([IR/Raw/](toolchain/Sources/LemmaSwiftCompiler/IR/Raw/)).
 
@@ -201,16 +204,25 @@ Owns the *meaning* of the subset
 Resolution order in `SemanticResolverEngine` is itself a design decision:
 
 1. Validate the Raw schema version. An unknown version is rejected, never guessed.
-2. Register user-defined types **before** signatures, because a signature may name one.
-3. Predeclare every selected function **before** resolving any body, so a function may call one
-   declared later in the file — Swift declaration order does not constrain call order.
-4. Resolve bodies and contracts against the same environment.
+2. Keep every source path and hash as module provenance, but restrict declarations to every
+   `//@ verify` root plus reachable `//@ extern` callables and structs. Unrelated app declarations
+   do not enlarge the verification subset
+   ([VerificationReachability.swift](toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/VerificationReachability.swift)).
+3. Register those reachable user-defined types **before** signatures, because a signature may
+   name one.
+4. Predeclare every selected or reachable external function **before** resolving any body, so a
+   function may call one declared later or in another file — Swift declaration order does not
+   constrain call order.
+5. Resolve bodies and contracts against the same environment in source order.
+6. Rejoin datatypes and callables into one declaration sequence: source files are path-ordered,
+   while declarations inside each file are ordered by their UTF-8 source positions.
 
 Key semantic commitments:
 
-- **Integers are bounded, not mathematical.** `SemanticType.boundedInteger(bits:signed:)`.
-  Arithmetic carries `requiresOverflowCheck` and `requiresNonZeroCheck` flags forward as
-  obligations rather than being modelled as unbounded `int`
+- **Swift integer typing stays bounded.** `SemanticType.boundedInteger(bits:signed:)` records the
+  source type, and arithmetic carries `requiresOverflowCheck` and `requiresNonZeroCheck` flags.
+  Verification lowering then attaches the configured module model: mathematical generation may
+  abstract overflow while `swiftChecked` consumes the bounded facts as obligations
   ([IR/Typed/TypedExpression.swift](toolchain/Sources/LemmaSwiftCompiler/IR/Typed/TypedExpression.swift)).
 - **An instance method is a function of its receiver.** The receiver becomes an ordinary
   leading parameter named `self`, typed as the enclosing struct — a prover has no notion of a
@@ -227,9 +239,11 @@ A module is produced only when no error was recorded; warnings are tolerated, on
 ### 3.5 Verification lowering → Verification IR
 
 Turns resolved Swift semantics into backend-neutral IR
-([Lowering/](toolchain/Sources/LemmaSwiftCompiler/Lowering/), schema version 2). All
-Swift-specific behaviour is made explicit *before* this boundary — that is what makes the IR
-worth having.
+([Lowering/](toolchain/Sources/LemmaSwiftCompiler/Lowering/), module schema version 8). The
+module carries `VerificationIntegerModel`, so a backend cannot accidentally emit a proof without
+knowing whether overflow safety is in scope. `VerificationDeclaration` keeps datatypes and
+callables in the same mixed sequence as Typed IR, so lowering cannot discard their relative source
+positions.
 
 Lowering deliberately raises no diagnostics of its own today (the resolver has already refused
 anything unrepresentable), but every step threads a `diagnostics` array so a step that later
@@ -241,38 +255,66 @@ Maps Verification IR to Dafny 4 text. The mapping:
 
 | Verification IR | Dafny |
 |---|---|
-| module | one `module` per source file, named `<Module>_<FileStem>` |
-| bounded integer | `int` + an `In<Type>` ghost predicate and range obligations |
-| checked arithmetic | `AddInt64` / `SubtractInt64` / … prelude functions with `requires` on the result |
-| sequence | `seq<T>`, with a bounds-checked `SeqIndex` helper |
+| configured Swift module | one Dafny project and default top-level namespace; no per-file wrapper |
+| declaration sequence | same Swift source order across datatypes and callables; path order between files |
+| integer in `mathematical` | native `int`; ordinary arithmetic is native and no generated range clauses are added |
+| integer in `swiftChecked` | `int` + an `In<Type>` ghost predicate; executable arithmetic uses `AddInt64` / `SubtractInt64` / … helpers |
+| division / remainder | truncation-toward-zero helpers; checked executable variants also carry Swift range and overflow conditions |
+| sequence | `seq<T>`; subscripts use native `s[i]`, whose bounds obligation models Swift's trap |
+| append | native `s := s + [value]`; `swiftChecked` first asserts the new length fits `Int64` |
+| top-level contract or invariant `a && b` | two ordered Dafny clauses; nested conjunctions remain expressions |
 | optional | `datatype Option<T> = None \| Some(value: T)` |
 | `String` | `string`, admitted only over ASCII — stated as a per-element `< 128` obligation |
 | struct | `datatype Name = Name(field: T, …)` |
 | function body that is one expression | `function` |
-| body with reassignment, a loop, or a proof step | `method … returns (lemmaResult: T)` |
+| imperative body without `pure` | `method … returns (res: T)`; `res'` when `res` would collide |
+| imperative body with `//@ pure` | `function ... by method`, plus a deterministic companion lemma for authored postconditions |
 | `//@ assert` / `//@ assume` | `assert …;` / `assume {:axiom} …;` |
 | `//@ extern` | `function {:axiom}` with contracts and no body |
 
-Two shape decisions carry weight:
+Six shape decisions carry weight:
 
-- **Function form is preferred over method form.** A Dafny `function` is callable from a
-  contract; a `method` is not. The emitter uses a method only when the body requires it
-  (`requiresStatementForm`), and it rewrites the early-return shape Swift is actually written in
+- **Declaration shape preserves explicit purity.** A Dafny `function` is callable from a
+  contract; a `method` is not. The emitter uses a method when an unmarked body requires statement
+  form (`requiresStatementForm`), while an explicitly pure statement body becomes `function by
+  method`. Pure authored postconditions move to a fresh `<name>_ensures` companion lemma. The
+  emitter rewrites the early-return shape Swift is actually written in
   — `if cond { return a }; return b` — into an `if/then/else` expression when every path in the
   taken branch returns
   ([Backend/DafnyStatementShapes.swift](toolchain/Sources/LemmaSwiftDafny/Backend/DafnyStatementShapes.swift)).
-- **The prelude is demand-driven.** `DafnyPreludeRequirements` accumulates only the integer
-  types, checked operators, `Option`, and `SeqIndex` the module actually used, then renders them
-  in sorted order. Unused helpers never appear, and the output stays byte-stable.
+- **Method results follow source-aware LemmaScript naming.** A statement-form value-returning
+  method uses the out-parameter `res`, freshened to `res'` when a parameter, local, specification
+  binder, or referenced declaration already owns `res`. Source returns emit as `return expression`;
+  a tail call to another method is the exception because Dafny requires a statement-form call.
+- **Nested method calls preserve Swift evaluation order.** Executable calls that Dafny requires
+  in statement position are lifted into fresh `callResultN` temporaries from left to right.
+  Generated branches retain `&&`/`||` short-circuiting, and method-valued loop conditions remain
+  inside the iteration so their postconditions are available to the source body.
+- **Top-level conjunctions become clauses.** `requires`, `ensures`, and invariants flatten only
+  their outer `&&` spine, left to right. Conjunctions below an implication, quantifier,
+  disjunction, or negation remain inside that expression. Generated type obligations follow the
+  same one-fact-per-clause shape.
+- **Declaration order is authored order.** Typed and Verification IR store a single tagged
+  declaration sequence instead of independent datatype and function arrays. The Dafny backend
+  renders that sequence directly, including when a function and a datatype are interleaved.
+- **Support is demand-driven and single-owner.** `DafnyPreludeRequirements` accumulates only the
+  integer types, checked operators, truncating arithmetic, and `Option` support the module used,
+  then renders them in sorted order into one `__LemmaSwiftSupport.dfy`. Unused helpers never
+  appear, source artifacts never repeat them, and the output stays byte-stable.
 
-**Trust is visible in the artifact.** Every trusted function is listed in the file header under
-`TRUSTED, NOT PROVED — contracts taken as axioms:`, and `assume` is emitted with `{:axiom}` so
-the choice is explicit rather than a warning suppressed by the workspace's warnings-as-errors
-setting.
+**Specifications are model-independent.** `DafnyExpressionPrinter.renderSpecification` emits
+ordinary mathematical arithmetic in both profiles. Only executable expressions use checked
+overflow helpers. Fixed-width bit operations remain fixed-width in both profiles.
 
-Determinism is a hard requirement (§5). It is achieved structurally: `VerificationModule.init`
-sorts source files, datatypes, and functions by a total order at construction, so emission
-cannot depend on filesystem enumeration order.
+**Trust is visible in the artifact.** Every trusted function is listed in its owning source
+artifact under `TRUSTED, NOT PROVED — contracts taken as axioms:`, cross-file use is recorded by
+the manifest dependency graph, and `assume` is emitted with `{:axiom}` so the choice is explicit
+rather than a warning suppressed by the workspace's warnings-as-errors setting.
+
+Determinism is a hard requirement (§5). It is achieved structurally: source files are sorted by a
+total path-and-hash order, declarations use stable source positions with content-derived tie
+breakers, and the Verification IR records that order explicitly. Emission therefore remains
+byte-identical without alphabetizing the program.
 
 ### 3.7 Proof workspace — `LemmaSwiftWorkspace`
 
@@ -285,27 +327,43 @@ version = 1
 name = "Core"
 sourceRoot = "example/Sources/Core"
 proofRoot = "example/Proofs/Core"
+integerModel = "mathematical"
 ```
 
-Output mirrors the source tree deterministically. One Swift source produces two artifacts:
+Output mirrors the source tree deterministically. Each source that owns an emitted declaration
+produces two artifacts:
 
 ```text
 example/Sources/Core/…/WordGameAttemptRules.swift
   → example/Proofs/Core/…/WordGameAttemptRules.dfy.gen   generated, never hand-edited
   → example/Proofs/Core/…/WordGameAttemptRules.dfy       the verified artifact; hand-editable
+
+example/Proofs/Core/__LemmaSwiftSupport.dfy              generated shared helpers
+example/Proofs/Core/dfyconfig.toml                        exact owned `.dfy` input list
 ```
+
+Collection reads every Swift file under a configured module root before rendering. The frontend
+parses that complete set and keeps every path/hash as provenance. Semantic resolution then admits
+all `//@ verify` roots, their reachable trusted callables, and transitively referenced struct
+shapes; an unannotated or contract-only callee remains an error, while an unrelated unsupported
+app declaration is outside the proof model. Lowering, name allocation, declaration-shape
+analysis, and dependency construction run once over the resulting module graph. Only then does
+emission partition top-level declarations by their single owner. A source proof is therefore not
+expected to verify alone; its module project is the verification unit. Configured modules always
+receive separate project files, including when their proof roots share or nest under a parent.
 
 Generation runs in three phases, and the split is the whole point:
 
 | Phase | File | Rule |
 |---|---|---|
-| **Collect** | `Discovery/VerifiedSources.swift` | Find sources that ask to be verified; refuse a source claimed by two modules |
-| **Plan** | `Generation/ProofArtifactPlanner.swift` | Decide the exact bytes of both artifacts and the manifest row — **reads, never writes** |
-| **Commit** | `Generation/ProofWorkspaceCommitter.swift` | The only writer in the target; every write is atomic (temp sibling + swap) |
+| **Collect** | `Discovery/VerifiedSources.swift` | Read complete configured modules; refuse a source claimed by two modules |
+| **Plan** | `Generation/ProofArtifactPlanner.swift` | Render the module, validate declaration/output ownership, decide source pairs, support, config, and manifest bytes — **reads, never writes** |
+| **Commit** | `Generation/ProofWorkspaceCommitter.swift` | The only writer; source/support/config writes are atomic and the manifest is committed last |
 
-Because planning is pure with respect to the filesystem, an additions-only violation anywhere
-surfaces before the first byte of the run is committed. A failed run leaves the workspace
-untouched.
+Because planning is pure with respect to the filesystem, an additions-only violation or compiler
+failure anywhere surfaces before the first byte of the run is committed. Commit writes each file
+atomically and writes the manifest last; an I/O failure can therefore leave complete new artifacts
+behind, but never a fresh-looking manifest for a partial project.
 
 **Additions-only merge.** A hand-written `.dfy` must be a supersequence of its `.dfy.gen`: every
 generated line must still be present, in order. `ProofAdditionsOnly.validate` checks that;
@@ -322,12 +380,14 @@ Deleting or reordering generated text fails the build.
 | `genCheck()` | Plan and compare without touching the working tree; report what would change |
 | `regenerate()` | Three-way merge onto new generated text, preserving manual additions; fails loudly if the merge base is missing |
 
-**Freshness** is a separate, prover-free recomputation of every hash in the manifest
+**Freshness** is a separate, prover-free recomputation of every hash in manifest schema 3
 ([Freshness/ProofFreshness.swift](toolchain/Sources/LemmaSwiftWorkspace/Freshness/ProofFreshness.swift)).
-Twelve issue kinds are distinguished, from `staleSourceHash` to `additionsOnlyViolation` to
-`staleManifestEntry` — a workspace is fresh only when every discovered source is fresh *and* the
-manifest describes nothing else, because an orphaned row means proofs exist for code that no
-longer asks for them.
+Backend-resolved executable/specification/type edges are collapsed through strongly connected
+components before their transitive closures are recorded. The checker combines those stable
+symbol identities with current source and contract hashes without re-inferring a graph from text.
+Module records separately hash the complete compiler input set, generated support, exact config,
+and integer model. A workspace is fresh only when source artifacts, module artifacts, and the
+manifest's configured ownership set all agree.
 
 ### 3.8 Dafny runner — `LemmaSwiftDafny/Runner`
 
@@ -359,9 +419,11 @@ Options: `--config <path>`, `--module <name>`, `--compact`, `--emit-only`.
 
 `check` is the command that makes a verification claim
 ([CLI/CheckCommand.swift](toolchain/Sources/LemmaSwiftCLI/CheckCommand.swift)). It requires a
-configuration, takes no path arguments (it verifies the whole configured workspace), regenerates
-the proof tree, and then runs Dafny over each `dfyconfig.toml`. It exits zero only when Dafny
-proved every obligation. `--emit-only` stops after emission.
+configuration, regenerates module proof projects, and then runs Dafny once over each selected
+module's `dfyconfig.toml`. With no paths it selects the whole configured workspace. A path selects
+its owning module, but does not shrink that module's semantic context or Dafny inputs to one file.
+It exits zero only when Dafny proved every selected module project. `--emit-only` stops after
+emission.
 
 Exit-code contract: `0` success; `1` for malformed annotations (`extract`/`info` still print
 inspectable JSON first), for no source carrying `//@ verify`, and for unproved obligations.
@@ -385,7 +447,7 @@ These are what a reviewer checks before approving a change to the translator.
 | **I2** | An unsupported construct is never skipped, approximated, or downgraded to a warning | one error anywhere ⇒ no module (`SemanticResolutionResult.succeeded`) |
 | **I3** | Trust is declared by a human, never inferred. An unknown call never becomes an `extern`, axiom, or `assume` | `TypedCallClassification` has exactly two cases; `extern` is permitted only on bodyless protocol requirements |
 | **I4** | Every IR node carries a source span that survives to the emitted Dafny header | `SourceSpan` on every Raw/Typed/Verification node |
-| **I5** | Emission is a pure function of (Verification IR, emitter version) — byte-identical on any machine, directory, and locale | sorting in `VerificationModule.init`; demand-driven prelude; no timestamps, absolute paths, or machine identifiers in output |
+| **I5** | Emission is a pure function of (Verification IR, emitter version) — byte-identical on any machine, directory, and locale | path-ordered sources and source-ordered `VerificationDeclaration`; demand-driven prelude; no timestamps, absolute paths, or machine identifiers in output |
 | **I6** | Every trusted assumption is visible in the artifact | `TRUSTED, NOT PROVED` header block; `assume {:axiom}` |
 | **I7** | A result is invalidated when source, contract, dependency, tool, or Dafny hash changes | `ProofManifest` + `ProofWorkspaceFreshnessChecker` |
 | **I8** | A hand-edited `.dfy` is additions-only over its `.dfy.gen` | `ProofAdditionsOnly` |
@@ -407,13 +469,13 @@ Four independently versioned schemas, so one can move without forcing the others
 
 | Schema | Version | Defined in |
 |---|---|---|
-| Raw IR | 2 | `RawSourceFile.schemaVersion` |
-| Typed IR | 2 | `TypedModule.schemaVersion` |
-| Verification IR | 2 | `VerificationModule.schemaVersion` |
-| Proof manifest | 1 | `ProofManifestConstants.schemaVersion` |
-| Specification language | `lemmaswift-spec-0.1` | `RawSourceFile.specificationLanguageVersion` |
+| Raw IR | 3 | `RawSourceFile.schemaVersion` |
+| Typed IR | 7 | `TypedModule.schemaVersion` |
+| Verification IR | 8 | `VerificationModule.schemaVersion` |
+| Proof manifest | 3 | `ProofManifestConstants.schemaVersion` |
+| Specification language | `lemmaswift-spec-0.2` | `RawSourceFile.specificationLanguageVersion` |
 
-Manifest rows carry five hashes, each answering a different staleness question:
+Source manifest rows carry five hashes, each answering a different staleness question:
 
 - `sourceHash` — did the Swift file change?
 - `contractHash` — did the `//@` lines change? (computed over trimmed `//@` lines only, so a
@@ -422,7 +484,10 @@ Manifest rows carry five hashes, each answering a different staleness question:
 - `generatedHash` — does the `.dfy.gen` on disk match what we would emit?
 - `proofHash` — does the `.dfy` on disk match what we last recorded?
 
-Plus `toolVersion` and `dafnyVersion` at the manifest level.
+Each row also stores its owned declaration symbol IDs and backend-resolved transitive dependency
+identities. Per-module records store complete source inputs, support/config paths and hashes, the
+integer model, and the exact project input list. `toolVersion` and `dafnyVersion` remain at the
+manifest level.
 
 Generated text is normalised before hashing — CRLF folded to LF, exactly one trailing newline —
 so a renderer's formatting habits cannot make an unchanged proof look stale.
@@ -435,7 +500,8 @@ so a renderer's formatting habits cannot make an unchanged proof look stale.
 `Bool`, `Int`, `UInt8` · immutable structs (as datatypes) · optionals · arrays · ASCII `String`
 · local `let` and `var` · arithmetic, comparison, boolean expressions · `if` / `guard` /
 `return` · `while` with `//@ invariant` and optional `//@ decreases` · inline `//@ assert` and
-`//@ assume` · calls between verified functions in the same file · quantifiers in contracts.
+`//@ assume` · calls between verified functions in the same configured module, including mutual
+recursion across files · quantifiers in contracts.
 
 **Refused,** each with a distinct code and a source span:
 
@@ -446,7 +512,7 @@ so a renderer's formatting habits cannot make an unchanged proof look stale.
 | Types | `Character`, `UUID`, `Dictionary`, `[K: V]` | `eligibility.type.*`, `eligibility.dictionary` |
 | Body syntax (38 node kinds) | closures, `for`/`repeat`, `try`/`throw`/`do`, `defer`, casts, force-unwrap, generics, key paths, macros, `#if`, regex, floats, `await`, ownership | `eligibility.syntax.<swiftSyntaxKind>` |
 | Contract members | `.trim`, `.toUpperCase`, `.charCodeAt` | `eligibility.spec-member.*` |
-| Attachment | duplicate, detached, mixed placement, `verify` + `extern` | `annotation.*` |
+| Attachment | duplicate, detached, conflicting singleton, `verify` + `extern` | `annotation.*` |
 | Resolution | unknown symbol, arity/label mismatch, duplicate symbol ID, mixed modules | `semantic.*` |
 | Emission | unsupported type/statement/expression, callee outside module, name collision | `DafnyBackendError` |
 
@@ -492,14 +558,41 @@ Five test targets, mirroring the stage boundaries, so a failure names the stage 
 | `LemmaSwiftWorkspaceTests` | Proof tree generation, drift, additions-only, configuration parsing |
 | `LemmaSwiftEndToEndTests` | Swift text → Dafny text, in one assertion |
 
-The end-to-end suite is the load-bearing one: 665 lines asserting emitted Dafny for checked
-arithmetic, sequences with element obligations, quantified contracts, the early-return shape,
-`guard`, method form, loops with invariants, inline proof steps, `assume {:axiom}`, struct
-datatypes, instance methods, ASCII strings, and cross-file name collision. `emissionIsDeterministic`
-asserts I5 directly.
+The end-to-end suite is the load-bearing one: it asserts both integer profiles, mathematical
+specifications inside checked modules, exact truncating division/remainder, checked arithmetic,
+sequences, quantified contracts, the early-return shape, `guard`, method form, direct method
+returns, result-name collisions, typed `int`/`nat` binders and refinements, pure functions and
+freshened companion lemmas, both loop-clause placements including nested-loop precedence, proof
+steps, struct datatypes, source order across declaration kinds, instance methods, ASCII strings,
+and cross-file name isolation.
+`emissionIsDeterministic` asserts I5 directly.
 
-Structural budgets are enforced by [scripts/check-modularity.sh](scripts/check-modularity.sh):
-files ≤ 200 lines, functions ≤ 20 lines.
+`runsTheSharedSpecificationLanguageConformanceCorpus` checks LemmaSwift's parser against the
+tool-neutral trees in `examples/Comparison/spec-language-conformance.json`.
+`scripts/check-spec-language-conformance.mjs` runs LemmaScript's built parser against the shared
+cases in the same file; LemmaSwift-only surface aliases are labeled explicitly rather than passed
+off as common semantics.
+
+`everyExampleHasAPinnedLemmaScriptPair` makes the alignment corpus reproducible: it requires every
+standalone Swift example and generated proof to occur exactly once in
+`examples/Comparison/pairs.json`, then checks the revision-pinned LemmaScript source and Dafny
+snapshots against their recorded digests.
+
+`normalizedDafnyPairsMatchReviewedGoldenSignatures` compares those generated artifacts without
+creating another snapshot tree. Its token-aware normalizer removes only the manifest's documented
+provenance, whitespace, and identifier mappings. A combined digest, token counts, and token edit
+distance pin every other difference, including contracts, control flow, and the Phase 3 move of a
+shared helper from a source fragment into module support.
+
+`portedLemmaScriptProofAdditionIsExactAndAdditionsOnly` checks the companion `proofPorts` manifest
+entries. The initial zero-renaming quantified-sequence lemma is stored only as a manual addition
+in `IsSorted.dfy`: its upstream path and block digest are pinned, the generated file must not
+contain it, and the ordinary Dafny workspace verification proves it. No upstream hand-written
+`.dfy` snapshot is added.
+
+`scripts/check-modularity.sh` reports proposed structural budgets of 200 lines per file and 20 per
+function. The current tree predates enforcement and exceeds both limits, so the script is a debt
+report rather than a passing CI gate; §12 records that gap.
 
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) builds and tests the toolchain, checks
 generated-project drift, builds the example app, asserts `dafny --version` is exactly 4.11.0,
@@ -510,8 +603,9 @@ then runs `dafny verify` and `dafny audit` over `example/Proofs`.
 ## 10. Worked example
 
 [example/Sources/Core/…/WordGameAttemptRules.swift](example/Sources/Core/Features/WordGame/Core/Models/WordGameAttemptRules.swift)
-is deliberately a single-rule file, kept free of declarations the verifier cannot yet handle so
-`check` stays green:
+is deliberately a single-rule proof owner. The surrounding `Core` module contains ordinary app
+declarations outside the admitted subset; complete-module parsing keeps them as inputs, while
+reachability keeps them out of this proof:
 
 ```swift
 //@ contract The guess number shown to the player: one past the completed guesses, and
@@ -532,45 +626,40 @@ emits:
 ```dafny
 // Generated by LemmaSwift 0.1.0-dev. Do not edit.
 // Module: Core
+// Integer model: mathematical; Swift overflow safety not verified.
 // Source: Features/WordGame/Core/Models/WordGameAttemptRules.swift (52fdbf79…)
 
-module Core_WordGameAttemptRules {
-  const Int64Min: int := -9223372036854775808
-  const Int64Max: int := 9223372036854775807
+function WordRules_attemptNumber(completed: int, maximum: int): int
+  requires (completed >= 0)
+  requires (maximum > 0)
+{
+  if (completed >= maximum) then maximum else (completed + 1)
+}
 
-  ghost predicate InInt64(value: int) { Int64Min <= value <= Int64Max }
-
-  function AddInt64(left: int, right: int): int
-    requires InInt64(left + right)
-  { left + right }
-
-  function WordRules_attemptNumber(completed: int, maximum: int): int
-    requires InInt64(completed)
-    requires InInt64(maximum)
-    requires (completed >= 0)
-    requires (maximum > 0)
-    ensures InInt64(WordRules_attemptNumber(completed, maximum))
-    ensures (WordRules_attemptNumber(completed, maximum) >= 1)
-    ensures (WordRules_attemptNumber(completed, maximum) <= maximum)
-  { if (completed >= maximum) then maximum else AddInt64(completed, 1) }
+lemma WordRules_attemptNumber_ensures(completed: int, maximum: int)
+  requires (completed >= 0)
+  requires (maximum > 0)
+  ensures (WordRules_attemptNumber(completed, maximum) >= 1)
+  ensures (WordRules_attemptNumber(completed, maximum) <= maximum)
+{
 }
 ```
 
-Note what the design bought: the two author-written range preconditions became *four* — the
-declared contract plus the machine-derived `InInt64` obligations — and `completed + 1` became
-`AddInt64`, which Dafny will only accept where the sum is proved to fit. The Swift comment in
-the source explains that the branch order is what makes that provable.
+The checked-in workspace explicitly selects `mathematical`, so the generated proof follows the
+algorithm and states its overflow limitation in the header. Changing the module to `swiftChecked`
+would add `InInt64` boundary clauses and emit the executable addition as `AddInt64`; the author's
+two postconditions would remain mathematical.
 
 ---
 
 ## 11. Extension points
 
-- **A second prover backend.** Implement a renderer over `VerificationModule` and inject it as
-  `DafnyArtifactRenderer`. Nothing in Compiler or Workspace changes.
+- **A second prover backend.** Implement a module renderer over its backend IR and inject it as
+  `DafnyModuleArtifactRenderer`. Nothing in Compiler or Workspace changes.
 - **A second source language.** Implement `SourceFrontend` to produce Raw IR.
 - **A new admitted type.** Add a `SemanticType` case, its lowering, its `DafnyType.spelling`,
-  and its `integerPositions` range obligation. The obligation function is the one that must not
-  be forgotten — it is what keeps a new type from silently widening the trust base.
+  and its profile-sensitive semantic obligations. `integerPositions` must reach every nested
+  checked integer, while restrictions unrelated to overflow must survive in both profiles.
 - **A new directive.** Add an `AnnotationKind` case (the enum's order is public surface through
   `CaseIterable`), an attachment rule, a Typed/Verification statement or contract carrier, and
   an emitter shape.
@@ -583,15 +672,16 @@ Deliberately recorded rather than papered over. Each is a design commitment not 
 
 | Gap | Consequence | Where |
 |---|---|---|
-| **Verification-root selection is a text scan.** `declaresVerifyDirective` scans raw lines for `//@ verify`, in two duplicated implementations, rather than consuming parsed annotations | A `//@ verify` inside a string literal or commented-out code selects a file; the two scanners can drift | `Discovery/VerifiedSources.swift` |
-| **`dependencyHash` is aliased to `sourceHash`.** No call-graph walk exists | I7 and cross-file proof linkage are unenforceable | `FreshnessSourceScanner.record` |
-| **Each proof artifact is rendered from one file in isolation.** `CheckCommand.render` builds a bundle of exactly one source | Cross-file verified calls cannot be expressed; helpers in files without `//@ verify` are invisible | `CLI/CheckCommand.swift` |
-| **`ProofWorkspaceFreshnessChecker` and `genCheck()` have no callers.** `check` regenerates and verifies but never gates on freshness; there is no `gen` / `gen-check` / `regen` CLI command | Staleness is detectable but not detected; CI has no byte-diff gate | CLI |
+| **`genCheck()` has no CLI caller.** `freshness` is exposed and `check` regenerates before proving, but there is no non-mutating `gen-check` command | CI has no byte-diff generation gate | CLI |
+| **Structural budgets are not yet enforced.** `check-modularity.sh` reports existing files and functions over its limits | The intended module boundaries can continue to erode while CI stays green | throughout |
 | **No separate audit manifest.** Trust is recorded in the emitted header, not in a machine-readable `audit-manifest.json` with author and reason | An assumption count cannot be asserted against an allowlist in CI | — |
 | **SHA-256 is hand-rolled** with thin coverage of the multi-block padding path | A padding bug would produce stable-but-wrong digests, so freshness checks would keep passing | `Hashing/SourceDigest.swift` |
 | **Diagnostics have string codes, not stable `LSW####` codes**, and no generated catalogue | Codes can be renamed silently; no `Docs/DIAGNOSTICS.md` | throughout |
+| **Checked-operation failures have no Swift source map.** Dafny reports the generated helper call and support precondition | Users must manually trace an overflow obligation back to the source operator; see SWC-004 | Dafny emission and runner |
+| **The `swiftChecked` core Dafny matrix is permanent, but the compiled-Swift differential and remaining trap matrix are incomplete.** Most historical checks still pin emitted text | A backend change can retain the expected spelling while changing an uncovered boundary behavior; see SWC-007 | end-to-end tests |
 | **`check-generation-drift.sh` cannot fail.** It diffs `example/Wordle.xcodeproj`, which `.gitignore` excludes | A green light wired to nothing | `scripts/check-generation-drift.sh` |
 | **CI installs Dafny via Homebrew**, not from a checksummed pinned archive; GitHub Actions are floating tags, not commit SHAs | Supply-chain substitution would not fail loudly | `.github/workflows/ci.yml` |
 
 Sequencing for closing these is in
-[Docs/LEMMA_SWIFT_DAFNY_PLAN.md §14–15](Docs/LEMMA_SWIFT_DAFNY_PLAN.md).
+[Docs/LEMMA_SWIFT_DAFNY_PLAN.md §14–15](Docs/LEMMA_SWIFT_DAFNY_PLAN.md). Checked-profile issues and
+their validation evidence are detailed in [DESIGN_SWIFT_CHECKED.md](DESIGN_SWIFT_CHECKED.md).

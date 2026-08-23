@@ -16,7 +16,7 @@ extension DeclarationScanner {
       node.bindings.first?.accessorBlock == nil ? .storedProperty : .computedProperty
     let annotations = annotations(
       declaration: Syntax(node),
-      bodyFirstToken: nil,
+      bodyFirstToken: bodyFirstToken(in: node.bindings.first?.accessorBlock),
       declarationKind: firstKind,
       hasBody: node.bindings.first?.accessorBlock != nil
     )
@@ -37,7 +37,11 @@ extension DeclarationScanner {
     guard let identifier = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text
     else { return }
 
-    let property = propertyBinding(from: binding, modifiers: modifiers)
+    let property = propertyBinding(
+      from: binding,
+      modifiers: modifiers,
+      excluding: annotations
+    )
     let qualifiedName = qualify(identifier)
 
     collectedDeclarations.append(
@@ -64,7 +68,8 @@ extension DeclarationScanner {
   /// body at all. The symbol ID suffixes differ so the two can never collide.
   private func propertyBinding(
     from binding: PatternBindingSyntax,
-    modifiers: [String]
+    modifiers: [String],
+    excluding annotations: [RawAnnotation]
   ) -> PropertyBinding {
     let type = binding.typeAnnotation.map { typeBuilder.build($0.type) } ?? typeBuilder.inferred
     guard let accessorBlock = binding.accessorBlock else {
@@ -82,8 +87,26 @@ extension DeclarationScanner {
       kind: .computedProperty,
       symbolIDSuffix: "get",
       signature: signatureBuilder.propertySignature(type: type, modifiers: modifiers),
-      body: adopt(syntaxBuilder.rawBody(accessorBlock))
+      body: adopt(
+        syntaxBuilder.rawBody(
+          accessorBlock,
+          excludingAnnotationOffsets: Set(annotations.map { $0.span.start.utf8Offset })
+        )
+      )
     )
+  }
+
+  /// A shorthand getter's first accessor token is its first statement token. For an explicit
+  /// accessor list it is `get`, so comments at the uninterrupted start of either property body
+  /// still have one declaration-level attachment point.
+  private func bodyFirstToken(in block: AccessorBlockSyntax?) -> TokenSyntax? {
+    guard let block else { return nil }
+    switch block.accessors {
+    case .getter(let statements):
+      return statements.first?.firstToken(viewMode: .sourceAccurate)
+    case .accessors(let accessors):
+      return accessors.first?.firstToken(viewMode: .sourceAccurate)
+    }
   }
 }
 

@@ -72,8 +72,15 @@ indirect enum ParsedExpression: Sendable {
   /// A closure. The body is one expression: the subset has no statement closures.
   case closure(parameterNames: [String], body: ParsedExpression, span: SourceSpan)
   case dictionaryLiteral([ParsedDictionaryEntry], SourceSpan)
-  /// `forall`/`exists` over one integer binder. Contract-only: the body grammar never builds one.
-  case quantifier(ParsedQuantifier, String, ParsedExpression, SourceSpan)
+  /// `forall`/`exists` over one mathematical integer binder. Contract-only: the body grammar
+  /// never builds one. A nil spelling is the shared default, `int`.
+  case quantifier(
+    ParsedQuantifier,
+    binder: String,
+    binderType: String?,
+    body: ParsedExpression,
+    span: SourceSpan
+  )
 
   var span: SourceSpan {
     switch self {
@@ -81,7 +88,7 @@ indirect enum ParsedExpression: Sendable {
       .identifier(_, let span), .result(let span), .unsupported(_, let span),
       .sequence(_, let span), .unary(_, _, let span),
       .binary(_, _, _, let span), .member(_, _, let span), .subscriptAccess(_, _, let span),
-      .call(_, _, let span), .quantifier(_, _, _, let span),
+      .call(_, _, let span), .quantifier(_, _, _, _, let span),
       .string(_, let span), .implicitMember(_, let span), .closure(_, _, let span),
       .dictionaryLiteral(_, let span):
       span

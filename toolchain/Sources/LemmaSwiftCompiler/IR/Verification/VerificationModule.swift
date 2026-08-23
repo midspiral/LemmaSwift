@@ -2,58 +2,57 @@
 // statements a prover has to discharge. Produced by `lower` from the typed IR and read by
 // `render`, so stored property order here is observable JSON key order.
 
-/// One lowering run's whole program. Source files and functions are sorted on construction
-/// so the rendered proof text is byte-identical across runs that discovered them in a
-/// different order.
+/// A declaration the backend must render. Its position in the module is its position in the
+/// Swift source; keeping both forms in one array prevents emission from regrouping by kind.
+public enum VerificationDeclaration: Codable, Equatable, Sendable {
+  case datatype(VerificationDatatype)
+  case function(VerificationFunction)
+}
+
+/// One lowering run's whole program. Source files use a deterministic path order and
+/// declarations preserve their source order within that file sequence.
 public struct VerificationModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 5
+  public static let schemaVersion = 8
 
   public let schemaVersion: Int
   public let name: String
+  public let integerModel: VerificationIntegerModel
   public let sourceHashes: [String]
   public let sourceFiles: [VerificationSourceFile]
-  public let datatypes: [VerificationDatatype]
-  public let functions: [VerificationFunction]
+  public let declarations: [VerificationDeclaration]
 
-  /// For callers that kept only hashes and lost the paths they came from. Each hash gets a
-  /// synthesised placeholder path so the sort in the designated initialiser stays total.
-  public init(
-    name: String,
-    sourceHashes: [String],
-    functions: [VerificationFunction] = []
-  ) {
-    self.init(
-      name: name,
-      sourceFiles: sourceHashes.sorted().enumerated().map { index, hash in
-        VerificationSourceFile(sourcePath: "<unknown-\(index)>", sourceHash: hash)
-      },
-      datatypes: [],
-      functions: functions
-    )
+  public var datatypes: [VerificationDatatype] {
+    declarations.compactMap { declaration in
+      guard case .datatype(let datatype) = declaration else { return nil }
+      return datatype
+    }
+  }
+
+  public var functions: [VerificationFunction] {
+    declarations.compactMap { declaration in
+      guard case .function(let function) = declaration else { return nil }
+      return function
+    }
   }
 
   /// `sourceHashes` is derived from the sorted `sourceFiles` rather than accepted from the
   /// caller, so the two views of provenance can never drift apart.
   public init(
     name: String,
+    integerModel: VerificationIntegerModel = .mathematical,
     sourceFiles: [VerificationSourceFile],
-    datatypes: [VerificationDatatype] = [],
-    functions: [VerificationFunction] = []
+    declarations: [VerificationDeclaration] = []
   ) {
     schemaVersion = Self.schemaVersion
     self.name = name
+    self.integerModel = integerModel
     self.sourceFiles = sourceFiles.sorted { left, right in
       left.sourcePath == right.sourcePath
         ? left.sourceHash < right.sourceHash
         : left.sourcePath < right.sourcePath
     }
     sourceHashes = self.sourceFiles.map(\.sourceHash)
-    self.datatypes = datatypes.sorted { $0.symbolID < $1.symbolID }
-    self.functions = functions.sorted { left, right in
-      left.symbolID == right.symbolID
-        ? left.qualifiedName < right.qualifiedName
-        : left.symbolID < right.symbolID
-    }
+    self.declarations = declarations
   }
 }
 
@@ -87,8 +86,11 @@ public struct VerificationFunction: Codable, Equatable, Sendable {
   public let qualifiedName: String
   public let parameters: [VerificationParameter]
   public let returnType: VerificationType
+  public let returnIntegerType: IntegerVerificationType?
   public let contract: VerificationContract
   public let body: [VerificationStatement]
+  /// Whether `//@ pure` requires a statement-shaped implementation to retain function form.
+  public let forcePure: Bool
   /// Whether this callable is verified or merely trusted. A trusted callable has no body: its
   /// contract is taken as an axiom, so every caller must still discharge its preconditions while
   /// nothing ever checks that the implementation honours its postconditions.
@@ -106,8 +108,10 @@ public struct VerificationFunction: Codable, Equatable, Sendable {
     qualifiedName: String,
     parameters: [VerificationParameter],
     returnType: VerificationType,
+    returnIntegerType: IntegerVerificationType? = nil,
     contract: VerificationContract,
     body: [VerificationStatement],
+    forcePure: Bool = false,
     isTrusted: Bool = false,
     declaredThrows: Bool = false,
     declaredAsync: Bool = false,
@@ -121,8 +125,10 @@ public struct VerificationFunction: Codable, Equatable, Sendable {
     self.qualifiedName = qualifiedName
     self.parameters = parameters
     self.returnType = returnType
+    self.returnIntegerType = returnIntegerType
     self.contract = contract
     self.body = body
+    self.forcePure = forcePure
     self.isTrusted = isTrusted
     self.declaredThrows = declaredThrows
     self.declaredAsync = declaredAsync
@@ -157,11 +163,18 @@ public struct VerificationContract: Codable, Equatable, Sendable {
 public struct VerificationParameter: Codable, Equatable, Sendable {
   public let name: String
   public let type: VerificationType
+  public let integerType: IntegerVerificationType?
   public let span: SourceSpan
 
-  public init(name: String, type: VerificationType, span: SourceSpan) {
+  public init(
+    name: String,
+    type: VerificationType,
+    integerType: IntegerVerificationType? = nil,
+    span: SourceSpan
+  ) {
     self.name = name
     self.type = type
+    self.integerType = integerType
     self.span = span
   }
 }
@@ -214,6 +227,7 @@ public indirect enum VerificationStatement: Codable, Equatable, Sendable {
   case local(
     name: String,
     type: VerificationType,
+    integerType: IntegerVerificationType?,
     isMutable: Bool,
     initializer: VerificationExpression,
     span: SourceSpan

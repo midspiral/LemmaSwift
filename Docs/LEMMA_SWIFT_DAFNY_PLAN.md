@@ -1,12 +1,28 @@
 # LemmaSwift: Swift-to-Dafny Verification Toolchain — Engineering Plan
 
-Status: **pre-1.0, not shippable.** The pipeline is severed between Verification IR and
-Dafny text, and no Dafny has ever been executed against this repository.
-Owner: unassigned. Last verified against the working tree on 2026-08-17.
+> Historical plan: this document contains early pre-release commitments and state snapshots that
+> are no longer authoritative. [GEN.md](../GEN.md) owns generation direction and sequencing;
+> [DESIGN.md](../DESIGN.md) and the other reference docs describe the current tree. In particular,
+> requirements below that make bounded integer/overflow verification unconditional are superseded:
+> `mathematical` is now the default module model and `swiftChecked` is opt-in. No compatibility or
+> migration work is required before the first release. The historical instruction to
+> alphabetically sort declarations is also superseded: current IR and generation preserve
+> authored declaration order, using deterministic path order only between Swift source files.
+> The historical proof-workspace sketch in §5.8 is also superseded by
+> [GEN.md §7](../GEN.md#7-module-and-artifact-layout): Phase 3 emits every declaration exactly
+> once, emits shared support once per configured Swift module, lists project inputs explicitly,
+> and verifies each configured module as one Dafny program without a per-source import graph.
+> That Phase 3 contract is implemented as of 2026-08-23: module-wide resolution/lowering,
+> source-owned top-level fragments, generated-only shared support, exact-input per-module Dafny
+> projects, ordered statement-call temporaries, and SCC-aware dependency freshness are current
+> behavior. The defect tables and PR sequence below remain an intentionally unedited historical
+> snapshot, not a list of current gaps.
 
-This document is normative. Requirements use MUST / MUST NOT / SHOULD. Every claim about
-current behaviour in §3 and §4 is backed by a `file:line` citation and was confirmed by
-reading the tree, not by reading the previous revision of this plan.
+Historical snapshot status (2026-08-17): **pre-1.0, not shippable.** At that time the pipeline was
+severed between Verification IR and Dafny text, and no Dafny had been executed in the repository.
+
+This document originally used MUST / MUST NOT / SHOULD as normative language. Those words are
+retained to preserve the snapshot, but no longer override the current references linked above.
 
 ---
 
@@ -83,8 +99,8 @@ XcodeGen 2.44.1. **Dafny is not installed. .NET is not installed.**
 - SwiftPM package with the five-target inward dependency graph, `swiftLanguageModes: [.v6]`,
   swift-syntax pinned `exact: "601.0.1"` with a committed `Package.resolved`.
 - Frontend: declaration collection, annotation attachment for both declaration-leading and
-  LemmaScript-style body-prefix placement, Swift parser diagnostics with UTF-8 spans,
-  rejection of detached/malformed/mixed/duplicate annotation blocks.
+  LemmaScript-style body-prefix placement, Swift parser diagnostics with UTF-8 spans, composition
+  across both placements, and rejection of detached/malformed/duplicate annotation blocks.
 - Specification lexer/parser producing a structured AST
   (`SpecificationParser.swift`, 453 lines).
 - Raw IR: versioned, `Codable`, sorted-key JSON, source hashes, stable symbol IDs, explicit
@@ -192,37 +208,24 @@ defines `undefinedLiteral` and `lambda` node kinds; the parser test asserts on
 (`SpecificationParserTests.swift:5-24`). Every contract in the example uses `.length`,
 `!== undefined`, `===`, and `forall(i, …)` (`WordGameScoringKernel.swift:14,23-24,62-69`).
 
-`.length` does not exist on a Swift `Array`. `undefined` does not exist in Swift. `===` in
-Swift is reference identity, which is meaningless for value types and actively misleading.
-`forall(i, …)` has no binder domain or type. `marks.every((mark) => mark === "correct")`
-cannot be resolved against `[LetterMark]`.
+These comments are specification-language expressions, not Swift expressions. The implemented
+decision is one LemmaScript-aligned grammar with Swift-friendly aliases, not competing dialects or
+a migration flag. Aliases normalize to the same Raw syntax tree before resolution:
 
-A contract language whose operators mean something different in the host language is a
-soundness hazard, not a style choice: a reviewer reading `guess === answer` next to Swift
-code will read it as reference identity.
-
-**Decision (assumed, flag for owner sign-off):** adopt **Swift-flavoured LemmaSwift Spec
-Language v1 (SL1)** as the sole grammar. Rationale: the product's entire premise is that the
-Swift source is what was verified. A reviewer must be able to read the contract with Swift
-eyes. The LemmaScript-flavoured grammar stays only as a deprecated input dialect behind
-`--spec-dialect=lemmascript`, emitting a deprecation diagnostic, removed at 1.0.
-
-SL1 surface, to be specified in a companion `Docs/SPEC_LANGUAGE.md` with a formal grammar:
-
-| Concept | SL1 | Not SL1 |
+| Concept | shared spelling | additional Swift-friendly spelling |
 |---|---|---|
-| Sequence length | `xs.count` | `xs.length` |
-| Absence | `x == nil`, `x != nil` | `x !== undefined` |
-| Value equality | `==`, `!=` | `===`, `!==` |
-| Enum case | `.correct` | `"correct"` |
-| Universal | `forall i: Int :: 0 <= i < xs.count ==> P(i)` | `forall(i, …)` |
-| Existential | `exists i: Int :: …` | `exists(i, …)` |
+| Sequence length | `xs.length` | `xs.count` |
+| Absence | `undefined` | `nil` |
+| Value equality | `===`, `!==` | `==`, `!=` |
+| Universal | `forall(i, …)`, `forall(i: nat, …)` | — |
+| Existential | `exists(i, …)`, `exists(i: int, …)` | — |
 | Implication / equivalence | `==>`, `<==>` | — |
 | Return value | `\result` | — |
-| Higher-order | *(rejected; rewrite as a quantifier)* | `.every`, `.some`, arrow lambdas |
+| Higher-order | *(rejected; rewrite as a quantifier)* | — |
 
-The grammar MUST be versioned. `RawSourceFile.specificationLanguageVersion` already exists
-(`RawIR.swift:274`, currently `"lemmaswift-spec-0.1"`); it becomes the compatibility gate.
+The grammar is versioned by `RawSourceFile.specificationLanguageVersion` (currently
+`"lemmaswift-spec-0.2"`). Typed `int`/`nat` quantifier binders and canonical equality aliases are
+covered by the shared LemmaScript/LemmaSwift conformance corpus.
 
 ### 4.3 (B) Two definitions of "verification root"
 
@@ -361,10 +364,11 @@ func scoreGuess(secret: [Letter], guess: [Letter]) -> [LetterResult] {
 }
 ```
 
-Declaration-leading is canonical. The LemmaScript body-prefix layout is accepted as a
-migration dialect and removed at 1.0. Annotation blocks MUST bind to exactly one declaration
-or loop; detached, duplicated, mixed-placement, or malformed blocks are source-located errors.
-This is already implemented and tested.
+Declaration-leading and LemmaScript body-prefix layout are equally supported permanent forms.
+Clauses from both placements compose in source order for declarations and loops. At a nested
+boundary the enclosing construct owns its body-prefix comments, matching LemmaScript: comments
+before a first nested loop describe the outer loop, and comments for the inner loop go inside its
+body. Detached, duplicated, conflicting-singleton, or malformed blocks are source-located errors.
 
 Directive vocabulary:
 
@@ -374,12 +378,13 @@ Directive vocabulary:
 | `verify` | Include this declaration in verification. | works |
 | `requires` | Precondition. | works |
 | `ensures` | Postcondition; `\result` binds the return value. | works |
-| `pure` | Declaration is effect-free. | works |
+| `pure` | Declaration remains logically callable; imperative bodies use `function by method`. | works |
 | `extern` | Trusted, unverified boundary. Requires a reason. | partially — bodyless protocol requirements only |
-| `invariant` | Loop or state invariant. | rejected — needs loop support |
-| `decreases` | Termination measure. | rejected — needs loop support |
-| `assert` | Intermediate obligation. | rejected — needs statement-level attachment |
-| `assume` | Explicit trusted fact. | parse-only; `check` MUST reject until the audit gate lands |
+| `invariant` | Loop invariant, before the loop or at its body prefix. | works |
+| `decreases` | Recursive or loop termination measure. | works for recursion and `while`; explicit `for` measures are refused |
+| `type` | Refine an `Int` binding to verification `int` or `nat`. | works for parameters, results, and `let`/`var` locals |
+| `assert` | Intermediate obligation. | works |
+| `assume` | Explicit trusted fact. | works and emits `assume {:axiom}` |
 
 `assume` is never an escape hatch for unsupported Swift. It is a deliberate, reviewed,
 manifest-listed hole in the proof.
@@ -457,6 +462,10 @@ stamp source hash, IR version, tool version, and Dafny version into the header. 
 no absolute paths, no machine identifiers.
 
 ### 5.8 Proof workspace
+
+> Historical workspace sketch. Do not use this section as the Phase 3 linkage specification;
+> [GEN.md §7](../GEN.md#7-module-and-artifact-layout) owns the current single-owner,
+> whole-module artifact contract.
 
 Module roots are declared explicitly, never inferred from Xcode groups:
 

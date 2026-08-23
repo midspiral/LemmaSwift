@@ -46,6 +46,16 @@ extension RawBodyParser {
   /// is what the minimum precedence of 9 encodes.
   private mutating func parseUnary(operatorToken: ParsedToken) throws -> ParsedExpression {
     advance()
+    // Swift treats the directly prefixed spelling of Int.min as one integer literal. Parsing the
+    // positive magnitude first would reject it because 2^63 does not fit in ParsedExpression's
+    // Int64 carrier; representing it as unary negation would instead model a runtime overflow.
+    if operatorToken.text == "-", let magnitude = current,
+      operatorToken.span.end.utf8Offset == magnitude.span.start.utf8Offset,
+      ASCII.isInt64MinimumMagnitude(magnitude.text)
+    {
+      advance()
+      return .integer(Int64.min, joined(operatorToken.span, magnitude.span))
+    }
     let operand = try parseExpression(minimumPrecedence: 9)
     return .unary(operatorToken.text, operand, joined(operatorToken.span, operand.span))
   }
@@ -56,7 +66,10 @@ extension RawBodyParser {
     advance()
     let expression = try parseExpression()
     guard consumeIf(")") else {
-      throw error(code: "semantic.expression.unclosed-paren", message: "Expected ')' in expression.")
+      throw error(
+        code: "semantic.expression.unclosed-paren",
+        message: "Expected ')' in expression."
+      )
     }
     return expression
   }

@@ -104,6 +104,7 @@ extension VerificationLowerer {
     return .local(
       name: local.name,
       type: lower(local.type),
+      integerType: local.integerType,
       isMutable: local.isMutable,
       initializer: initializer,
       span: local.span

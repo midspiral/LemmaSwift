@@ -1,0 +1,7 @@
+version = 1
+
+[[modules]]
+name = "LemmaSwiftExamples"
+sourceRoot = "Sources/LemmaSwiftExamples"
+proofRoot = "Proofs/LemmaSwiftExamples"
+integerModel = "mathematical"

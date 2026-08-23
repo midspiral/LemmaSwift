@@ -10,8 +10,62 @@ import LemmaSwiftCompiler
 /// shape changes; `defaultToolVersion` moves whenever a release should invalidate
 /// the proofs the previous one generated.
 public enum ProofManifestConstants {
-  public static let schemaVersion = 1
+  public static let schemaVersion = 3
   public static let defaultToolVersion = LemmaSwiftVersion.current
+}
+
+/// One Swift input to a module-wide compiler run. Every configured source is recorded, including
+/// files that own no emitted declaration, because name lookup and diagnostics still see them.
+public struct ProofManifestSourceInput: Codable, Equatable, Sendable {
+  public let relativeSourcePath: String
+  public let sourcePath: String
+  public let sourceHash: String
+  public let contractHash: String
+
+  public init(
+    relativeSourcePath: String,
+    sourcePath: String,
+    sourceHash: String,
+    contractHash: String
+  ) {
+    self.relativeSourcePath = relativeSourcePath
+    self.sourcePath = sourcePath
+    self.sourceHash = sourceHash
+    self.contractHash = contractHash
+  }
+}
+
+/// Generated-only state owned by one configured module. `projectInputs` uses paths relative to
+/// the config file, exactly as written to `dfyconfig.toml`.
+public struct ProofManifestModule: Codable, Equatable, Sendable {
+  public let moduleName: String
+  public let integerModel: VerificationIntegerModel
+  public let supportPath: String
+  public let supportHash: String
+  public let configPath: String
+  public let configHash: String
+  public let projectInputs: [String]
+  public let sourceInputs: [ProofManifestSourceInput]
+
+  public init(
+    moduleName: String,
+    integerModel: VerificationIntegerModel,
+    supportPath: String,
+    supportHash: String,
+    configPath: String,
+    configHash: String,
+    projectInputs: [String],
+    sourceInputs: [ProofManifestSourceInput]
+  ) {
+    self.moduleName = moduleName
+    self.integerModel = integerModel
+    self.supportPath = supportPath
+    self.supportHash = supportHash
+    self.configPath = configPath
+    self.configHash = configHash
+    self.projectInputs = projectInputs.sorted()
+    self.sourceInputs = sourceInputs.sorted { $0.relativeSourcePath < $1.relativeSourcePath }
+  }
 }
 
 /// A stable, portable description of one source-to-proof mapping. Paths in a
@@ -19,47 +73,58 @@ public enum ProofManifestConstants {
 /// the initializer for callers but are normalized by the store before writing.
 public struct ProofManifestEntry: Codable, Equatable, Sendable {
   public let moduleName: String
+  public let integerModel: VerificationIntegerModel
   public let sourcePath: String
   public let generatedPath: String
   public let proofPath: String
   public let sourceHash: String
   public let contractHash: String
   public let dependencyHash: String
+  public let declarationSymbolIDs: [String]
+  public let dependencies: [RenderedDafnyDependency]
   public let generatedHash: String
   public let proofHash: String?
 
   public init(
     moduleName: String,
+    integerModel: VerificationIntegerModel = .mathematical,
     sourcePath: String,
     generatedPath: String,
     proofPath: String,
     sourceHash: String,
     contractHash: String = "",
     dependencyHash: String = "",
+    declarationSymbolIDs: [String] = [],
+    dependencies: [RenderedDafnyDependency] = [],
     generatedHash: String,
     proofHash: String? = nil
   ) {
     self.moduleName = moduleName
+    self.integerModel = integerModel
     self.sourcePath = sourcePath
     self.generatedPath = generatedPath
     self.proofPath = proofPath
     self.sourceHash = sourceHash
     self.contractHash = contractHash
     self.dependencyHash = dependencyHash
+    self.declarationSymbolIDs = declarationSymbolIDs.sorted()
+    self.dependencies = dependencies.sorted {
+      if $0.relativeSourcePath != $1.relativeSourcePath {
+        return $0.relativeSourcePath < $1.relativeSourcePath
+      }
+      if $0.symbolID != $1.symbolID { return $0.symbolID < $1.symbolID }
+      return $0.kind.rawValue < $1.kind.rawValue
+    }
     self.generatedHash = generatedHash
     self.proofHash = proofHash
   }
-
-  /// Longer spellings of the two stored hashes. Nothing in this target reads them;
-  /// they are public API and stay so external callers keep compiling.
-  public var generatedFileHash: String { generatedHash }
-  public var manualProofHash: String? { proofHash }
 }
 
 public struct ProofManifest: Codable, Equatable, Sendable {
   public let schemaVersion: Int
   public let toolVersion: String
   public let dafnyVersion: String
+  public let modules: [ProofManifestModule]
   public let entries: [ProofManifestEntry]
 
   /// Entries are sorted on the way in so two runs that discovered the same
@@ -67,11 +132,13 @@ public struct ProofManifest: Codable, Equatable, Sendable {
   public init(
     toolVersion: String = ProofManifestConstants.defaultToolVersion,
     dafnyVersion: String = "4.11.0",
+    modules: [ProofManifestModule] = [],
     entries: [ProofManifestEntry] = []
   ) {
     self.schemaVersion = ProofManifestConstants.schemaVersion
     self.toolVersion = toolVersion
     self.dafnyVersion = dafnyVersion
+    self.modules = modules.sorted { $0.moduleName < $1.moduleName }
     self.entries = entries.sorted { lhs, rhs in
       if lhs.moduleName != rhs.moduleName { return lhs.moduleName < rhs.moduleName }
       return lhs.sourcePath < rhs.sourcePath
@@ -97,6 +164,10 @@ public struct ProofManifest: Codable, Equatable, Sendable {
 
   public func entry(moduleName: String, sourcePath: String) -> ProofManifestEntry? {
     entries.first { $0.moduleName == moduleName && $0.sourcePath == sourcePath }
+  }
+
+  public func module(named moduleName: String) -> ProofManifestModule? {
+    modules.first { $0.moduleName == moduleName }
   }
 }
 
@@ -128,6 +199,17 @@ public struct ProofManifestStore: Sendable {
       }
     }
   }
+
+  public func validateUnique(_ modules: [ProofManifestModule]) throws {
+    var seen = Set<String>()
+    for module in modules {
+      guard seen.insert(module.moduleName).inserted else {
+        throw ProofManifestError.malformed(
+          "Duplicate proof manifest module record for \(module.moduleName)."
+        )
+      }
+    }
+  }
 }
 
 public enum ProofManifestError: Error, Equatable, CustomStringConvertible {
@@ -147,7 +229,9 @@ public enum ProofManifestError: Error, Equatable, CustomStringConvertible {
     case .additionsOnlyViolation(let path, let issues):
       return "Manual proof is not additions-only at \(path): \(issues.joined(separator: "; "))."
     case .staleWorkspace(let report):
-      return "Proof workspace is stale (\(report.staleEntries.count) entries)."
+      let entryCount = report.staleEntries.count + report.staleManifestEntries.count
+      let moduleCount = report.staleModules.count + report.staleManifestModules.count
+      return "Proof workspace is stale (\(entryCount) source entries, \(moduleCount) modules)."
     }
   }
 }

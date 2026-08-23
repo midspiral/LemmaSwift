@@ -7,6 +7,9 @@ public struct SpecificationExpression: Codable, Equatable, Sendable {
   public let kind: SpecificationExpressionKind
   public let value: String?
   public let names: [String]
+  /// The explicit type on a quantifier binder, when the source wrote one. Kept as source text
+  /// until semantic resolution so an unsupported type is diagnosed rather than silently changed.
+  public let binderType: String?
   public let children: [SpecificationExpression]
   public let span: RelativeSourceSpan
 
@@ -14,12 +17,14 @@ public struct SpecificationExpression: Codable, Equatable, Sendable {
     kind: SpecificationExpressionKind,
     value: String? = nil,
     names: [String] = [],
+    binderType: String? = nil,
     children: [SpecificationExpression] = [],
     span: RelativeSourceSpan
   ) {
     self.kind = kind
     self.value = value
     self.names = names
+    self.binderType = binderType
     self.children = children
     self.span = span
   }

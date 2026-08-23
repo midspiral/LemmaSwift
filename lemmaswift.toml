@@ -4,3 +4,4 @@ version = 1
 name = "Core"
 sourceRoot = "example/Sources/Core"
 proofRoot = "example/Proofs/Core"
+integerModel = "mathematical"

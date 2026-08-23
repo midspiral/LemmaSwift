@@ -1,416 +1,492 @@
 # Semantic translation
 
-How Swift becomes Dafny, and why the result is a claim about the Swift program rather than about a
-similar-looking one.
+How Swift becomes Dafny, which claim each integer model proves, and where the current translation
+deliberately differs from LemmaScript.
 
-This is the document that matters. Everything else in the toolchain — extraction, the workspace,
-the CLI — is plumbing around the decisions recorded here. If a translation rule below is wrong,
-the tool reports "verified" for programs that crash.
+## 1. The proof claim
 
----
+LemmaSwift has two module-wide integer models. The selected model is part of the proof input, not a
+presentation preference.
 
-## 1. First principles
+| model | successful verification establishes |
+|---|---|
+| `mathematical` (default) | The unbounded-integer abstraction satisfies the contract and cannot take the non-overflow traps modeled by the translation, such as an out-of-range subscript or division by zero. Correspondence with an actual Swift execution is conditional on that execution not overflowing. |
+| `swiftChecked` | For every admitted Swift input satisfying the contract, supported trapping integer operations do not overflow, other modeled traps do not occur, and the result satisfies the contract. |
 
-Everything here follows from one claim the tool makes:
+Both claims exclude calls that violate an author's `requires` clauses and properties the author did
+not specify. A declaration marked `//@ extern` and a statement marked `//@ assume` remain explicit
+trusted assumptions rather than proved facts.
 
-> **If the check passes, then whenever the function is called the way its contract promises, it
-> will not crash, and it will return what it promised.**
+The mathematical model is intentionally an abstraction of Swift overflow behavior. It is useful
+because most algorithmic contracts and LemmaScript proofs are naturally statements over
+mathematical integers. It is never presented as proving overflow safety: generated headers, CLI
+reports, and manifests name the model.
 
-Stated precisely, for a Swift function `f` and the Dafny `F` generated from it: if `dafny verify`
-succeeds on `F`, then for every input satisfying `f`'s `//@ requires`, `f` does not trap — no
-integer overflow, no out-of-range index, no division by zero — and its result satisfies every
-`//@ ensures`.
+The rules behind both profiles are:
 
-The claim says nothing about inputs that break the preconditions, nothing about properties the
-contract does not state, and nothing about the parts marked `//@ extern`, whose contracts are
-assumed rather than proved.
+1. A semantic difference that belongs to the selected claim is encoded exactly, made a proof
+   obligation, or refused. It is not approximated because the source and target syntax look alike.
+2. Restrictions such as the current ASCII string model are visible preconditions, never hidden
+   assumptions.
+3. Specification expressions denote mathematics. Runtime overflow machinery never changes the
+   meaning of `requires`, `ensures`, invariants, decreases clauses, assertions, or assumptions.
+4. Every trusted fact and every translation profile is visible in the generated artifact.
+5. Unsupported constructs fail with a source location rather than disappearing during lowering.
 
-Four principles are what that claim *requires*. Five more are how we avoid breaking them.
+## 2. Where the model enters the pipeline
 
-### What soundness requires
-
-**1. Represent the value space faithfully, and mark its image.**
-`Int → int` is an embedding, not an equality: Dafny holds values no Swift `Int` can. So the image
-must be identified — `InInt64` says which `int`s are Swift `Int`s. Omit it and the prover reasons
-over values the program cannot produce. Sequence lengths and struct fields each needed bounding
-because each was a position where the image had gone unmarked.
-
-**2. Simulate operations exactly on that image.**
-Not approximately. `DivideInt64` equals Swift's `/` for every input in the image, which is why it
-is rebuilt from magnitudes rather than spelled `/`. An operation that agrees on most inputs is a
-different function.
-
-**3. Every trap becomes an obligation, and the obligation is exactly the non-trapping condition.**
-`AddInt64 requires InInt64(left + right)` is not a safety margin; it is precisely when Swift
-proceeds rather than crashing. Too weak lets crashes through, too strong rejects correct programs.
-The closed-range `5...4` case was this being too weak: Dafny's own check was `a <= b + 1`, and
-Swift's condition is `a <= b`.
-
-**4. Obligations must be total over the value.**
-Every integer reachable inside a value must be constrained — through sequences, optionals, struct
-fields, and every nesting of those. A partial obligation is worse than none, because it looks
-complete. This is why every obligation is derived from one exhaustive traversal.
-
-### How we keep them
-
-**5. Refusal is a correct answer.** Floating point is cut not because it is hard but because
-Dafny's `real` is an exact rational, so `0.1 + 0.2 == 0.3` would be provable and false. A refusal
-costs a feature; a bad model costs the guarantee.
-
-**6. State restrictions; never assume them.** ASCII-only strings are sound *because* the
-restriction is a `requires` the caller discharges. The same narrowing left unstated would be a lie.
-
-**7. Syntactic similarity is the primary hazard.** Every real defect found here was a construct
-that looks identical in both languages — `==`, `/`, `count`, `int`, `<`. Constructs that look
-different get noticed. Verify semantics, never spelling.
-
-**8. Turn silent wrong answers into loud ones.** Exhaustive switches, byte-exact golden diffs, a CI
-gate. A question that can be answered wrongly in silence eventually is.
-
-**9. Record every assumption in the artifact.** `extern` and `assume` are the only constructs that
-assert without checking; both are marked `{:axiom}` and listed in the proof's own header. An
-invisible assumption is indistinguishable from a proved one.
-
-### The test for a new rule
-
-Principles 1–4 are checkable: **does the obligation discharged in Dafny imply the Swift property,
-for every input?** If that cannot be answered, principle 5 applies.
-
-### The rule they collapse to
-
-> **Wherever Swift and Dafny disagree, the difference becomes a proof obligation or a refusal.
-> It never becomes an approximation.**
-
-Swift and Dafny look similar and are not the same language. `int` is unbounded in Dafny and 64-bit
-in Swift. `/` is Euclidean in Dafny and truncating in Swift. `==` is structural on a Dafny datatype
-and whatever the author wrote on a Swift struct. A translation that ignores any of these produces
-Dafny that verifies while the Swift traps or returns something else.
-
-Three ways a difference is handled, in order of preference:
-
-1. **Encode it.** Emit Dafny that has Swift's behaviour — truncating division rebuilt from
-   magnitudes, arithmetic routed through operators that carry Swift's trapping condition.
-2. **State it as an obligation.** Emit the restriction as a `requires` the caller must discharge —
-   integer ranges, ASCII strings, sequence lengths.
-3. **Refuse.** Emit nothing and report a source location — floating point, `Character`, a struct
-   with a hand-written `==`.
-
-What is never done: emit something that looks right. Every refusal in the toolchain is a place
-where option 1 and option 2 were both examined and neither was sound.
-
----
-
-## 2. The pipeline
-
-```
-Swift source
-  │  swift-syntax parses; comments are trivia
+```text
+lemmaswift.toml
+  │ selects one integer model per Swift module
   ▼
-Raw IR              declarations, preserved body syntax, //@ directives
-  │  SemanticResolver — name resolution, typing, the verified subset
-  ▼
-Typed IR            every expression carries the type the resolver settled on
-  │  VerificationLowerer — drops Swift-specific notions
-  ▼
-Verification IR     backend-neutral: no Swift, no Dafny
-  │  DafnyBackend — the translation this document describes
-  ▼
-.dfy → dafny verify → verdict
+Swift source → Raw IR → Typed IR → Verification IR
+                                      │ carries integerModel
+                                      ▼
+                                  Dafny emission
+                                      │
+                                      ▼
+                    source-owned .dfy.gen + .dfy pairs
+                       + one support .dfy + dfyconfig.toml
+                       + proof-manifest.json
 ```
 
-Each arrow fails closed. A construct the next stage cannot represent stops there with a
-`file:line:column` and a reason; nothing is dropped silently.
+The frontend and semantic resolver still type Swift `Int` and `UInt8` as bounded source-language
+types. The selected interpretation is attached during verification lowering, carried by
+`VerificationModule`, and consumed by the Dafny backend. This keeps source typing separate from the
+claim a proof run chooses to establish.
 
-The resolver is the largest component (~3,500 lines) for one reason: **swift-syntax produces a
-parse tree, not a typed AST**. Swift's own compiler computes the type information and does not
-expose it, so the resolver re-derives it. Everything downstream depends on that being right.
+Every configured source is parsed and retained as a path/hash input. Before type resolution,
+LemmaSwift selects every `//@ verify` declaration as a root and follows calls and type references
+to reachable `//@ extern` callables and struct shapes. A call to an unannotated or contract-only
+declaration still fails closed; an unrelated app declaration outside the admitted subset does not
+become a proof obligation merely because it shares the Swift module.
 
----
+Typed IR and Verification IR each store the resulting datatypes and callables in one tagged
+declaration sequence. The resolver orders source files deterministically by path and declarations
+within each file by their UTF-8 source positions; lowering and Dafny emission retain that sequence
+unchanged.
+Consequently a Swift function, struct, and second function remain in that order in the generated
+Dafny instead of being regrouped or alphabetized. Swift has no meaningful declaration order
+between different files, so path order is the stable module-wide convention. Name allocation,
+declaration shape, helper requirements, and dependency analysis all run over that complete graph
+before output is partitioned by owner source.
 
-## 3. Integers
+Per-source files are editing and ownership boundaries, not Dafny namespaces. Their declarations
+are emitted at the project top level, while demand-driven helpers are emitted once in
+`__LemmaSwiftSupport.dfy`. The configured module's `dfyconfig.toml` explicitly names the support
+file and every owned manual `.dfy`; generated baselines and unrelated files are not inputs. Dafny
+therefore resolves cross-file and mutually recursive declarations as one program without a
+per-file import graph. Different configured modules receive different project files and are
+verified separately.
 
-Swift's `Int` is 64-bit and **traps** on overflow. Dafny's `int` is unbounded and never traps.
-Translating `Int` to `int` alone would prove programs correct that crash in production.
+The workspace copies the selection into every source unit, generated artifact report, and manifest
+entry. Changing it produces `staleIntegerModel` until the proofs are regenerated. The generated
+header says either:
 
-### The model
+```text
+Integer model: mathematical; Swift overflow safety not verified.
+```
 
-A Swift integer becomes a Dafny `int` **plus a range predicate**:
+or:
+
+```text
+Integer model: swiftChecked; Swift overflow safety is a proof obligation.
+```
+
+## 3. Selecting an integer model
+
+The setting belongs to a `[[modules]]` table. If omitted, it defaults to `mathematical`.
+
+```toml
+version = 1
+
+[[modules]]
+name = "Core"
+sourceRoot = "Sources/Core"
+proofRoot = "Proofs/Core"
+integerModel = "mathematical" # or "swiftChecked"
+```
+
+There is currently no per-declaration override. That avoids silently composing calls proved under
+different runtime claims.
+
+### 3.1 Mathematical mode
+
+Swift integer types lower to Dafny `int`, with no generated `InInt64` or `InUInt8` clauses on
+parameters, results, fields, sequence elements, sequence lengths, or loop locals. Executable `+`,
+`-`, `*`, and unary `-` emit as native Dafny arithmetic. Array append emits native sequence
+concatenation and does not require that the new length fit `Int`.
+
+The profile is not wrapping arithmetic. It proves an unbounded mathematical program. For a real
+Swift run, use its functional conclusion only when that run does not overflow, or select
+`swiftChecked` when overflow freedom must be part of the proof.
+
+Operations whose semantics differ independently of overflow stay exact. In particular, indexing
+still has an in-range precondition, division still requires a nonzero divisor, division and
+remainder truncate toward zero, closed ranges retain Swift's construction check, and bitwise
+operations retain fixed-width bit-pattern behavior.
+
+The source spellings `Int.min`, `Int.max`, `UInt8.min`, and `UInt8.max` resolve to typed integer
+constants in both contracts and executable bodies. They then lower through the ordinary integer
+literal node, preserving the receiver's source type while avoiding duplicated decimal bounds in
+Swift source.
+
+Swift's direct `-9223372036854775808` spelling is parsed as one `Int64.min` literal before the
+positive magnitude reaches the IR's `Int64` carrier. Valid underscore grouping is normalized the
+same way. The value therefore emits directly in both profiles rather than becoming executable
+unary negation; the parenthesized `-(9223372036854775808)` form remains rejected as it is by Swift.
+
+### 3.2 Swift-checked mode
+
+This profile retains the current explicit encoding of Swift bounds. A Swift integer becomes Dafny
+`int` plus an `In<Type>` predicate:
 
 ```dafny
 const Int64Min: int := -9223372036854775808
 const Int64Max: int := 9223372036854775807
 
-ghost predicate InInt64(value: int) { Int64Min <= value <= Int64Max }
+ghost predicate InInt64(value: int) {
+  Int64Min <= value <= Int64Max
+}
 ```
 
-Every parameter carries its range as a precondition, every result as a postcondition:
-
-```dafny
-function Rules_remaining(tally: Tally): int
-  requires InInt64(tally.hits) && InInt64(tally.total)
-  ensures InInt64(Rules_remaining(tally))
-```
-
-### Trapping operations become preconditions
-
-Every operation that can trap is routed through a checked function whose **precondition is the
-proof obligation**:
+Parameters receive range preconditions, results receive range postconditions, and the obligations
+recurse through compound values. Executable trapping arithmetic uses a checked helper whose
+precondition is the corresponding runtime-safety condition:
 
 ```dafny
 function AddInt64(left: int, right: int): int
+  requires InInt64(left)
+  requires InInt64(right)
   requires InInt64(left + right)
-{ left + right }
-```
-
-The caller must prove the sum is in range. That is exactly the condition under which Swift does not
-trap, so proving the Dafny is proving the Swift does not crash.
-
-This applies whether or not the IR marked the operation as needing a check. Swift traps
-unconditionally; the flag records where the resolver *expected* a check, not where Swift performs
-one, so it is not trusted.
-
-### Division truncates, and Dafny's does not
-
-`-7 / 2` is `-3` in Swift and `-4` in Dafny. They disagree whenever exactly one operand is
-negative. Emitting `/` would be wrong on every such case:
-
-```dafny
-function DivideInt64(left: int, right: int): int
-  requires right != 0
-  requires InInt64(left) && InInt64(right)
-  requires !(left == Int64Min && right == -1)
 {
-  var magnitude := AbsInt(left) / AbsInt(right);
-  if (left < 0) != (right < 0) then -magnitude else magnitude
+  left + right
 }
 ```
 
-The quotient is built from magnitudes and the sign applied after. Remainder is defined from that
-quotient, so its sign follows the dividend as Swift's does. A Dafny lemma pins all four sign
-combinations. The two extra preconditions are Swift's other two traps: division by zero, and
-`Int64Min / -1`, which has no representable result.
+Thus a body expression `value + 1` becomes `AddInt64(value, 1)`, and Dafny must prove both operands
+are Swift values and that the result fits. Subtract, multiply, and negate state the same complete
+domain locally; division, remainder, bitwise, and shift helpers already do so. The helper encoding
+is the current design baseline. The
+[Swift-checked design audit](../DESIGN_SWIFT_CHECKED.md) validates its core behavior, records its
+confirmed limitations, and explains why a boundary-only subset-type replacement would miss
+intermediate overflow.
 
----
+### 3.3 Specifications are mathematical in both modes
 
-## 4. Obligations cross every type boundary
-
-A range obligation is only sound if it reaches **every** integer inside a value. This is the rule
-that has been broken most often, and each time the symptom was silence.
-
-Obligations are derived from **one traversal**, so there is no second place to forget:
-
-| type | obligation |
-|---|---|
-| `Int`, `UInt8` | `InInt64(x)` / `InUInt8(x)` |
-| `[T]` | `InInt64(|s|)` — a Swift array's `count` is an `Int`, Dafny's `|s|` is an unbounded nat — **and** every element's obligation, under a quantifier |
-| `T?` | the wrapped obligation, guarded by `x.Some?` |
-| a struct | every field's obligation, reached through the field name |
-| `String` | the length bound, and every character ASCII and not CR |
-
-Nesting composes. A `[Row]` where `Row` has an `Int` field produces:
-
-```dafny
-requires InInt64(|rows|) && forall lemmaIndex0 :: 0 <= lemmaIndex0 < |rows| ==> InInt64(rows[lemmaIndex0].value)
-```
-
-Binders are numbered by depth. Sharing one name let an inner quantifier shadow an outer one, so
-`[[Int]]` constrained `rows[i][i]` — the diagonal — and left every other element unbounded.
-
-**The switch over types is exhaustive on purpose.** A new type form does not compile until it says
-what bounds a value of it carries. That is the only mechanism preventing this class of bug from
-recurring, and it has caught it three times.
-
----
-
-## 5. Equality
-
-Dafny compares datatypes, sequences and optionals **structurally**. Swift compares them with
-whatever `Equatable` conformance the author wrote. Synthesised conformance is structural and models
-exactly; a hand-written `==` can compare anything at all.
+Contracts are not executed by Swift. Given:
 
 ```swift
-public struct Point: Equatable {
-  public let x: Int
-  public let tag: Int
-  public static func == (lhs: Point, rhs: Point) -> Bool { lhs.x == rhs.x }   // ignores tag
+//@ ensures \result == value + 1
+```
+
+both profiles emit ordinary specification arithmetic:
+
+```dafny
+ensures Rules_incremented(value) == value + 1
+```
+
+In `swiftChecked`, the Swift body may still contain `AddInt64(value, 1)`. That helper establishes
+that the executable operation is safe; it is not the meaning of addition in the postcondition.
+The same rule applies to loop invariants, decreases clauses, `//@ assert`, and `//@ assume`.
+
+At a contract or invariant boundary, only the outer logical-and spine is structural. For example:
+
+```swift
+//@ requires 0 <= index && index <= values.count
+```
+
+becomes:
+
+```dafny
+requires 0 <= index
+requires index <= |values|
+```
+
+The clauses stay in left-to-right source order, so a later indexed expression can rely on bounds
+established by earlier clauses just as it could in the original short-circuit conjunction. A
+conjunction nested under implication, quantification, disjunction, or negation is not split.
+Compiler-generated parameter, result, and loop-local type obligations use the same
+one-fact-per-clause form.
+
+### 3.4 `int`, `nat`, and typed binders
+
+The Swift runtime type remains `Int`, but `//@ type name nat` emits the named Dafny binding as
+`nat`; `//@ type name int` spells the default explicitly. Parameters, `\result`, and `let`/`var`
+local bindings may be refined. Resolution proves that the target exists and has Swift type `Int`
+before the refinement reaches Verification IR, so an annotation is never accepted and then
+dropped.
+
+Specification quantifiers follow the same shared types. An untyped binder defaults to `int`, while
+`forall(index: nat, ...)` and `exists(value: int, ...)` retain their explicit binder type through
+parsing, resolution, lowering, and Dafny emission. Any other binder type is a source-located error.
+
+## 4. Arithmetic whose native Dafny meaning differs
+
+### Division and remainder
+
+Dafny integer division is Euclidean; Swift truncates toward zero. For example, `-7 / 2` is `-3` in
+Swift and `-4` under Dafny's native operator. Emitting `/` directly would therefore be wrong even in
+mathematical mode.
+
+Mathematical mode and specification expressions use the LemmaScript-aligned helpers
+`JSTruncDiv` and `JSRem`:
+
+```dafny
+function JSTruncDiv(a: int, b: int): int
+  requires b != 0
+{
+  var q := (if a < 0 then -a else a) / (if b < 0 then -b else b);
+  if (a < 0) != (b < 0) then -q else q
 }
 ```
 
-Two points differing only in `tag` are **equal** in Swift and **different** in Dafny. Emitting
-`a == b` would make `a == b ==> a.tag == b.tag` provable, and false in the program.
+`JSRem` similarly gives the remainder the dividend's sign. In executable `swiftChecked` code,
+`DivideInt64` and `RemainderInt64` are trap-checking wrappers around those same shared value
+definitions. They additionally require bounded operands and rule out `Int64Min / -1`, whose
+mathematical result is not representable in Swift. Using one value definition keeps executable
+results and mathematical specifications directly connected.
 
-`==` is therefore permitted only where structural equality is faithful: primitives, ASCII strings,
-and sequences, optionals and structs built from those — **provided no type in the chain declares
-its own `==`**. The frontend records such a declaration as a static method, so this is decidable
-rather than assumed. A refusal names the type that spoiled it.
+### Fixed-width bit operations
 
----
+Bitwise AND and left shift use the source integer type's fixed-width two's-complement bit pattern
+in both profiles. They do not become unbounded mathematical operators merely because overflow
+checking is disabled. The current helpers therefore retain operand range preconditions and left
+shift requires `0 <= amount < bitWidth`; these obligations may still appear in a mathematical
+module that uses bit operations.
 
-## 6. Strings, and why they are ASCII-only
+## 5. Bounds cross compound values in `swiftChecked`
 
-Dafny's `string` is a sequence of `char` compared by code units. Swift's `String` is a sequence of
-**grapheme clusters** compared by **canonical equivalence**. These are different in three ways at
-once: what a "character" is, what counts as equal, and what `count` returns.
+A range check is incomplete if it constrains only a top-level parameter and forgets the integers
+inside it. One exhaustive traversal derives every checked-mode obligation:
 
-They coincide on ASCII — **with carriage return excluded**:
+| source type | generated checked-mode obligation |
+|---|---|
+| `Int`, `UInt8` | `InInt64(x)` / `InUInt8(x)` |
+| `[T]` | `InInt64(|s|)` and every element's obligation under a quantifier |
+| `T?` | the wrapped obligation guarded by `x.Some?` |
+| struct | every stored field's obligation |
+| `String` | an `Int64` length bound plus the string-model restriction below |
+
+Nesting composes. A sequence of structs containing integers receives both its length bound and a
+quantified field bound. Quantifier binders are numbered by depth so nested sequences do not shadow
+one another.
+
+A recursive struct cannot be described by infinitely expanding those paths. When a recursive
+datatype component can reach an actual restriction, LemmaSwift emits one source-owned least
+predicate per component member:
 
 ```dafny
-requires InInt64(|text|)
-  && forall lemmaIndex0 :: 0 <= lemmaIndex0 < |text| ==> text[lemmaIndex0] as int < 128 && text[lemmaIndex0] as int != 13
+least predicate ValidNode(node: Node) {
+  InInt64(node.value)
+  && InInt64(|node.children|)
+  && forall i | 0 <= i < |node.children| :: ValidNode(node.children[i])
+}
 ```
 
-CR has to go specifically. `"a\r\nb"` is **three** Swift `Character`s and **four** Dafny `char`s,
-and every scalar is ASCII — so admitting it would make `s.count == |s|` false for a string the
-obligation accepted. CRLF is the only ASCII grapheme cluster spanning two scalars, so excluding CR
-is sufficient.
+Least predicates express the positive inductive definition directly and remain valid through
+deeper shapes such as `[[Node?]]`, where a simple `decreases node` clause is insufficient for
+Dafny's syntactic termination check. Parameters require the predicate, results ensure it, and
+constructors, projections, calls, assignments, and loop invariants transfer it like any other
+generated type obligation. Mutually recursive predicates are emitted with their owning datatypes
+and verified together by the one module project.
 
-Under that restriction `.count` really is `|s|`, and `==` really is code-unit comparison. The
-restriction is an obligation the caller discharges, not an assumption the emitter makes.
+Mathematical mode runs the same traversal but omits integer and length bounds. Restrictions not
+about overflow, notably the current string restriction, remain. An integer-only recursive carrier
+therefore receives no unnecessary validity precondition, while a recursive carrier containing
+text preserves the ASCII restriction at every descendant.
 
-`Character` is refused: a grapheme cluster has no faithful Dafny value.
+An admitted Swift optional uses the same shared helper declaration as LemmaScript:
 
----
+```dafny
+datatype Option<T> = None | Some(value: T)
+```
+
+Like `JSTruncDiv` and `JSRem`, this declaration is emitted only when the module uses it. The exact
+optional declaration and the arithmetic helpers' names, contracts, and bodies are pinned by
+backend tests.
+
+## 6. Strings
+
+Dafny's `string` is a sequence of `char` compared by code points. Swift `String` is a sequence of
+grapheme clusters compared by canonical equivalence. Their equality and count agree on the subset
+LemmaSwift currently admits: ASCII with carriage return excluded.
+
+Every `String` value therefore carries a visible obligation that all elements are below 128 and
+are not CR. CR must be excluded because `"\r\n"` is one Swift `Character` but two Dafny characters;
+admitting it would make `.count` and `|s|` disagree even though both scalars are ASCII.
+
+In `swiftChecked`, the obligation also bounds `|s|` to `Int64`; mathematical mode omits that length
+bound. The semantic character restriction applies in both. Standalone Swift `Character` remains
+outside the verified source subset.
 
 ## 7. Sequences
 
-`[T]` becomes `seq<T>`. Two things are not free:
+Swift `[T]` becomes Dafny `seq<T>`.
 
-**Length is bounded.** Swift's `count` is an `Int`; Dafny's `|s|` is an unbounded nat. Without the
-bound, `values.count` cannot be shown to fit its own return type — Dafny reports exactly that.
+### Indexing
 
-**Indexing traps.** Swift traps on an out-of-range subscript, so indexing routes through a checked
-helper and the bound becomes an obligation at every use:
-
-```dafny
-function SeqIndex<T>(elements: seq<T>, index: int): T
-  requires 0 <= index < |elements|
-{ elements[index] }
-```
-
----
-
-## 8. Structs
-
-A struct becomes a Dafny datatype with one constructor; reading a stored property is that
-constructor's destructor.
+Swift and Dafny both require an index to be in range. LemmaSwift therefore emits native Dafny
+indexing directly in executable bodies and specifications:
 
 ```dafny
-datatype Tally = Tally(hits: int, total: int)
+values[index]
 ```
 
-A Dafny datatype's fields are unbounded while a Swift struct's are not, so **the bounds cross the
-type boundary explicitly** — see §4. Without that, arithmetic on a field cannot be shown to stay in
-range, which is how the omission was found.
+Dafny requires `0 <= index < |values|` wherever that expression must be well formed, which is
+exactly the proof obligation needed to rule out Swift's trapping subscript. This is independent of
+the integer model: mathematical mode omits overflow bounds, not index bounds. No `SeqIndex` or
+`SeqExtensional` helper is generated; pointwise sequence facts use Dafny's native extensionality.
 
-Instance methods have no Dafny counterpart, so a method is verified as a function of the value it
-is called on, with the receiver as a leading `self` parameter. That is sound precisely because the
-subset admits only immutable structs: there is no mutation for a receiver to observe.
+### Append and length
 
----
+Mathematical mode emits:
+
+```dafny
+result := result + [value];
+```
+
+It has no generated `Int.max` precondition. `swiftChecked` emits the same concatenation after a
+local proof obligation:
+
+```dafny
+assert InInt64(|result| + 1);
+result := result + [value];
+```
+
+This proves that the new count remains representable as Swift `Int` without introducing an append
+helper into the program's terms. Checked-mode sequence parameters, results, and loop-carried
+locals also retain their length and element bounds.
+
+## 8. Equality and structs
+
+Dafny compares datatypes, sequences, and optionals structurally. Swift compares them using their
+`Equatable` conformance. Compiler-synthesized equality is structural and can be translated;
+hand-written `==` may ignore fields or apply arbitrary logic.
+
+Equality is therefore admitted only when it is structural all the way down. A struct that declares
+its own equality is refused rather than silently given Dafny datatype equality.
+
+An admitted Swift struct becomes a one-constructor Dafny datatype, and a stored-property read
+becomes a datatype destructor. In `swiftChecked`, the range traversal in §5 reaches through every
+field, using a named validity predicate at recursive boundaries. In mathematical mode, the
+datatype still carries the same mathematical values but no integer range clauses are added.
+
+Instance methods are translated as declarations with a leading `self` parameter. This is faithful
+for the current immutable-struct subset; mutating and reference-identity semantics remain refused.
 
 ## 9. Control flow
 
-**Bodies are expressions where possible.** A Dafny `function` is an expression, so an early return
-becomes nested `if/then/else`: `if c { return a }` followed by more statements is the same value as
-`if c then a else <the rest>`, provided the taken branch really does return. `guard c else { ... }`
-is `if !c { ... }` and is desugared in the parser.
+A body that can be reduced to one expression becomes a Dafny `function`. Early-return and guard
+shapes become nested `if/then/else` expressions when that preserves Swift evaluation order.
+Reassignment, append, and loops normally require a Dafny `method`, which means the declaration
+cannot be called from a specification. An explicit `//@ pure` changes that statement-shaped case
+to `function ... by method`: the generated method block retains the Swift control flow while the
+logical function body is filled as an additions-only proof-workspace edit. Expression-convertible
+bodies are functions with or without the marker.
 
-**Reassignment and loops force a `method`.** That costs the declaration its callability from
-contracts — only a `function` may be named in a specification — so a function is always preferred.
-Proof steps do *not* force it: Dafny admits `assert` inside a function body.
+Author-written postconditions on a Dafny function are emitted on a `<name>_ensures` companion
+lemma. `\result` becomes the function's self-application there. Companion names are freshened with
+apostrophes away from every source callable and datatype, so generation is deterministic without
+capturing a user name. This matches the LemmaScript proof anchor instead of silently omitting a
+postcondition that Dafny cannot place directly on an empty logical body.
 
-**Loops.** A `for` becomes a Dafny counted loop. Two disagreements:
+A value-returning method names its Dafny out-parameter `res`. If a parameter, local,
+specification binder, or referenced declaration in that method already uses `res`, the generated
+name is `res'` so it cannot capture or shadow source meaning. Swift returns stay direct Dafny
+returns (`return expression;`). A return whose expression calls another statement-form method is
+the exception: Dafny requires the call as an assignment statement followed by a bare `return;`.
 
-- A closed range `a...b` **traps in Swift** when `a > b`. Lowered as `for i := a to b + 1`, Dafny
-  needs only `a <= b + 1`, which `5...4` satisfies — it verifies clean while the Swift crashes. The
-  stricter bound is asserted. A half-open range needs nothing extra: Dafny's `for` already requires
-  `lower <= upper`, which is Swift's condition exactly.
-- Swift iterates a **snapshot**, so a sequence walk binds the sequence to a local before the loop.
+Statement-form calls nested in executable expressions are normalized into fresh temporaries in
+Swift's left-to-right evaluation order. `&&` and `||` keep their short-circuit boundary: a lifted
+right-hand call remains inside a generated branch. A method-valued `while` condition is evaluated
+inside the loop before the source body, so its postcondition remains available without being lost
+at an invariant boundary. Calls from specifications still require logical function form; an
+imperative declaration must be marked `pure` and emitted as `function by method` to be usable
+there.
 
----
+For loops use Dafny counted loops. A Swift closed range `a...b` traps when `a > b`, whereas a naive
+`for i := a to b + 1` translation would admit some reversed endpoints. LemmaSwift emits the
+stronger `a <= b` assertion. A sequence iteration binds a snapshot before entering the loop, as
+Swift does.
+
+In `swiftChecked`, every mutable local contributes a generated type invariant so loop iterations
+cannot lose its Swift range facts. Mathematical mode omits range invariants. Author-written
+invariants and decreases clauses are mathematical in both profiles.
+
+Declaration annotations and loop clauses accept both leading and body-prefix placement, and the
+two sources compose in order. At the one lexically ambiguous boundary, the enclosing construct
+owns its body prefix: annotations immediately before a first nested loop describe the outer loop,
+and a `decreases` immediately before a function's first-statement loop describes recursive calls.
+The nested construct can be annotated at the start of its own body. This is the same attachment
+rule LemmaScript applies to nested loops.
 
 ## 10. Trust
 
-Two constructs assert without checking. Both are recorded rather than hidden.
+`//@ extern` emits an axiom declaration carrying its contract. Callers still prove its
+preconditions; what is trusted is that the external implementation establishes its postconditions.
+Every generated header lists these declarations under `TRUSTED, NOT PROVED`.
 
-**`//@ extern`** marks a declaration whose contract is taken as an axiom:
+`//@ assume` emits `assume {:axiom}` at the exact proof point. The attribute makes the unproved step
+visible and keeps Dafny's warning-as-error run from treating deliberate trust as an accidental
+warning.
 
-```dafny
-function {:axiom} Clock_tick(): int
-  ensures InInt64(Clock_tick())
-  ensures (Clock_tick() >= 0)
-```
+The selected integer model is not an axiom. It changes the translated program and the stated proof
+claim, and is recorded independently of trusted declarations.
 
-Callers must still discharge its preconditions. What is unchecked is whether the Swift
-implementation honours what it promises. Every generated proof lists its trusted declarations in
-its own header:
-
-```dafny
-// TRUSTED, NOT PROVED — contracts taken as axioms:
-//   Clock.tick
-```
-
-**`//@ assume`** is emitted as `assume {:axiom}`. The attribute is what keeps it usable — the
-workspace runs with warnings as errors — and what records that the author took the claim on trust.
-
----
-
-## 11. A worked example
+## 11. Worked integer example
 
 ```swift
-public struct Tally {
-  public let hits: Int
-  public let total: Int
-}
-
-//@ contract Remaining, given a well-formed tally.
 //@ pure
 //@ verify
-//@ requires tally.hits >= 0
-//@ requires tally.hits <= tally.total
-//@ ensures \result >= 0
-public static func remaining(tally: Tally) -> Int {
-  return tally.total - tally.hits
+//@ ensures \result == value + 1
+public func incremented(_ value: Int) -> Int {
+  value + 1
 }
 ```
 
-becomes
+Mathematical mode has no range prelude or range clauses:
 
 ```dafny
-datatype Tally = Tally(hits: int, total: int)
-
-function Rules_remaining(tally: Tally): int
-  requires InInt64(tally.hits) && InInt64(tally.total)   // §4 — bounds cross the struct boundary
-  requires (tally.hits >= 0)                             // the author's contract
-  requires (tally.hits <= tally.total)
-  ensures InInt64(Rules_remaining(tally))                // the result is a Swift Int
-  ensures (Rules_remaining(tally) >= 0)                  // the author's contract
+function incremented(value: int): int
 {
-  SubtractInt64(tally.total, tally.hits)                 // §3 — subtraction can trap
+  value + 1
+}
+
+lemma incremented_ensures(value: int)
+  ensures incremented(value) == value + 1
+{
 }
 ```
 
-Four of the six clauses were not written by the author. They are what makes the proof a statement
-about the Swift program.
+The current `swiftChecked` shape adds source-type and executable safety obligations while leaving
+the author's postcondition mathematical:
 
----
+```dafny
+function incremented(value: int): int
+  requires InInt64(value)
+  ensures InInt64(incremented(value))
+{
+  AddInt64(value, 1)
+}
 
-## 12. How these were found
+lemma incremented_ensures(value: int)
+  requires InInt64(value)
+  ensures incremented(value) == value + 1
+{
+}
+```
 
-Nearly every rule above exists because a proof attempt failed, not because anyone reasoned it out
-in advance:
+The first proof establishes the algorithmic equation over mathematical integers. The second also
+establishes that every admitted Swift call computes that result without overflow.
 
-- Struct field bounds — Dafny rejected `tally.total - tally.hits` as possibly out of range.
-- Sequence length bounds — Dafny rejected `values.count` as not fitting its return type.
-- The CRLF hole in the string model — found while designing `Character`, by asking what
-  `"\r\n".count` actually is.
-- Structural equality — found while designing enums, by asking what `==` means on a datatype.
-- Binder shadowing — found by testing `[[Int]]`, a nesting nothing had exercised.
+## 12. Current boundaries and next steps
 
-The pattern is consistent: **the gaps are where two languages look the same.** They are not found
-by reading the emitter, and they are not found by tests written against the emitter's own
-assumptions. They are found by running a prover over real programs, and by asking what a Swift
-construct actually does rather than what it appears to do.
+The profile split and whole-module project layout described here are implemented. Checked
+arithmetic helpers remain the selected baseline, not merely a compatibility shape. The
+[design audit](../DESIGN_SWIFT_CHECKED.md) records the permanent validation matrix and the concrete
+coverage and usability issues still to fix before reconsidering that representation.
 
-That is the argument for the exhaustive switches, the golden diffs, and the CI gate: each one
-turns a question that could be answered wrongly in silence into one that must be answered out loud.
+[GEN.md](../GEN.md) sequences that hardening and the later subset expansion. The toolchain is
+unreleased, so generated files, IR schemas, and manifests may change directly when evidence
+supports a better translation; reference documentation and checked-in examples change with it.

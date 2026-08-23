@@ -5,7 +5,7 @@
 import LemmaSwiftCompiler
 
 extension DeclarationScanner {
-  /// Runs all six rules in a fixed order. The order is observable — diagnostics are later sorted
+  /// Runs all seven rules in a fixed order. The order is observable — diagnostics are later sorted
   /// by offset and then by code, so two rules firing on the same span keep this relative order.
   func validateAnnotations(
     _ annotations: [RawAnnotation],
@@ -14,10 +14,11 @@ extension DeclarationScanner {
   ) {
     reportUnsupportedDeclarationKind(annotations, declarationKind: declarationKind)
     reportDuplicateSingletons(annotations)
+    reportDuplicateTypeRefinements(annotations)
     reportExternMisuse(annotations, declarationKind: declarationKind, hasBody: hasBody)
     reportVerifyExternConflict(annotations)
     reportVerifyWithoutBody(annotations, hasBody: hasBody)
-    reportDeferredDirectives(annotations)
+    reportStatementDirectivePlacement(annotations)
   }
 
   /// Only the first offending annotation is reported, so a type carrying five directives does not
@@ -63,6 +64,24 @@ extension DeclarationScanner {
           span: matches[1].span
         )
       )
+    }
+  }
+
+  private func reportDuplicateTypeRefinements(_ annotations: [RawAnnotation]) {
+    var targets: Set<String> = []
+    for annotation in annotations where annotation.kind == .type {
+      guard let target = annotation.typeRefinement?.target else { continue }
+      guard targets.insert(target).inserted else {
+        collectedDiagnostics.append(
+          CompilerDiagnostic(
+            severity: .error,
+            code: "annotation.duplicate-type-refinement",
+            message: "Binding '\(target)' may have at most one 'type' refinement.",
+            span: annotation.span
+          )
+        )
+        continue
+      }
     }
   }
 
@@ -135,16 +154,16 @@ extension DeclarationScanner {
     )
   }
 
-  /// Unlike the rules above, this one reports EVERY offending annotation, because each loop
-  /// directive is a separate thing the author will have to remove.
-  private func reportDeferredDirectives(_ annotations: [RawAnnotation]) {
-    let laterMilestoneDirectives: Set<AnnotationKind> = [.invariant, .assert]
-    for annotation in annotations where laterMilestoneDirectives.contains(annotation.kind) {
+  /// Unlike the rules above, this one reports every misplaced statement-only directive.
+  private func reportStatementDirectivePlacement(_ annotations: [RawAnnotation]) {
+    let statementDirectives: Set<AnnotationKind> = [.invariant, .assert, .assume]
+    for annotation in annotations where statementDirectives.contains(annotation.kind) {
       collectedDiagnostics.append(
         CompilerDiagnostic(
           severity: .error,
-          code: "annotation.loop-directive-unavailable",
-          message: "Loop and statement directives are not yet represented in the Raw IR.",
+          code: "annotation.statement-directive-placement",
+          message:
+            "Annotation '\(annotation.kind.rawValue)' must attach to a loop or statement inside a body.",
           span: annotation.span
         )
       )

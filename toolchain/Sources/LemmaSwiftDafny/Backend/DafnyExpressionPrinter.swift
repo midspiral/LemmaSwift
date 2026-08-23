@@ -1,6 +1,7 @@
-// Verification IR expressions as Dafny expression text. Every arithmetic operator that can
-// trap in Swift is routed through a checked prelude function, so the Dafny proof carries the
-// same obligations the Swift runtime would enforce.
+// Verification IR expressions as Dafny expression text. Executable arithmetic follows the
+// module's integer model, while contracts, invariants, proof steps, and decreases clauses always
+// denote mathematical arithmetic. Fixed-width and truncating operations retain their own exact
+// encodings where native Dafny operators have different semantics.
 
 import LemmaSwiftCompiler
 
@@ -22,6 +23,11 @@ struct DafnyFunctionContext {
 }
 
 struct DafnyExpressionPrinter {
+  private enum Purpose {
+    case executable
+    case specification
+  }
+
   let context: DafnyFunctionContext
   /// Maps a callee's stable symbol ID to the Dafny name its function was emitted under. A symbol
   /// ID is not an identifier — `Core::Rules.f(x:Int)` — so it can never be mangled directly.
@@ -29,7 +35,44 @@ struct DafnyExpressionPrinter {
   /// Callees emitted as methods. A Dafny method cannot appear in an expression, so calling one
   /// is refused here rather than emitted as Dafny that would not resolve.
   let statementFormCallees: Set<String>
+  let integerModel: VerificationIntegerModel
   var requirements = DafnyPreludeRequirements()
+  private var purpose = Purpose.executable
+
+  init(
+    context: DafnyFunctionContext,
+    callableNames: [String: String],
+    statementFormCallees: Set<String>,
+    integerModel: VerificationIntegerModel
+  ) {
+    self.context = context
+    self.callableNames = callableNames
+    self.statementFormCallees = statementFormCallees
+    self.integerModel = integerModel
+  }
+
+  /// Contracts are mathematical even in `swiftChecked`: only operations the Swift body executes
+  /// can overflow. Recursive rendering observes this purpose until the complete clause is done.
+  mutating func renderSpecification(_ expression: VerificationExpression) throws -> String {
+    let previous = purpose
+    purpose = .specification
+    defer { purpose = previous }
+    return try render(expression)
+  }
+
+  /// Dafny accepts one clause per top-level conjunct. Flatten only the outer logical-and spine:
+  /// conjunctions nested under implication, quantification, disjunction, or negation keep their
+  /// source meaning and remain one expression. Recursing left before right preserves source order
+  /// and the well-formedness dependencies Dafny allows between successive clauses.
+  mutating func renderSpecificationConjuncts(
+    _ expression: VerificationExpression
+  ) throws -> [String] {
+    var rendered: [String] = []
+    for conjunct in expression.topLevelConjuncts {
+      rendered.append(try renderSpecification(conjunct))
+    }
+    return rendered
+  }
 
   /// Expressions are fully parenthesised rather than emitted at minimum precedence: the text
   /// is read by a prover, not a person, and a missing parenthesis changes what is proved.
@@ -53,12 +96,11 @@ struct DafnyExpressionPrinter {
     case .binary(let operation, let left, let right, _, _):
       return try render(operation, left: left, right: right)
 
-    case .quantifier(let quantifier, let binder, let body):
-      // The binder is an unbounded `int`: a quantified index is not a value the program holds,
-      // and the body bounds it itself. Parenthesised because Dafny's `::` extends as far right
-      // as it can, which would otherwise swallow a following conjunct.
+    case .quantifier(let quantifier, let binder, let binderType, let body):
+      // Parenthesised because Dafny's `::` extends as far right as it can, which would otherwise
+      // swallow a following conjunct.
       let keyword = quantifier == .forAll ? "forall" : "exists"
-      return "(\(keyword) \(binder): int :: \(try render(body)))"
+      return "(\(keyword) \(binder): \(binderType.rawValue) :: \(try render(body)))"
 
     case .fieldAccess(let base, let field):
       // A Swift struct becomes a datatype with one constructor, so its stored properties are
@@ -98,10 +140,9 @@ struct DafnyExpressionPrinter {
       return "|\(try render(sequence))|"
 
     case .subscriptAccess(let sequence, let index):
-      // Routed through the checked helper so the in-range obligation is discharged at each use,
-      // matching Swift's trap on an out-of-range subscript.
-      requirements.requireSequenceIndex()
-      return "SeqIndex(\(try render(sequence)), \(try render(index)))"
+      // Dafny's native sequence access has the same in-range proof obligation as Swift's
+      // trapping subscript, so no semantic wrapper is needed.
+      return "\(try render(sequence))[\(try render(index))]"
     }
   }
 
@@ -131,8 +172,11 @@ struct DafnyExpressionPrinter {
     case .logicalNot:
       return "(!\(inner))"
     case .negate:
-      // Negating the minimum value of a signed type overflows in Swift, so this is checked
-      // rather than emitted as a bare `-`.
+      guard integerModel == .swiftChecked, purpose == .executable else {
+        return "(-\(inner))"
+      }
+      // Negating the minimum value of a signed type overflows in Swift-checked mode, so this is
+      // checked rather than emitted as a bare `-`.
       guard let type = DafnyType.integer(resultType) else {
         throw DafnyBackendError.unsupportedType(
           description: DafnyType.description(of: resultType),
@@ -153,7 +197,8 @@ struct DafnyExpressionPrinter {
     let lhs = try render(left)
     let rhs = try render(right)
 
-    if let checkedOperation = Self.checkedOperation(operation) {
+    if shouldUseCheckedOperation(operation), let checkedOperation = Self.checkedOperation(operation)
+    {
       // Swift traps on overflow unconditionally, so the checked form is used regardless of
       // the IR's hint flags: the flags say where the resolver expected a check, not where
       // Swift performs one.
@@ -165,14 +210,32 @@ struct DafnyExpressionPrinter {
       }
       let checked = DafnyCheckedOperator(operation: checkedOperation, type: type)
       requirements.require(checked)
-      if checkedOperation == .remainder {
-        // The remainder function is defined in terms of the truncating quotient.
-        requirements.require(DafnyCheckedOperator(operation: .divide, type: type))
-      }
       return "\(checked.name)(\(lhs), \(rhs))"
     }
 
+    switch operation {
+    case .divide:
+      requirements.requireTruncatingDivision()
+      return "JSTruncDiv(\(lhs), \(rhs))"
+    case .remainder:
+      requirements.requireTruncatingRemainder()
+      return "JSRem(\(lhs), \(rhs))"
+    default:
+      break
+    }
+
     return "(\(lhs) \(Self.symbol(operation)) \(rhs))"
+  }
+
+  private func shouldUseCheckedOperation(_ operation: VerificationBinaryOperator) -> Bool {
+    switch operation {
+    case .bitwiseAnd, .shiftLeft:
+      return true
+    case .add, .subtract, .multiply, .divide, .remainder:
+      return integerModel == .swiftChecked && purpose == .executable
+    default:
+      return false
+    }
   }
 
   private mutating func render(
@@ -189,8 +252,9 @@ struct DafnyExpressionPrinter {
       throw DafnyBackendError.calleeIsStatementForm(symbolID: symbolID, span: span)
     }
     guard let name = callableNames[symbolID] else {
-      // Emission is per file, and each file is its own Dafny module, so a callee outside this
-      // module has no name here. Refusing beats emitting a call that would not resolve.
+      // The complete configured module is named before emission. A missing entry therefore means
+      // the callee lies outside that compilation unit; inventing an import or an assumption would
+      // silently change the proof claim.
       throw DafnyBackendError.calleeOutsideModule(symbolID: symbolID, span: span)
     }
     let rendered = try arguments.map { try render($0) }
@@ -224,8 +288,19 @@ struct DafnyExpressionPrinter {
     case .logicalOr: "||"
     case .implies: "==>"
     case .equivalent: "<==>"
-    case .add, .subtract, .multiply, .divide, .remainder, .bitwiseAnd, .shiftLeft: ""
+    case .add: "+"
+    case .subtract: "-"
+    case .multiply: "*"
+    case .divide, .remainder, .bitwiseAnd, .shiftLeft: ""
     }
   }
+}
 
+extension VerificationExpression {
+  fileprivate var topLevelConjuncts: [VerificationExpression] {
+    guard case .binary(let operation, let left, let right, _, _) = kind,
+      operation == .logicalAnd
+    else { return [self] }
+    return left.topLevelConjuncts + right.topLevelConjuncts
+  }
 }

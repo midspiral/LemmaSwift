@@ -33,6 +33,15 @@ enum FreshnessCommand {
         "\(entry.sourcePath): recorded in the manifest but no longer a verified source\n"
       )
     }
+    for result in report.moduleResults where !result.issues.isEmpty {
+      let reasons = result.issues.map(\.rawValue).joined(separator: ", ")
+      LemmaSwiftCommand.writeError("module \(result.moduleName): stale (\(reasons))\n")
+    }
+    for module in report.staleManifestModules {
+      LemmaSwiftCommand.writeError(
+        "module \(module.moduleName): recorded in the manifest but no longer configured\n"
+      )
+    }
 
     guard report.isFresh else {
       LemmaSwiftCommand.writeError(
@@ -40,7 +49,8 @@ enum FreshnessCommand {
       )
       return 1
     }
-    LemmaSwiftCommand.writeOutput("freshness: every proof matches the source it was generated from.\n")
+    LemmaSwiftCommand.writeOutput(
+      "freshness: every proof matches the source it was generated from.\n")
     return 0
   }
 }

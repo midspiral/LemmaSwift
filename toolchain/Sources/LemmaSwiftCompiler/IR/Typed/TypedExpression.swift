@@ -79,8 +79,13 @@ public indirect enum TypedExpressionKind: Codable, Equatable, Sendable {
   case dictionaryLookup(dictionary: TypedExpression, key: TypedExpression, default: TypedExpression?)
   case dictionaryKeys(TypedExpression)
   case collectionContains(collection: TypedExpression, element: TypedExpression)
-  /// Quantification over one integer binder, which exists only inside a contract.
-  case quantifier(TypedQuantifier, binder: String, body: TypedExpression)
+  /// Quantification over one mathematical integer binder, which exists only inside a contract.
+  case quantifier(
+    TypedQuantifier,
+    binder: String,
+    binderType: IntegerVerificationType,
+    body: TypedExpression
+  )
 }
 
 public enum TypedUnaryOperator: String, Codable, Equatable, Sendable {

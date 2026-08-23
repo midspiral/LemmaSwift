@@ -3,6 +3,7 @@
 // key has to fail here rather than halfway through render.
 
 import Foundation
+import LemmaSwiftCompiler
 import LemmaSwiftWorkspace
 import Testing
 
@@ -29,6 +30,8 @@ func parsesConfigurationAndMirrorsProofPaths() throws {
     configuration: configuration
   )
 
+  #expect(configuration.modules.first?.integerModel == .mathematical)
+
   #expect(
     paths.generatedPath
       == "/repo/Proofs/Core/Features/WordGame/Core/Reducers/WordGameReducer.dfy.gen"
@@ -37,6 +40,24 @@ func parsesConfigurationAndMirrorsProofPaths() throws {
     paths.proofPath
       == "/repo/Proofs/Core/Features/WordGame/Core/Reducers/WordGameReducer.dfy"
   )
+}
+
+@Test
+func parsesAnExplicitCheckedIntegerModel() throws {
+  let configuration = try LemmaSwiftConfiguration.parse(
+    #"""
+    version = 1
+
+    [[modules]]
+    name = "Core"
+    sourceRoot = "Sources/Core"
+    proofRoot = "Proofs/Core"
+    integerModel = "swiftChecked"
+    """#,
+    baseDirectory: URL(fileURLWithPath: "/repo")
+  )
+
+  #expect(configuration.modules.first?.integerModel == .swiftChecked)
 }
 
 @Test
@@ -64,6 +85,20 @@ func rejectsUnknownAndDuplicateConfigurationKeys() {
       sourceRoot = "Sources/Core"
       proofRoot = "Proofs/Core"
       typo = "value"
+      """#,
+      baseDirectory: URL(fileURLWithPath: "/repo")
+    )
+  }
+
+  #expect(throws: WorkspaceError.self) {
+    _ = try LemmaSwiftConfiguration.parse(
+      #"""
+      version = 1
+      [[modules]]
+      name = "Core"
+      sourceRoot = "Sources/Core"
+      proofRoot = "Proofs/Core"
+      integerModel = "unchecked"
       """#,
       baseDirectory: URL(fileURLWithPath: "/repo")
     )

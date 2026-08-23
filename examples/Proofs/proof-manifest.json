@@ -1,0 +1,202 @@
+{
+  "dafnyVersion" : "4.11.0",
+  "entries" : [
+    {
+      "contractHash" : "b9057c0f3ffc8a419953e51f48a974762773a652279570bc5a2f0ebc27734180",
+      "declarationSymbolIDs" : [
+        "LemmaSwiftExamples::appending(_:Int,to:[Int])"
+      ],
+      "dependencies" : [
+        {
+          "kind" : "verifiedCallable",
+          "relativeSourcePath" : "AppendOne.swift",
+          "symbolID" : "LemmaSwiftExamples::appending(_:Int,to:[Int])"
+        }
+      ],
+      "dependencyHash" : "b569bc5d6edfb49c06bb947d891e36e9925dba0e4a9af87ab92f01132e3e75a5",
+      "generatedHash" : "305bc8dfe3650a91bb716f2e80bc2d2dc489e8be46e5b417cffd0c525187bd25",
+      "generatedPath" : "Proofs/LemmaSwiftExamples/AppendOne.dfy.gen",
+      "integerModel" : "mathematical",
+      "moduleName" : "LemmaSwiftExamples",
+      "proofHash" : "5129fd02c314dbf3b5b6cbcbfb6e583d50aee3858dde7ca33ae6794c421fb778",
+      "proofPath" : "Proofs/LemmaSwiftExamples/AppendOne.dfy",
+      "sourceHash" : "3cbb4f215181501a0e90b680590c991174e5a8eb2d7d84442881a55f047271e6",
+      "sourcePath" : "Sources/LemmaSwiftExamples/AppendOne.swift"
+    },
+    {
+      "contractHash" : "1fc0a5c3901b4975f34f1a777f179e9647e52311fc41774ed21ec1c797bb8f18",
+      "declarationSymbolIDs" : [
+        "LemmaSwiftExamples::clamp(_:Int,lowerBound:Int,upperBound:Int)"
+      ],
+      "dependencies" : [
+        {
+          "kind" : "verifiedCallable",
+          "relativeSourcePath" : "Clamp.swift",
+          "symbolID" : "LemmaSwiftExamples::clamp(_:Int,lowerBound:Int,upperBound:Int)"
+        }
+      ],
+      "dependencyHash" : "6f19e5408edd794fa49e950de5e43733ddb1619f6d81d360cce205046aae0a5b",
+      "generatedHash" : "4e052dc1d44fa3a0f5e78bcb627d046cd7a7346e97556689be520f5ce62def26",
+      "generatedPath" : "Proofs/LemmaSwiftExamples/Clamp.dfy.gen",
+      "integerModel" : "mathematical",
+      "moduleName" : "LemmaSwiftExamples",
+      "proofHash" : "5a58f84a279aa31d7da282f0ee5bad9ff7ae400c1cc2d1d29991fdc06466e1b5",
+      "proofPath" : "Proofs/LemmaSwiftExamples/Clamp.dfy",
+      "sourceHash" : "b974f7903f77c56c3b208024d235d3e27044c66f68d2ac6d5fb1366d2067cdea",
+      "sourcePath" : "Sources/LemmaSwiftExamples/Clamp.swift"
+    },
+    {
+      "contractHash" : "3d7d5f89f3d954e899d36c065f14afe5eaa8b017e0a44f085bbdb9a6006bb3a3",
+      "declarationSymbolIDs" : [
+        "LemmaSwiftExamples::isSorted(_:[Int])"
+      ],
+      "dependencies" : [
+        {
+          "kind" : "verifiedCallable",
+          "relativeSourcePath" : "IsSorted.swift",
+          "symbolID" : "LemmaSwiftExamples::isSorted(_:[Int])"
+        }
+      ],
+      "dependencyHash" : "726dbc40a6a984f91c4f80a70ad38cf9961050235813aaf34ecf6ac1962e01bf",
+      "generatedHash" : "d511e51ccaf533ee62fa88fd7d32ff1bd613597568e6f6d76bb325cd6576a38d",
+      "generatedPath" : "Proofs/LemmaSwiftExamples/IsSorted.dfy.gen",
+      "integerModel" : "mathematical",
+      "moduleName" : "LemmaSwiftExamples",
+      "proofHash" : "15ebb8cf4f2f8ef7ce487a94b1d56f9fc00ab02269ff38ea631a964ea236961c",
+      "proofPath" : "Proofs/LemmaSwiftExamples/IsSorted.dfy",
+      "sourceHash" : "0e82acb41794df8f44d0ae7a13b1f68a77afac75521ed1205d3a5d79e966bf3e",
+      "sourcePath" : "Sources/LemmaSwiftExamples/IsSorted.swift"
+    },
+    {
+      "contractHash" : "40227251b64385e1f97acbc62eb4038bf6f6e7c8bd07020fa9501643a0fdcfa9",
+      "declarationSymbolIDs" : [
+        "LemmaSwiftExamples::linearSearch(_:[Int],target:Int)"
+      ],
+      "dependencies" : [
+        {
+          "kind" : "verifiedCallable",
+          "relativeSourcePath" : "LinearSearch.swift",
+          "symbolID" : "LemmaSwiftExamples::linearSearch(_:[Int],target:Int)"
+        }
+      ],
+      "dependencyHash" : "ec8151e93640f9a90961406c72543004eb572222d642dd3e405780b4844934f4",
+      "generatedHash" : "257b2e36f9c3c9c53e331f5c26741addbb45724b3b818a64579349527869cf24",
+      "generatedPath" : "Proofs/LemmaSwiftExamples/LinearSearch.dfy.gen",
+      "integerModel" : "mathematical",
+      "moduleName" : "LemmaSwiftExamples",
+      "proofHash" : "932bd67f398230fefbc8fc4e148fd9fe2f90c93a6ac51ffed0c6b4b629729bad",
+      "proofPath" : "Proofs/LemmaSwiftExamples/LinearSearch.dfy",
+      "sourceHash" : "c21524e99c105dd13685771b75b69e612ceff541d2f5234a353b18b2d7dc46fd",
+      "sourcePath" : "Sources/LemmaSwiftExamples/LinearSearch.swift"
+    },
+    {
+      "contractHash" : "71cfd9556c63553a1f70a940f7b2dc25e6402367f5af00712c64fd806a911f1f",
+      "declarationSymbolIDs" : [
+        "LemmaSwiftExamples::maximum(_:[Int])"
+      ],
+      "dependencies" : [
+        {
+          "kind" : "verifiedCallable",
+          "relativeSourcePath" : "Maximum.swift",
+          "symbolID" : "LemmaSwiftExamples::maximum(_:[Int])"
+        }
+      ],
+      "dependencyHash" : "a3b51fb71449bc494a5f570479b4c34d1349351132fffc198ca79c8864d727a6",
+      "generatedHash" : "70e345ee8f705dfdb89e77f3b1dfcc5947c76c5b1b9728163cf982741d2a8d11",
+      "generatedPath" : "Proofs/LemmaSwiftExamples/Maximum.dfy.gen",
+      "integerModel" : "mathematical",
+      "moduleName" : "LemmaSwiftExamples",
+      "proofHash" : "39202c6bc7e87576fda524774a3d4583525e49e1605c2446ba12f1857999a23d",
+      "proofPath" : "Proofs/LemmaSwiftExamples/Maximum.dfy",
+      "sourceHash" : "f71da1b5340ad171325fb2825c7663d417919e255f1498f64f787fb271411d51",
+      "sourcePath" : "Sources/LemmaSwiftExamples/Maximum.swift"
+    },
+    {
+      "contractHash" : "d683e22617221a63441235c0e158da89eb7fbea76abc1daab2b7d142be46146f",
+      "declarationSymbolIDs" : [
+        "LemmaSwiftExamples::haveSameParity(_:Int,_:Int)",
+        "LemmaSwiftExamples::isEven(_:Int)"
+      ],
+      "dependencies" : [
+        {
+          "kind" : "verifiedCallable",
+          "relativeSourcePath" : "Parity.swift",
+          "symbolID" : "LemmaSwiftExamples::haveSameParity(_:Int,_:Int)"
+        },
+        {
+          "kind" : "verifiedCallable",
+          "relativeSourcePath" : "Parity.swift",
+          "symbolID" : "LemmaSwiftExamples::isEven(_:Int)"
+        }
+      ],
+      "dependencyHash" : "71c2a064a53b7463e4b4ceed42d7eb7591cf9cbfcdc37d9124ff0ea99cc72355",
+      "generatedHash" : "a8faff559df28cfbffa400786509548eb409c5030866cd79bdcfd11c4ba3673f",
+      "generatedPath" : "Proofs/LemmaSwiftExamples/Parity.dfy.gen",
+      "integerModel" : "mathematical",
+      "moduleName" : "LemmaSwiftExamples",
+      "proofHash" : "a8faff559df28cfbffa400786509548eb409c5030866cd79bdcfd11c4ba3673f",
+      "proofPath" : "Proofs/LemmaSwiftExamples/Parity.dfy",
+      "sourceHash" : "76e4870ee667daf80a4bf2d563c2235d2bbe278532bb3a3433613ed347af0cb2",
+      "sourcePath" : "Sources/LemmaSwiftExamples/Parity.swift"
+    }
+  ],
+  "modules" : [
+    {
+      "configHash" : "a5314a483b5cf951ca28cfe021738762a349ec0c2d0084cb4f0cb0af65486ea7",
+      "configPath" : "Proofs/LemmaSwiftExamples/dfyconfig.toml",
+      "integerModel" : "mathematical",
+      "moduleName" : "LemmaSwiftExamples",
+      "projectInputs" : [
+        "AppendOne.dfy",
+        "Clamp.dfy",
+        "IsSorted.dfy",
+        "LinearSearch.dfy",
+        "Maximum.dfy",
+        "Parity.dfy",
+        "__LemmaSwiftSupport.dfy"
+      ],
+      "sourceInputs" : [
+        {
+          "contractHash" : "b9057c0f3ffc8a419953e51f48a974762773a652279570bc5a2f0ebc27734180",
+          "relativeSourcePath" : "AppendOne.swift",
+          "sourceHash" : "3cbb4f215181501a0e90b680590c991174e5a8eb2d7d84442881a55f047271e6",
+          "sourcePath" : "Sources/LemmaSwiftExamples/AppendOne.swift"
+        },
+        {
+          "contractHash" : "1fc0a5c3901b4975f34f1a777f179e9647e52311fc41774ed21ec1c797bb8f18",
+          "relativeSourcePath" : "Clamp.swift",
+          "sourceHash" : "b974f7903f77c56c3b208024d235d3e27044c66f68d2ac6d5fb1366d2067cdea",
+          "sourcePath" : "Sources/LemmaSwiftExamples/Clamp.swift"
+        },
+        {
+          "contractHash" : "3d7d5f89f3d954e899d36c065f14afe5eaa8b017e0a44f085bbdb9a6006bb3a3",
+          "relativeSourcePath" : "IsSorted.swift",
+          "sourceHash" : "0e82acb41794df8f44d0ae7a13b1f68a77afac75521ed1205d3a5d79e966bf3e",
+          "sourcePath" : "Sources/LemmaSwiftExamples/IsSorted.swift"
+        },
+        {
+          "contractHash" : "40227251b64385e1f97acbc62eb4038bf6f6e7c8bd07020fa9501643a0fdcfa9",
+          "relativeSourcePath" : "LinearSearch.swift",
+          "sourceHash" : "c21524e99c105dd13685771b75b69e612ceff541d2f5234a353b18b2d7dc46fd",
+          "sourcePath" : "Sources/LemmaSwiftExamples/LinearSearch.swift"
+        },
+        {
+          "contractHash" : "71cfd9556c63553a1f70a940f7b2dc25e6402367f5af00712c64fd806a911f1f",
+          "relativeSourcePath" : "Maximum.swift",
+          "sourceHash" : "f71da1b5340ad171325fb2825c7663d417919e255f1498f64f787fb271411d51",
+          "sourcePath" : "Sources/LemmaSwiftExamples/Maximum.swift"
+        },
+        {
+          "contractHash" : "d683e22617221a63441235c0e158da89eb7fbea76abc1daab2b7d142be46146f",
+          "relativeSourcePath" : "Parity.swift",
+          "sourceHash" : "76e4870ee667daf80a4bf2d563c2235d2bbe278532bb3a3433613ed347af0cb2",
+          "sourcePath" : "Sources/LemmaSwiftExamples/Parity.swift"
+        }
+      ],
+      "supportHash" : "aa53f6f3b0122565763aad8652c7088808b07eaae09198929206152a9cb09b97",
+      "supportPath" : "Proofs/LemmaSwiftExamples/__LemmaSwiftSupport.dfy"
+    }
+  ],
+  "schemaVersion" : 3,
+  "toolVersion" : "0.1.0-dev"
+}

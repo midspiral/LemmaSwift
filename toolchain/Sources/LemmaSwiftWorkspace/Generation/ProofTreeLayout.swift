@@ -9,6 +9,8 @@
 import Foundation
 
 struct ProofTreeLayout {
+  static let supportFileName = "__LemmaSwiftSupport.dfy"
+
   let configuration: LemmaSwiftConfiguration
 
   private var base: URL { configuration.baseDirectory.standardizedFileURL }
@@ -17,13 +19,20 @@ struct ProofTreeLayout {
     configuration.modules.map { configuration.absoluteURL(for: $0.proofRoot).standardizedFileURL }
   }
 
-  /// Dafny reads one project file per directory tree, so a single config is emitted at the
-  /// shared root when there is one, and one per root otherwise.
+  /// Each configured Swift module is an independent Dafny program, even when proof roots share
+  /// a parent or nest. Consequently its config always lives at its exact configured proof root.
   func configURLs(named fileName: String) -> [URL] {
-    guard let shared = sharedRoot else {
-      return proofRoots.map { $0.appendingPathComponent(fileName) }
-    }
-    return [shared.appendingPathComponent(fileName)]
+    proofRoots.map { $0.appendingPathComponent(fileName) }
+  }
+
+  func configURL(for module: ModuleConfiguration, named fileName: String) -> URL {
+    configuration.absoluteURL(for: module.proofRoot).standardizedFileURL
+      .appendingPathComponent(fileName)
+  }
+
+  func supportURL(for module: ModuleConfiguration) -> URL {
+    configuration.absoluteURL(for: module.proofRoot).standardizedFileURL
+      .appendingPathComponent(Self.supportFileName)
   }
 
   /// The manifest sits beside the config, unless a caller pins it somewhere explicit.
@@ -35,8 +44,8 @@ struct ProofTreeLayout {
   /// The deepest directory containing every proof root, or nil when they share nothing
   /// beyond the workspace itself and each needs its own config.
   ///
-  /// A lone module uses its parent, so `example/Proofs/Core` is covered by `example/Proofs`
-  /// rather than by a config buried inside the module's own proofs.
+  /// A lone module keeps the shared manifest in its parent (`example/Proofs`) while its Dafny
+  /// config remains at the exact module root (`example/Proofs/Core`).
   var sharedRoot: URL? {
     let componentLists = proofRoots.map(relativeComponents)
     guard !componentLists.isEmpty, componentLists.allSatisfy({ !$0.isEmpty }) else { return nil }

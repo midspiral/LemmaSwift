@@ -1,9 +1,6 @@
-// The program shape `resolve` produces: a module of typed functions, each with its
-// contract and its statement body. Ordering is normalised on construction because the
-// emitted JSON must be byte-identical across runs. `lower` walks this into the backend IR.
+// The program shape `resolve` produces: a source-ordered module of typed datatypes and
+// functions. `lower` walks the same declaration sequence into the backend IR.
 
-/// Every function one resolution run produced. Source files and functions are sorted
-/// on construction so the module serialises deterministically.
 /// A user-defined type as the resolver settled it: a name and the fields it holds.
 public struct TypedDatatype: Codable, Equatable, Sendable {
   public let symbolID: String
@@ -21,34 +18,50 @@ public struct TypedDatatype: Codable, Equatable, Sendable {
   }
 }
 
+/// A declaration that survives semantic resolution. Keeping the two forms in one sequence is
+/// what lets a datatype and a callable retain their relative position from the Swift source.
+public enum TypedDeclaration: Codable, Equatable, Sendable {
+  case datatype(TypedDatatype)
+  case function(TypedFunction)
+}
+
+/// Every declaration one resolution run produced. Source files are sorted by path so a
+/// multi-file module has a deterministic file order; declarations retain source order within it.
 public struct TypedModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 5
+  public static let schemaVersion = 7
 
   public let schemaVersion: Int
   public let name: String
   public let sourceFiles: [TypedSourceFile]
-  public let datatypes: [TypedDatatype]
-  public let functions: [TypedFunction]
+  public let declarations: [TypedDeclaration]
+
+  public var datatypes: [TypedDatatype] {
+    declarations.compactMap { declaration in
+      guard case .datatype(let datatype) = declaration else { return nil }
+      return datatype
+    }
+  }
+
+  public var functions: [TypedFunction] {
+    declarations.compactMap { declaration in
+      guard case .function(let function) = declaration else { return nil }
+      return function
+    }
+  }
 
   public init(
     name: String,
     sourceFiles: [TypedSourceFile] = [],
-    datatypes: [TypedDatatype] = [],
-    functions: [TypedFunction] = []
+    declarations: [TypedDeclaration] = []
   ) {
     schemaVersion = Self.schemaVersion
     self.name = name
-    self.datatypes = datatypes.sorted { $0.symbolID < $1.symbolID }
     self.sourceFiles = sourceFiles.sorted { left, right in
       left.sourcePath == right.sourcePath
         ? left.sourceHash < right.sourceHash
         : left.sourcePath < right.sourcePath
     }
-    self.functions = functions.sorted { left, right in
-      left.symbolID == right.symbolID
-        ? left.qualifiedName < right.qualifiedName
-        : left.symbolID < right.symbolID
-    }
+    self.declarations = declarations
   }
 }
 
@@ -59,8 +72,12 @@ public struct TypedFunction: Codable, Equatable, Sendable {
   public let qualifiedName: String
   public let parameters: [TypedParameter]
   public let returnType: SemanticType
+  public let returnIntegerType: IntegerVerificationType?
   public let contract: TypedContract
   public let body: [TypedStatement]
+  /// The source carried `//@ pure`. Syntactically expression-like bodies already become Dafny
+  /// functions without it; this flag matters when a statement body needs `function by method`.
+  public let forcePure: Bool
   /// Whether this callable is verified or merely trusted. A trusted callable has no body: its
   /// contract is taken as an axiom, so every caller must still discharge its preconditions while
   /// nothing ever checks that the implementation honours its postconditions.
@@ -80,8 +97,10 @@ public struct TypedFunction: Codable, Equatable, Sendable {
     qualifiedName: String,
     parameters: [TypedParameter],
     returnType: SemanticType,
+    returnIntegerType: IntegerVerificationType? = nil,
     contract: TypedContract,
     body: [TypedStatement],
+    forcePure: Bool = false,
     isTrusted: Bool = false,
     declaredThrows: Bool = false,
     declaredAsync: Bool = false,
@@ -95,8 +114,10 @@ public struct TypedFunction: Codable, Equatable, Sendable {
     self.qualifiedName = qualifiedName
     self.parameters = parameters
     self.returnType = returnType
+    self.returnIntegerType = returnIntegerType
     self.contract = contract
     self.body = body
+    self.forcePure = forcePure
     self.isTrusted = isTrusted
     self.declaredThrows = declaredThrows
     self.declaredAsync = declaredAsync
@@ -254,6 +275,7 @@ extension TypedStatement {
 public struct TypedLocalDeclaration: Codable, Equatable, Sendable {
   public let name: String
   public let type: SemanticType
+  public let integerType: IntegerVerificationType?
   public let isMutable: Bool
   public let initializer: TypedExpression
   public let span: SourceSpan
@@ -261,12 +283,14 @@ public struct TypedLocalDeclaration: Codable, Equatable, Sendable {
   public init(
     name: String,
     type: SemanticType,
+    integerType: IntegerVerificationType? = nil,
     isMutable: Bool,
     initializer: TypedExpression,
     span: SourceSpan
   ) {
     self.name = name
     self.type = type
+    self.integerType = integerType
     self.isMutable = isMutable
     self.initializer = initializer
     self.span = span
@@ -277,12 +301,20 @@ public struct TypedParameter: Codable, Equatable, Sendable {
   public let externalName: String?
   public let localName: String
   public let type: SemanticType
+  public let integerType: IntegerVerificationType?
   public let span: SourceSpan
 
-  public init(externalName: String?, localName: String, type: SemanticType, span: SourceSpan) {
+  public init(
+    externalName: String?,
+    localName: String,
+    type: SemanticType,
+    integerType: IntegerVerificationType? = nil,
+    span: SourceSpan
+  ) {
     self.externalName = externalName
     self.localName = localName
     self.type = type
+    self.integerType = integerType
     self.span = span
   }
 }

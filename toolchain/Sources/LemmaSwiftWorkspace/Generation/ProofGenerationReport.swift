@@ -3,6 +3,7 @@
 // a run can fail. The CLI prints from these types; nothing here touches disk.
 
 import Foundation
+import LemmaSwiftCompiler
 
 public struct ProofGenerationReport: Codable, Equatable, Sendable {
   public let artifacts: [GeneratedProofArtifact]
@@ -32,6 +33,7 @@ public struct ProofGenerationReport: Codable, Equatable, Sendable {
 /// the `.dfy` file, which is the caller's cue that a human has not reviewed it.
 public struct GeneratedProofArtifact: Codable, Equatable, Sendable {
   public let moduleName: String
+  public let integerModel: VerificationIntegerModel
   public let sourcePath: String
   public let generatedPath: String
   public let proofPath: String
@@ -41,6 +43,7 @@ public struct GeneratedProofArtifact: Codable, Equatable, Sendable {
 
   public init(
     moduleName: String,
+    integerModel: VerificationIntegerModel = .mathematical,
     sourcePath: String,
     generatedPath: String,
     proofPath: String,
@@ -49,6 +52,7 @@ public struct GeneratedProofArtifact: Codable, Equatable, Sendable {
     seededManualProof: Bool
   ) {
     self.moduleName = moduleName
+    self.integerModel = integerModel
     self.sourcePath = sourcePath
     self.generatedPath = generatedPath
     self.proofPath = proofPath

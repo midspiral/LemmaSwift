@@ -12,7 +12,7 @@ extension RawBodyParser {
       let directives = current?.annotations ?? []
       statements += proofSteps(above: directives)
       let statement = try parseStatement()
-      try requireLoopDirectivesGovernALoop(directives, statement: statement)
+      try requireDirectivesHaveAStatementMeaning(directives, statement: statement)
       statements.append(statement)
       _ = consumeIf(";")
     }
@@ -84,23 +84,39 @@ extension RawBodyParser {
     return text == "}" || text == ";" || text == "else"
   }
 
-  /// An `invariant` or `decreases` above something that is not a loop governs nothing. Silently
-  /// ignoring it would let a misplaced invariant look like a proved one.
-  private func requireLoopDirectivesGovernALoop(
+  /// Every attached directive must be consumed by the construct that owns it. Declaration
+  /// body-prefix directives were removed by the frontend; seeing one here means it was written in
+  /// the middle of a body, where accepting it would silently ignore the author's intent.
+  private func requireDirectivesHaveAStatementMeaning(
     _ directives: [RawAnnotation],
     statement: ParsedStatement
   ) throws {
-    switch statement {
-    case .whileLoop, .forLoop, .repeatLoop: return
-    default: break
+    let governsLoop: Bool = switch statement {
+    case .whileLoop, .forLoop, .repeatLoop: true
+    default: false
     }
-    guard let stray = directives.first(where: { $0.kind == .invariant || $0.kind == .decreases })
-    else { return }
-    throw RawBodyParseError(
-      code: "semantic.body.directive-without-loop",
-      message: "'\(stray.kind.rawValue)' applies to a loop, and the statement below it is not one.",
-      span: stray.span
-    )
+    for directive in directives {
+      switch directive.kind {
+      case .assert, .assume:
+        continue
+      case .invariant, .decreases:
+        guard governsLoop else {
+          throw RawBodyParseError(
+            code: "semantic.body.directive-without-loop",
+            message:
+              "'\(directive.kind.rawValue)' applies to a loop, and the statement below it is not one.",
+            span: directive.span
+          )
+        }
+      case .contract, .verify, .requires, .ensures, .type, .pure, .extern:
+        throw RawBodyParseError(
+          code: "semantic.body.declaration-directive-mid-body",
+          message:
+            "'\(directive.kind.rawValue)' applies to the enclosing declaration and must be written above it or at the uninterrupted start of its body.",
+          span: directive.span
+        )
+      }
+    }
   }
 
   /// `assert` and `assume` directives above a statement, as statements in their own right.
@@ -125,7 +141,7 @@ extension RawBodyParser {
   /// `for binder in head { }`. The head is a range or a sequence; which one is decided by the
   /// operator after the lower bound, since a range is not a value in this subset.
   private mutating func parseFor(keyword: ParsedToken) throws -> ParsedStatement {
-    let directives = keyword.annotations
+    let leadingDirectives = keyword.annotations
     advance()
     let binder = try parseLoopBinder()
     guard consumeIf("in") else {
@@ -135,15 +151,16 @@ extension RawBodyParser {
       )
     }
     let head = try parseLoopHead()
-    let body = try parseThenBlock()
-    let clauses = loopClauses(from: directives)
+    let parsedBody = try parseLoopBlock()
+    let clauses = try loopClauses(
+      leading: leadingDirectives, bodyPrefix: parsedBody.directives)
     return .forLoop(
       binder: binder,
       head: head,
       invariants: clauses.invariants,
       decreases: clauses.decreases,
-      body: body,
-      span: joined(keyword.span, body.last?.span ?? keyword.span)
+      body: parsedBody.statements,
+      span: joined(keyword.span, parsedBody.statements.last?.span ?? keyword.span)
     )
   }
 
@@ -167,8 +184,19 @@ extension RawBodyParser {
   /// The invariants and measure a loop's directives carry. Shared by every loop form so they all
   /// read the same directives the same way.
   private func loopClauses(
-    from directives: [RawAnnotation]
-  ) -> (invariants: [ParsedExpression], decreases: ParsedExpression?) {
+    leading: [RawAnnotation],
+    bodyPrefix: [RawAnnotation]
+  ) throws -> (invariants: [ParsedExpression], decreases: ParsedExpression?) {
+    let leadingClauses = leading.filter { $0.kind == .invariant || $0.kind == .decreases }
+    let directives = leadingClauses + bodyPrefix
+    let decreasesDirectives = directives.filter { $0.kind == .decreases }
+    if decreasesDirectives.count > 1 {
+      throw RawBodyParseError(
+        code: "semantic.loop.duplicate-decreases",
+        message: "A loop may have at most one 'decreases' annotation.",
+        span: decreasesDirectives[1].span
+      )
+    }
     var invariants: [ParsedExpression] = []
     var decreases: ParsedExpression?
     for directive in directives {
@@ -187,20 +215,35 @@ extension RawBodyParser {
   /// carried on the `while` token by the flattener, because the parser reads a token stream and
   /// this is where the statement begins.
   private mutating func parseWhile(keyword: ParsedToken) throws -> ParsedStatement {
-    let directives = keyword.annotations
+    let leadingDirectives = keyword.annotations
     advance()
     let condition = try parseExpression()
-    let body = try parseThenBlock()
-
-    let clauses = loopClauses(from: directives)
+    let parsedBody = try parseLoopBlock()
+    let clauses = try loopClauses(
+      leading: leadingDirectives, bodyPrefix: parsedBody.directives)
 
     return .whileLoop(
       condition: condition,
       invariants: clauses.invariants,
       decreases: clauses.decreases,
-      body: body,
-      span: joined(keyword.span, body.last?.span ?? condition.span)
+      body: parsedBody.statements,
+      span: joined(keyword.span, parsedBody.statements.last?.span ?? condition.span)
     )
+  }
+
+  /// A loop accepts its clauses in either of the two shared placements: above the loop keyword,
+  /// or as the uninterrupted annotation prefix on the first statement inside its braces.
+  private mutating func parseLoopBlock() throws
+    -> (statements: [ParsedStatement], directives: [RawAnnotation])
+  {
+    guard consumeIf("{") else {
+      throw error(
+        code: "semantic.loop.expected-block",
+        message: "A loop in the verification subset requires a braced body."
+      )
+    }
+    let directives = takeLoopBodyPrefixDirectives()
+    return (try parseBlockContents(), directives)
   }
 
   /// `guard c else { ... }` is `if !c { ... }` with the same meaning and the same proof, so it is

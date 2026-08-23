@@ -1,0 +1,129 @@
+{
+  "schemaVersion": 1,
+  "scope": "The parser-level expression fragment shared by LemmaScript and LemmaSwift.",
+  "cases": [
+    {
+      "id": "strict-equality",
+      "source": "left === right",
+      "outcome": "accept",
+      "canonical": "binary:===(identifier:left,identifier:right)"
+    },
+    {
+      "id": "swift-equality-alias",
+      "source": "left == right",
+      "outcome": "accept",
+      "canonical": "binary:===(identifier:left,identifier:right)"
+    },
+    {
+      "id": "strict-inequality",
+      "source": "left !== right",
+      "outcome": "accept",
+      "canonical": "binary:!==(identifier:left,identifier:right)"
+    },
+    {
+      "id": "swift-inequality-alias",
+      "source": "left != right",
+      "outcome": "accept",
+      "canonical": "binary:!==(identifier:left,identifier:right)"
+    },
+    {
+      "id": "length-member",
+      "source": "values.length",
+      "outcome": "accept",
+      "canonical": "member:length(identifier:values)"
+    },
+    {
+      "id": "count-member-alias",
+      "source": "values.count",
+      "implementations": ["lemmaswift"],
+      "outcome": "accept",
+      "canonical": "member:length(identifier:values)"
+    },
+    {
+      "id": "undefined-literal",
+      "source": "undefined",
+      "outcome": "accept",
+      "canonical": "undefined"
+    },
+    {
+      "id": "nil-literal-alias",
+      "source": "nil",
+      "implementations": ["lemmaswift"],
+      "outcome": "accept",
+      "canonical": "undefined"
+    },
+    {
+      "id": "result-member-and-index",
+      "source": "\\result.items[index]",
+      "outcome": "accept",
+      "canonical": "subscript(member:items(result),identifier:index)"
+    },
+    {
+      "id": "untyped-quantifier-defaults-to-int",
+      "source": "forall(index, index < values.length)",
+      "outcome": "accept",
+      "canonical": "quantifier:forall(index:int,binary:<(identifier:index,member:length(identifier:values)))"
+    },
+    {
+      "id": "typed-nat-quantifier",
+      "source": "forall(index: nat, index < values.length ==> values[index] >= 0)",
+      "outcome": "accept",
+      "canonical": "quantifier:forall(index:nat,binary:==>(binary:<(identifier:index,member:length(identifier:values)),binary:>=(subscript(identifier:values,identifier:index),integer:0)))"
+    },
+    {
+      "id": "nested-typed-quantifiers",
+      "source": "forall(left: int, exists(right: nat, left <= right))",
+      "outcome": "accept",
+      "canonical": "quantifier:forall(left:int,quantifier:exists(right:nat,binary:<=(identifier:left,identifier:right)))"
+    },
+    {
+      "id": "implication-and-equivalence-precedence",
+      "source": "a ==> b <==> c",
+      "outcome": "accept",
+      "canonical": "binary:<==>(binary:==>(identifier:a,identifier:b),identifier:c)"
+    },
+    {
+      "id": "right-associated-implication",
+      "source": "a ==> b ==> c",
+      "outcome": "accept",
+      "canonical": "binary:==>(identifier:a,binary:==>(identifier:b,identifier:c))"
+    },
+    {
+      "id": "arithmetic-precedence",
+      "source": "left + middle * right",
+      "outcome": "accept",
+      "canonical": "binary:+(identifier:left,binary:*(identifier:middle,identifier:right))"
+    },
+    {
+      "id": "call-and-boolean-unary",
+      "source": "predicate(value) && !done",
+      "outcome": "accept",
+      "canonical": "binary:&&(call(identifier:predicate,identifier:value),unary:!(identifier:done))"
+    },
+    {
+      "id": "reject-chained-ordering",
+      "source": "low < value < high",
+      "outcome": "reject"
+    },
+    {
+      "id": "reject-mixed-comparison-chain",
+      "source": "a == b < c",
+      "outcome": "reject"
+    },
+    {
+      "id": "reject-incomplete-quantifier",
+      "source": "forall(index: nat, )",
+      "outcome": "reject"
+    },
+    {
+      "id": "reject-trailing-token",
+      "source": "value >= 0 extra",
+      "outcome": "reject"
+    },
+    {
+      "id": "reject-unclosed-group",
+      "source": "(value >= 0",
+      "outcome": "reject"
+    }
+  ]
+}

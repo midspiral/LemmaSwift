@@ -1,14 +1,12 @@
-// Recomputes every hash represented in proof-manifest.json without running a
-// prover. A caller can gate `dafny verify` on `isFresh` and then separately
-// inspect the captured verifier/audit output. Runs after generation and before
-// the runner: cheap enough to put in front of every verification.
+// Recomputes every hash represented in proof-manifest.json without invoking the compiler or the
+// prover. Backend-resolved dependency identities are persisted in the manifest, so this stage can
+// update their source/contract hashes without guessing graph edges from generated Dafny text.
 
 import Foundation
+import LemmaSwiftCompiler
 
-/// Why one source is not up to date. The order these are appended is part of the
-/// encoded report, so the checker must keep raising them in a fixed sequence.
 public enum ProofFreshnessIssue: String, Codable, Equatable, Sendable {
-  case missingManifestEntry
+  case staleIntegerModel
   case staleSourceHash
   case staleContractHash
   case staleDependencyHash
@@ -18,12 +16,21 @@ public enum ProofFreshnessIssue: String, Codable, Equatable, Sendable {
   case staleGeneratedArtifact
   case missingManualProof
   case staleManualProof
-  case staleManifestEntry
   case additionsOnlyViolation
 }
 
-/// One source's verdict. An empty `issues` list is the only way to be fresh, so a
-/// new kind of staleness is added as a case above rather than as a separate flag.
+public enum ProofModuleFreshnessIssue: String, Codable, Equatable, Sendable {
+  case missingManifestModule
+  case staleIntegerModel
+  case staleCompilationInputs
+  case staleToolVersion
+  case staleDafnyVersion
+  case missingSupportArtifact
+  case staleSupportArtifact
+  case missingConfig
+  case staleConfig
+}
+
 public struct ProofFreshness: Codable, Equatable, Sendable {
   public let moduleName: String
   public let sourcePath: String
@@ -38,20 +45,45 @@ public struct ProofFreshness: Codable, Equatable, Sendable {
   public var isFresh: Bool { issues.isEmpty }
 }
 
-/// A workspace is fresh only when every discovered source is fresh *and* the
-/// manifest describes nothing else — an orphaned row means proofs exist for code
-/// that no longer asks for them.
-public struct ProofFreshnessReport: Codable, Equatable, Sendable {
-  public let results: [ProofFreshness]
-  public let staleManifestEntries: [ProofManifestEntry]
+public struct ProofModuleFreshness: Codable, Equatable, Sendable {
+  public let moduleName: String
+  public let issues: [ProofModuleFreshnessIssue]
 
-  public init(results: [ProofFreshness], staleManifestEntries: [ProofManifestEntry] = []) {
-    self.results = results
-    self.staleManifestEntries = staleManifestEntries
+  public init(moduleName: String, issues: [ProofModuleFreshnessIssue]) {
+    self.moduleName = moduleName
+    self.issues = issues
   }
 
-  public var isFresh: Bool { results.allSatisfy(\.isFresh) && staleManifestEntries.isEmpty }
+  public var isFresh: Bool { issues.isEmpty }
+}
+
+public struct ProofFreshnessReport: Codable, Equatable, Sendable {
+  public let results: [ProofFreshness]
+  public let moduleResults: [ProofModuleFreshness]
+  public let staleManifestEntries: [ProofManifestEntry]
+  public let staleManifestModules: [ProofManifestModule]
+
+  public init(
+    results: [ProofFreshness],
+    moduleResults: [ProofModuleFreshness] = [],
+    staleManifestEntries: [ProofManifestEntry] = [],
+    staleManifestModules: [ProofManifestModule] = []
+  ) {
+    self.results = results
+    self.moduleResults = moduleResults
+    self.staleManifestEntries = staleManifestEntries
+    self.staleManifestModules = staleManifestModules
+  }
+
+  public var isFresh: Bool {
+    results.allSatisfy(\.isFresh)
+      && moduleResults.allSatisfy(\.isFresh)
+      && staleManifestEntries.isEmpty
+      && staleManifestModules.isEmpty
+  }
+
   public var staleEntries: [ProofFreshness] { results.filter { !$0.isFresh } }
+  public var staleModules: [ProofModuleFreshness] { moduleResults.filter { !$0.isFresh } }
 }
 
 public struct ProofWorkspaceFreshnessChecker: Sendable {
@@ -66,44 +98,83 @@ public struct ProofWorkspaceFreshnessChecker: Sendable {
     self.options = options
   }
 
-  /// Throws only when the manifest itself cannot be read or a proof file cannot be
-  /// re-read; everything else a workspace does wrong comes back as an issue.
   public func check() throws -> ProofFreshnessReport {
     let manifestURL = ProofTreeLayout(configuration: configuration)
       .manifestURL(override: options.manifestRelativePath)
     let manifest = try ProofManifest.load(from: manifestURL)
+    try ProofManifestStore().validateUnique(manifest.entries)
+    try ProofManifestStore().validateUnique(manifest.modules)
+
     let discovered = try FreshnessSourceScanner(configuration: configuration).scan()
+    let sourceMap = Dictionary(
+      uniqueKeysWithValues: discovered.map {
+        (sourceKey(module: $0.moduleName, sourcePath: $0.sourcePath), $0)
+      }
+    )
+    let relativeMap = Dictionary(
+      uniqueKeysWithValues: discovered.map {
+        (sourceKey(module: $0.moduleName, sourcePath: $0.relativeSourcePath), $0)
+      }
+    )
+
     return ProofFreshnessReport(
-      results: try results(for: discovered, against: manifest),
-      staleManifestEntries: staleManifestEntries(in: manifest, notIn: discovered)
+      results: try sourceResults(
+        sourceMap: sourceMap,
+        relativeMap: relativeMap,
+        manifest: manifest
+      ),
+      moduleResults: moduleResults(discovered: discovered, manifest: manifest),
+      staleManifestEntries: manifest.entries.filter {
+        sourceMap[sourceKey(module: $0.moduleName, sourcePath: $0.sourcePath)] == nil
+      },
+      staleManifestModules: staleManifestModules(in: manifest)
     )
   }
 
-  private func results(
-    for discovered: [FreshnessSourceRecord],
-    against manifest: ProofManifest
+  private func sourceResults(
+    sourceMap: [String: FreshnessSourceRecord],
+    relativeMap: [String: FreshnessSourceRecord],
+    manifest: ProofManifest
   ) throws -> [ProofFreshness] {
-    let ordered = discovered.sorted { lhs, rhs in
-      if lhs.moduleName != rhs.moduleName { return lhs.moduleName < rhs.moduleName }
-      return lhs.sourcePath < rhs.sourcePath
+    var results: [ProofFreshness] = []
+
+    for entry in manifest.entries {
+      guard
+        let source = sourceMap[sourceKey(module: entry.moduleName, sourcePath: entry.sourcePath)]
+      else { continue }
+      results.append(
+        try freshness(
+          for: source,
+          entry: entry,
+          relativeMap: relativeMap,
+          manifest: manifest
+        )
+      )
     }
-    return try ordered.map { try freshness(for: $0, against: manifest) }
+
+    return results.sorted {
+      if $0.moduleName != $1.moduleName { return $0.moduleName < $1.moduleName }
+      return $0.sourcePath < $1.sourcePath
+    }
   }
 
   private func freshness(
     for source: FreshnessSourceRecord,
-    against manifest: ProofManifest
+    entry: ProofManifestEntry,
+    relativeMap: [String: FreshnessSourceRecord],
+    manifest: ProofManifest
   ) throws -> ProofFreshness {
-    guard let entry = manifest.entry(moduleName: source.moduleName, sourcePath: source.sourcePath)
-    else {
-      return ProofFreshness(
-        moduleName: source.moduleName,
-        sourcePath: source.sourcePath,
-        issues: [.missingManifestEntry]
-      )
-    }
     var issues = versionIssues(in: manifest)
-    issues += hashIssues(for: source, against: entry)
+    if entry.integerModel != source.integerModel { issues.append(.staleIntegerModel) }
+    if entry.sourceHash != source.sourceHash { issues.append(.staleSourceHash) }
+    if entry.contractHash != source.contractHash { issues.append(.staleContractHash) }
+    let currentDependencyHash = dependencyHash(
+      entry.dependencies,
+      moduleName: entry.moduleName,
+      integerModel: source.integerModel,
+      relativeMap: relativeMap
+    )
+    if entry.dependencyHash != currentDependencyHash { issues.append(.staleDependencyHash) }
     issues += try artifactIssues(for: entry)
     return ProofFreshness(
       moduleName: source.moduleName,
@@ -112,8 +183,6 @@ public struct ProofWorkspaceFreshnessChecker: Sendable {
     )
   }
 
-  /// A different tool or prover version invalidates every proof in the workspace,
-  /// so this is reported per source rather than once for the run.
   private func versionIssues(in manifest: ProofManifest) -> [ProofFreshnessIssue] {
     var issues: [ProofFreshnessIssue] = []
     if manifest.toolVersion != options.toolVersion { issues.append(.staleToolVersion) }
@@ -121,20 +190,41 @@ public struct ProofWorkspaceFreshnessChecker: Sendable {
     return issues
   }
 
-  private func hashIssues(
-    for source: FreshnessSourceRecord,
-    against entry: ProofManifestEntry
-  ) -> [ProofFreshnessIssue] {
-    var issues: [ProofFreshnessIssue] = []
-    if entry.sourceHash != source.sourceHash { issues.append(.staleSourceHash) }
-    if entry.contractHash != source.contractHash { issues.append(.staleContractHash) }
-    if entry.dependencyHash != source.dependencyHash { issues.append(.staleDependencyHash) }
-    return issues
+  private func dependencyHash(
+    _ dependencies: [RenderedDafnyDependency],
+    moduleName: String,
+    integerModel: VerificationIntegerModel,
+    relativeMap: [String: FreshnessSourceRecord]
+  ) -> String {
+    var lines = ["integerModel=\(integerModel.rawValue)"]
+    for dependency in dependencies.sorted(by: dependencyOrder) {
+      let source = relativeMap[
+        sourceKey(module: moduleName, sourcePath: dependency.relativeSourcePath)
+      ]
+      lines.append(
+        [
+          dependency.symbolID,
+          dependency.kind.rawValue,
+          dependency.relativeSourcePath,
+          source?.sourceHash ?? "<missing>",
+          source?.contractHash ?? "<missing>",
+        ].joined(separator: "\u{1f}")
+      )
+    }
+    return ProofHashing.text(lines.joined(separator: "\n"))
   }
 
-  /// Stops at the first missing file: without the generated artifact there is
-  /// nothing to compare a proof against, and without a proof there is nothing to
-  /// validate.
+  private func dependencyOrder(
+    _ lhs: RenderedDafnyDependency,
+    _ rhs: RenderedDafnyDependency
+  ) -> Bool {
+    if lhs.relativeSourcePath != rhs.relativeSourcePath {
+      return lhs.relativeSourcePath < rhs.relativeSourcePath
+    }
+    if lhs.symbolID != rhs.symbolID { return lhs.symbolID < rhs.symbolID }
+    return lhs.kind.rawValue < rhs.kind.rawValue
+  }
+
   private func artifactIssues(for entry: ProofManifestEntry) throws -> [ProofFreshnessIssue] {
     let generatedURL = configuration.baseDirectory.appendingPathComponent(entry.generatedPath)
     let proofURL = configuration.baseDirectory.appendingPathComponent(entry.proofPath)
@@ -153,9 +243,6 @@ public struct ProofWorkspaceFreshnessChecker: Sendable {
     return issues
   }
 
-  /// Both files are re-read here rather than hashed in place: the additions-only
-  /// check needs their text, and a proof that cannot be read is a thrown error
-  /// rather than a staleness verdict.
   private func manualProofIssues(
     at proofURL: URL,
     over generatedURL: URL,
@@ -171,19 +258,100 @@ public struct ProofWorkspaceFreshnessChecker: Sendable {
     return issues
   }
 
-  private func staleManifestEntries(
-    in manifest: ProofManifest,
-    notIn discovered: [FreshnessSourceRecord]
-  ) -> [ProofManifestEntry] {
-    let discoveredKeys = Set(discovered.map { "\($0.moduleName)\u{1f}\($0.sourcePath)" })
-    return manifest.entries.filter { entry in
-      !discoveredKeys.contains("\(entry.moduleName)\u{1f}\(entry.sourcePath)")
+  private func moduleResults(
+    discovered: [FreshnessSourceRecord],
+    manifest: ProofManifest
+  ) -> [ProofModuleFreshness] {
+    configuration.modules.map { configured in
+      guard let stored = manifest.module(named: configured.name) else {
+        return ProofModuleFreshness(
+          moduleName: configured.name,
+          issues: [.missingManifestModule]
+        )
+      }
+      var issues: [ProofModuleFreshnessIssue] = []
+      if stored.integerModel != configured.integerModel { issues.append(.staleIntegerModel) }
+      if manifest.toolVersion != options.toolVersion { issues.append(.staleToolVersion) }
+      if manifest.dafnyVersion != options.dafnyVersion { issues.append(.staleDafnyVersion) }
+
+      let currentInputs = discovered.filter { $0.moduleName == configured.name }.map {
+        ProofManifestSourceInput(
+          relativeSourcePath: $0.relativeSourcePath,
+          sourcePath: $0.sourcePath,
+          sourceHash: $0.sourceHash,
+          contractHash: $0.contractHash
+        )
+      }.sorted { $0.relativeSourcePath < $1.relativeSourcePath }
+      if stored.sourceInputs != currentInputs
+        || !projectOwnershipMatches(stored, configured: configured, manifest: manifest)
+      {
+        issues.append(.staleCompilationInputs)
+      }
+
+      issues += generatedModuleArtifactIssues(
+        path: stored.supportPath,
+        expectedHash: stored.supportHash,
+        missing: .missingSupportArtifact,
+        stale: .staleSupportArtifact
+      )
+      issues += generatedModuleArtifactIssues(
+        path: stored.configPath,
+        expectedHash: stored.configHash,
+        missing: .missingConfig,
+        stale: .staleConfig
+      )
+      return ProofModuleFreshness(moduleName: configured.name, issues: issues)
+    }.sorted { $0.moduleName < $1.moduleName }
+  }
+
+  private func generatedModuleArtifactIssues(
+    path: String,
+    expectedHash: String,
+    missing: ProofModuleFreshnessIssue,
+    stale: ProofModuleFreshnessIssue
+  ) -> [ProofModuleFreshnessIssue] {
+    let url = configuration.baseDirectory.appendingPathComponent(path)
+    guard FileManager.default.fileExists(atPath: url.path) else { return [missing] }
+    return (try? ProofHashing.file(url)) == expectedHash ? [] : [stale]
+  }
+
+  /// The explicit project must be exactly the module support plus the proof artifact owned by
+  /// every source manifest row. This catches a missing/corrupt row without re-selecting roots by
+  /// scanning Swift text; an actual source edit is already caught by the complete input hashes.
+  private func projectOwnershipMatches(
+    _ stored: ProofManifestModule,
+    configured: ModuleConfiguration,
+    manifest: ProofManifest
+  ) -> Bool {
+    let proofRoot = configuration.absoluteURL(for: configured.proofRoot).standardizedFileURL
+    guard let support = projectPath(stored.supportPath, under: proofRoot) else { return false }
+    var expected = [support]
+    for entry in manifest.entries where entry.moduleName == configured.name {
+      guard let proof = projectPath(entry.proofPath, under: proofRoot) else { return false }
+      expected.append(proof)
     }
+    return stored.projectInputs == expected.sorted()
+  }
+
+  private func projectPath(_ manifestPath: String, under proofRoot: URL) -> String? {
+    let url = configuration.baseDirectory.appendingPathComponent(manifestPath).standardizedFileURL
+    let prefix = proofRoot.path + "/"
+    guard url.path.hasPrefix(prefix) else { return nil }
+    return String(url.path.dropFirst(prefix.count))
+  }
+
+  private func staleManifestModules(in manifest: ProofManifest) -> [ProofManifestModule] {
+    let configuredNames = Set(configuration.modules.map(\.name))
+    return manifest.modules.filter { !configuredNames.contains($0.moduleName) }
+  }
+
+  private func sourceKey(module: String, sourcePath: String) -> String {
+    "\(module)\u{1f}\(sourcePath)"
   }
 }
 
-public extension ProofWorkspaceGenerator {
-  func freshness() throws -> ProofFreshnessReport {
+extension ProofWorkspaceGenerator {
+  public func freshness() throws -> ProofFreshnessReport {
     try ProofWorkspaceFreshnessChecker(configuration: configuration, options: options).check()
   }
 }
