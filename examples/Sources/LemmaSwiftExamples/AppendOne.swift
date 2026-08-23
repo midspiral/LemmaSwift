@@ -4,7 +4,7 @@
 //@ pure
 //@ verify
 //@ ensures \result.length == values.length + 1
-//@ ensures forall(index, 0 <= index && index < values.length ==> \result[index] == values[index])
+//@ ensures forall(index: nat, index < values.length ==> \result[index] == values[index])
 //@ ensures \result[values.length] == value
 public func appending(_ value: Int, to values: [Int]) -> [Int] {
   var result = values

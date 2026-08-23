@@ -175,6 +175,18 @@ conjunction nested under implication, quantification, disjunction, or negation i
 Compiler-generated parameter, result, and loop-local type obligations use the same
 one-fact-per-clause form.
 
+### 3.4 `int`, `nat`, and typed binders
+
+The Swift runtime type remains `Int`, but `//@ type name nat` emits the named Dafny binding as
+`nat`; `//@ type name int` spells the default explicitly. Parameters, `\result`, and `let`/`var`
+local bindings may be refined. Resolution proves that the target exists and has Swift type `Int`
+before the refinement reaches Verification IR, so an annotation is never accepted and then
+dropped.
+
+Specification quantifiers follow the same shared types. An untyped binder defaults to `int`, while
+`forall(index: nat, ...)` and `exists(value: int, ...)` retain their explicit binder type through
+parsing, resolution, lowering, and Dafny emission. Any other binder type is a source-located error.
+
 ## 4. Arithmetic whose native Dafny meaning differs
 
 ### Division and remainder
@@ -226,6 +238,16 @@ one another.
 
 Mathematical mode runs the same traversal but omits integer and length bounds. Restrictions not
 about overflow, notably the current string restriction, remain.
+
+An admitted Swift optional uses the same shared helper declaration as LemmaScript:
+
+```dafny
+datatype Option<T> = None | Some(value: T)
+```
+
+Like `JSTruncDiv` and `JSRem`, this declaration is emitted only when the module uses it. The exact
+optional declaration and the arithmetic helpers' names, contracts, and bodies are pinned by
+backend tests.
 
 ## 6. Strings
 
@@ -300,8 +322,17 @@ for the current immutable-struct subset; mutating and reference-identity semanti
 
 A body that can be reduced to one expression becomes a Dafny `function`. Early-return and guard
 shapes become nested `if/then/else` expressions when that preserves Swift evaluation order.
-Reassignment, append, and loops require a Dafny `method`, which means the declaration cannot be
-called from a specification.
+Reassignment, append, and loops normally require a Dafny `method`, which means the declaration
+cannot be called from a specification. An explicit `//@ pure` changes that statement-shaped case
+to `function ... by method`: the generated method block retains the Swift control flow while the
+logical function body is filled as an additions-only proof-workspace edit. Expression-convertible
+bodies are functions with or without the marker.
+
+Author-written postconditions on a Dafny function are emitted on a `<name>_ensures` companion
+lemma. `\result` becomes the function's self-application there. Companion names are freshened with
+apostrophes away from every source callable and datatype, so generation is deterministic without
+capturing a user name. This matches the LemmaScript proof anchor instead of silently omitting a
+postcondition that Dafny cannot place directly on an empty logical body.
 
 A value-returning method names its Dafny out-parameter `res`. If a parameter, local,
 specification binder, or referenced declaration in that method already uses `res`, the generated
@@ -317,6 +348,13 @@ Swift does.
 In `swiftChecked`, every mutable local contributes a generated type invariant so loop iterations
 cannot lose its Swift range facts. Mathematical mode omits range invariants. Author-written
 invariants and decreases clauses are mathematical in both profiles.
+
+Declaration annotations and loop clauses accept both leading and body-prefix placement, and the
+two sources compose in order. At the one lexically ambiguous boundary, the enclosing construct
+owns its body prefix: annotations immediately before a first nested loop describe the outer loop,
+and a `decreases` immediately before a function's first-statement loop describes recursive calls.
+The nested construct can be annotated at the start of its own body. This is the same attachment
+rule LemmaScript applies to nested loops.
 
 ## 10. Trust
 
@@ -346,9 +384,13 @@ Mathematical mode has no range prelude or range clauses:
 
 ```dafny
 function incremented(value: int): int
-  ensures incremented(value) == value + 1
 {
   value + 1
+}
+
+lemma incremented_ensures(value: int)
+  ensures incremented(value) == value + 1
+{
 }
 ```
 
@@ -359,9 +401,14 @@ the author's postcondition mathematical:
 function incremented(value: int): int
   requires InInt64(value)
   ensures InInt64(incremented(value))
-  ensures incremented(value) == value + 1
 {
   AddInt64(value, 1)
+}
+
+lemma incremented_ensures(value: int)
+  requires InInt64(value)
+  ensures incremented(value) == value + 1
+{
 }
 ```
 

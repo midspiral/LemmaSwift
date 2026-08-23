@@ -56,6 +56,16 @@ Specification arithmetic stays mathematical in both profiles. A postcondition su
 `ensures \result == value + 1` describes a mathematical result; overflow checks come from the
 Swift body that computes it.
 
+Annotations may be written immediately above a declaration or at the uninterrupted beginning of
+its body; the two placements compose. Loop invariants work both before the loop and at the start of
+its body. Typed binders (`forall(index: nat, ...)`) and `//@ type index nat` use the same `int`/`nat`
+verification types as LemmaScript. At a nested-loop boundary, body-prefix annotations belong to
+the enclosing loop, matching LemmaScript; put the inner loop's annotations inside its body.
+
+`//@ pure` keeps a declaration logically callable. Expression-shaped bodies emit as Dafny
+functions, while imperative pure bodies emit as `function by method`; their postconditions use a
+deterministically named `<function>_ensures` companion lemma.
+
 Three things it deliberately does *not* say:
 
 - **Nothing about calls that break your preconditions.** Those are outside the promise.

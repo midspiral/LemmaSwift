@@ -8,6 +8,7 @@ public struct RawAnnotation: Codable, Equatable, Sendable {
   public let originalText: String
   public let argument: String?
   public let expression: SpecificationExpression?
+  public let typeRefinement: RawTypeRefinement?
   public let placement: AnnotationPlacement
   public let span: SourceSpan
 
@@ -16,6 +17,7 @@ public struct RawAnnotation: Codable, Equatable, Sendable {
     originalText: String,
     argument: String?,
     expression: SpecificationExpression?,
+    typeRefinement: RawTypeRefinement? = nil,
     placement: AnnotationPlacement,
     span: SourceSpan
   ) {
@@ -23,9 +25,30 @@ public struct RawAnnotation: Codable, Equatable, Sendable {
     self.originalText = originalText
     self.argument = argument
     self.expression = expression
+    self.typeRefinement = typeRefinement
     self.placement = placement
     self.span = span
   }
+}
+
+/// A LemmaScript-style `//@ type name nat` override. It refines the Dafny binding while the
+/// semantic type remains the Swift type that actually executes.
+public struct RawTypeRefinement: Codable, Equatable, Sendable {
+  public let target: String
+  public let type: IntegerVerificationType
+  public let span: SourceSpan
+
+  public init(target: String, type: IntegerVerificationType, span: SourceSpan) {
+    self.target = target
+    self.type = type
+    self.span = span
+  }
+}
+
+/// The shared mathematical integer types admitted in annotations.
+public enum IntegerVerificationType: String, Codable, Equatable, Sendable {
+  case int
+  case nat
 }
 
 /// The directive keyword that followed `//@`.
@@ -40,6 +63,7 @@ public enum AnnotationKind: String, Codable, CaseIterable, Equatable, Hashable, 
   case decreases
   case assert
   case assume
+  case `type`
   case pure
   case extern
 }
@@ -53,7 +77,7 @@ extension AnnotationKind {
   public var governsAStatement: Bool {
     switch self {
     case .invariant, .decreases, .assert, .assume: true
-    case .contract, .verify, .requires, .ensures, .pure, .extern: false
+    case .contract, .verify, .requires, .ensures, .type, .pure, .extern: false
     }
   }
 }

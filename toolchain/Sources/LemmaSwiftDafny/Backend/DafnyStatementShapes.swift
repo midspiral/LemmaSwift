@@ -3,6 +3,26 @@
 
 import LemmaSwiftCompiler
 
+enum DafnyDeclarationShape: Equatable {
+  case axiomFunction
+  case function
+  case functionByMethod
+  case method
+}
+
+extension VerificationFunction {
+  /// Mirrors LemmaScript's split: expression-convertible bodies are functions, an explicit
+  /// `pure` keeps a statement implementation callable via `function by method`, and the rest are
+  /// methods. Trusted declarations remain axiom functions regardless of an absent body.
+  func dafnyDeclarationShape(statementFormCallees: Set<String>) -> DafnyDeclarationShape {
+    if isTrusted { return .axiomFunction }
+    let callsMethod = !body.calledSymbolIDs.isDisjoint(with: statementFormCallees)
+    if forcePure && (body.requiresStatementForm || callsMethod) { return .functionByMethod }
+    if statementFormCallees.contains(symbolID) { return .method }
+    return .function
+  }
+}
+
 extension Array where Element == VerificationStatement {
   /// Whether every path through these statements ends in a `return`. This is what makes an early
   /// return safe to rewrite as an if/else expression: the branch that returns leaves nothing to
@@ -43,7 +63,7 @@ extension Array where Element == VerificationStatement {
 private extension VerificationStatement {
   var calledSymbolIDs: Set<String> {
     switch self {
-    case .local(_, _, _, let initializer, _):
+    case .local(_, _, _, _, let initializer, _):
       initializer.calledSymbolIDs
     case .assignment(_, let value, _), .sequenceAppend(_, let value, _):
       value.calledSymbolIDs
@@ -111,7 +131,7 @@ private extension VerificationExpression {
       left.calledSymbolIDs.union(right.calledSymbolIDs)
     case .call(let symbolID, _, let arguments):
       arguments.calledSymbolIDs.union([symbolID])
-    case .quantifier(_, _, let body):
+    case .quantifier(_, _, _, let body):
       body.calledSymbolIDs
     case .sequenceQuantifier(_, let sequence, _, let body):
       sequence.calledSymbolIDs.union(body.calledSymbolIDs)

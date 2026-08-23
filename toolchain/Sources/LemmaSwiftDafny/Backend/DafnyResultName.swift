@@ -31,7 +31,7 @@ extension Array where Element == VerificationStatement {
 extension VerificationStatement {
   fileprivate func usesDafnyName(_ name: String, callableNames: [String: String]) -> Bool {
     switch self {
-    case .local(let local, _, _, let initializer, _):
+    case .local(let local, _, _, _, let initializer, _):
       return local == name
         || initializer.usesDafnyName(name, callableNames: callableNames)
     case .assignment(let target, let value, _),
@@ -120,7 +120,7 @@ extension VerificationExpression {
     case .call(let symbolID, _, let arguments):
       return callableNames[symbolID] == name
         || arguments.usesDafnyName(name, callableNames: callableNames)
-    case .quantifier(_, let binder, let body):
+    case .quantifier(_, let binder, _, let body):
       return binder == name || body.usesDafnyName(name, callableNames: callableNames)
     case .fieldAccess(let base, _):
       return base.usesDafnyName(name, callableNames: callableNames)

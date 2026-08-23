@@ -32,6 +32,7 @@ public struct AnnotationParser: Sendable {
     let directive = try scanDirective(in: trimmed)
     try validateArgumentPresence(of: directive)
     let expression = try parseSpecification(of: directive)
+    let typeRefinement = try parseTypeRefinement(of: directive, span: span)
     try validateResultUsage(kind: directive.kind, expression: expression)
 
     return RawAnnotation(
@@ -39,6 +40,7 @@ public struct AnnotationParser: Sendable {
       originalText: trimmed,
       argument: directive.argument,
       expression: expression,
+      typeRefinement: typeRefinement,
       placement: placement,
       span: span
     )
@@ -83,6 +85,43 @@ public struct AnnotationParser: Sendable {
         message: "Annotation 'contract' requires a description"
       )
     }
+
+    if directive.kind == .type, !directive.hasNonEmptyArgument {
+      throw AnnotationParseError(
+        code: "annotation.missing-type-refinement",
+        message: "Annotation 'type' requires a target and either 'int' or 'nat'"
+      )
+    }
+  }
+
+  /// Parses `//@ type <name> int|nat` without treating it as a specification expression. The
+  /// target is checked lexically here and resolved against parameters, results, and locals later.
+  private func parseTypeRefinement(
+    of directive: ScannedDirective,
+    span: SourceSpan
+  ) throws -> RawTypeRefinement? {
+    guard directive.kind == .type else { return nil }
+    let parts = (directive.argument ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
+    guard parts.count == 2 else {
+      throw AnnotationParseError(
+        code: "annotation.invalid-type-refinement",
+        message: "Annotation 'type' must be written as '//@ type <name> int|nat'"
+      )
+    }
+    let target = parts[0]
+    guard target == "\\result" || ASCII.isIdentifier(target) else {
+      throw AnnotationParseError(
+        code: "annotation.invalid-type-target",
+        message: "Type refinement target '\(target)' is not an identifier or \\result"
+      )
+    }
+    guard let type = IntegerVerificationType(rawValue: parts[1]) else {
+      throw AnnotationParseError(
+        code: "annotation.unsupported-type-refinement",
+        message: "Type refinement '\(parts[1])' is unsupported; use 'int' or 'nat'"
+      )
+    }
+    return RawTypeRefinement(target: target, type: type, span: span)
   }
 
   /// Nil for a directive that carries no specification. A specification failure is

@@ -13,16 +13,27 @@ module LemmaSwiftExamples_Parity {
 
   function isEven(value: int): bool
     requires (value >= 0)
-    ensures (isEven(value) <==> (JSRem(value, 2) == 0))
   {
     (JSRem(value, 2) == 0)
+  }
+
+  lemma isEven_ensures(value: int)
+    requires (value >= 0)
+    ensures (isEven(value) <==> (JSRem(value, 2) == 0))
+  {
   }
 
   function haveSameParity(left: int, right: int): bool
     requires (left >= 0)
     requires (right >= 0)
-    ensures (haveSameParity(left, right) <==> ((JSRem(left, 2) == 0) <==> (JSRem(right, 2) == 0)))
   {
     (JSRem(left, 2) == JSRem(right, 2))
+  }
+
+  lemma haveSameParity_ensures(left: int, right: int)
+    requires (left >= 0)
+    requires (right >= 0)
+    ensures (haveSameParity(left, right) <==> ((JSRem(left, 2) == 0) <==> (JSRem(right, 2) == 0)))
+  {
   }
 }

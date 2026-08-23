@@ -61,6 +61,61 @@ func acceptsLemmaScriptCompatibleBodyPrefix() throws {
 }
 
 @Test
+func keepsBodyPrefixTypeRefinementsOnTheDeclaration() throws {
+  let source = #"""
+    func identity(_ value: Int) -> Int {
+      //@ verify
+      //@ type value nat
+      //@ type \result nat
+      //@ ensures \result === value
+      return value
+    }
+    """#
+
+  let file = SwiftSourceFrontend().parse(
+    source: source,
+    sourcePath: "/repo/Identity.swift",
+    moduleName: "Core"
+  )
+  let declaration = try #require(file.declarations.first { $0.name == "identity" })
+
+  #expect(!file.hasErrors)
+  #expect(declaration.annotations.filter { $0.kind == .type }.count == 2)
+  #expect(
+    declaration.annotations.compactMap(\.typeRefinement).map(\.target)
+      == ["value", "\\result"])
+  #expect(declaration.annotations.allSatisfy { $0.placement == .bodyPrefix })
+}
+
+@Test
+func acceptsBodyPrefixAnnotationsOnAComputedProperty() throws {
+  let source = #"""
+    struct Score {
+      let total: Int
+
+      var doubled: Int {
+        //@ pure
+        //@ verify
+        //@ ensures \result == self.total * 2
+        return self.total * 2
+      }
+    }
+    """#
+
+  let file = SwiftSourceFrontend().parse(
+    source: source,
+    sourcePath: "/repo/Score.swift",
+    moduleName: "Core"
+  )
+  let declaration = try #require(file.declarations.first { $0.name == "doubled" })
+
+  #expect(!file.hasErrors)
+  #expect(declaration.selection == .selected)
+  #expect(declaration.annotations.map(\.kind) == [.pure, .verify, .ensures])
+  #expect(declaration.annotations.allSatisfy { $0.placement == .bodyPrefix })
+}
+
+@Test
 func extractsExternalProtocolRequirements() throws {
   let source = #"""
     protocol Service {

@@ -84,11 +84,12 @@ extension VerificationLowerer {
       )
       return nil
 
-    case .quantifier(let quantifier, let binder, let body):
+    case .quantifier(let quantifier, let binder, let binderType, let body):
       guard let loweredBody = lower(body, diagnostics: &diagnostics) else { return nil }
       return .quantifier(
         quantifier == .forAll ? .forAll : .exists,
         binder: binder,
+        binderType: binderType,
         body: loweredBody
       )
     case .fieldAccess(let base, let field):

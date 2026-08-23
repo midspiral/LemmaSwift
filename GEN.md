@@ -414,6 +414,16 @@ and their declarations are structurally close to the corresponding LemmaScript o
 Exit: representative LemmaScript annotations paste without semantic edits, and the selected
 hand-written proof additions verify after only the documented identifier mapping.
 
+Phase 2 is implemented. Typed `int`/`nat` binders and declaration-wide `//@ type` refinements are
+carried through every IR; leading and body-prefix annotations compose for declarations and loops;
+and nested overlaps use LemmaScript's enclosing-body precedence. The shared parser corpus runs in
+LemmaSwift and through the sibling-LemmaScript cross-check script. Explicit `pure` is preserved:
+expression bodies emit functions, imperative bodies emit `function by method`, and authored
+postconditions use fresh companion lemmas. Shared `Option`, `JSTruncDiv`, and `JSRem` definitions
+are pinned exactly. The paired workspaces include the logical bodies and loop facts needed for the
+new shapes and verify under Dafny; the larger proof-port matrix in §3.3 remains expansion work for
+Phase 5.
+
 ### Phase 3 — Generate from the whole Swift module
 
 - Resolve and lower selected sources together.

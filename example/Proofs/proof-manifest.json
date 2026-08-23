@@ -4,11 +4,11 @@
     {
       "contractHash" : "296d5c3faf1c5b5b90868142caa022b823177359b9a184770d2486495ec217a2",
       "dependencyHash" : "52fdbf7936926b73feec7a197c2efe74d3d3b9755d36001f55707c0cccb389a0",
-      "generatedHash" : "5cee151fceb98cdba807de9780cae9b8d3f4efdc63d61f77c8de5f048df54f58",
+      "generatedHash" : "f769d2eca777b9c61eb90acf3dc78aa992c87ac6b03e6ce0821824b028d2ea10",
       "generatedPath" : "example/Proofs/Core/Features/WordGame/Core/Models/WordGameAttemptRules.dfy.gen",
       "integerModel" : "mathematical",
       "moduleName" : "Core",
-      "proofHash" : "5cee151fceb98cdba807de9780cae9b8d3f4efdc63d61f77c8de5f048df54f58",
+      "proofHash" : "f769d2eca777b9c61eb90acf3dc78aa992c87ac6b03e6ce0821824b028d2ea10",
       "proofPath" : "example/Proofs/Core/Features/WordGame/Core/Models/WordGameAttemptRules.dfy",
       "sourceHash" : "52fdbf7936926b73feec7a197c2efe74d3d3b9755d36001f55707c0cccb389a0",
       "sourcePath" : "example/Sources/Core/Features/WordGame/Core/Models/WordGameAttemptRules.swift"

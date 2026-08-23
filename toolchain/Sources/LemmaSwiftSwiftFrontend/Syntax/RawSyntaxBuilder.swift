@@ -21,10 +21,18 @@ struct RawSyntaxBuilder {
 
   /// A declaration body: the preserved syntax, the statement annotations written inside it, and
   /// everything in it the subset cannot verify.
-  func rawBody(_ body: some SyntaxProtocol) -> RawBodyScan {
+  func rawBody(
+    _ body: some SyntaxProtocol,
+    excludingAnnotationOffsets: Set<Int> = []
+  ) -> RawBodyScan {
     var diagnostics: [CompilerDiagnostic] = []
     var attachedOffsets: Set<Int> = []
-    let syntax = build(Syntax(body), diagnostics: &diagnostics, attachedOffsets: &attachedOffsets)
+    let syntax = build(
+      Syntax(body),
+      excludingAnnotationOffsets: excludingAnnotationOffsets,
+      diagnostics: &diagnostics,
+      attachedOffsets: &attachedOffsets
+    )
     return RawBodyScan(
       body: RawBody(
         status: .syntaxPreserved,
@@ -39,11 +47,17 @@ struct RawSyntaxBuilder {
   func build(_ node: some SyntaxProtocol) -> RawSyntaxNode {
     var diagnostics: [CompilerDiagnostic] = []
     var attachedOffsets: Set<Int> = []
-    return build(Syntax(node), diagnostics: &diagnostics, attachedOffsets: &attachedOffsets)
+    return build(
+      Syntax(node),
+      excludingAnnotationOffsets: [],
+      diagnostics: &diagnostics,
+      attachedOffsets: &attachedOffsets
+    )
   }
 
   func build(
     _ syntax: Syntax,
+    excludingAnnotationOffsets: Set<Int>,
     diagnostics: inout [CompilerDiagnostic],
     attachedOffsets: inout Set<Int>
   ) -> RawSyntaxNode {
@@ -55,7 +69,12 @@ struct RawSyntaxBuilder {
       )
     }
     let children = syntax.children(viewMode: .sourceAccurate).map {
-      build($0, diagnostics: &diagnostics, attachedOffsets: &attachedOffsets)
+      build(
+        $0,
+        excludingAnnotationOffsets: excludingAnnotationOffsets,
+        diagnostics: &diagnostics,
+        attachedOffsets: &attachedOffsets
+      )
     }
     return RawSyntaxNode(
       kind: String(describing: syntax.kind),
@@ -63,7 +82,11 @@ struct RawSyntaxBuilder {
       children: children,
       span: sourceMapper.span(of: syntax),
       annotations: statementAnnotations(
-        of: syntax, diagnostics: &diagnostics, attachedOffsets: &attachedOffsets)
+        of: syntax,
+        excludingAnnotationOffsets: excludingAnnotationOffsets,
+        diagnostics: &diagnostics,
+        attachedOffsets: &attachedOffsets
+      )
     )
   }
 
@@ -72,12 +95,14 @@ struct RawSyntaxBuilder {
   /// attach the same comment to several nested nodes.
   private func statementAnnotations(
     of syntax: Syntax,
+    excludingAnnotationOffsets: Set<Int>,
     diagnostics: inout [CompilerDiagnostic],
     attachedOffsets: inout Set<Int>
   ) -> [RawAnnotation] {
     guard syntax.is(CodeBlockItemSyntax.self) else { return [] }
     let scanner = comments
     let found = scanner.comments(preceding: syntax.firstToken(viewMode: .sourceAccurate))
+      .filter { !excludingAnnotationOffsets.contains($0.span.start.utf8Offset) }
     guard !found.isEmpty else { return [] }
     return scanner.parse(
       comments: found,

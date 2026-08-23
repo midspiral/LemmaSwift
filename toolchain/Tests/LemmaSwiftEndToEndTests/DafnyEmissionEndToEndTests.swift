@@ -83,6 +83,7 @@ func emitsMathematicalIntegersWithoutOverflowObligations() throws {
   #expect(dafny.contains("// Integer model: mathematical; Swift overflow safety not verified."))
   #expect(!dafny.contains("InInt64"))
   #expect(!dafny.contains("AddInt64"))
+  #expect(dafny.contains("lemma Rules_incremented_ensures(value: int)"))
   #expect(dafny.contains("ensures (Rules_incremented(value) == (value + 1))"))
   #expect(dafny.contains("\n    (value + 1)\n"))
 }
@@ -577,7 +578,6 @@ func emitsValueReturningMethodCallsAsStatements() throws {
     for: """
       public enum Rules {
         //@ contract Adds one through a mutable implementation.
-        //@ pure
         //@ verify
         //@ requires value < 9223372036854775807
         //@ ensures \\result == value + 1
@@ -588,7 +588,6 @@ func emitsValueReturningMethodCallsAsStatements() throws {
         }
 
         //@ contract Calls a verified declaration that needs method form.
-        //@ pure
         //@ verify
         //@ requires value < 9223372036854775807
         //@ ensures \\result == value + 1
@@ -653,6 +652,54 @@ func emitsQuantifiedContractsOverSequenceContents() throws {
   // the whole quantifier is parenthesised so Dafny's `::` cannot swallow a following conjunct.
   #expect(dafny.contains("(forall i: int :: "))
   #expect(dafny.contains("values[i] >= 0"))
+}
+
+@Test
+func emitsTypedQuantifiersAndBodyPrefixIntegerRefinements() throws {
+  let dafny = try emitDafny(
+    for: """
+      public func countUp(to limit: Int) -> Int {
+        //@ verify
+        //@ type limit nat
+        //@ type index nat
+        //@ type \\result nat
+        //@ ensures forall(value: nat, value < \\result ==> value < limit)
+        var index = 0
+        while index < limit {
+          //@ invariant index <= limit
+          index = index + 1
+        }
+        return index
+      }
+      """,
+    integerModel: .mathematical
+  )
+
+  #expect(dafny.contains("method countUp(limit: nat) returns (res: nat)"))
+  #expect(dafny.contains("var index: nat := 0;"))
+  #expect(dafny.contains("forall value: nat ::"))
+}
+
+@Test
+func rejectsTypeRefinementsThatWouldBeIgnored() {
+  #expect(throws: (any Error).self) {
+    try emitDafny(
+      for: """
+        //@ verify
+        //@ type missing nat
+        public func identity(_ value: Int) -> Int { value }
+        """
+    )
+  }
+  #expect(throws: (any Error).self) {
+    try emitDafny(
+      for: """
+        //@ verify
+        //@ type flag nat
+        public func identity(_ flag: Bool) -> Bool { flag }
+        """
+    )
+  }
 }
 
 @Test
@@ -733,7 +780,6 @@ func emitsAMethodWhenTheBodyReassignsALocal() throws {
     for: """
       public enum Rules {
         //@ contract Adds a bonus when the score clears the bar.
-        //@ pure
         //@ verify
         //@ requires score >= 0
         //@ requires score <= 1000
@@ -759,12 +805,66 @@ func emitsAMethodWhenTheBodyReassignsALocal() throws {
 }
 
 @Test
+func emitsFunctionByMethodWhenPureIsExplicitOnAStatementBody() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Keeps a statement implementation callable from specifications.
+        //@ pure
+        //@ verify
+        //@ requires score >= 0
+        //@ ensures \\result >= score
+        public static func awarded(score: Int) -> Int {
+          var total = score
+          total = score + 1
+          return total
+        }
+      }
+      """,
+    integerModel: .mathematical
+  )
+
+  #expect(dafny.contains("function Rules_awarded(score: int): int"))
+  #expect(dafny.contains("\n  }\n  by method {"))
+  #expect(dafny.contains("total := (score + 1);"))
+  #expect(dafny.contains("return total;"))
+  #expect(!dafny.contains("method Rules_awarded"))
+  #expect(dafny.contains("lemma Rules_awarded_ensures(score: int)"))
+  #expect(dafny.contains("ensures (Rules_awarded(score) >= score)"))
+}
+
+@Test
+func freshensPureCompanionLemmasAwayFromSourceDeclarations() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ pure
+        //@ verify
+        //@ ensures \\result == value
+        public static func value(_ value: Int) -> Int {
+          value
+        }
+
+        //@ pure
+        //@ verify
+        public static func value_ensures(_ value: Int) -> Int {
+          value
+        }
+      }
+      """,
+    integerModel: .mathematical
+  )
+
+  #expect(dafny.contains("function Rules_value_ensures(value: int): int"))
+  #expect(dafny.contains("lemma Rules_value_ensures'(value: int)"))
+}
+
+@Test
 func freshensMethodResultAwayFromSourceBindings() throws {
   let dafny = try emitDafny(
     for: """
       public enum Rules {
         //@ contract Uses the preferred result spelling as a source parameter.
-        //@ pure
         //@ verify
         //@ ensures \\result == res
         public static func adjusted(res: Int) -> Int {
@@ -774,7 +874,6 @@ func freshensMethodResultAwayFromSourceBindings() throws {
         }
 
         //@ contract Uses the preferred result spelling only as a local assignment target.
-        //@ pure
         //@ verify
         //@ ensures \\result == value
         public static func assigned(value: Int) -> Int {
@@ -799,7 +898,6 @@ func freshensMethodResultAwayFromSpecificationBinders() throws {
     for: """
       public enum Rules {
         //@ contract Keeps a quantified res distinct from the method result.
-        //@ pure
         //@ verify
         //@ requires value >= 0
         //@ ensures forall(res, res >= 0 ==> \\result >= 0)
@@ -830,7 +928,6 @@ func freshensMethodResultAwayFromCalledDeclarations() throws {
       }
 
       //@ contract Calls res from a statement-form body.
-      //@ pure
       //@ verify
       //@ ensures \\result == value
       public func caller(_ value: Int) -> Int {
@@ -853,7 +950,6 @@ func emitsTailCallsToValueReturningMethods() throws {
   let dafny = try emitDafny(for: """
     public enum Rules {
       //@ contract Reassigns, so it becomes a method.
-      //@ pure
       //@ verify
       //@ requires value >= 0
       //@ ensures \\result >= 0
@@ -866,7 +962,6 @@ func emitsTailCallsToValueReturningMethods() throws {
       }
 
       //@ contract Tries to call it.
-      //@ pure
       //@ verify
       //@ requires value >= 0
       //@ ensures \\result >= 0
@@ -886,7 +981,6 @@ func emitsLoopsWithTheInvariantsWrittenAboveThem() throws {
     for: """
       public enum Rules {
         //@ contract Counts how many values clear the bar.
-        //@ pure
         //@ verify
         //@ requires bar >= 0
         //@ ensures \\result >= 0
@@ -895,9 +989,9 @@ func emitsLoopsWithTheInvariantsWrittenAboveThem() throws {
           var index = 0
           var count = 0
           //@ invariant 0 <= index && index <= values.length
-          //@ invariant 0 <= count && count <= index
-          //@ decreases values.length - index
           while index < values.count {
+            //@ invariant 0 <= count && count <= index
+            //@ decreases values.length - index
             if values[index] >= bar {
               count = count + 1
             }
@@ -908,8 +1002,7 @@ func emitsLoopsWithTheInvariantsWrittenAboveThem() throws {
       }
       """
   )
-  // The directives live in comments inside the body, which swift-syntax carries as trivia — the
-  // Raw IR records them on the statement so they can reach here at all.
+  // Leading and body-prefix clauses describe the same loop and compose in source order.
   #expect(dafny.contains("while (index < |values|)"))
   #expect(dafny.contains("invariant (0 <= index)\n      invariant (index <= |values|)"))
   #expect(dafny.contains("invariant (0 <= count)\n      invariant (count <= index)"))
@@ -917,6 +1010,65 @@ func emitsLoopsWithTheInvariantsWrittenAboveThem() throws {
   // A loop forces the statement form, while indexing remains native Dafny syntax.
   #expect(dafny.contains("method Rules_countAtLeast"))
   #expect(dafny.contains("values[index]"))
+}
+
+@Test
+func givesTheEnclosingLoopPrecedenceAtTheNestedLoopAttachmentOverlap() throws {
+  let dafny = try emitDafny(
+    for: """
+      //@ verify
+      public func nested(_ limit: Int) -> Int {
+        var outer = 0
+        while outer < limit {
+          //@ invariant outer <= limit
+          while outer < limit {
+            //@ invariant outer >= 0
+            outer = outer + 1
+          }
+        }
+        return outer
+      }
+      """,
+    integerModel: .mathematical
+  )
+
+  let outerInvariant = dafny.range(of: "invariant (outer <= limit)")
+  let innerLoop = dafny.range(
+    of: "while (outer < limit)",
+    options: [],
+    range: dafny.range(of: "while (outer < limit)")!.upperBound..<dafny.endIndex
+  )
+  let innerInvariant = dafny.range(of: "invariant (outer >= 0)")
+  #expect(outerInvariant != nil)
+  #expect(innerLoop != nil)
+  #expect(innerInvariant != nil)
+  #expect(outerInvariant!.upperBound < innerLoop!.lowerBound)
+  #expect(innerLoop!.upperBound < innerInvariant!.lowerBound)
+}
+
+@Test
+func givesTheEnclosingFunctionPrecedenceForBodyPrefixDecreases() throws {
+  let dafny = try emitDafny(
+    for: """
+      //@ pure
+      //@ verify
+      public func countdown(_ limit: Int) -> Int {
+        //@ decreases limit
+        while limit < 0 {
+          //@ decreases 0 - limit
+          return limit
+        }
+        return limit
+      }
+      """,
+    integerModel: .mathematical
+  )
+
+  let functionMeasure = try #require(dafny.range(of: "decreases limit"))
+  let loop = try #require(dafny.range(of: "while (limit < 0)"))
+  let loopMeasure = try #require(dafny.range(of: "decreases (0 - limit)"))
+  #expect(functionMeasure.upperBound < loop.lowerBound)
+  #expect(loop.upperBound < loopMeasure.lowerBound)
 }
 
 @Test
@@ -1245,6 +1397,29 @@ func dispatchesInstanceMethodsAndComputedPropertiesOnTheirReceiver() throws {
 }
 
 @Test
+func emitsAComputedPropertyWithBodyPrefixAnnotations() throws {
+  let dafny = try emitDafny(
+    for: """
+      public struct Score {
+        public let total: Int
+
+        public var doubled: Int {
+          //@ pure
+          //@ verify
+          //@ ensures \\result == self.total * 2
+          return self.total * 2
+        }
+      }
+      """,
+    integerModel: .mathematical
+  )
+
+  #expect(dafny.contains("function Score_doubled(self: Score): int"))
+  #expect(dafny.contains("lemma Score_doubled_ensures(self: Score)"))
+  #expect(dafny.contains("ensures (Score_doubled(self) == (self.total * 2))"))
+}
+
+@Test
 func admitsStringsOnlyOverASCIIAndSaysSo() throws {
   let dafny = try emitDafny(
     for: """
@@ -1420,8 +1595,8 @@ func emitsRangeForLoopsAsCountedLoops() throws {
         //@ ensures \\result <= values.length
         public static func countAtLeast(values: [Int], bar: Int) -> Int {
           var count = 0
-          //@ invariant 0 <= count && count <= index
           for index in 0..<values.count {
+            //@ invariant 0 <= count && count <= index
             if values[index] >= bar {
               count = count + 1
             }

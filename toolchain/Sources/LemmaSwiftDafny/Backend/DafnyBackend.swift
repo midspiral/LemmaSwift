@@ -26,8 +26,15 @@ public struct DafnyBackend: Sendable {
     }
     let statementFormCallees = statementFormSymbols(in: module.functions)
     let knownDatatypes = Set(module.datatypes.map(\.qualifiedName))
+    let companionNames = companionLemmaNames(
+      functions: module.functions,
+      callableNames: callableNames,
+      datatypes: module.datatypes,
+      statementFormCallees: statementFormCallees
+    )
     var printer = DafnyFunctionPrinter(
       callableNames: callableNames,
+      companionNames: companionNames,
       knownDatatypes: knownDatatypes,
       datatypeFields: Dictionary(
         module.datatypes.map { ($0.qualifiedName, $0.fields) },
@@ -78,17 +85,49 @@ public struct DafnyBackend: Sendable {
   private func statementFormSymbols(
     in functions: [VerificationFunction]
   ) -> Set<String> {
-    var symbols = Set(functions.filter(\.body.requiresStatementForm).map(\.symbolID))
+    // `//@ pure` is the explicit escape hatch from method propagation: if its implementation
+    // needs statements it is emitted as `function by method`, which remains callable in specs.
+    var symbols = Set(
+      functions.filter { !$0.forcePure && $0.body.requiresStatementForm }.map(\.symbolID)
+    )
     var changed = true
     while changed {
       changed = false
-      for function in functions where !symbols.contains(function.symbolID) {
+      for function in functions
+      where !function.forcePure && !symbols.contains(function.symbolID)
+      {
         guard !function.body.calledSymbolIDs.isDisjoint(with: symbols) else { continue }
         symbols.insert(function.symbolID)
         changed = true
       }
     }
     return symbols
+  }
+
+  /// Companion lemmas are generated names, so they are freshened away from every user callable
+  /// and datatype name. A prime cannot occur in a Swift identifier, making this deterministic
+  /// without perturbing any user-facing mapping.
+  private func companionLemmaNames(
+    functions: [VerificationFunction],
+    callableNames: [String: String],
+    datatypes: [VerificationDatatype],
+    statementFormCallees: Set<String>
+  ) -> [String: String] {
+    var taken = Set(callableNames.values)
+    taken.formUnion(datatypes.compactMap { DafnyIdentifier.mangled($0.qualifiedName) })
+    var result: [String: String] = [:]
+    for function in functions {
+      let shape = function.dafnyDeclarationShape(statementFormCallees: statementFormCallees)
+      guard shape == .function || shape == .functionByMethod,
+        !function.contract.ensures.isEmpty,
+        let callableName = callableNames[function.symbolID]
+      else { continue }
+      var candidate = "\(callableName)_ensures"
+      while taken.contains(candidate) { candidate += "'" }
+      taken.insert(candidate)
+      result[function.symbolID] = candidate
+    }
+    return result
   }
 
   /// Names the sources the module was built from, so a proof file can be traced back without

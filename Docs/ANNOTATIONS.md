@@ -8,28 +8,69 @@ Annotations are `//@` comments. Where they may be written decides what they may 
 |---|---|---|
 | `//@ contract` | prose | what the declaration is for. Documentation; never proved. |
 | `//@ verify` | — | prove this declaration. Without it, contracts are documentation. |
-| `//@ pure` | — | declares freedom from effects. |
+| `//@ pure` | — | keep the declaration logically callable. An imperative implementation becomes a Dafny `function by method`. |
 | `//@ extern` | — | trusted: the contract is taken as an axiom and nothing implements it here. |
 | `//@ requires` | expression | a precondition callers must establish. |
 | `//@ ensures` | expression | a postcondition this declaration promises. `\result` names the return value. |
 | `//@ decreases` | integer expression | a measure that strictly decreases on every recursive call. |
+| `//@ type` | `name int\|nat` | refine an `Int` parameter, result, or `let`/`var` local to Dafny `int` or `nat`. Use `\result` for the result. |
 
 ## On a statement, inside a body
 
 | directive | argument | meaning |
 |---|---|---|
-| `//@ invariant` | expression | holds before and after every iteration of the loop below. |
-| `//@ decreases` | expression | a measure that strictly decreases, proving the loop below terminates. Optional: Dafny infers one for many loops. |
+| `//@ invariant` | expression | holds before and after every iteration of its loop. |
+| `//@ decreases` | expression | a measure that strictly decreases, proving its `while` loop terminates. Optional: Dafny infers one for many loops. |
 | `//@ assert` | expression | a claim the prover must discharge at this point. |
 | `//@ assume` | expression | a claim taken on trust at this point. Emitted as an axiom. |
 
-Statement directives attach to the statement immediately below them. A blank line breaks the
-attachment, and an unattached `//@` comment is reported rather than ignored.
+`assert` and `assume` attach to the statement immediately below them and execute as proof steps
+before it. A blank line breaks attachment, and an unattached `//@` comment is reported rather than
+ignored.
 
-## Placement rules
+## Placement and attachment
 
-A directive above a declaration and one at the top of its body are mutually exclusive — mixing
-them is an error rather than a merge, so there is never a question of which set applies.
+Declaration directives may be written immediately above the declaration or as the uninterrupted
+annotation prefix at the start of its body. Both placements are permanent input forms. If both are
+used, their clauses compose in source order: declaration-leading clauses first, then body-prefix
+clauses. Duplicate singleton directives and duplicate `type` targets remain errors. `extern` is
+the exception: it is valid only above a bodyless protocol requirement.
+
+Loop `invariant` and `decreases` clauses likewise work immediately before a `while`/`for`, at the
+uninterrupted start of its braced body, or split across both placements. Invariants compose;
+writing two decreases measures for one loop is an error. A `for` loop refuses an explicit
+decreases measure because its range already supplies termination.
+
+At an exact nested-construct boundary, the enclosing construct owns its body-prefix annotations.
+This is LemmaScript's rule and removes the otherwise unavoidable ambiguity:
+
+```swift
+while outer < limit {
+  //@ invariant outer <= limit   // outer loop
+  while inner < limit {
+    //@ invariant inner <= limit // inner loop
+    // ...
+  }
+}
+```
+
+The same rule makes `decreases` at the beginning of a function apply to recursive calls even when
+the first statement is a loop. Put that loop's measure at the start of the loop body. Away from
+such an overlap, before-construct and body-prefix placement mean the same thing.
+
+## Integer refinements
+
+`Int` normally emits as Dafny `int`. A declaration-wide refinement changes the Dafny binding:
+
+```swift
+//@ type start nat
+//@ type \result nat
+```
+
+`nat` is Dafny's nonnegative integer type; `int` is the explicit unbounded integer spelling.
+Targets may be parameters, `let`/`var` local bindings anywhere in the declaration, or `\result`.
+A target must exist and must have Swift type `Int`; misspelled, duplicate, or non-`Int` targets are
+errors, never ignored. The refinement does not change Swift's runtime type.
 
 ## The specification dialect
 
@@ -39,7 +80,10 @@ Contract expressions are not Swift. They read close to it, with these difference
   executable integer model
 - `==>` implies, `<==>` iff — both right-associative
 - `\result` is the return value, and exists only in `ensures`
-- `forall(i, body)` / `exists(i, body)` quantify over integers
+- `forall(i, body)` / `exists(i, body)` quantify over `int` by default
+- `forall(i: nat, body)` / `exists(i: int, body)` use an explicit shared binder type
+- `===` and `!==` are the shared equality spellings; `==` and `!=` are accepted aliases and
+  normalize to the same syntax tree
 - `nil` and `undefined` both mean absence
 - decimal integer literals may use Swift-style separators, such as `100_000_000`
 - `.length` and `.count` both mean size

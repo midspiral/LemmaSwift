@@ -11,7 +11,7 @@ struct SpecificationLexer {
     "<==>", "!==", "===", "==>", "=>", "<<", "<=", ">=", "&&", "||", "==", "!=",
   ]
 
-  private static let singleSymbols = "()[],.!<>+-*/%&"
+  private static let singleSymbols = "()[],:.!<>+-*/%&"
 
   init(source: String) {
     bytes = Array(source.utf8)

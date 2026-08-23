@@ -35,7 +35,7 @@ func resolvesPureScalarContractsAndLowersOverflowChecks() throws {
   let verification = try #require(lowered.module)
   #expect(verification.integerModel == .mathematical)
   let verificationFunction = try #require(verification.functions.first)
-  guard case .local(_, _, _, let initializer, _) = verificationFunction.body[0],
+  guard case .local(_, _, _, _, let initializer, _) = verificationFunction.body[0],
     case .binary(_, _, _, let requiresOverflowCheck, _) = initializer.kind
   else {
     Issue.record("Expected the local initializer to retain its checked arithmetic semantics.")
@@ -183,7 +183,7 @@ func preservesSourceDeclarationOrderWithinDeterministicFileOrder() throws {
 
   let typed = try SemanticResolver().resolveOrThrow(raw)
   #expect(typed.sourceFiles.map(\.sourcePath) == ["Alpha.swift", "Zeta.swift"])
-  #expect(typed.schemaVersion == 6)
+  #expect(typed.schemaVersion == 7)
   #expect(
     typed.functions.map(\.symbolID) == [
       "Core::zeta(_:Int)", "Core::alpha(_:Int)", "Core::omega(_:Int)",
@@ -198,7 +198,7 @@ func preservesSourceDeclarationOrderWithinDeterministicFileOrder() throws {
 
   let verification = try VerificationLowerer().lowerOrThrow(typed)
   #expect(verification.sourceFiles.map(\.sourcePath) == ["Alpha.swift", "Zeta.swift"])
-  #expect(verification.schemaVersion == 7)
+  #expect(verification.schemaVersion == 8)
   #expect(
     verification.functions.map(\.symbolID) == [
       "Core::zeta(_:Int)", "Core::alpha(_:Int)", "Core::omega(_:Int)",

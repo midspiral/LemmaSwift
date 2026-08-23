@@ -43,7 +43,12 @@ public struct VerificationLowerer: Sendable {
               symbolID: datatype.symbolID,
               qualifiedName: datatype.qualifiedName,
               fields: datatype.fields.map {
-                VerificationParameter(name: $0.localName, type: lower($0.type), span: $0.span)
+                VerificationParameter(
+                  name: $0.localName,
+                  type: lower($0.type),
+                  integerType: $0.integerType,
+                  span: $0.span
+                )
               },
               span: datatype.span
             )
@@ -101,15 +106,22 @@ public struct VerificationLowerer: Sendable {
       symbolID: function.symbolID,
       qualifiedName: function.qualifiedName,
       parameters: function.parameters.map {
-        VerificationParameter(name: $0.localName, type: lower($0.type), span: $0.span)
+        VerificationParameter(
+          name: $0.localName,
+          type: lower($0.type),
+          integerType: $0.integerType,
+          span: $0.span
+        )
       },
       returnType: lower(function.returnType),
+      returnIntegerType: function.returnIntegerType,
       contract: VerificationContract(
         requires: requires,
         ensures: ensures,
         decreases: decreases
       ),
       body: body,
+      forcePure: function.forcePure,
       isTrusted: function.isTrusted,
       sourcePath: function.sourcePath,
       sourceHash: function.sourceHash,

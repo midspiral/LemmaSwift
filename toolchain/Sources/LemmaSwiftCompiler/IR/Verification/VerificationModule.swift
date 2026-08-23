@@ -12,7 +12,7 @@ public enum VerificationDeclaration: Codable, Equatable, Sendable {
 /// One lowering run's whole program. Source files use a deterministic path order and
 /// declarations preserve their source order within that file sequence.
 public struct VerificationModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 7
+  public static let schemaVersion = 8
 
   public let schemaVersion: Int
   public let name: String
@@ -86,8 +86,11 @@ public struct VerificationFunction: Codable, Equatable, Sendable {
   public let qualifiedName: String
   public let parameters: [VerificationParameter]
   public let returnType: VerificationType
+  public let returnIntegerType: IntegerVerificationType?
   public let contract: VerificationContract
   public let body: [VerificationStatement]
+  /// Whether `//@ pure` requires a statement-shaped implementation to retain function form.
+  public let forcePure: Bool
   /// Whether this callable is verified or merely trusted. A trusted callable has no body: its
   /// contract is taken as an axiom, so every caller must still discharge its preconditions while
   /// nothing ever checks that the implementation honours its postconditions.
@@ -105,8 +108,10 @@ public struct VerificationFunction: Codable, Equatable, Sendable {
     qualifiedName: String,
     parameters: [VerificationParameter],
     returnType: VerificationType,
+    returnIntegerType: IntegerVerificationType? = nil,
     contract: VerificationContract,
     body: [VerificationStatement],
+    forcePure: Bool = false,
     isTrusted: Bool = false,
     declaredThrows: Bool = false,
     declaredAsync: Bool = false,
@@ -120,8 +125,10 @@ public struct VerificationFunction: Codable, Equatable, Sendable {
     self.qualifiedName = qualifiedName
     self.parameters = parameters
     self.returnType = returnType
+    self.returnIntegerType = returnIntegerType
     self.contract = contract
     self.body = body
+    self.forcePure = forcePure
     self.isTrusted = isTrusted
     self.declaredThrows = declaredThrows
     self.declaredAsync = declaredAsync
@@ -156,11 +163,18 @@ public struct VerificationContract: Codable, Equatable, Sendable {
 public struct VerificationParameter: Codable, Equatable, Sendable {
   public let name: String
   public let type: VerificationType
+  public let integerType: IntegerVerificationType?
   public let span: SourceSpan
 
-  public init(name: String, type: VerificationType, span: SourceSpan) {
+  public init(
+    name: String,
+    type: VerificationType,
+    integerType: IntegerVerificationType? = nil,
+    span: SourceSpan
+  ) {
     self.name = name
     self.type = type
+    self.integerType = integerType
     self.span = span
   }
 }
@@ -213,6 +227,7 @@ public indirect enum VerificationStatement: Codable, Equatable, Sendable {
   case local(
     name: String,
     type: VerificationType,
+    integerType: IntegerVerificationType?,
     isMutable: Bool,
     initializer: VerificationExpression,
     span: SourceSpan

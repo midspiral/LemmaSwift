@@ -1,5 +1,5 @@
 import LemmaSwiftCompiler
-import LemmaSwiftDafny
+@testable import LemmaSwiftDafny
 import Testing
 
 private let span = SourceSpan(
@@ -11,6 +11,37 @@ private let span = SourceSpan(
 @Test
 func pinsTheDafnyReleaseItEmitsFor() {
   #expect(DafnyBackend.supportedDafnyVersion == "4.11.0")
+}
+
+@Test
+func sharedPreludeDefinitionsMatchLemmaScriptNamesAndContracts() {
+  var requirements = DafnyPreludeRequirements()
+  requirements.requireOptional()
+  requirements.requireTruncatingDivision()
+  requirements.requireTruncatingRemainder()
+
+  let prelude = DafnyPrelude.render(requirements)
+  #expect(prelude.contains("datatype Option<T> = None | Some(value: T)"))
+  #expect(prelude.contains(
+    """
+    function JSTruncDiv(a: int, b: int): int
+      requires b != 0
+    {
+      var q := (if a < 0 then -a else a) / (if b < 0 then -b else b);
+      if (a < 0) != (b < 0) then -q else q
+    }
+    """
+  ))
+  #expect(prelude.contains(
+    """
+    function JSRem(a: int, b: int): int
+      requires b != 0
+    {
+      var r := (if a < 0 then -a else a) % (if b < 0 then -b else b);
+      if a < 0 then -r else r
+    }
+    """
+  ))
 }
 
 @Test

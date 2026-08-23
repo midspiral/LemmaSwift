@@ -4,7 +4,7 @@
 // statement, expression and type grammars live in sibling files.
 
 struct RawBodyParser {
-  private let tokens: [ParsedToken]
+  private var tokens: [ParsedToken]
   private var index = 0
 
   init(body: RawBody) throws {
@@ -86,6 +86,22 @@ struct RawBodyParser {
     if !isAtEnd { index += 1 }
   }
 
+  /// Removes and returns loop clauses attached to the first statement inside a loop body. Other
+  /// annotations stay on that statement: an `assert` at loop entry is still a proof step there,
+  /// while `invariant` and `decreases` describe the enclosing loop in LemmaScript placement.
+  ///
+  /// This rule also resolves the otherwise ambiguous nested-loop boundary. When the first body
+  /// statement is itself a loop, its leading loop clauses belong to the enclosing loop. Clauses
+  /// for the nested loop can be written as the nested body's prefix. This is LemmaScript's
+  /// attachment rule and lets its nested-loop annotations paste without edits.
+  mutating func takeLoopBodyPrefixDirectives() -> [RawAnnotation] {
+    guard index < tokens.count else { return [] }
+    let loopDirectives = tokens[index].annotations.filter(\.kind.isLoopClause)
+    guard !loopDirectives.isEmpty else { return [] }
+    tokens[index].annotations.removeAll { $0.kind.isLoopClause }
+    return loopDirectives
+  }
+
   @discardableResult
   mutating func consumeIf(_ text: String) -> Bool {
     guard currentText == text else { return false }
@@ -154,4 +170,8 @@ struct ParsedToken: Sendable {
   /// The `//@` directives written above the statement this token begins. Carried on the token
   /// because the parser reads a flat token stream, and this is where a statement starts.
   var annotations: [RawAnnotation] = []
+}
+
+private extension AnnotationKind {
+  var isLoopClause: Bool { self == .invariant || self == .decreases }
 }

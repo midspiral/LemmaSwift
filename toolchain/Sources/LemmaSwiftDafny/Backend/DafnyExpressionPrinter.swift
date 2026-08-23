@@ -96,12 +96,11 @@ struct DafnyExpressionPrinter {
     case .binary(let operation, let left, let right, _, _):
       return try render(operation, left: left, right: right)
 
-    case .quantifier(let quantifier, let binder, let body):
-      // The binder is an unbounded `int`: a quantified index is not a value the program holds,
-      // and the body bounds it itself. Parenthesised because Dafny's `::` extends as far right
-      // as it can, which would otherwise swallow a following conjunct.
+    case .quantifier(let quantifier, let binder, let binderType, let body):
+      // Parenthesised because Dafny's `::` extends as far right as it can, which would otherwise
+      // swallow a following conjunct.
       let keyword = quantifier == .forAll ? "forall" : "exists"
-      return "(\(keyword) \(binder): int :: \(try render(body)))"
+      return "(\(keyword) \(binder): \(binderType.rawValue) :: \(try render(body)))"
 
     case .fieldAccess(let base, let field):
       // A Swift struct becomes a datatype with one constructor, so its stored properties are

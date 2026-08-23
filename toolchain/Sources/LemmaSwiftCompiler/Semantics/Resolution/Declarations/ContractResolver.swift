@@ -19,7 +19,7 @@ struct ContractResolver {
     var decreases: TypedExpression?
     for annotation in annotations.sorted(by: Self.annotationOrder) {
       switch annotation.kind {
-      case .contract, .verify, .pure:
+      case .contract, .verify, .pure, .type:
         continue
       case .requires, .ensures:
         guard let specification = annotation.expression else {
@@ -165,7 +165,13 @@ extension ParsedExpression {
       else {
         return .unsupported("A quantifier needs one binder and one body.", span)
       }
-      return .quantifier(quantifier, binder, fromSpecification(body, span: span), span)
+      return .quantifier(
+        quantifier,
+        binder: binder,
+        binderType: expression.binderType,
+        body: fromSpecification(body, span: span),
+        span: span
+      )
     case .lambda:
       return .unsupported("Lambdas are outside the verified subset.", span)
     }

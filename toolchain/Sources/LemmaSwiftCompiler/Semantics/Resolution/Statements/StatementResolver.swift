@@ -111,7 +111,12 @@ struct StatementResolver {
     guard types.requireType(typedInitializer.type, equals: type, span: typedInitializer.span) else { return nil }
     context.bindings[name] = LocalBinding(type: type, isMutable: isMutable, span: span)
     let local = TypedLocalDeclaration(
-      name: name, type: type, isMutable: isMutable, initializer: typedInitializer, span: span
+      name: name,
+      type: type,
+      integerType: context.integerRefinements[name],
+      isMutable: isMutable,
+      initializer: typedInitializer,
+      span: span
     )
     return .local(local)
   }

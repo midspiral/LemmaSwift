@@ -42,6 +42,12 @@ Configure `integerModel = "mathematical"` or `integerModel = "swiftChecked"` in 
 helpers never appear in author-written `requires`, `ensures`, invariants, proof steps, or decreases
 clauses. Fixed-width bitwise operations retain their Swift bit-pattern semantics in both profiles.
 
+Within either profile, `//@ type name nat` refines an `Int` parameter or `let`/`var` local to Dafny
+`nat`, and `//@ type \result nat` refines the result. `int` is also accepted explicitly. The target
+must be a real Swift `Int` binding; unknown targets, duplicate refinements, and refinements of
+other Swift types are rejected. This is a verification type refinement, not a change to the Swift
+declaration.
+
 Division and remainder follow Swift, not Dafny. Dafny's `/` is Euclidean; Swift's truncates toward
 zero, so `-7 / 2` is `-3` here and `-4` there. Mathematical mode uses `JSTruncDiv` and `JSRem`;
 checked mode additionally proves the bounded Swift execution cannot divide by zero or overflow at
@@ -79,15 +85,23 @@ inside their Swift types across a loop. Mathematical mode omits those range inva
 profiles, authors still write `//@ invariant` for algorithm-specific facts connecting progress,
 inputs, and result.
 
+Loop clauses can be written immediately before the loop or as the uninterrupted prefix inside its
+body, and clauses from both placements compose. At a nested-loop overlap, comments before the
+first inner loop belong to the enclosing loop; put the inner clauses inside the inner body. This
+matches LemmaScript's attachment rule. The same enclosing-construct precedence makes a
+function-body-prefix `decreases` recursive rather than a clause on a first-statement loop.
+
 Top-level `&&` in a `requires`, `ensures`, or invariant expression becomes separate ordered Dafny
 clauses. Conjunctions nested inside implication, quantification, disjunction, or negation are not
 split.
 
-A body that reassigns a local or loops is emitted as a Dafny `method` rather than a `function`.
-A value-returning method can be called as a whole local initializer, assignment, or return; its
-callers become methods as needed. A nested method call is rejected rather than reordered. Only a
-Dafny `function` can be named in a contract, so method-form declarations still cannot be called
-from another declaration's specification.
+An expression-convertible body is emitted as a Dafny `function`. A statement-shaped body normally
+becomes a `method`; a value-returning method can be called as a whole local initializer,
+assignment, or return, and its callers become methods as needed. A nested method call is rejected
+rather than reordered. If the declaration carries `//@ pure`, a statement-shaped implementation
+instead becomes `function ... by method`, so it remains callable in specifications. Its logical
+body is an additions-only proof-workspace slot. Author-written pure-function postconditions are
+emitted on a deterministic `<name>_ensures` companion lemma, following LemmaScript.
 
 In both integer profiles, `append` emits direct Dafny sequence concatenation. Mathematical mode
 has no `Int.max` length obligation. In `swiftChecked`, a generated assertion immediately before
@@ -117,10 +131,17 @@ Written in the specification dialect, not in Swift:
 - `//@ requires`, `//@ ensures`, `\result`
 - declaration-level `//@ decreases` for recursion
 - `==>` (implies) and `<==>` (iff), both right-associative
-- `forall(binder, body)` and `exists(binder, body)` over integers
+- `===` / `!==`, with `==` / `!=` as aliases that normalize to the same operators
+- `forall(binder, body)` and `exists(binder, body)` over `int`
+- typed binders such as `forall(index: nat, body)` and `exists(value: int, body)`
 - `nil` and `undefined` both mean absence
+- `.count` and `.length` both mean sequence length
 - decimal integer literals may use Swift-style separators, such as `100_000_000`
 - comparisons do not chain: `a == b < c` is rejected, `a == (b < c)` is not
+
+Declaration contracts, flags, and type refinements may be immediately above a declaration or at
+the uninterrupted beginning of its body. The two placements compose; neither is a migration-only
+dialect.
 
 ## Trust
 

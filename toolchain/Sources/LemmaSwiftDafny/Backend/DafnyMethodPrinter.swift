@@ -6,6 +6,9 @@ import LemmaSwiftCompiler
 
 struct DafnyMethodPrinter {
   let resultName: String
+  /// Non-nil inside `function by method`, whose implementation has no named out-parameter.
+  /// A returned method call therefore needs a local before it can be returned as a value.
+  let byMethodResultType: String?
   let knownDatatypes: Set<String>
   let datatypeFields: [String: [VerificationParameter]]
   var printer: DafnyExpressionPrinter
@@ -38,9 +41,11 @@ struct DafnyMethodPrinter {
     mutableLocals: inout [String: VerificationType]
   ) throws -> String {
     switch statement {
-    case .local(let name, let type, let isMutable, let initializer, let span):
+    case .local(let name, let type, let integerType, let isMutable, let initializer, let span):
       register(type)
-      guard let spelling = DafnyType.spelling(of: type, known: knownDatatypes) else {
+      guard let spelling = integerType?.rawValue
+        ?? DafnyType.spelling(of: type, known: knownDatatypes)
+      else {
         throw DafnyBackendError.unsupportedType(
           description: DafnyType.description(of: type), span: span
         )
@@ -94,6 +99,11 @@ struct DafnyMethodPrinter {
         )
       }
       if let call = try printer.renderStatementFormCall(value) {
+        if let resultType = byMethodResultType {
+          return "\(indent)var \(resultName): \(resultType);\n"
+            + "\(indent)\(resultName) := \(call);\n"
+            + "\(indent)return \(resultName);\n"
+        }
         return "\(indent)\(resultName) := \(call);\n\(indent)return;\n"
       }
       // Dafny assigns the single out-parameter from the return expression. Keeping the source

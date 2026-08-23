@@ -14,7 +14,11 @@ extension SpecificationExpressionParser {
       case .symbol("."):
         expression = try parseMemberAccess(of: expression)
       case .symbol("("):
-        expression = try parseCall(of: expression)
+        if isQuantifierName(expression) {
+          expression = try parseQuantifier(of: expression)
+        } else {
+          expression = try parseCall(of: expression)
+        }
       case .symbol("["):
         expression = try parseSubscript(of: expression)
       default:
@@ -54,9 +58,47 @@ extension SpecificationExpressionParser {
     let arguments = try parseCallArguments()
     let close = try consume(symbol: ")")
 
-    return makeCall(
-      callee: callee,
-      arguments: arguments,
+    return SpecificationExpression(
+      kind: .call,
+      children: [callee] + arguments,
+      span: RelativeSourceSpan(startUTF8Offset: start, endUTF8Offset: close.end)
+    )
+  }
+
+  /// Parses the shared `forall(name (: type)?, body)` and `exists(...)` grammar directly. A
+  /// typed binder is not an expression, so trying to route it through ordinary call arguments
+  /// would either discard the type or make `:` look like a binary operator.
+  private mutating func parseQuantifier(of callee: SpecificationExpression) throws
+    -> SpecificationExpression
+  {
+    let start = callee.span.startUTF8Offset
+    let name = callee.value ?? "<missing>"
+    advance()
+    let binderToken = current
+    guard case .identifier(let binder) = binderToken.kind else {
+      throw error("Expected quantifier binder", at: binderToken.start)
+    }
+    advance()
+
+    var binderType: String?
+    if consumeIf(symbol: ":") != nil {
+      let typeToken = current
+      guard case .identifier(let spelling) = typeToken.kind else {
+        throw error("Expected quantifier binder type after ':'", at: typeToken.start)
+      }
+      binderType = spelling
+      advance()
+    }
+
+    _ = try consume(symbol: ",")
+    let body = try parseExpression(minimumPrecedence: 0)
+    let close = try consume(symbol: ")")
+    return SpecificationExpression(
+      kind: .quantifier,
+      value: name,
+      names: [binder],
+      binderType: binderType,
+      children: [body],
       span: RelativeSourceSpan(startUTF8Offset: start, endUTF8Offset: close.end)
     )
   }
@@ -87,54 +129,10 @@ extension SpecificationExpressionParser {
     )
   }
 
-  /// Recognises `forall(binder, body)` / `exists(binder, body)` and builds a quantifier;
-  /// anything else stays an ordinary call node.
-  private func makeCall(
-    callee: SpecificationExpression,
-    arguments: [SpecificationExpression],
-    span: RelativeSourceSpan
-  ) -> SpecificationExpression {
-    if let quantifier = quantifierForm(callee: callee, arguments: arguments) {
-      return SpecificationExpression(
-        kind: .quantifier,
-        value: quantifier.name,
-        names: [quantifier.binder],
-        children: [quantifier.body],
-        span: span
-      )
-    }
-
-    return SpecificationExpression(
-      kind: .call,
-      children: [callee] + arguments,
-      span: span
-    )
-  }
-
-  /// Nil for every call that is not a quantifier. A quantifier is spelled as a call whose
-  /// callee is the bare name `forall` or `exists` and whose first argument is the single
-  /// bound identifier — a shadowed local of that name would still parse as a quantifier.
-  private func quantifierForm(
-    callee: SpecificationExpression,
-    arguments: [SpecificationExpression]
-  ) -> QuantifierForm? {
-    guard callee.kind == .identifier,
-      let name = callee.value,
-      Self.quantifierNames.contains(name),
-      arguments.count == 2,
-      arguments[0].kind == .identifier,
-      let binder = arguments[0].value
-    else { return nil }
-
-    return QuantifierForm(name: name, binder: binder, body: arguments[1])
+  private func isQuantifierName(_ expression: SpecificationExpression) -> Bool {
+    expression.kind == .identifier
+      && Self.quantifierNames.contains(expression.value ?? "")
   }
 
   private static let quantifierNames: Set<String> = ["forall", "exists"]
-}
-
-/// A call that turned out to be a quantifier, decomposed into the parts the node needs.
-private struct QuantifierForm {
-  let name: String
-  let binder: String
-  let body: SpecificationExpression
 }

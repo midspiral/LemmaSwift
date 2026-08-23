@@ -57,9 +57,16 @@ struct ExpressionResolver {
     case .dictionaryLiteral(_, let span):
       return unimplemented("A dictionary literal", span: span)
 
-    case .quantifier(let quantifier, let binder, let body, let span):
+    case .quantifier(let quantifier, let binder, let binderType, let body, let span):
       return resolveQuantifier(
-        quantifier, binder: binder, body: body, span: span, expected: expected, context: &context)
+        quantifier,
+        binder: binder,
+        binderType: binderType,
+        body: body,
+        span: span,
+        expected: expected,
+        context: &context
+      )
     case .call(let callee, let arguments, let span):
       return resolveCall(
         callee: callee, arguments: arguments, span: span, expected: expected, context: &context)
@@ -353,6 +360,7 @@ extension ExpressionResolver {
   fileprivate func resolveQuantifier(
     _ quantifier: ParsedQuantifier,
     binder: String,
+    binderType spelling: String?,
     body: ParsedExpression,
     span: SourceSpan,
     expected: SemanticType?,
@@ -368,6 +376,15 @@ extension ExpressionResolver {
     }
     guard types.requireExpected(.boolean, expected: expected, span: span) else { return nil }
 
+    guard let binderType = IntegerVerificationType(rawValue: spelling ?? "int") else {
+      sink.diagnostic(
+        code: "semantic.quantifier.unsupported-binder-type",
+        message: "Quantifier binder type '\(spelling ?? "")' is unsupported; use 'int' or 'nat'.",
+        span: span
+      )
+      return nil
+    }
+
     let shadowed = context.bindings[binder]
     context.bindings[binder] = LocalBinding(type: .swiftInt, isMutable: false, span: span)
     defer { context.bindings[binder] = shadowed }
@@ -379,6 +396,7 @@ extension ExpressionResolver {
       kind: .quantifier(
         quantifier == .forAll ? .forAll : .exists,
         binder: binder,
+        binderType: binderType,
         body: typedBody
       ),
       type: .boolean,

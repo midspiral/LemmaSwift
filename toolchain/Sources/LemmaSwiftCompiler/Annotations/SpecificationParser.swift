@@ -96,9 +96,16 @@ struct SpecificationExpressionParser {
     left: SpecificationExpression,
     right: SpecificationExpression
   ) -> SpecificationExpression {
-    SpecificationExpression(
+    // LemmaScript carries one canonical equality spelling in its Raw AST. Keep Swift-friendly
+    // aliases at the surface, but do not let them create a second downstream syntax tree.
+    let normalizedOperation = switch operation {
+    case "==": "==="
+    case "!=": "!=="
+    default: operation
+    }
+    return SpecificationExpression(
       kind: .binary,
-      value: operation,
+      value: normalizedOperation,
       children: [left, right],
       span: RelativeSourceSpan(
         startUTF8Offset: left.span.startUTF8Offset,

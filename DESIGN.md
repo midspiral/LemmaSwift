@@ -137,13 +137,14 @@ declaration's body syntax into Raw IR so no later stage needs swift-syntax.
 
 Three things happen here and nowhere else:
 
-1. **Annotation attachment.** `//@` comment blocks bind to exactly one declaration or
-   statement. Three placements exist: `declarationLeading` (canonical), `bodyPrefix` (the
-   LemmaScript migration dialect), and `statementLeading` — the last is what carries a loop's
-   `invariant`/`decreases` and an inline `assert`/`assume`
+1. **Annotation attachment.** `//@` comment blocks bind to exactly one construct or proof point.
+   Three placements exist: `declarationLeading`, permanent `bodyPrefix`, and `statementLeading`.
+   Declaration-leading and body-prefix clauses compose for the same declaration; loop clauses
+   likewise compose before and inside a loop. At a nested boundary, the enclosing construct owns
+   its body prefix, matching LemmaScript. Statement-leading carries inline `assert`/`assume`
    ([Annotations/RawAnnotation.swift](toolchain/Sources/LemmaSwiftCompiler/Annotations/RawAnnotation.swift)).
-   Detached, duplicated, mixed-placement, and malformed blocks are errors.
-2. **Attachment rules.** Six rules run in a fixed order and every violation is reported —
+   Detached, duplicated, multiply-defined singleton, and malformed blocks are errors.
+2. **Attachment rules.** Seven rules run in a fixed order and every violation is reported —
    validation never stops at the first failure, because an author fixing one misuse should see
    all of them in one run
    ([Annotations/AnnotationRules.swift](toolchain/Sources/LemmaSwiftSwiftFrontend/Annotations/AnnotationRules.swift)).
@@ -174,12 +175,14 @@ different propositions
 ([Annotations/SpecificationParser.swift](toolchain/Sources/LemmaSwiftCompiler/Annotations/SpecificationParser.swift)).
 
 The grammar is versioned as `specificationLanguageVersion` on every Raw source file
-(currently `"lemmaswift-spec-0.1"`), which is the compatibility gate for contract text.
+(currently `"lemmaswift-spec-0.2"`), which is the compatibility gate for contract text. Version
+0.2 adds typed `int`/`nat` quantifier binders, equality-alias normalization, and the shared
+conformance corpus under `examples/Comparison`.
 
 ### 3.3 Raw IR
 
 Swift-shaped, source-accurate, no resolved semantics. `Codable`, versioned
-(`RawSourceFile.schemaVersion == 2`), deterministic under encoding, inspectable via
+(`RawSourceFile.schemaVersion == 3`), deterministic under encoding, inspectable via
 `lemmaswift extract`, and composed of expression nodes rather than opaque strings
 ([IR/Raw/](toolchain/Sources/LemmaSwiftCompiler/IR/Raw/)).
 
@@ -228,7 +231,7 @@ A module is produced only when no error was recorded; warnings are tolerated, on
 ### 3.5 Verification lowering → Verification IR
 
 Turns resolved Swift semantics into backend-neutral IR
-([Lowering/](toolchain/Sources/LemmaSwiftCompiler/Lowering/), module schema version 7). The
+([Lowering/](toolchain/Sources/LemmaSwiftCompiler/Lowering/), module schema version 8). The
 module carries `VerificationIntegerModel`, so a backend cannot accidentally emit a proof without
 knowing whether overflow safety is in scope. `VerificationDeclaration` keeps datatypes and
 callables in the same mixed sequence as Typed IR, so lowering cannot discard their relative source
@@ -256,15 +259,18 @@ Maps Verification IR to Dafny 4 text. The mapping:
 | `String` | `string`, admitted only over ASCII — stated as a per-element `< 128` obligation |
 | struct | `datatype Name = Name(field: T, …)` |
 | function body that is one expression | `function` |
-| body with reassignment, append, or a loop | `method … returns (res: T)`; `res'` when `res` would collide |
+| imperative body without `pure` | `method … returns (res: T)`; `res'` when `res` would collide |
+| imperative body with `//@ pure` | `function ... by method`, plus a deterministic companion lemma for authored postconditions |
 | `//@ assert` / `//@ assume` | `assert …;` / `assume {:axiom} …;` |
 | `//@ extern` | `function {:axiom}` with contracts and no body |
 
 Five shape decisions carry weight:
 
-- **Function form is preferred over method form.** A Dafny `function` is callable from a
-  contract; a `method` is not. The emitter uses a method only when the body requires it
-  (`requiresStatementForm`), and it rewrites the early-return shape Swift is actually written in
+- **Declaration shape preserves explicit purity.** A Dafny `function` is callable from a
+  contract; a `method` is not. The emitter uses a method when an unmarked body requires statement
+  form (`requiresStatementForm`), while an explicitly pure statement body becomes `function by
+  method`. Pure authored postconditions move to a fresh `<name>_ensures` companion lemma. The
+  emitter rewrites the early-return shape Swift is actually written in
   — `if cond { return a }; return b` — into an `if/then/else` expression when every path in the
   taken branch returns
   ([Backend/DafnyStatementShapes.swift](toolchain/Sources/LemmaSwiftDafny/Backend/DafnyStatementShapes.swift)).
@@ -432,11 +438,11 @@ Four independently versioned schemas, so one can move without forcing the others
 
 | Schema | Version | Defined in |
 |---|---|---|
-| Raw IR | 2 | `RawSourceFile.schemaVersion` |
-| Typed IR | 6 | `TypedModule.schemaVersion` |
-| Verification IR | 7 | `VerificationModule.schemaVersion` |
+| Raw IR | 3 | `RawSourceFile.schemaVersion` |
+| Typed IR | 7 | `TypedModule.schemaVersion` |
+| Verification IR | 8 | `VerificationModule.schemaVersion` |
 | Proof manifest | 2 | `ProofManifestConstants.schemaVersion` |
-| Specification language | `lemmaswift-spec-0.1` | `RawSourceFile.specificationLanguageVersion` |
+| Specification language | `lemmaswift-spec-0.2` | `RawSourceFile.specificationLanguageVersion` |
 
 Manifest rows carry five hashes, each answering a different staleness question:
 
@@ -471,7 +477,7 @@ so a renderer's formatting habits cannot make an unchanged proof look stale.
 | Types | `Character`, `UUID`, `Dictionary`, `[K: V]` | `eligibility.type.*`, `eligibility.dictionary` |
 | Body syntax (38 node kinds) | closures, `for`/`repeat`, `try`/`throw`/`do`, `defer`, casts, force-unwrap, generics, key paths, macros, `#if`, regex, floats, `await`, ownership | `eligibility.syntax.<swiftSyntaxKind>` |
 | Contract members | `.trim`, `.toUpperCase`, `.charCodeAt` | `eligibility.spec-member.*` |
-| Attachment | duplicate, detached, mixed placement, `verify` + `extern` | `annotation.*` |
+| Attachment | duplicate, detached, conflicting singleton, `verify` + `extern` | `annotation.*` |
 | Resolution | unknown symbol, arity/label mismatch, duplicate symbol ID, mixed modules | `semantic.*` |
 | Emission | unsupported type/statement/expression, callee outside module, name collision | `DafnyBackendError` |
 
@@ -520,9 +526,17 @@ Five test targets, mirroring the stage boundaries, so a failure names the stage 
 The end-to-end suite is the load-bearing one: it asserts both integer profiles, mathematical
 specifications inside checked modules, exact truncating division/remainder, checked arithmetic,
 sequences, quantified contracts, the early-return shape, `guard`, method form, direct method
-returns, result-name collisions, loops, proof steps, struct datatypes, source order across
-declaration kinds, instance methods, ASCII strings, and cross-file name isolation.
+returns, result-name collisions, typed `int`/`nat` binders and refinements, pure functions and
+freshened companion lemmas, both loop-clause placements including nested-loop precedence, proof
+steps, struct datatypes, source order across declaration kinds, instance methods, ASCII strings,
+and cross-file name isolation.
 `emissionIsDeterministic` asserts I5 directly.
+
+`runsTheSharedSpecificationLanguageConformanceCorpus` checks LemmaSwift's parser against the
+tool-neutral trees in `examples/Comparison/spec-language-conformance.json`.
+`scripts/check-spec-language-conformance.mjs` runs LemmaScript's built parser against the shared
+cases in the same file; LemmaSwift-only surface aliases are labeled explicitly rather than passed
+off as common semantics.
 
 `everyExampleHasAPinnedLemmaScriptPair` makes the alignment corpus reproducible: it requires every
 standalone Swift example and generated proof to occur exactly once in
@@ -583,10 +597,16 @@ module Core_WordGameAttemptRules {
   function WordRules_attemptNumber(completed: int, maximum: int): int
     requires (completed >= 0)
     requires (maximum > 0)
+  {
+    if (completed >= maximum) then maximum else (completed + 1)
+  }
+
+  lemma WordRules_attemptNumber_ensures(completed: int, maximum: int)
+    requires (completed >= 0)
+    requires (maximum > 0)
     ensures (WordRules_attemptNumber(completed, maximum) >= 1)
     ensures (WordRules_attemptNumber(completed, maximum) <= maximum)
   {
-    if (completed >= maximum) then maximum else (completed + 1)
   }
 }
 ```

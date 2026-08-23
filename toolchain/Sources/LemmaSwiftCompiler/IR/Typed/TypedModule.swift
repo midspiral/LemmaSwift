@@ -28,7 +28,7 @@ public enum TypedDeclaration: Codable, Equatable, Sendable {
 /// Every declaration one resolution run produced. Source files are sorted by path so a
 /// multi-file module has a deterministic file order; declarations retain source order within it.
 public struct TypedModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 6
+  public static let schemaVersion = 7
 
   public let schemaVersion: Int
   public let name: String
@@ -72,8 +72,12 @@ public struct TypedFunction: Codable, Equatable, Sendable {
   public let qualifiedName: String
   public let parameters: [TypedParameter]
   public let returnType: SemanticType
+  public let returnIntegerType: IntegerVerificationType?
   public let contract: TypedContract
   public let body: [TypedStatement]
+  /// The source carried `//@ pure`. Syntactically expression-like bodies already become Dafny
+  /// functions without it; this flag matters when a statement body needs `function by method`.
+  public let forcePure: Bool
   /// Whether this callable is verified or merely trusted. A trusted callable has no body: its
   /// contract is taken as an axiom, so every caller must still discharge its preconditions while
   /// nothing ever checks that the implementation honours its postconditions.
@@ -93,8 +97,10 @@ public struct TypedFunction: Codable, Equatable, Sendable {
     qualifiedName: String,
     parameters: [TypedParameter],
     returnType: SemanticType,
+    returnIntegerType: IntegerVerificationType? = nil,
     contract: TypedContract,
     body: [TypedStatement],
+    forcePure: Bool = false,
     isTrusted: Bool = false,
     declaredThrows: Bool = false,
     declaredAsync: Bool = false,
@@ -108,8 +114,10 @@ public struct TypedFunction: Codable, Equatable, Sendable {
     self.qualifiedName = qualifiedName
     self.parameters = parameters
     self.returnType = returnType
+    self.returnIntegerType = returnIntegerType
     self.contract = contract
     self.body = body
+    self.forcePure = forcePure
     self.isTrusted = isTrusted
     self.declaredThrows = declaredThrows
     self.declaredAsync = declaredAsync
@@ -267,6 +275,7 @@ extension TypedStatement {
 public struct TypedLocalDeclaration: Codable, Equatable, Sendable {
   public let name: String
   public let type: SemanticType
+  public let integerType: IntegerVerificationType?
   public let isMutable: Bool
   public let initializer: TypedExpression
   public let span: SourceSpan
@@ -274,12 +283,14 @@ public struct TypedLocalDeclaration: Codable, Equatable, Sendable {
   public init(
     name: String,
     type: SemanticType,
+    integerType: IntegerVerificationType? = nil,
     isMutable: Bool,
     initializer: TypedExpression,
     span: SourceSpan
   ) {
     self.name = name
     self.type = type
+    self.integerType = integerType
     self.isMutable = isMutable
     self.initializer = initializer
     self.span = span
@@ -290,12 +301,20 @@ public struct TypedParameter: Codable, Equatable, Sendable {
   public let externalName: String?
   public let localName: String
   public let type: SemanticType
+  public let integerType: IntegerVerificationType?
   public let span: SourceSpan
 
-  public init(externalName: String?, localName: String, type: SemanticType, span: SourceSpan) {
+  public init(
+    externalName: String?,
+    localName: String,
+    type: SemanticType,
+    integerType: IntegerVerificationType? = nil,
+    span: SourceSpan
+  ) {
     self.externalName = externalName
     self.localName = localName
     self.type = type
+    self.integerType = integerType
     self.span = span
   }
 }

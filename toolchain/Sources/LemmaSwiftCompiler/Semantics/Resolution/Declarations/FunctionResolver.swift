@@ -22,6 +22,8 @@ struct FunctionResolver {
         parsedStatements, signature: signature, parameterScope: parameterScope)
     }
 
+    validateIntegerRefinements(signature, body: typedBody)
+
     guard let contract = resolveContract(of: declaration, signature: signature, parameterScope: parameterScope)
     else { return nil }
     return TypedFunction(
@@ -29,8 +31,10 @@ struct FunctionResolver {
       qualifiedName: declaration.qualifiedName,
       parameters: signature.parameters,
       returnType: signature.returnType,
+      returnIntegerType: signature.returnIntegerType,
       contract: contract,
       body: typedBody,
+      forcePure: declaration.annotations.contains { $0.kind == .pure },
       isTrusted: isTrusted,
       sourcePath: signature.file.sourcePath,
       sourceHash: signature.file.sourceHash,
@@ -80,7 +84,8 @@ struct FunctionResolver {
       bindings: parameterScope,
       returnType: signature.returnType,
       permitsResult: false,
-      inContract: false
+      inContract: false,
+      integerRefinements: signature.integerRefinements.mapValues(\.type)
     )
     // Normalization is only meaningful on a body that resolved cleanly; running it after a
     // failure would pile speculative diagnostics on top of the real one.
@@ -109,6 +114,63 @@ struct FunctionResolver {
     )
     return contracts.resolveContract(declaration.annotations, context: &context)
   }
+
+  /// A refinement must name a real `Int` binding. It is never accepted and ignored: misspelling
+  /// a local or attaching `nat` to a Bool would otherwise make the generated signature look more
+  /// precise while proving nothing about the intended value.
+  private func validateIntegerRefinements(
+    _ signature: ResolvedFunctionSignature,
+    body: [TypedStatement]
+  ) {
+    var bindings: [String: [(SemanticType, SourceSpan)]] = [:]
+    for parameter in signature.parameters {
+      bindings[parameter.localName, default: []].append((parameter.type, parameter.span))
+    }
+    bindings["\\result", default: []].append((signature.returnType, signature.declaration.span))
+    collectLocalBindings(in: body, into: &bindings)
+
+    for target in signature.integerRefinements.keys.sorted() {
+      guard let matches = bindings[target], !matches.isEmpty else {
+        sink.diagnostic(
+          code: "semantic.type-refinement.unknown-target",
+          message: "Type refinement target '\(target)' is not a parameter, result, or local binding.",
+          span: signature.integerRefinements[target]?.span
+        )
+        continue
+      }
+      for (type, span) in matches where type != .swiftInt {
+        sink.diagnostic(
+          code: "semantic.type-refinement.non-int",
+          message: "Type refinement target '\(target)' has Swift type \(type.displayName), not Int.",
+          span: span
+        )
+      }
+    }
+  }
+
+  private func collectLocalBindings(
+    in statements: [TypedStatement],
+    into bindings: inout [String: [(SemanticType, SourceSpan)]]
+  ) {
+    for statement in statements {
+      switch statement {
+      case .local(let local):
+        bindings[local.name, default: []].append((local.type, local.span))
+      case .ifElse(_, let thenBody, let elseBody, _):
+        collectLocalBindings(in: thenBody, into: &bindings)
+        collectLocalBindings(in: elseBody, into: &bindings)
+      case .whileLoop(_, _, _, let body, _), .forLoop(_, _, _, _, let body, _):
+        collectLocalBindings(in: body, into: &bindings)
+      case .repeatLoop(let body, _, _, _, _):
+        collectLocalBindings(in: body, into: &bindings)
+      case .match(_, let arms, _):
+        for arm in arms { collectLocalBindings(in: arm.body, into: &bindings) }
+      case .assignment, .sequenceAppend, .proofStep, .throwStatement, .havoc,
+        .ghostBinding, .ghostAssignment, .reveal, .lemmaCall, .return, .expression:
+        continue
+      }
+    }
+  }
 }
 
 /// One name in scope. The span is the declaration site, so a diagnostic about a later use
@@ -128,4 +190,6 @@ struct ExpressionContext: Sendable {
   /// True while resolving a specification — a contract clause or a loop invariant. Quantifiers
   /// are allowed here and nowhere else.
   var inContract: Bool
+  /// Declaration-wide LemmaScript-style refinements, consulted when their local binding appears.
+  var integerRefinements: [String: IntegerVerificationType] = [:]
 }

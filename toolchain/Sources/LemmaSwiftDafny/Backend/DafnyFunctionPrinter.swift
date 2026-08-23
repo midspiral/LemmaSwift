@@ -1,10 +1,11 @@
-// One verification function as one Dafny function: its signature, the obligations Swift's
-// types imply, the contract the author wrote, and a body reduced to a single expression.
+// One verification callable in the Dafny shape its Swift body and annotations select: a
+// function, a function-by-method, a method, or a trusted axiom function.
 
 import LemmaSwiftCompiler
 
 struct DafnyFunctionPrinter {
   let callableNames: [String: String]
+  let companionNames: [String: String]
   let knownDatatypes: Set<String>
   /// A datatype's fields, so a value of that type carries its fields' range obligations.
   let datatypeFields: [String: [VerificationParameter]]
@@ -19,11 +20,10 @@ struct DafnyFunctionPrinter {
         span: function.span
       )
     }
-    // A function whenever the body allows one: only a function may be named in a contract, so
-    // dropping to a method costs the caller something and is never done by preference.
-    let needsStatements = statementFormCallees.contains(function.symbolID)
-    let resultName =
-      needsStatements ? function.methodResultName(callableNames: callableNames) : nil
+    let shape = function.dafnyDeclarationShape(statementFormCallees: statementFormCallees)
+    let resultName = shape == .method
+      ? function.methodResultName(callableNames: callableNames)
+      : nil
     let context = DafnyFunctionContext(
       name: name,
       parameterNames: function.parameters.map(\.name),
@@ -38,63 +38,107 @@ struct DafnyFunctionPrinter {
     printer.requirements = requirements
     defer { requirements = printer.requirements }
 
-    let signature = try renderSignature(
-      function, name: name, resultName: resultName, printer: &printer)
-    let clauses = try renderClauses(function, context: context, printer: &printer)
+    let parameters = try renderParameters(function)
+    let returnSpelling = try renderReturnType(function)
+    let signature = renderSignature(
+      name: name,
+      parameters: parameters,
+      returnSpelling: returnSpelling,
+      resultName: resultName
+    )
+    let clauses = try renderClauses(
+      function,
+      context: context,
+      includeAuthoredEnsures: shape == .axiomFunction || shape == .method,
+      printer: &printer
+    )
 
     // A trusted callable is emitted as an axiom: signature and contract, no body. `{:axiom}` is
     // what tells Dafny the absence is deliberate rather than an oversight, and it is the only
     // place in a generated proof where something is asserted without being checked.
-    if function.isTrusted {
+    if shape == .axiomFunction {
       return "function {:axiom} \(signature.dropFirst("function ".count))\n\(clauses)"
     }
 
-    guard let resultName else {
+    if shape == .function {
       let body = try renderBody(function.body, printer: &printer, span: function.span)
-      return "\(signature)\n\(clauses){\n\(indented(body))\n}\n"
+      var output = "\(signature)\n\(clauses){\n\(indented(body))\n}\n"
+      if let companionName = companionNames[function.symbolID] {
+        output += "\n"
+        output += try renderCompanionLemma(
+          function,
+          name: companionName,
+          parameters: parameters,
+          printer: &printer
+        )
+      }
+      return output
     }
+
+    let implementationResultName =
+      resultName ?? function.methodResultName(callableNames: callableNames)
     var methodPrinter = DafnyMethodPrinter(
-      resultName: resultName,
+      resultName: implementationResultName,
+      byMethodResultType: shape == .functionByMethod ? returnSpelling : nil,
       knownDatatypes: knownDatatypes,
       datatypeFields: datatypeFields,
       printer: printer
     )
     let body = try methodPrinter.render(function.body, indent: "  ")
     printer = methodPrinter.printer
+    if shape == .functionByMethod {
+      var output = "\(signature)\n\(clauses){\n}\nby method {\n\(body)}\n"
+      if let companionName = companionNames[function.symbolID] {
+        output += "\n"
+        output += try renderCompanionLemma(
+          function,
+          name: companionName,
+          parameters: parameters,
+          printer: &printer
+        )
+      }
+      return output
+    }
     return "\(signature)\n\(clauses){\n\(body)}\n"
   }
 
-  private mutating func renderSignature(
-    _ function: VerificationFunction,
+  private func renderSignature(
     name: String,
-    resultName: String?,
-    printer: inout DafnyExpressionPrinter
-  ) throws -> String {
-    let parameters = try function.parameters.map { parameter -> String in
-      guard let spelling = DafnyType.spelling(of: parameter.type, known: knownDatatypes) else {
+    parameters: String,
+    returnSpelling: String,
+    resultName: String?
+  ) -> String {
+    guard let resultName else {
+      return "function \(name)(\(parameters)): \(returnSpelling)"
+    }
+    return "method \(name)(\(parameters)) returns (\(resultName): \(returnSpelling))"
+  }
+
+  private func renderParameters(_ function: VerificationFunction) throws -> String {
+    try function.parameters.map { parameter -> String in
+      guard
+        let spelling = parameter.integerType?.rawValue
+          ?? DafnyType.spelling(of: parameter.type, known: knownDatatypes)
+      else {
         throw DafnyBackendError.unsupportedType(
           description: DafnyType.description(of: parameter.type),
           span: parameter.span
         )
       }
       return "\(parameter.name): \(spelling)"
-    }
-    guard
-      let returnSpelling = DafnyType.spelling(
-        of: function.returnType,
-        known: knownDatatypes
-      )
+    }.joined(separator: ", ")
+  }
+
+  private func renderReturnType(_ function: VerificationFunction) throws -> String {
+    guard let returnSpelling = function.returnIntegerType?.rawValue
+      ?? DafnyType.spelling(of: function.returnType, known: knownDatatypes)
     else {
       throw DafnyBackendError.unsupportedType(
         description: DafnyType.description(of: function.returnType),
         span: function.span
       )
     }
-    let arguments = parameters.joined(separator: ", ")
-    guard let resultName else {
-      return "function \(name)(\(arguments)): \(returnSpelling)"
-    }
-    return "method \(name)(\(arguments)) returns (\(resultName): \(returnSpelling))"
+    return returnSpelling
   }
 
   /// Range obligations come first and the author's contract second, so a reader sees what
@@ -102,10 +146,31 @@ struct DafnyFunctionPrinter {
   private mutating func renderClauses(
     _ function: VerificationFunction,
     context: DafnyFunctionContext,
+    includeAuthoredEnsures: Bool,
+    printer: inout DafnyExpressionPrinter
+  ) throws -> String {
+    var clauses = try renderRequirements(function, includeDecreases: true, printer: &printer)
+    register(function.returnType, in: &printer.requirements)
+    for obligation in DafnyType.rangeObligations(
+      for: function.returnType,
+      about: context.selfApplication,
+      datatypes: datatypeFields,
+      integerModel: integerModel
+    ) {
+      clauses += "  ensures \(obligation)\n"
+    }
+    if includeAuthoredEnsures {
+      clauses += try renderAuthoredEnsures(function, printer: &printer)
+    }
+    return clauses
+  }
+
+  private mutating func renderRequirements(
+    _ function: VerificationFunction,
+    includeDecreases: Bool,
     printer: inout DafnyExpressionPrinter
   ) throws -> String {
     var clauses = ""
-
     for parameter in function.parameters {
       register(parameter.type, in: &printer.requirements)
       // A sequence of bounded integers contributes separate length and per-element clauses.
@@ -123,25 +188,39 @@ struct DafnyFunctionPrinter {
         clauses += "  requires \(conjunct)\n"
       }
     }
-    if let decreases = function.contract.decreases {
+    if includeDecreases, let decreases = function.contract.decreases {
       clauses += "  decreases \(try printer.renderSpecification(decreases))\n"
     }
-    register(function.returnType, in: &printer.requirements)
-    for obligation in DafnyType.rangeObligations(
-      for: function.returnType,
-      about: context.selfApplication,
-      datatypes: datatypeFields,
-      integerModel: integerModel
-    ) {
-      clauses += "  ensures \(obligation)\n"
-    }
+    return clauses
+  }
+
+  private mutating func renderAuthoredEnsures(
+    _ function: VerificationFunction,
+    printer: inout DafnyExpressionPrinter
+  ) throws -> String {
+    var clauses = ""
     for guarantee in function.contract.ensures {
       for conjunct in try printer.renderSpecificationConjuncts(guarantee) {
         clauses += "  ensures \(conjunct)\n"
       }
     }
-
     return clauses
+  }
+
+  /// LemmaScript keeps a pure function's author-written postconditions in an empty companion
+  /// lemma. This makes the function definition available to specifications while leaving a stable
+  /// additions-only proof target whose `\result` is the function's self-application.
+  private mutating func renderCompanionLemma(
+    _ function: VerificationFunction,
+    name: String,
+    parameters: String,
+    printer: inout DafnyExpressionPrinter
+  ) throws -> String {
+    var output = "lemma \(name)(\(parameters))\n"
+    output += try renderRequirements(function, includeDecreases: false, printer: &printer)
+    output += try renderAuthoredEnsures(function, printer: &printer)
+    output += "{\n}\n"
+    return output
   }
 
   /// A Dafny function body is one expression, so the statement list has to reduce to one.
@@ -173,10 +252,11 @@ struct DafnyFunctionPrinter {
       }
       return try printer.render(value)
 
-    case .local(let name, _, _, let initializer, _):
+    case .local(let name, _, let integerType, _, let initializer, _):
       let bound = try printer.render(initializer)
       let remainder = try renderBody(rest, printer: &printer, span: span)
-      return "var \(name) := \(bound);\n\(remainder)"
+      let annotation = integerType.map { ": \($0.rawValue)" } ?? ""
+      return "var \(name)\(annotation) := \(bound);\n\(remainder)"
 
     case .ifElse(let condition, let thenBody, let elseBody, let branchSpan):
       // Early return: `if c { return a }` followed by more statements is the guard shape Swift

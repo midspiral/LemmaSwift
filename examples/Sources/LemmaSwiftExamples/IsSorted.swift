@@ -4,14 +4,15 @@
 //@ pure
 //@ verify
 //@ requires values.length > 0
-//@ ensures \result ==> forall(index, 0 <= index && index < values.length - 1 ==> values[index] <= values[index + 1])
-//@ ensures !\result ==> exists(index, 0 <= index && index < values.length - 1 && values[index] > values[index + 1])
+//@ ensures \result ==> forall(index: nat, index < values.length - 1 ==> values[index] <= values[index + 1])
+//@ ensures !\result ==> exists(index: nat, index < values.length - 1 && values[index] > values[index + 1])
 public func isSorted(_ values: [Int]) -> Bool {
+  //@ type index nat
   var index = 0
-  //@ invariant 0 <= index && index < values.length
-  //@ invariant forall(visited, 0 <= visited && visited < index ==> values[visited] <= values[visited + 1])
-  //@ decreases values.length - index
   while index < values.count - 1 {
+    //@ invariant index < values.length
+    //@ invariant forall(visited: nat, visited < index ==> values[visited] <= values[visited + 1])
+    //@ decreases values.length - index
     if values[index] > values[index + 1] {
       return false
     }
