@@ -363,8 +363,10 @@ implemented in this repository:
   scope already uses `res`, and emit direct return expressions whenever Dafny permits them; and
 - `SeqIndex`, `SeqExtensional`, and `SeqAppend` have been removed from generated output.
 
-Phase 1 is implemented and its checked-in proof workspaces have been regenerated. Phase 0's
-comparison and proof-port fixtures remain outstanding.
+Phase 1 is implemented and its checked-in proof workspaces have been regenerated. Phase 0 now has
+an exhaustive, revision-pinned pair manifest and local LemmaScript source/generated snapshots for
+every standalone example. Normalized golden comparisons and proof-port fixtures remain
+outstanding.
 
 ### Phase 0 — Establish the comparison baseline
 

@@ -11,6 +11,12 @@ The workspace explicitly selects the default `mathematical` integer model so ord
 and append stay close to the corresponding LemmaScript Dafny. This profile does not prove Swift
 overflow safety; see the repository README for the exact claim and the `swiftChecked` alternative.
 
+[`Comparison/pairs.json`](Comparison/pairs.json) makes that relationship concrete. Every Swift
+source and generated proof is paired with exact, revision-pinned LemmaScript source and Dafny
+snapshots. The manifest also records identifier mappings and known differences, including the
+`AppendOne.swift` pairing with LemmaScript's record-wrapped `nestedPush` append case. See
+[`Comparison/README.md`](Comparison/README.md) for the update rules.
+
 From the repository root:
 
 ```sh

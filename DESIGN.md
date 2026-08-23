@@ -524,6 +524,11 @@ returns, result-name collisions, loops, proof steps, struct datatypes, source or
 declaration kinds, instance methods, ASCII strings, and cross-file name isolation.
 `emissionIsDeterministic` asserts I5 directly.
 
+`everyExampleHasAPinnedLemmaScriptPair` makes the alignment corpus reproducible: it requires every
+standalone Swift example and generated proof to occur exactly once in
+`examples/Comparison/pairs.json`, then checks the revision-pinned LemmaScript source and Dafny
+snapshots against their recorded digests.
+
 `scripts/check-modularity.sh` reports proposed structural budgets of 200 lines per file and 20 per
 function. The current tree predates enforcement and exceeds both limits, so the script is a debt
 report rather than a passing CI gate; §12 records that gap.
