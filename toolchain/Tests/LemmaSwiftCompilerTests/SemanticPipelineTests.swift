@@ -2,6 +2,7 @@
 // then verification IR, together with the fail-closed paths that stop unusable input.
 // The raw input is assembled by the builders in RawExtractionFixtures.swift.
 
+import Foundation
 import LemmaSwiftCompiler
 import Testing
 
@@ -145,14 +146,15 @@ func failsClosedForFrontendEligibilityIssues() throws {
 }
 
 @Test
-func producesDeterministicSourceAndFunctionOrdering() throws {
+func preservesSourceDeclarationOrderWithinDeterministicFileOrder() throws {
   let alpha = makeFunction(
     symbolID: "Core::alpha(_:Int)",
     name: "alpha",
     parameters: [parameter("value", type: namedType("Int"))],
     returnType: namedType("Int"),
     annotations: try annotations("//@ verify"),
-    bodyTokens: ["{", "return", "value", "}"]
+    bodyTokens: ["{", "return", "value", "}"],
+    span: testSpan(file: "Alpha.swift", startUTF8Offset: 20)
   )
   let zeta = makeFunction(
     symbolID: "Core::zeta(_:Int)",
@@ -160,18 +162,54 @@ func producesDeterministicSourceAndFunctionOrdering() throws {
     parameters: [parameter("value", type: namedType("Int"))],
     returnType: namedType("Int"),
     annotations: try annotations("//@ verify"),
-    bodyTokens: ["{", "return", "value", "}"]
+    bodyTokens: ["{", "return", "value", "}"],
+    span: testSpan(file: "Alpha.swift", startUTF8Offset: 10)
+  )
+  let omega = makeFunction(
+    symbolID: "Core::omega(_:Int)",
+    name: "omega",
+    parameters: [parameter("value", type: namedType("Int"))],
+    returnType: namedType("Int"),
+    annotations: try annotations("//@ verify"),
+    bodyTokens: ["{", "return", "value", "}"],
+    span: testSpan(file: "Zeta.swift", startUTF8Offset: 10)
   )
   let raw = RawExtractionBundle(files: [
-    sourceFile(path: "Zeta.swift", declarations: [zeta]),
-    sourceFile(path: "Alpha.swift", declarations: [alpha]),
+    sourceFile(path: "Zeta.swift", declarations: [omega]),
+    // Raw fixtures need not arrive ordered; source offsets, rather than symbol spelling or array
+    // insertion order, define the declaration order that semantic resolution restores.
+    sourceFile(path: "Alpha.swift", declarations: [alpha, zeta]),
   ])
 
   let typed = try SemanticResolver().resolveOrThrow(raw)
   #expect(typed.sourceFiles.map(\.sourcePath) == ["Alpha.swift", "Zeta.swift"])
-  #expect(typed.functions.map(\.symbolID) == ["Core::alpha(_:Int)", "Core::zeta(_:Int)"])
+  #expect(typed.schemaVersion == 6)
+  #expect(
+    typed.functions.map(\.symbolID) == [
+      "Core::zeta(_:Int)", "Core::alpha(_:Int)", "Core::omega(_:Int)",
+    ]
+  )
+  let encodedTyped = try JSONEncoder().encode(typed)
+  #expect(try JSONDecoder().decode(TypedModule.self, from: encodedTyped) == typed)
+  let typedJSON = String(decoding: encodedTyped, as: UTF8.self)
+  #expect(typedJSON.contains("\"declarations\""))
+  #expect(!typedJSON.contains("\"datatypes\""))
+  #expect(!typedJSON.contains("\"functions\""))
 
   let verification = try VerificationLowerer().lowerOrThrow(typed)
   #expect(verification.sourceFiles.map(\.sourcePath) == ["Alpha.swift", "Zeta.swift"])
-  #expect(verification.functions.map(\.symbolID) == ["Core::alpha(_:Int)", "Core::zeta(_:Int)"])
+  #expect(verification.schemaVersion == 7)
+  #expect(
+    verification.functions.map(\.symbolID) == [
+      "Core::zeta(_:Int)", "Core::alpha(_:Int)", "Core::omega(_:Int)",
+    ]
+  )
+  let encodedVerification = try JSONEncoder().encode(verification)
+  #expect(
+    try JSONDecoder().decode(VerificationModule.self, from: encodedVerification) == verification
+  )
+  let verificationJSON = String(decoding: encodedVerification, as: UTF8.self)
+  #expect(verificationJSON.contains("\"declarations\""))
+  #expect(!verificationJSON.contains("\"datatypes\""))
+  #expect(!verificationJSON.contains("\"functions\""))
 }

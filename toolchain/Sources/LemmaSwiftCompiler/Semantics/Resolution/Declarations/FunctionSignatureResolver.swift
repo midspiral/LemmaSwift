@@ -8,12 +8,14 @@ struct FunctionSignatureResolver {
   let nominals: NominalTable
   let types: SemanticTypeResolver
 
-  /// Files and declarations are visited in a total, content-derived order so that the
-  /// diagnostics of an unordered bundle still come out the same way every run.
-  func predeclareSelectedFunctions(in rawBundle: RawExtractionBundle) -> [ResolvedFunctionSignature] {
+  /// Files use a total, content-derived order. Within each file declarations follow their
+  /// source positions, with content-derived tie breakers for malformed or synthetic Raw IR.
+  func predeclareSelectedFunctions(
+    in rawBundle: RawExtractionBundle
+  ) -> [ResolvedFunctionSignature] {
     var results: [ResolvedFunctionSignature] = []
     for file in filesInDeterministicOrder(rawBundle) {
-      for declaration in selectedDeclarationsInDeterministicOrder(file) {
+      for declaration in selectedDeclarationsInSourceOrder(file) {
         guard let signature = predeclare(declaration, in: file) else { continue }
         results.append(signature)
       }
@@ -29,12 +31,16 @@ struct FunctionSignatureResolver {
     }
   }
 
-  private func selectedDeclarationsInDeterministicOrder(_ file: RawSourceFile) -> [RawDeclaration] {
+  private func selectedDeclarationsInSourceOrder(_ file: RawSourceFile) -> [RawDeclaration] {
     file.declarations
       .sorted { left, right in
-        left.symbolID == right.symbolID
-          ? left.span.start.utf8Offset < right.span.start.utf8Offset
-          : left.symbolID < right.symbolID
+        if left.span.start.utf8Offset != right.span.start.utf8Offset {
+          return left.span.start.utf8Offset < right.span.start.utf8Offset
+        }
+        if left.span.end.utf8Offset != right.span.end.utf8Offset {
+          return left.span.end.utf8Offset < right.span.end.utf8Offset
+        }
+        return left.symbolID < right.symbolID
       }
       // Trusted declarations are predeclared alongside verified ones: a caller has to see
       // an extern's contract to discharge its preconditions.

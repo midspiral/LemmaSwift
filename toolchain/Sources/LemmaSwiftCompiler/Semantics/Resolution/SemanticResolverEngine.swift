@@ -72,7 +72,8 @@ struct SemanticResolverEngine {
     }
 
     var functions: [TypedFunction] = []
-    for signature in signatures.sorted(by: Self.signatureOrder) where !duplicateIDs.contains(signature.declaration.symbolID) {
+    for signature in signatures
+    where !duplicateIDs.contains(signature.declaration.symbolID) {
       if let function = functionResolver.resolve(signature) {
         functions.append(function)
       }
@@ -91,15 +92,18 @@ struct SemanticResolverEngine {
         symbolID: $0.symbolID,
         qualifiedName: $0.qualifiedName,
         fields: $0.fields,
-        span: $0.fields[0].span
+        span: $0.span
       )
     }
     return SemanticResolutionResult(
       module: TypedModule(
         name: moduleName,
         sourceFiles: sourceFiles,
-        datatypes: datatypes,
-        functions: functions
+        declarations: sourceOrderedDeclarations(
+          datatypes: datatypes,
+          functions: functions,
+          sourceFiles: sourceFiles
+        )
       ),
       diagnostics: orderedDiagnostics
     )
@@ -141,17 +145,7 @@ struct SemanticResolverEngine {
     if let defaultModuleName { return defaultModuleName }
     return names.sorted().first ?? "Main"
   }
-
-  private static func signatureOrder(
-    _ left: ResolvedFunctionSignature,
-    _ right: ResolvedFunctionSignature
-  ) -> Bool {
-    left.declaration.symbolID == right.declaration.symbolID
-      ? left.file.sourcePath < right.file.sourcePath
-      : left.declaration.symbolID < right.declaration.symbolID
-  }
 }
-
 
 // MARK: - User-defined types
 
@@ -164,6 +158,7 @@ extension SemanticResolverEngine {
         symbolID: structure.symbolID,
         qualifiedName: structure.qualifiedName,
         fields: [],
+        span: structure.span,
         isComplete: false,
         hasUserDefinedInitializer: hasUserDefinedInitializer(
           for: structure, declarations: declarations),
@@ -203,6 +198,7 @@ extension SemanticResolverEngine {
         symbolID: structure.symbolID,
         qualifiedName: structure.qualifiedName,
         fields: fields,
+        span: structure.span,
         isComplete: true,
         hasUserDefinedInitializer: hasUserDefinedInitializer(
           for: structure, declarations: declarations),

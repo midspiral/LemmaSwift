@@ -1,9 +1,6 @@
-// The program shape `resolve` produces: a module of typed functions, each with its
-// contract and its statement body. Ordering is normalised on construction because the
-// emitted JSON must be byte-identical across runs. `lower` walks this into the backend IR.
+// The program shape `resolve` produces: a source-ordered module of typed datatypes and
+// functions. `lower` walks the same declaration sequence into the backend IR.
 
-/// Every function one resolution run produced. Source files and functions are sorted
-/// on construction so the module serialises deterministically.
 /// A user-defined type as the resolver settled it: a name and the fields it holds.
 public struct TypedDatatype: Codable, Equatable, Sendable {
   public let symbolID: String
@@ -21,34 +18,50 @@ public struct TypedDatatype: Codable, Equatable, Sendable {
   }
 }
 
+/// A declaration that survives semantic resolution. Keeping the two forms in one sequence is
+/// what lets a datatype and a callable retain their relative position from the Swift source.
+public enum TypedDeclaration: Codable, Equatable, Sendable {
+  case datatype(TypedDatatype)
+  case function(TypedFunction)
+}
+
+/// Every declaration one resolution run produced. Source files are sorted by path so a
+/// multi-file module has a deterministic file order; declarations retain source order within it.
 public struct TypedModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 5
+  public static let schemaVersion = 6
 
   public let schemaVersion: Int
   public let name: String
   public let sourceFiles: [TypedSourceFile]
-  public let datatypes: [TypedDatatype]
-  public let functions: [TypedFunction]
+  public let declarations: [TypedDeclaration]
+
+  public var datatypes: [TypedDatatype] {
+    declarations.compactMap { declaration in
+      guard case .datatype(let datatype) = declaration else { return nil }
+      return datatype
+    }
+  }
+
+  public var functions: [TypedFunction] {
+    declarations.compactMap { declaration in
+      guard case .function(let function) = declaration else { return nil }
+      return function
+    }
+  }
 
   public init(
     name: String,
     sourceFiles: [TypedSourceFile] = [],
-    datatypes: [TypedDatatype] = [],
-    functions: [TypedFunction] = []
+    declarations: [TypedDeclaration] = []
   ) {
     schemaVersion = Self.schemaVersion
     self.name = name
-    self.datatypes = datatypes.sorted { $0.symbolID < $1.symbolID }
     self.sourceFiles = sourceFiles.sorted { left, right in
       left.sourcePath == right.sourcePath
         ? left.sourceHash < right.sourceHash
         : left.sourcePath < right.sourcePath
     }
-    self.functions = functions.sorted { left, right in
-      left.symbolID == right.symbolID
-        ? left.qualifiedName < right.qualifiedName
-        : left.symbolID < right.symbolID
-    }
+    self.declarations = declarations
   }
 }
 

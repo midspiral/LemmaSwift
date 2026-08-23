@@ -36,20 +36,27 @@ public struct DafnyBackend: Sendable {
       statementFormCallees: statementFormCallees,
       integerModel: module.integerModel
     )
-    var bodies: [String] = []
+    var renderedDeclarations: [String] = []
     var namesSeen: [String: String] = [:]
 
-    for function in module.functions {
-      if let name = DafnyIdentifier.mangled(function.qualifiedName) {
-        if let existing = namesSeen[name], existing != function.qualifiedName {
-          throw DafnyBackendError.duplicateFunctionName(
-            qualifiedName: function.qualifiedName,
-            other: existing
-          )
+    for declaration in module.declarations {
+      switch declaration {
+      case .datatype(let datatype):
+        renderedDeclarations.append(
+          try datatypeDeclaration(datatype, knownDatatypes: knownDatatypes)
+        )
+      case .function(let function):
+        if let name = DafnyIdentifier.mangled(function.qualifiedName) {
+          if let existing = namesSeen[name], existing != function.qualifiedName {
+            throw DafnyBackendError.duplicateFunctionName(
+              qualifiedName: function.qualifiedName,
+              other: existing
+            )
+          }
+          namesSeen[name] = function.qualifiedName
         }
-        namesSeen[name] = function.qualifiedName
+        renderedDeclarations.append(try printer.render(function))
       }
-      bodies.append(try printer.render(function))
     }
 
     // Every proof file carries its own prelude, and dfyconfig globs the whole tree into one
@@ -58,8 +65,7 @@ public struct DafnyBackend: Sendable {
     // file-local, which also means a proof file stands alone when read.
     let contents =
       DafnyPrelude.render(printer.requirements)
-      + (try datatypeDeclarations(of: module))
-      + bodies.joined(separator: "\n")
+      + renderedDeclarations.joined(separator: "\n")
     return header(for: module)
       + "module \(moduleName(for: module)) {\n"
       + indented(contents)
@@ -89,26 +95,24 @@ public struct DafnyBackend: Sendable {
   /// consulting the manifest. Hashes rather than timestamps, so the text stays reproducible.
   /// One Dafny datatype per user-defined type, with a single constructor named after the type —
   /// which is how a Swift struct's memberwise shape reads once storage and mutability are gone.
-  private func datatypeDeclarations(of module: VerificationModule) throws -> String {
-    let knownDatatypes = Set(module.datatypes.map(\.qualifiedName))
-    var output = ""
-    for datatype in module.datatypes {
-      guard let name = DafnyIdentifier.mangled(datatype.qualifiedName) else {
-        throw DafnyBackendError.unrepresentableName(
-          qualifiedName: datatype.qualifiedName, span: datatype.span
+  private func datatypeDeclaration(
+    _ datatype: VerificationDatatype,
+    knownDatatypes: Set<String>
+  ) throws -> String {
+    guard let name = DafnyIdentifier.mangled(datatype.qualifiedName) else {
+      throw DafnyBackendError.unrepresentableName(
+        qualifiedName: datatype.qualifiedName, span: datatype.span
+      )
+    }
+    let fields = try datatype.fields.map { field -> String in
+      guard let spelling = DafnyType.spelling(of: field.type, known: knownDatatypes) else {
+        throw DafnyBackendError.unsupportedType(
+          description: DafnyType.description(of: field.type), span: field.span
         )
       }
-      let fields = try datatype.fields.map { field -> String in
-        guard let spelling = DafnyType.spelling(of: field.type, known: knownDatatypes) else {
-          throw DafnyBackendError.unsupportedType(
-            description: DafnyType.description(of: field.type), span: field.span
-          )
-        }
-        return "\(field.name): \(spelling)"
-      }
-      output += "datatype \(name) = \(name)(\(fields.joined(separator: ", ")))\n\n"
+      return "\(field.name): \(spelling)"
     }
-    return output
+    return "datatype \(name) = \(name)(\(fields.joined(separator: ", ")))\n"
   }
 
   /// Named after the Swift module and the source file, so a reader can map a Dafny module

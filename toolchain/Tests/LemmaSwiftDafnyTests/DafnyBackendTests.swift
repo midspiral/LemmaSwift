@@ -15,7 +15,7 @@ func pinsTheDafnyReleaseItEmitsFor() {
 
 @Test
 func emitsOnlyProvenanceForAModuleWithNothingToProve() throws {
-  let dafny = try DafnyBackend().emit(VerificationModule(name: "Core", sourceHashes: []))
+  let dafny = try DafnyBackend().emit(VerificationModule(name: "Core", sourceFiles: []))
 
   #expect(dafny.contains("// Module: Core"))
   // No functions means no obligations, so nothing beyond the header may be emitted —
@@ -45,7 +45,7 @@ func refusesTypesWithNoVerifiedDafnyMeaning() {
 
   #expect(throws: DafnyBackendError.self) {
     _ = try DafnyBackend().emit(
-      VerificationModule(name: "Core", sourceFiles: [], functions: [function])
+      VerificationModule(name: "Core", sourceFiles: [], declarations: [.function(function)])
     )
   }
 }

@@ -50,11 +50,11 @@ default output and aligned its structure; the remaining gap still makes the next
 | Parity / Iff | 51 lines | 28 lines | 34 lines |
 
 Default mathematical generation no longer emits `InInt64`, checked ordinary-arithmetic wrappers,
-`SeqIndex`, `SeqExtensional`, or `SeqAppend`. Its main remaining sources of divergence are:
+`SeqIndex`, `SeqExtensional`, or `SeqAppend`. It also keeps datatypes and callables in their shared
+Swift source order. Its main remaining sources of divergence are:
 
 - a generated `lemmaResult` variable and explicit assignment-plus-return where Dafny accepts
   `return expression`;
-- alphabetical declaration ordering rather than source ordering; and
 - one isolated Dafny module per Swift file, which both indents proofs and prevents cross-file
   resolution.
 
@@ -344,8 +344,8 @@ verified status changes.
 
 ### Current implementation status
 
-The integer-model, native-indexing, native-append, and clause-shape slices are implemented in this
-repository:
+The integer-model, native-indexing, native-append, clause-shape, and source-order slices are
+implemented in this repository:
 
 - `integerModel` is module-wide, defaults to `mathematical`, and accepts `swiftChecked`;
 - the selected model flows through Verification IR, generated headers, CLI reports, manifests,
@@ -359,11 +359,13 @@ repository:
 - both profiles emit native sequence concatenation, with an explicit new-length assertion in
   `swiftChecked`;
 - top-level conjunctions in requires, ensures, invariants, and generated type obligations become
-  ordered clauses, while nested conjunctions remain expressions; and
+  ordered clauses, while nested conjunctions remain expressions;
+- Typed and Verification IR carry one mixed declaration sequence, and Dafny emission preserves
+  Swift declaration order across datatypes and callables (files remain path-ordered); and
 - `SeqIndex`, `SeqExtensional`, and `SeqAppend` have been removed from generated output.
 
-Still outstanding in Phase 1 are source ordering and LemmaScript-aligned result/return shapes.
-Phase 0's comparison and proof-port fixtures also remain outstanding.
+Still outstanding in Phase 1 are LemmaScript-aligned result/return shapes. Phase 0's comparison
+and proof-port fixtures also remain outstanding.
 
 ### Phase 0 — Establish the comparison baseline
 

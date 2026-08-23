@@ -5,7 +5,9 @@
 > [DESIGN.md](../DESIGN.md) and the other reference docs describe the current tree. In particular,
 > requirements below that make bounded integer/overflow verification unconditional are superseded:
 > `mathematical` is now the default module model and `swiftChecked` is opt-in. No compatibility or
-> migration work is required before the first release.
+> migration work is required before the first release. The historical instruction to
+> alphabetically sort declarations is also superseded: current IR and generation preserve
+> authored declaration order, using deterministic path order only between Swift source files.
 
 Historical snapshot status (2026-08-17): **pre-1.0, not shippable.** At that time the pipeline was
 severed between Verification IR and Dafny text, and no Dafny had been executed in the repository.

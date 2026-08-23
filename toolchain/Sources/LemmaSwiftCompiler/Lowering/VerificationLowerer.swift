@@ -33,8 +33,26 @@ public struct VerificationLowerer: Sendable {
 
   private func lowerConfigured(_ typedModule: TypedModule) -> VerificationLoweringResult {
     var diagnostics: [CompilerDiagnostic] = []
-    let functions = typedModule.functions.compactMap { function in
-      lower(function, diagnostics: &diagnostics)
+    var declarations: [VerificationDeclaration] = []
+    for declaration in typedModule.declarations {
+      switch declaration {
+      case .datatype(let datatype):
+        declarations.append(
+          .datatype(
+            VerificationDatatype(
+              symbolID: datatype.symbolID,
+              qualifiedName: datatype.qualifiedName,
+              fields: datatype.fields.map {
+                VerificationParameter(name: $0.localName, type: lower($0.type), span: $0.span)
+              },
+              span: datatype.span
+            )
+          )
+        )
+      case .function(let function):
+        guard let lowered = lower(function, diagnostics: &diagnostics) else { continue }
+        declarations.append(.function(lowered))
+      }
     }
     let orderedDiagnostics = diagnostics.sortedForDeterminism()
     guard !orderedDiagnostics.contains(where: { $0.severity == .error }) else {
@@ -47,17 +65,7 @@ public struct VerificationLowerer: Sendable {
         sourceFiles: typedModule.sourceFiles.map {
           VerificationSourceFile(sourcePath: $0.sourcePath, sourceHash: $0.sourceHash)
         },
-        datatypes: typedModule.datatypes.map { datatype in
-          VerificationDatatype(
-            symbolID: datatype.symbolID,
-            qualifiedName: datatype.qualifiedName,
-            fields: datatype.fields.map {
-              VerificationParameter(name: $0.localName, type: lower($0.type), span: $0.span)
-            },
-            span: datatype.span
-          )
-        },
-        functions: functions
+        declarations: declarations
       ),
       diagnostics: orderedDiagnostics
     )

@@ -202,7 +202,9 @@ Resolution order in `SemanticResolverEngine` is itself a design decision:
 2. Register user-defined types **before** signatures, because a signature may name one.
 3. Predeclare every selected function **before** resolving any body, so a function may call one
    declared later in the file — Swift declaration order does not constrain call order.
-4. Resolve bodies and contracts against the same environment.
+4. Resolve bodies and contracts against the same environment in source order.
+5. Rejoin datatypes and callables into one declaration sequence: source files are path-ordered,
+   while declarations inside each file are ordered by their UTF-8 source positions.
 
 Key semantic commitments:
 
@@ -226,9 +228,11 @@ A module is produced only when no error was recorded; warnings are tolerated, on
 ### 3.5 Verification lowering → Verification IR
 
 Turns resolved Swift semantics into backend-neutral IR
-([Lowering/](toolchain/Sources/LemmaSwiftCompiler/Lowering/), module schema version 6). The
+([Lowering/](toolchain/Sources/LemmaSwiftCompiler/Lowering/), module schema version 7). The
 module carries `VerificationIntegerModel`, so a backend cannot accidentally emit a proof without
-knowing whether overflow safety is in scope.
+knowing whether overflow safety is in scope. `VerificationDeclaration` keeps datatypes and
+callables in the same mixed sequence as Typed IR, so lowering cannot discard their relative source
+positions.
 
 Lowering deliberately raises no diagnostics of its own today (the resolver has already refused
 anything unrepresentable), but every step threads a `diagnostics` array so a step that later
@@ -241,6 +245,7 @@ Maps Verification IR to Dafny 4 text. The mapping:
 | Verification IR | Dafny |
 |---|---|
 | module | one `module` per source file, named `<Module>_<FileStem>` |
+| declaration sequence | same Swift source order across datatypes and callables; path order between files |
 | integer in `mathematical` | native `int`; ordinary arithmetic is native and no generated range clauses are added |
 | integer in `swiftChecked` | `int` + an `In<Type>` ghost predicate; executable arithmetic uses `AddInt64` / `SubtractInt64` / … helpers |
 | division / remainder | truncation-toward-zero helpers; checked executable variants also carry Swift range and overflow conditions |
@@ -255,7 +260,7 @@ Maps Verification IR to Dafny 4 text. The mapping:
 | `//@ assert` / `//@ assume` | `assert …;` / `assume {:axiom} …;` |
 | `//@ extern` | `function {:axiom}` with contracts and no body |
 
-Three shape decisions carry weight:
+Four shape decisions carry weight:
 
 - **Function form is preferred over method form.** A Dafny `function` is callable from a
   contract; a `method` is not. The emitter uses a method only when the body requires it
@@ -267,6 +272,9 @@ Three shape decisions carry weight:
   their outer `&&` spine, left to right. Conjunctions below an implication, quantifier,
   disjunction, or negation remain inside that expression. Generated type obligations follow the
   same one-fact-per-clause shape.
+- **Declaration order is authored order.** Typed and Verification IR store a single tagged
+  declaration sequence instead of independent datatype and function arrays. The Dafny backend
+  renders that sequence directly, including when a function and a datatype are interleaved.
 - **The prelude is demand-driven.** `DafnyPreludeRequirements` accumulates only the integer
   types, checked operators, truncating arithmetic, and `Option` support the module actually used,
   then renders them in sorted order. Unused helpers never appear, and the output stays byte-stable.
@@ -280,9 +288,10 @@ overflow helpers. Fixed-width bit operations remain fixed-width in both profiles
 the choice is explicit rather than a warning suppressed by the workspace's warnings-as-errors
 setting.
 
-Determinism is a hard requirement (§5). It is achieved structurally: `VerificationModule.init`
-sorts source files, datatypes, and functions by a total order at construction, so emission
-cannot depend on filesystem enumeration order.
+Determinism is a hard requirement (§5). It is achieved structurally: source files are sorted by a
+total path-and-hash order, declarations use stable source positions with content-derived tie
+breakers, and the Verification IR records that order explicitly. Emission therefore remains
+byte-identical without alphabetizing the program.
 
 ### 3.7 Proof workspace — `LemmaSwiftWorkspace`
 
@@ -397,7 +406,7 @@ These are what a reviewer checks before approving a change to the translator.
 | **I2** | An unsupported construct is never skipped, approximated, or downgraded to a warning | one error anywhere ⇒ no module (`SemanticResolutionResult.succeeded`) |
 | **I3** | Trust is declared by a human, never inferred. An unknown call never becomes an `extern`, axiom, or `assume` | `TypedCallClassification` has exactly two cases; `extern` is permitted only on bodyless protocol requirements |
 | **I4** | Every IR node carries a source span that survives to the emitted Dafny header | `SourceSpan` on every Raw/Typed/Verification node |
-| **I5** | Emission is a pure function of (Verification IR, emitter version) — byte-identical on any machine, directory, and locale | sorting in `VerificationModule.init`; demand-driven prelude; no timestamps, absolute paths, or machine identifiers in output |
+| **I5** | Emission is a pure function of (Verification IR, emitter version) — byte-identical on any machine, directory, and locale | path-ordered sources and source-ordered `VerificationDeclaration`; demand-driven prelude; no timestamps, absolute paths, or machine identifiers in output |
 | **I6** | Every trusted assumption is visible in the artifact | `TRUSTED, NOT PROVED` header block; `assume {:axiom}` |
 | **I7** | A result is invalidated when source, contract, dependency, tool, or Dafny hash changes | `ProofManifest` + `ProofWorkspaceFreshnessChecker` |
 | **I8** | A hand-edited `.dfy` is additions-only over its `.dfy.gen` | `ProofAdditionsOnly` |
@@ -420,9 +429,9 @@ Four independently versioned schemas, so one can move without forcing the others
 | Schema | Version | Defined in |
 |---|---|---|
 | Raw IR | 2 | `RawSourceFile.schemaVersion` |
-| Typed IR | 2 | `TypedModule.schemaVersion` |
-| Verification IR | 2 | `VerificationModule.schemaVersion` |
-| Proof manifest | 1 | `ProofManifestConstants.schemaVersion` |
+| Typed IR | 6 | `TypedModule.schemaVersion` |
+| Verification IR | 7 | `VerificationModule.schemaVersion` |
+| Proof manifest | 2 | `ProofManifestConstants.schemaVersion` |
 | Specification language | `lemmaswift-spec-0.1` | `RawSourceFile.specificationLanguageVersion` |
 
 Manifest rows carry five hashes, each answering a different staleness question:
@@ -507,7 +516,8 @@ Five test targets, mirroring the stage boundaries, so a failure names the stage 
 The end-to-end suite is the load-bearing one: it asserts both integer profiles, mathematical
 specifications inside checked modules, exact truncating division/remainder, checked arithmetic,
 sequences, quantified contracts, the early-return shape, `guard`, method form, loops, proof steps,
-struct datatypes, instance methods, ASCII strings, and cross-file name isolation.
+struct datatypes, source order across declaration kinds, instance methods, ASCII strings, and
+cross-file name isolation.
 `emissionIsDeterministic` asserts I5 directly.
 
 `scripts/check-modularity.sh` reports proposed structural budgets of 200 lines per file and 20 per

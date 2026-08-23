@@ -27,9 +27,9 @@ func makeFunction(
   parameters: [RawParameter],
   returnType: RawTypeReference,
   annotations: [RawAnnotation],
-  bodyTokens: [String]
+  bodyTokens: [String],
+  span: SourceSpan = testSpan()
 ) -> RawDeclaration {
-  let span = testSpan()
   return RawDeclaration(
     symbolID: symbolID,
     kind: .freeFunction,
@@ -106,10 +106,10 @@ func syntax(for tokens: [String]) -> RawSyntaxNode {
   )
 }
 
-func testSpan() -> SourceSpan {
+func testSpan(file: String = "Example.swift", startUTF8Offset: Int = 0) -> SourceSpan {
   SourceSpan(
-    file: "Example.swift",
-    start: SourcePosition(utf8Offset: 0, line: 1, column: 1),
-    end: SourcePosition(utf8Offset: 1, line: 1, column: 2)
+    file: file,
+    start: SourcePosition(utf8Offset: startUTF8Offset, line: 1, column: startUTF8Offset + 1),
+    end: SourcePosition(utf8Offset: startUTF8Offset + 1, line: 1, column: startUTF8Offset + 2)
   )
 }

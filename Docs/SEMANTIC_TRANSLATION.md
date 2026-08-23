@@ -53,6 +53,14 @@ types. The selected interpretation is attached during verification lowering, car
 `VerificationModule`, and consumed by the Dafny backend. This keeps source typing separate from the
 claim a proof run chooses to establish.
 
+Typed IR and Verification IR each store datatypes and callables in one tagged declaration
+sequence. The resolver orders source files deterministically by path and declarations within each
+file by their UTF-8 source positions; lowering and Dafny emission retain that sequence unchanged.
+Consequently a Swift function, struct, and second function remain in that order in the generated
+Dafny instead of being regrouped or alphabetized. Swift has no meaningful declaration order
+between different files, so path order is the stable module-wide convention until per-source
+emission is rebuilt from a module-wide graph.
+
 The workspace copies the selection into every source unit, generated artifact report, and manifest
 entry. Changing it produces `staleIntegerModel` until the proofs are regenerated. The generated
 header says either:

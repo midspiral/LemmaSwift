@@ -11,18 +11,18 @@ module LemmaSwiftExamples_Parity {
     if a < 0 then -r else r
   }
 
+  function isEven(value: int): bool
+    requires (value >= 0)
+    ensures (isEven(value) <==> (JSRem(value, 2) == 0))
+  {
+    (JSRem(value, 2) == 0)
+  }
+
   function haveSameParity(left: int, right: int): bool
     requires (left >= 0)
     requires (right >= 0)
     ensures (haveSameParity(left, right) <==> ((JSRem(left, 2) == 0) <==> (JSRem(right, 2) == 0)))
   {
     (JSRem(left, 2) == JSRem(right, 2))
-  }
-
-  function isEven(value: int): bool
-    requires (value >= 0)
-    ensures (isEven(value) <==> (JSRem(value, 2) == 0))
-  {
-    (JSRem(value, 2) == 0)
   }
 }

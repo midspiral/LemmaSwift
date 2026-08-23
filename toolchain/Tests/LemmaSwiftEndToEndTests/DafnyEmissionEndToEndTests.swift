@@ -191,6 +191,38 @@ func emissionIsDeterministic() throws {
 }
 
 @Test
+func preservesSourceDeclarationOrderAcrossDatatypesAndFunctions() throws {
+  let dafny = try emitDafny(
+    for: """
+      //@ contract Deliberately sorts after alpha by name, but appears first in source.
+      //@ pure
+      //@ verify
+      public func zeta(value: Int) -> Int {
+        return value
+      }
+
+      public struct Middle {
+        public let value: Int
+      }
+
+      //@ contract Deliberately sorts first by name, but appears last in source.
+      //@ pure
+      //@ verify
+      public func alpha(value: Int) -> Int {
+        return value
+      }
+      """,
+    integerModel: .mathematical
+  )
+
+  let zeta = try #require(dafny.range(of: "function zeta("))
+  let middle = try #require(dafny.range(of: "datatype Middle ="))
+  let alpha = try #require(dafny.range(of: "function alpha("))
+  #expect(zeta.lowerBound < middle.lowerBound)
+  #expect(middle.lowerBound < alpha.lowerBound)
+}
+
+@Test
 func emitsGroupedDecimalLiteralsFromContractsAndSwiftBodies() throws {
   let dafny = try emitDafny(
     for: """

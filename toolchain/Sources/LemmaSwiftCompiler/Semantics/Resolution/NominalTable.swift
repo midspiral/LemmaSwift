@@ -7,6 +7,9 @@ struct NominalType: Sendable {
   let symbolID: String
   let qualifiedName: String
   let fields: [TypedParameter]
+  /// The nominal declaration's own span, not its first field's. This is the position used when
+  /// datatypes and callables are put back into their shared source order.
+  let span: SourceSpan
   /// Predeclared names participate in type resolution before their fields are known. Only a
   /// complete entry may reach datatype emission.
   let isComplete: Bool
