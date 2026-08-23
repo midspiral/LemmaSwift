@@ -8,6 +8,10 @@
 > migration work is required before the first release. The historical instruction to
 > alphabetically sort declarations is also superseded: current IR and generation preserve
 > authored declaration order, using deterministic path order only between Swift source files.
+> The historical proof-workspace sketch in §5.8 is also superseded by
+> [GEN.md §7](../GEN.md#7-module-and-artifact-layout): Phase 3 emits every declaration exactly
+> once, emits shared support once per configured Swift module, lists project inputs explicitly,
+> and verifies each configured module as one Dafny program without a per-source import graph.
 
 Historical snapshot status (2026-08-17): **pre-1.0, not shippable.** At that time the pipeline was
 severed between Verification IR and Dafny text, and no Dafny had been executed in the repository.
@@ -453,6 +457,10 @@ stamp source hash, IR version, tool version, and Dafny version into the header. 
 no absolute paths, no machine identifiers.
 
 ### 5.8 Proof workspace
+
+> Historical workspace sketch. Do not use this section as the Phase 3 linkage specification;
+> [GEN.md §7](../GEN.md#7-module-and-artifact-layout) owns the current single-owner,
+> whole-module artifact contract.
 
 Module roots are declared explicitly, never inferred from Xcode groups:
 

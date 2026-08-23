@@ -26,8 +26,9 @@ The main decisions are:
 4. LemmaScript annotation syntax and generated declaration shapes are the alignment reference,
    including the goal of transplanting hand-written Dafny proof additions with mechanical
    renaming only.
-5. A configured Swift module is resolved as one program. Source files remain separate proof
-   workspaces, but file isolation must not prevent cross-file calls.
+5. A configured Swift module is resolved and verified as one Dafny program. Source files retain
+   separate proof artifacts for ownership and hand-written additions, but are not separate
+   namespaces or verification units.
 6. Translation choices are proof inputs. They appear in generated headers and manifests, affect
    freshness hashes, and are never selected implicitly from the program being proved.
 
@@ -312,30 +313,79 @@ explicit. Method-ness should not spread farther through the call graph than actu
 
 One-source-at-a-time resolution is not a viable Swift model. Swift modules are multi-file, and
 cross-file calls, overload resolution, datatypes, and recursive call groups must be known before
-any file is emitted.
+any file is emitted. The configured Swift module—not an individual source file and not the whole
+workspace—is therefore the unit of compilation, Dafny linkage, and verification. Per-source proof
+files remain an ownership and editing boundary only; they are not independent verification units.
 
 The target pipeline is:
 
-1. Parse and resolve every selected source in a configured Swift module.
-2. Build one module-wide symbol and dependency graph.
-3. Lower one module-wide Verification IR retaining source ownership and source order.
-4. Emit one `.dfy.gen` / `.dfy` proof pair per owning Swift source.
-5. Emit shared generated support once per proof root rather than repeating it inside every source
-   artifact.
-6. Verify the proof root as one Dafny program.
+1. Parse every Swift source in the configured module once, then select verification roots from
+   parsed annotations rather than text scans.
+2. Resolve the roots and their reachable verified callables and referenced types in one
+   module-wide symbol table. A reachable callable is never silently converted into an external
+   assumption when its verification status is missing.
+3. Build one module-wide semantic dependency graph, including mutually recursive groups.
+4. Lower one module-wide Verification IR in which every declaration retains exactly one owning
+   Swift source and its authored source order.
+5. Decide generated names, declaration shapes, statement-form propagation, and support
+   requirements globally, before partitioning any output.
+6. Emit one `.dfy.gen` / `.dfy` proof pair per contributing owner source and one generated-only
+   support `.dfy` for the configured module.
+7. Write one `dfyconfig.toml` at that module's configured proof root with an explicit,
+   deduplicated list of the support file and manual `.dfy` proof files.
+8. Invoke Dafny once on that project so every declaration and every manual proof addition is
+   resolved and verified as one program.
 
-Per-source declarations should live at the Dafny top level when names can be made unique, matching
-LemmaScript and allowing proof additions to move directly. A file-local module wrapper should not
-be used solely to avoid duplicate helper names. If multiple configured Swift modules share a proof
-root, qualification is introduced at that real boundary rather than around every source file.
+The following ownership rules are normative for Phase 3:
 
-The shared support artifact contains only helpers required by the module. It is generated,
+- Every generated user declaration has one owner and occurs in exactly one `.dfy.gen`; its
+  additions-only `.dfy` contains the corresponding declaration exactly once in the verified
+  program.
+- Shared support declarations such as `Option`, `JSTruncDiv`, and `JSRem` occur only in the
+  module's generated support artifact. A source proof references them but never copies them.
+- Per-source declarations and shared support live at the Dafny top level. Source proof files do
+  not wrap themselves in file-local modules and do not `include` or `import` one another.
+- The project input list includes neither `.dfy.gen` baselines nor unrelated or stale `.dfy`
+  files. A recursive `**/*.dfy` glob is not an acceptable substitute for the owned file list.
+- Generated names are allocated against every user declaration, companion lemma, and support
+  declaration in the module. A name that is unique within one source but collides elsewhere is
+  resolved before any artifact is rendered.
+- A per-source proof file is not promised to verify by itself. The supported verification command
+  is the module's `dfyconfig.toml`, which loads every owned declaration exactly once.
+
+Each configured Swift module receives its own Dafny project, even when several proof roots have a
+common parent or are nested. One `lemmaswift check` invocation may verify all configured modules,
+but it does so as separate Dafny programs; a broad project rooted at their common ancestor must not
+merge their namespaces accidentally. Cross-configured-module calls and a Dafny import graph are
+outside Phase 3 and fail with a source-located diagnostic rather than copying declarations or
+inventing trust.
+
+The shared support artifact contains only helpers required by its module. It is generated,
 manifested, and never hand-edited. Changing its content or the selected integer model invalidates
 every proof that depends on it.
 
-Cross-file dependency hashes are computed from the transitive verified call graph. They are not
-aliases of the source hash, and a caller becomes stale when a callee's source, contract, model, or
-verified status changes.
+Cross-file dependency hashes are computed from stable symbol IDs over executable calls,
+specification calls, referenced verification types, and verified/trusted status. Mutually
+recursive declarations are collapsed into canonical strongly connected components before the
+component DAG is hashed; dependency hashing must not recurse naively through a cycle. A caller
+becomes stale when a reachable callee's source, contract, model, or verification status changes.
+Global emission inputs that are not dependency edges, including generated-name allocation and the
+support plan, are recorded separately and invalidate every artifact whose generated bytes they can
+change.
+
+### 7.1 Executable linkage contract
+
+Phase 3 starts with small projects checked by the pinned Dafny binary, not only string goldens.
+The fixture matrix must demonstrate that:
+
+- a caller and callee owned by different Swift files resolve and verify in one Dafny invocation;
+- mutually recursive declarations split across files verify without a cyclic Dafny import graph;
+- two source files requiring the same helper produce one support declaration and both verify;
+- deliberately loading two definitions of the same declaration is rejected, pinning the failure
+  the ownership rules prevent;
+- `.dfy.gen` baselines and unrelated stale proofs are absent from the explicit project inputs; and
+- two configured Swift modules may use the same Dafny-facing declaration names without collision
+  because their projects are verified separately.
 
 ## 8. Roadmap
 
@@ -426,15 +476,20 @@ Phase 5.
 
 ### Phase 3 — Generate from the whole Swift module
 
-- Resolve and lower selected sources together.
-- Emit per-source proof pairs from module-wide IR.
-- Replace repeated file-local preludes with shared generated support.
+- Pin the single-owner and whole-module linkage contract with Dafny 4.11.0 fixtures from §7.1.
+- Resolve and lower selected roots and their dependencies together in one module-wide pipeline.
+- Allocate names and declaration shapes globally, then emit per-source proof pairs from the
+  module-wide IR without repeating declarations.
+- Replace repeated file-local preludes with one generated support artifact per configured module.
+- Generate one explicit-input `dfyconfig.toml` per configured module and verify that whole project
+  in one Dafny invocation.
 - Support cross-file calls and mutually dependent declarations.
 - Normalize statement-form calls into ordered temporaries.
-- Compute real transitive dependency hashes.
+- Compute real SCC-aware transitive dependency hashes.
 
 Exit: splitting a verified program across Swift files does not change what can be expressed or
-proved, and changing a callee invalidates every affected caller.
+proved; the module verifies as one Dafny program in which every declaration occurs exactly once;
+and changing a callee invalidates every affected caller without invalidating unrelated modules.
 
 ### Phase 4 — Rebuild Swift-checked generation cleanly
 
@@ -467,6 +522,10 @@ A generation milestone is complete only when all applicable gates pass:
 - Generated golden files contain no unexplained drift.
 - Both integer profiles verify for fixtures intended to support both.
 - The additions-only rule still holds for every hand-written proof.
+- Each configured module verifies through one explicit-input Dafny project; generated baselines,
+  stale proofs, and proofs owned by other configured modules are not project inputs.
+- Every emitted user or support declaration has exactly one owner and one occurrence in that
+  project's verified inputs.
 - Generated headers, manifests, and reports name the selected semantic profile.
 - Freshness detects source, contract, dependency, tool, Dafny, support-prelude, and profile changes.
 - No helper is emitted when native Dafny supplies the same semantics and obligation.
@@ -498,6 +557,8 @@ with the implementation rather than left showing the previous translation.
 - A Swift semantic mismatch is never hidden behind a familiar LemmaScript spelling.
 - Unsupported syntax is refused, never dropped.
 - Per-declaration integer profiles are not added until their call-composition rules are formalized.
+- Phase 3 does not add cross-configured-module Dafny imports or combine configured modules into one
+  Dafny namespace.
 - Byte-for-byte output equality is not required where Swift source structure genuinely differs.
 - No compatibility shims, legacy configuration readers, schema migrations, or dual generated
   formats are added for the current unreleased implementation.
