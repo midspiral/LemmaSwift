@@ -23,4 +23,16 @@ module LemmaSwiftExamples_IsSorted {
     }
     return true;
   }
+
+  // BEGIN LemmaScript proof port: distinct-sequence-bound
+  lemma distinct_seq_in_set_bound<T>(s: seq<T>, bound: set<T>)
+    requires forall k :: 0 <= k < |s| ==> s[k] in bound
+    requires forall i, j :: 0 <= i < j < |s| ==> s[i] != s[j]
+    ensures |s| <= |bound|
+  {
+    if |s| > 0 {
+      distinct_seq_in_set_bound(s[..|s|-1], bound - {s[|s|-1]});
+    }
+  }
+  // END LemmaScript proof port: distinct-sequence-bound
 }

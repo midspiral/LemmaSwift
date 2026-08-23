@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "lemmaScript": {
     "repository": "https://github.com/midspiral/LemmaScript.git",
     "revision": "98b94126e37afb46903889b7b5d39347c6db559d"
@@ -13,6 +13,20 @@
       "Identifier tokens listed in each pair's identifierMap."
     ]
   },
+  "proofPorts": [
+    {
+      "id": "distinct-sequence-bound",
+      "lemmaScriptProof": "examples/toposort.dfy",
+      "lemmaScriptDeclaration": "distinct_seq_in_set_bound",
+      "blockSHA256": "83e2c2dfcb5101f05c06d44f297cd8caac0b72ceef61e1a5aa1aaa2d95917e2e",
+      "swiftProof": "Proofs/LemmaSwiftExamples/IsSorted.dfy",
+      "identifierMap": [],
+      "knownDifferences": [
+        "LemmaSwift adds only its file-module indentation and proof-port markers.",
+        "This Phase 0 smoke port is independent of the generated isSorted declaration."
+      ]
+    }
+  ],
   "pairs": [
     {
       "id": "append-one",

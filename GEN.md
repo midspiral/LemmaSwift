@@ -363,11 +363,16 @@ implemented in this repository:
   scope already uses `res`, and emit direct return expressions whenever Dafny permits them; and
 - `SeqIndex`, `SeqExtensional`, and `SeqAppend` have been removed from generated output.
 
-Phase 1 is implemented and its checked-in proof workspaces have been regenerated. Phase 0 now has
-an exhaustive, revision-pinned pair manifest and local LemmaScript source/generated snapshots for
-every standalone example. Token-aware golden signatures compare each pair directly, ignoring only
-the documented provenance, module-wrapper, whitespace, and identifier differences; no normalized
-file copies are stored. The hand-written proof-addition port remains outstanding.
+Phase 1 is implemented and its checked-in proof workspaces have been regenerated. Phase 0 is also
+complete: it has an exhaustive, revision-pinned pair manifest and local LemmaScript
+source/generated snapshots for every standalone example. Token-aware golden signatures compare
+each pair directly, ignoring only the documented provenance, module-wrapper, whitespace, and
+identifier differences; no normalized file copies are stored. A zero-renaming port of
+`distinct_seq_in_set_bound` from LemmaScript's `toposort.dfy` lives as an additions-only block in
+the `IsSorted.dfy` workspace. Its upstream path and exact block digest are pinned in the comparison
+manifest, and an end-to-end test checks both the digest and additions-only property before Dafny
+verifies the workspace. This is the Phase 0 smoke port; ports that depend on corresponding
+generated declarations still form the broader matrix required by §3.3 and Phases 2 and 5.
 
 ### Phase 0 — Establish the comparison baseline
 

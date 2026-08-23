@@ -535,6 +535,12 @@ provenance, temporary module wrapper, whitespace, and identifier mappings. A com
 token counts, and token edit distance pin every other difference, including contracts and control
 flow.
 
+`portedLemmaScriptProofAdditionIsExactAndAdditionsOnly` checks the companion `proofPorts` manifest
+entries. The initial zero-renaming quantified-sequence lemma is stored only as a manual addition
+in `IsSorted.dfy`: its upstream path and block digest are pinned, the generated file must not
+contain it, and the ordinary Dafny workspace verification proves it. No upstream hand-written
+`.dfy` snapshot is added.
+
 `scripts/check-modularity.sh` reports proposed structural budgets of 200 lines per file and 20 per
 function. The current tree predates enforcement and exceeds both limits, so the script is a debt
 report rather than a passing CI gate; §12 records that gap.

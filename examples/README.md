@@ -17,6 +17,9 @@ snapshots. The manifest also records identifier mappings and known differences, 
 `AppendOne.swift` pairing with LemmaScript's record-wrapped `nestedPush` append case. See
 [`Comparison/README.md`](Comparison/README.md) for the update rules.
 Normalized goldens are compact signatures in that manifest, not another copy of either output.
+The same manifest records a zero-renaming hand-proof port from LemmaScript's `toposort.dfy` into
+the `IsSorted.dfy` additions-only workspace. Only the proof block under test is ported; the
+upstream hand-written `.dfy` is not copied into another snapshot tree.
 
 From the repository root:
 

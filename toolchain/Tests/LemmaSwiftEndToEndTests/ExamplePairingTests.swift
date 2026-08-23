@@ -6,6 +6,7 @@ struct ExamplePairManifest: Decodable {
   let schemaVersion: Int
   let lemmaScript: LemmaScriptPin
   let normalization: ComparisonNormalizationPolicy
+  let proofPorts: [ProofPort]
   let pairs: [ExamplePair]
 }
 
@@ -61,7 +62,7 @@ func everyExampleHasAPinnedLemmaScriptPair() throws {
 }
 
 private func expectManifestMetadata(_ manifest: ExamplePairManifest) {
-  #expect(manifest.schemaVersion == 2)
+  #expect(manifest.schemaVersion == 3)
   #expect(manifest.lemmaScript.repository == "https://github.com/midspiral/LemmaScript.git")
   #expect(isLowercaseHex(manifest.lemmaScript.revision, count: 40))
   #expect(manifest.normalization.version == 1)
