@@ -514,7 +514,11 @@ dependency identities; freshness recomputes dependency, module-input, support, a
 The checked-in example workspace has been migrated from file-local wrappers and verifies as one
 module project while preserving its hand-written proof addition. The app-scale `Core` fixture also
 pins reachability: its many unrelated unsupported declarations remain complete-module freshness
-inputs without becoming semantic obligations.
+inputs without becoming semantic obligations. The case-study migrations further pin regeneration:
+suffix additions are emitted once, additions follow a surviving specific line, unchanged empty
+declaration proof slots survive unrelated header changes, and structurally ambiguous moves fail
+closed. Equality also demonstrates the ownership rule in practice by reusing the single generated
+`JSRem` support declaration instead of retaining a second certificate-local copy.
 
 ### Phase 4 — Validate and harden Swift-checked generation
 
@@ -528,21 +532,35 @@ subset-type rewrite.
   at boundary values.
 - Represent recursive compound values with cycle-safe, source-owned validity predicates.
 - Accept Swift's direct `Int.min` literal spelling.
+- Accept `Int.min`, `Int.max`, `UInt8.min`, and `UInt8.max` as typed constant expressions in
+  executable bodies and specifications.
 - Make ordinary checked-helper contracts state bounded operands as well as bounded results.
-- Preserve Swift source locations through Dafny overflow diagnostics.
+- Preserve Swift source locations through Dafny overflow diagnostics. This usability item is
+  deliberately deferred until case-study failures provide representative diagnostic shapes; it
+  does not block the executable safety matrix or the ports.
 - Measure proof size, verification time, and handwritten proof friction on the case studies before
   reconsidering subset types.
 
-The core SWC-007 audit matrix is now executable: its safe arithmetic, bitwise, control-flow,
-append, and nested-carrier fixture must verify with zero audit findings, while its five deliberate
-traps must all be rejected. Direct `Int.min` is now admitted as a literal, and division/remainder
-have matching safe and trapping Dafny fixtures plus compiled-Swift boundary tests. Subscripting
-and closed-range fixtures and the bitwise/shift differential boundaries remain. Recursive
-carriers are implemented with least validity predicates and are verified for self recursion,
-mutual recursion across files, nested array/optional wrappers, construction, projection, both
-integer profiles, and a zero-finding audit. Ordinary checked helpers now require bounded operands
-as well as fitting results; a seven-case negative Dafny regression proves those local domains are
-effective while the complete positive suite continues to verify.
+The core SWC-007 matrix is complete and executable. Its safe arithmetic, bitwise, control-flow,
+append, subscript, closed-range, and nested-carrier fixtures verify with zero audit findings, while
+the deliberate runtime traps are rejected. Division/remainder and bitwise/shift boundaries are
+also compared with compiled Swift; excluded negative and oversized shift counts are pinned as
+defined by Swift but rejected by LemmaSwift's narrower admitted domain. Recursive carriers use
+least validity predicates and are verified for self recursion, mutual recursion across files,
+nested array/optional wrappers, construction, projection, both integer profiles, and a zero-finding
+audit. Ordinary checked helpers require bounded operands as well as fitting results, and checked
+division/remainder wrap the same `JSTruncDiv`/`JSRem` value semantics used by specifications.
+
+The case-study pass is also complete. Equality retains `swiftChecked` and verifies 1,540
+obligations; EvenTab and Todo select `mathematical` and verify 2,244 and 2,959 obligations,
+respectively, all with zero errors. Their additions-only proof surfaces measure 887 lines across
+Equality's two artifacts, 338 lines for EvenTab, and 166 lines for Todo. The ports favor native
+Dafny arithmetic and sequences in mathematical mode and provide no evidence that a subset-type
+rewrite would reduce the checked proof burden enough to justify the larger encoding change.
+
+SWC-004 source attribution remains explicitly deferred. It is the remaining user-facing Phase 4
+polish item, not part of the semantic evidence gate: generated Dafny locations remain available,
+and deferral does not change the verification claim.
 
 Exit: the existing `swiftChecked` claim has a permanent executable evidence matrix; every admitted
 value shape terminates compilation or fails with a source diagnostic; and any representation

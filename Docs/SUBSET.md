@@ -121,6 +121,10 @@ Arithmetic (`+ - * / %`, unary `-`), bitwise AND (`&`), left shift (`<<`), compa
 `||`, `!`, calls to verified functions, sequence `count`/`length` and subscripting, struct field
 reads, and instance dispatch. Decimal integer literals may use Swift-style `_` separators.
 
+The static bounds `Int.min`, `Int.max`, `UInt8.min`, and `UInt8.max` are admitted in both
+executable expressions and specifications. Each keeps the type named by its receiver; it is not
+an untyped literal inferred from context.
+
 The direct signed-minimum spelling `-9223372036854775808`, including valid underscore grouping,
 is recognized as one literal and is not treated as runtime negation. Parenthesizing its positive
 magnitude as `-(9223372036854775808)` remains outside the subset, matching Swift's rejection.

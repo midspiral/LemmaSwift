@@ -1,6 +1,7 @@
 import LemmaSwiftCompiler
-@testable import LemmaSwiftDafny
 import Testing
+
+@testable import LemmaSwiftDafny
 
 private let span = SourceSpan(
   file: "Rules.swift",
@@ -22,26 +23,28 @@ func sharedPreludeDefinitionsMatchLemmaScriptNamesAndContracts() {
 
   let prelude = DafnyPrelude.render(requirements)
   #expect(prelude.contains("datatype Option<T> = None | Some(value: T)"))
-  #expect(prelude.contains(
-    """
-    function JSTruncDiv(a: int, b: int): int
-      requires b != 0
-    {
-      var q := (if a < 0 then -a else a) / (if b < 0 then -b else b);
-      if (a < 0) != (b < 0) then -q else q
-    }
-    """
-  ))
-  #expect(prelude.contains(
-    """
-    function JSRem(a: int, b: int): int
-      requires b != 0
-    {
-      var r := (if a < 0 then -a else a) % (if b < 0 then -b else b);
-      if a < 0 then -r else r
-    }
-    """
-  ))
+  #expect(
+    prelude.contains(
+      """
+      function JSTruncDiv(a: int, b: int): int
+        requires b != 0
+      {
+        var q := (if a < 0 then -a else a) / (if b < 0 then -b else b);
+        if (a < 0) != (b < 0) then -q else q
+      }
+      """
+    ))
+  #expect(
+    prelude.contains(
+      """
+      function JSRem(a: int, b: int): int
+        requires b != 0
+      {
+        var r := (if a < 0 then -a else a) % (if b < 0 then -b else b);
+        if a < 0 then -r else r
+      }
+      """
+    ))
 }
 
 @Test
@@ -82,6 +85,21 @@ func ordinaryCheckedHelpersConstrainEveryOperandAndTheirResult() {
 }
 
 @Test
+func checkedDivisionAndRemainderWrapTheSharedSwiftSemantics() {
+  let int64 = DafnyIntegerType(bits: 64, isSigned: true)
+  var requirements = DafnyPreludeRequirements()
+  requirements.require(DafnyCheckedOperator(operation: .divide, type: int64))
+  requirements.require(DafnyCheckedOperator(operation: .remainder, type: int64))
+
+  let prelude = DafnyPrelude.render(requirements)
+  #expect(prelude.contains("function JSTruncDiv(a: int, b: int): int"))
+  #expect(prelude.contains("function JSRem(a: int, b: int): int"))
+  #expect(prelude.contains("JSTruncDiv(left, right)"))
+  #expect(prelude.contains("JSRem(left, right)"))
+  #expect(!prelude.contains("function AbsInt"))
+}
+
+@Test
 func emitsOnlyProvenanceForAModuleWithNothingToProve() throws {
   let dafny = try DafnyBackend().emit(VerificationModule(name: "Core", sourceFiles: []))
 
@@ -102,10 +120,12 @@ func refusesTypesWithNoVerifiedDafnyMeaning() {
     parameters: [VerificationParameter(name: "value", type: .named("String"), span: span)],
     returnType: .boolean,
     contract: VerificationContract(requires: [], ensures: []),
-    body: [.return(
-      VerificationExpression(kind: .booleanLiteral(true), type: .boolean, span: span),
-      span: span
-    )],
+    body: [
+      .return(
+        VerificationExpression(kind: .booleanLiteral(true), type: .boolean, span: span),
+        span: span
+      )
+    ],
     sourcePath: "Rules.swift",
     sourceHash: "hash",
     span: span

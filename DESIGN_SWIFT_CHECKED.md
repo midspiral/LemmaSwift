@@ -206,8 +206,7 @@ The positive and negative modules are now permanent regression tests in
 [SwiftCheckedVerificationTests.swift](toolchain/Tests/LemmaSwiftEndToEndTests/SwiftCheckedVerificationTests.swift).
 The safe fixture must pass the actual verifier and report zero audit findings; the trap fixture
 must make the actual verifier report all five intended errors. The subset-type experiments remain
-throwaway design fixtures. Bitwise and shift differential boundaries are still outstanding under
-SWC-007.
+throwaway design fixtures. The remaining trap and differential boundaries are covered in §5.7.
 
 ### 5.4 Recursive carrier matrix
 
@@ -255,6 +254,36 @@ operand position and the negate operand receive an out-of-domain mathematical in
 the operation's result still fits. Dafny reports exactly seven failures. The full generated
 positive suite continues to verify, showing that admitted parameters, literals, intermediate
 results, calls, collection elements, and loop-carried values establish the strengthened domain.
+
+### 5.7 Subscript, range, bitwise, and shift matrix
+
+The remaining admitted traps now run through Dafny rather than string inspection. A safe module
+uses in-range subscripting and an ordered closed range and verifies with zero errors. Its paired
+negative module fixes a negative index, an index equal to the sequence length, and a reversed
+closed range; Dafny reports exactly those three obligations.
+
+Bitwise AND and admitted left shifts are compared with compiled Swift at fixed-width boundaries:
+signed `Int.min & 0`, `UInt8.max & 170`, `1 << 63`, and the `UInt8` high-bit/wrapping cases. The
+Dafny module and native results agree. A separate module fixes excluded shift counts to `-1`, the
+bit width, `Int.min`, and `UInt8`'s bit width; Swift defines those calls, while Dafny reports exactly
+four failures from the deliberately narrower helper domain.
+
+### 5.8 Case-study measurements
+
+The three ports now verify as complete configured modules:
+
+| case study | profile | Dafny result | additions-only lines |
+|---|---|---:|---:|
+| Equality | `swiftChecked` | 1,540 verified, 0 errors | 887 across two proof files |
+| EvenTab | `mathematical` | 2,244 verified, 0 errors | 338 |
+| Todo | `mathematical` | 2,959 verified, 0 errors | 166 |
+
+Equality's checked proof benefits from module-wide helper ownership: its preserved certificate
+reuses the generated `JSRem` instead of declaring an identical copy. The mathematical ports shed
+range predicates and checked arithmetic helpers, but still need authored logical definitions for
+intentional `function by method` proof slots and ordinary induction lemmas. This evidence supports
+keeping the current helper encoding for checked modules; it does not show a measured advantage for
+the larger subset-type rewrite.
 
 ## 6. Confirmed issues and resolutions
 
@@ -316,6 +345,11 @@ through Typed and Verification IR. It emits as a negative literal rather than ru
 so `swiftChecked` does not invent a trap for forming `Int.min`. The broader
 `-(9223372036854775808)` shape remains rejected, matching Swift.
 
+The ordinary Swift spellings `Int.min`, `Int.max`, `UInt8.min`, and `UInt8.max` are also admitted
+as typed constant expressions in bodies and specifications. They lower to the same literal IR
+without becoming untyped context-inferred numbers; the Todo and Equality ports therefore no longer
+repeat decimal machine bounds in source contracts.
+
 ### SWC-003 — valid Swift shift counts are deliberately excluded
 
 Severity: medium; semantic coverage, already disclosed in the subset reference.
@@ -332,13 +366,14 @@ The generated helper requires `0 <= amount < 64`, so contracts fixing `amount` t
 fail verification even though the Swift calls are defined. This restriction is sound but narrower
 than Swift.
 
-Before expanding it, pin Swift's negative-shift reversal and large-magnitude behavior for signed
-and unsigned operands, including an `Int.min` shift amount. Equality's current bit-mask kernel
-already proves small nonnegative amounts, so this does not block that case study.
+Compiled-Swift regressions now pin negative, oversized, and `Int.min` shift amounts for signed and
+unsigned operands. The case studies need only small nonnegative counts, so the narrower verified
+domain is retained rather than enlarged without a motivating proof.
 
 ### SWC-004 — overflow diagnostics lose the Swift source location
 
-Severity: medium; proof usability.
+Severity: medium; proof usability. Deferred; nonblocking for the executable proof claim and case
+studies.
 
 Verification failures currently point to a generated `.dfy` call such as:
 
@@ -354,6 +389,14 @@ is often the shared support artifact rather than the Swift operator.
 Fix: preserve a generated-line-to-`SourceSpan` map, or emit stable source markers and translate
 Dafny diagnostics before presenting them. The original Dafny transcript may still be retained for
 debugging.
+
+This is intentionally deferred. A complete fix crosses emission, additions-only proof merging,
+Dafny diagnostic parsing, shared-helper attribution, and CLI reporting. The case-study pass is now
+complete and confirmed both generated-file and shared-support related locations as the shapes the
+mapping must translate. Current Dafny locations remain usable for debugging, and this limitation
+does not weaken which programs the prover accepts. Source attribution remains required before
+treating Phase 4 as a polished user-facing diagnostic milestone, but it does not block the
+completed semantic evidence or ports.
 
 ### SWC-005 — ordinary helper contracts do not constrain their operands — resolved
 
@@ -374,7 +417,7 @@ fit. The seven-case negative regression in §5.6 proves the old hole is closed, 
 generated test suite proves existing call sites discharge the stronger contracts. This redundant
 local check is a defense against any future missing value-origin obligation.
 
-### SWC-006 — range facts enlarge the handwritten proof surface
+### SWC-006 — range facts enlarge the handwritten proof surface — measured
 
 Severity: ergonomic; measure on case studies before redesigning.
 
@@ -387,24 +430,22 @@ logically necessary with unbounded Dafny representations, but it:
 - reserves support names such as `InInt64` and `AddInt64`; and
 - makes checked generated bodies less textually similar to LemmaScript.
 
-These are real costs, not a correctness defect. Compare proof size, verification time, and manual
-proof edits on Equality, EvenTab, and Todo before choosing subset types or another representation.
+These are real costs, not a correctness defect. The completed measurements are recorded in §5.8.
+Equality is the only checked case study and carries the largest additions-only surface, but most of
+that surface is its pre-existing soundness/completeness certificate rather than generated range
+plumbing. EvenTab and Todo become substantially more native-looking in mathematical mode. The
+evidence does not justify the pervasive executable-temporary normalization required by subset
+types, so the helper baseline remains.
 
-### SWC-007 — the permanent executable matrix is incomplete
+### SWC-007 — the permanent executable matrix is incomplete — resolved
 
-Severity: medium; assurance.
+Historical severity: medium. Resolved 2026-08-23.
 
-The core audit matrix in §5 is now checked in and invokes Dafny for both acceptance and rejection.
-It covers the arithmetic helpers, append, nested integer carriers, direct and loop conditions,
-short-circuiting, and a zero-finding trust audit. Division and remainder now also have a permanent
-Dafny/compiled-Swift boundary matrix. Much of the historical `swiftChecked` corpus still asserts
-strings, however, and bitwise and shift boundaries have not been compared against compiled Swift.
-
-Remaining work:
-
-1. add actual-prover acceptance and rejection fixtures for the remaining trapping constructs,
-   including subscripting and closed ranges;
-2. compare bitwise operations and shifts against compiled Swift boundary cases.
+The core audit matrix in §5 invokes Dafny for acceptance and rejection across arithmetic helpers,
+append, subscripting, closed ranges, nested integer carriers, direct and loop conditions,
+short-circuiting, and trust audit. Division, remainder, bitwise operations, and shifts also have
+compiled-Swift boundary comparisons. Every admitted trapping construct now has executable prover
+evidence, and every intentionally excluded shift-count class has a paired native/verified test.
 
 ## 7. What is not currently an issue
 
@@ -424,11 +465,12 @@ Remaining work:
 
 ## 8. Recommended sequence
 
-1. Improve source provenance for Dafny failures.
-2. Complete the remaining actual-prover trap fixtures and compiled-Swift differential matrix.
-   Expand shift counts only if the case studies need them.
-3. Run the mathematical and checked case studies, measure the proof costs in SWC-006, and revisit
-   subset types only with that evidence.
+1. Retain the current helper encoding; the executable matrix and case-study measurements provide
+   no reason for the deferred subset-type overhaul.
+2. Design source provenance from the diagnostics observed in the case studies. Implement it before
+   calling Phase 4's diagnostics polished, not as a prerequisite for semantic use.
+3. Expand shift counts only when a case study needs Swift's broader behavior and can pin the new
+   rule with native and Dafny tests.
 
 The default decision remains: retain the existing checked helpers. A future encoding must prove
 the same operation-by-operation safety, preserve Swift evaluation order, keep specifications

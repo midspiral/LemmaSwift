@@ -210,10 +210,6 @@ struct DafnyExpressionPrinter {
       }
       let checked = DafnyCheckedOperator(operation: checkedOperation, type: type)
       requirements.require(checked)
-      if checkedOperation == .remainder {
-        // The remainder function is defined in terms of the truncating quotient.
-        requirements.require(DafnyCheckedOperator(operation: .divide, type: type))
-      }
       return "\(checked.name)(\(lhs), \(rhs))"
     }
 

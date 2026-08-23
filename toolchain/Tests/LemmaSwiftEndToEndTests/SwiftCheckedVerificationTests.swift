@@ -62,6 +62,21 @@ private func compiledSwiftDivisionRemainderOverflow<T: FixedWidthInteger>(
   )
 }
 
+@inline(never)
+private func compiledSwiftBitwiseAnd<T: FixedWidthInteger>(_ left: T, _ right: T) -> T {
+  left & right
+}
+
+@inline(never)
+private func compiledSwiftIntShiftLeft(_ left: Int, _ amount: Int) -> Int {
+  left << amount
+}
+
+@inline(never)
+private func compiledSwiftByteShiftLeft(_ left: UInt8, _ amount: UInt8) -> UInt8 {
+  left << amount
+}
+
 private let safeSwiftCheckedSource = """
   public struct ByteRows {
     public let rows: [[UInt8]]
@@ -103,7 +118,7 @@ private let safeSwiftCheckedSource = """
 
   //@ pure
   //@ verify
-  //@ requires value < 255
+  //@ requires value < UInt8.max
   public func safeByteIncrement(_ value: UInt8) -> UInt8 {
     return value + 1
   }
@@ -118,7 +133,7 @@ private let safeSwiftCheckedSource = """
   //@ pure
   //@ verify
   public func checkedIfCondition(_ value: Int) -> Bool {
-    if value < 9223372036854775807 {
+    if value < Int.max {
       return value + 1 > value
     } else {
       return false
@@ -128,13 +143,13 @@ private let safeSwiftCheckedSource = """
   //@ pure
   //@ verify
   public func guardedAnd(_ value: Int) -> Bool {
-    return value < 9223372036854775807 && value + 1 > value
+    return value < Int.max && value + 1 > value
   }
 
   //@ pure
   //@ verify
   public func guardedOr(_ value: Int) -> Bool {
-    return value == 9223372036854775807 || value + 1 > value
+    return value == Int.max || value + 1 > value
   }
 
   //@ verify
@@ -150,7 +165,7 @@ private let safeSwiftCheckedSource = """
   }
 
   //@ verify
-  //@ requires values.length < 9223372036854775807
+  //@ requires values.length < Int.max
   public func safeAppend(_ values: [Int], _ value: Int) -> [Int] {
     var result = values
     result.append(value)
@@ -167,7 +182,7 @@ private let safeSwiftCheckedSource = """
 private let trappingSwiftCheckedSource = """
   //@ pure
   //@ verify
-  //@ requires value == 9223372036854775807
+  //@ requires value == Int.max
   public func overflowingIntermediate(_ value: Int) -> Int {
     return (value + 1) - 1
   }
@@ -175,13 +190,13 @@ private let trappingSwiftCheckedSource = """
   //@ pure
   //@ verify
   //@ requires enabled
-  //@ requires value == 9223372036854775807
+  //@ requires value == Int.max
   public func evaluatedAndOverflow(_ enabled: Bool, _ value: Int) -> Bool {
     return enabled && value + 1 > value
   }
 
   //@ verify
-  //@ requires values.length == 9223372036854775807
+  //@ requires values.length == Int.max
   public func appendAtMaximumCount(_ values: [Int], _ value: Int) -> [Int] {
     var result = values
     result.append(value)
@@ -190,7 +205,7 @@ private let trappingSwiftCheckedSource = """
 
   //@ pure
   //@ verify
-  //@ requires left == -9223372036854775807 - 1
+  //@ requires left == Int.min
   //@ requires right == -1
   public func divideMinimumByNegativeOne(_ left: Int, _ right: Int) -> Int {
     return left / right
@@ -198,7 +213,7 @@ private let trappingSwiftCheckedSource = """
 
   //@ pure
   //@ verify
-  //@ requires value == 255
+  //@ requires value == UInt8.max
   public func overflowingByte(_ value: UInt8) -> UInt8 {
     return value + 1
   }
@@ -353,16 +368,16 @@ func directMinimumAndSafeDivisionRemainderBoundariesVerify() throws {
 
     //@ pure
     //@ verify
-    //@ requires left == -9223372036854775808
+    //@ requires left == Int.min
     //@ requires right == 1
-    //@ ensures \\result == -9223372036854775808
+    //@ ensures \\result == Int.min
     public func divideMinimumByOne(_ left: Int, _ right: Int) -> Int {
       return left / right
     }
 
     //@ pure
     //@ verify
-    //@ requires left == -9223372036854775808
+    //@ requires left == Int.min
     //@ requires right == 1
     //@ ensures \\result == 0
     public func remainderMinimumByOne(_ left: Int, _ right: Int) -> Int {
@@ -371,16 +386,16 @@ func directMinimumAndSafeDivisionRemainderBoundariesVerify() throws {
 
     //@ pure
     //@ verify
-    //@ requires left == 9223372036854775807
+    //@ requires left == Int.max
     //@ requires right == -1
-    //@ ensures \\result == -9223372036854775807
+    //@ ensures \\result == -Int.max
     public func divideMaximumByNegativeOne(_ left: Int, _ right: Int) -> Int {
       return left / right
     }
 
     //@ pure
     //@ verify
-    //@ requires left == 9223372036854775807
+    //@ requires left == Int.max
     //@ requires right == -1
     //@ ensures \\result == 0
     public func remainderMaximumByNegativeOne(_ left: Int, _ right: Int) -> Int {
@@ -443,16 +458,16 @@ func directMinimumAndSafeDivisionRemainderBoundariesVerify() throws {
 
     //@ pure
     //@ verify
-    //@ requires left == 255
+    //@ requires left == UInt8.max
     //@ requires right == 1
-    //@ ensures \\result == 255
+    //@ ensures \\result == UInt8.max
     public func divideMaximumByteByOne(_ left: UInt8, _ right: UInt8) -> UInt8 {
       return left / right
     }
 
     //@ pure
     //@ verify
-    //@ requires left == 255
+    //@ requires left == UInt8.max
     //@ requires right == 1
     //@ ensures \\result == 0
     public func remainderMaximumByteByOne(_ left: UInt8, _ right: UInt8) -> UInt8 {
@@ -493,7 +508,7 @@ func divisionAndRemainderRuntimeBoundariesFailClosed() throws {
 
     //@ pure
     //@ verify
-    //@ requires left == -9223372036854775808
+    //@ requires left == Int.min
     //@ requires right == -1
     public func divideMinimumByNegativeOneDirect(_ left: Int, _ right: Int) -> Int {
       return left / right
@@ -501,7 +516,7 @@ func divisionAndRemainderRuntimeBoundariesFailClosed() throws {
 
     //@ pure
     //@ verify
-    //@ requires left == -9223372036854775808
+    //@ requires left == Int.min
     //@ requires right == -1
     public func remainderMinimumByNegativeOne(_ left: Int, _ right: Int) -> Int {
       return left % right
@@ -555,6 +570,182 @@ func compiledSwiftPinsTheSameDivisionAndRemainderBoundaries() {
 
   let byteZero = compiledSwiftDivisionRemainderOverflow(UInt8.max, 0)
   #expect(byteZero.division && byteZero.remainder)
+}
+
+@Test
+func subscriptingAndClosedRangesAcceptSafeProgramsAndRejectRuntimeTraps() throws {
+  let safeDafny = try emitSwiftDafny(
+    """
+    //@ verify
+    //@ requires 0 <= index && index < values.length
+    public func safeSubscript(_ values: [Int], _ index: Int) -> Int {
+      return values[index]
+    }
+
+    //@ verify
+    //@ requires low <= high
+    public func safeClosedRange(_ low: Int, _ high: Int) -> Int {
+      for value in low...high {
+      }
+      return 0
+    }
+    """
+  )
+
+  #expect(safeDafny.contains("values[index]"))
+  #expect(safeDafny.contains("assert low <= high;"))
+  let safeVerification = try runDafny(.verify, on: safeDafny)
+  #expect(
+    safeVerification.succeeded,
+    "\(safeVerification.stdout)\n\(safeVerification.stderr)"
+  )
+  #expect(safeVerification.stdout.contains("0 errors"))
+
+  let trappingDafny = try emitSwiftDafny(
+    """
+    //@ verify
+    //@ requires index == -1
+    public func negativeSubscript(_ values: [Int], _ index: Int) -> Int {
+      return values[index]
+    }
+
+    //@ verify
+    //@ requires index == values.length
+    public func endSubscript(_ values: [Int], _ index: Int) -> Int {
+      return values[index]
+    }
+
+    //@ verify
+    //@ requires low == 5
+    //@ requires high == 4
+    public func reversedClosedRange(_ low: Int, _ high: Int) -> Int {
+      for value in low...high {
+      }
+      return 0
+    }
+    """
+  )
+
+  let trappingVerification = try runDafny(.verify, on: trappingDafny)
+  let trappingTranscript = trappingVerification.stdout + trappingVerification.stderr
+  #expect(!trappingVerification.succeeded, "\(trappingTranscript)")
+  #expect(trappingTranscript.contains("3 errors"), "\(trappingTranscript)")
+}
+
+@Test
+func fixedWidthBitwiseAndShiftBoundariesMatchCompiledSwift() throws {
+  let dafny = try emitSwiftDafny(
+    """
+    //@ verify
+    //@ requires left == Int.min
+    //@ requires right == 0
+    //@ ensures \\result == 0
+    public func andSignedWithZero(_ left: Int, _ right: Int) -> Int {
+      var result = 0
+      result = left & right
+      return result
+    }
+
+    //@ verify
+    //@ requires left == UInt8.max
+    //@ requires right == 170
+    //@ ensures \\result == 170
+    public func andByte(_ left: UInt8, _ right: UInt8) -> UInt8 {
+      var result: UInt8 = 0
+      result = left & right
+      return result
+    }
+
+    //@ verify
+    //@ requires value == 1
+    //@ requires amount == 63
+    //@ ensures \\result == Int.min
+    public func shiftIntoSignedHighBit(_ value: Int, _ amount: Int) -> Int {
+      var result = 0
+      result = value << amount
+      return result
+    }
+
+    //@ verify
+    //@ requires value == 1
+    //@ requires amount == 7
+    //@ ensures \\result == 128
+    public func shiftIntoByteHighBit(_ value: UInt8, _ amount: UInt8) -> UInt8 {
+      var result: UInt8 = 0
+      result = value << amount
+      return result
+    }
+
+    //@ verify
+    //@ requires value == UInt8.max
+    //@ requires amount == 1
+    //@ ensures \\result == 254
+    public func shiftByteDiscardingHighBit(_ value: UInt8, _ amount: UInt8) -> UInt8 {
+      var result: UInt8 = 0
+      result = value << amount
+      return result
+    }
+    """
+  )
+
+  let verification = try runDafny(.verify, on: dafny)
+  #expect(verification.succeeded, "\(verification.stdout)\n\(verification.stderr)")
+  #expect(verification.stdout.contains("0 errors"))
+
+  #expect(compiledSwiftBitwiseAnd(Int.min, 0) == 0)
+  #expect(compiledSwiftBitwiseAnd(UInt8.max, 170) == 170)
+  #expect(compiledSwiftIntShiftLeft(1, 63) == Int.min)
+  #expect(compiledSwiftByteShiftLeft(1, 7) == 128)
+  #expect(compiledSwiftByteShiftLeft(.max, 1) == 254)
+}
+
+@Test
+func excludedShiftCountsStayDefinedInSwiftAndRejectedByTheModel() throws {
+  let dafny = try emitSwiftDafny(
+    """
+    //@ pure
+    //@ verify
+    //@ requires value == 8
+    //@ requires amount == -1
+    public func negativeShift(_ value: Int, _ amount: Int) -> Int {
+      return value << amount
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires value == 1
+    //@ requires amount == 64
+    public func widthShift(_ value: Int, _ amount: Int) -> Int {
+      return value << amount
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires value == 1
+    //@ requires amount == Int.min
+    public func minimumShift(_ value: Int, _ amount: Int) -> Int {
+      return value << amount
+    }
+
+    //@ pure
+    //@ verify
+    //@ requires value == 1
+    //@ requires amount == 8
+    public func byteWidthShift(_ value: UInt8, _ amount: UInt8) -> UInt8 {
+      return value << amount
+    }
+    """
+  )
+
+  let verification = try runDafny(.verify, on: dafny)
+  let transcript = verification.stdout + verification.stderr
+  #expect(!verification.succeeded, "\(transcript)")
+  #expect(transcript.contains("4 errors"), "\(transcript)")
+
+  #expect(compiledSwiftIntShiftLeft(8, -1) == 4)
+  #expect(compiledSwiftIntShiftLeft(1, 64) == 0)
+  #expect(compiledSwiftIntShiftLeft(1, Int.min) == 0)
+  #expect(compiledSwiftByteShiftLeft(1, 8) == 0)
 }
 
 @Test

@@ -389,7 +389,7 @@ func emitsNativeAppendWithLengthObligationInCheckedIntegerModel() throws {
         //@ contract Returns the input with one value appended.
         //@ pure
         //@ verify
-        //@ requires values.length < 9223372036854775807
+        //@ requires values.length < Int.max
         //@ ensures \\result.length == values.length + 1
         //@ ensures \\result[\\result.length - 1] == value
         public static func appended(values: [Int], value: Int) -> [Int] {
@@ -405,6 +405,34 @@ func emitsNativeAppendWithLengthObligationInCheckedIntegerModel() throws {
   #expect(!dafny.contains("SeqAppend"))
   #expect(!dafny.contains("SeqIndex"))
   #expect(!dafny.contains("SeqExtensional"))
+}
+
+@Test
+func emitsStaticIntegerBoundsFromContractsAndBodies() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum Rules {
+        //@ contract Returns Swift's largest Int.
+        //@ pure
+        //@ verify
+        //@ ensures \\result == Int.max
+        public static func maximum() -> Int {
+          return Int.max
+        }
+
+        //@ contract Returns Swift's largest byte.
+        //@ pure
+        //@ verify
+        //@ ensures \\result == UInt8.max
+        public static func byteMaximum() -> UInt8 {
+          return UInt8.max
+        }
+      }
+      """
+  )
+
+  #expect(dafny.contains("9223372036854775807"))
+  #expect(dafny.contains("255"))
 }
 
 @Test
@@ -1028,7 +1056,7 @@ func emitsValueReturningMethodCallsAsStatements() throws {
       public enum Rules {
         //@ contract Adds one through a mutable implementation.
         //@ verify
-        //@ requires value < 9223372036854775807
+        //@ requires value < Int.max
         //@ ensures \\result == value + 1
         public static func bumped(value: Int) -> Int {
           var result = value
@@ -1038,7 +1066,7 @@ func emitsValueReturningMethodCallsAsStatements() throws {
 
         //@ contract Calls a verified declaration that needs method form.
         //@ verify
-        //@ requires value < 9223372036854775807
+        //@ requires value < Int.max
         //@ ensures \\result == value + 1
         public static func viaMethod(value: Int) -> Int {
           let result = Rules.bumped(value: value)

@@ -23,6 +23,8 @@ struct DafnyPreludeRequirements {
   mutating func require(_ operation: DafnyCheckedOperator) {
     checkedOperators.insert(operation)
     integerTypes.insert(operation.type)
+    if operation.operation == .divide { needsTruncatingDivision = true }
+    if operation.operation == .remainder { needsTruncatingRemainder = true }
   }
 
   var isEmpty: Bool {
@@ -40,7 +42,6 @@ struct DafnyPreludeRequirements {
     for type in integerTypes {
       names.formUnion(["\(type.name)Min", "\(type.name)Max", "In\(type.name)"])
     }
-    if checkedOperators.contains(where: \.needsAbsoluteValue) { names.insert("AbsInt") }
     for type in Set(
       checkedOperators.compactMap {
         $0.needsSignedBitPatternConversion ? $0.type : nil
@@ -117,12 +118,6 @@ enum DafnyPrelude {
       output += "}\n\n"
     }
 
-    if requirements.checkedOperators.contains(where: \.needsAbsoluteValue) {
-      output += "function AbsInt(value: int): int {\n"
-      output += "  if value < 0 then -value else value\n"
-      output += "}\n\n"
-    }
-
     let signedBitPatternTypes = Set(
       requirements.checkedOperators.compactMap { operation in
         operation.needsSignedBitPatternConversion ? operation.type : nil
@@ -172,8 +167,9 @@ enum DafnyPrelude {
 
         """
     case .divide:
-      // Swift truncates toward zero; Dafny's `/` is Euclidean. They disagree whenever
-      // exactly one operand is negative, so the quotient is built from magnitudes.
+      // The shared primitive fixes Swift's truncation semantics. This checked wrapper adds only
+      // the runtime-trap domain, keeping specifications and executable expressions on one
+      // quotient definition.
       return """
         function \(operation.name)(left: int, right: int): int
           requires right != 0
@@ -181,14 +177,14 @@ enum DafnyPrelude {
           requires In\(type.name)(right)
           requires !(left == \(type.name)Min && right == -1)
         {
-          var magnitude := AbsInt(left) / AbsInt(right);
-          if (left < 0) != (right < 0) then -magnitude else magnitude
+          JSTruncDiv(left, right)
         }
 
 
         """
     case .remainder:
-      // Defined from the truncating quotient, so the sign follows the dividend as in Swift.
+      // As with division, the shared primitive supplies the value semantics and this wrapper
+      // supplies Swift's trapping domain.
       return """
         function \(operation.name)(left: int, right: int): int
           requires right != 0
@@ -196,7 +192,7 @@ enum DafnyPrelude {
           requires In\(type.name)(right)
           requires !(left == \(type.name)Min && right == -1)
         {
-          left - Divide\(type.name)(left, right) * right
+          JSRem(left, right)
         }
 
 
@@ -248,11 +244,6 @@ enum DafnyPrelude {
 }
 
 extension DafnyCheckedOperator {
-  /// Division and remainder are the only operators defined in terms of magnitudes.
-  var needsAbsoluteValue: Bool {
-    operation == .divide || operation == .remainder
-  }
-
   var needsSignedBitPatternConversion: Bool {
     type.isSigned && (operation == .bitwiseAnd || operation == .shiftLeft)
   }

@@ -84,6 +84,58 @@ func carriesTheDirectSignedMinimumAsALiteralThroughTypedAndVerificationIR() thro
 }
 
 @Test
+func resolvesStaticIntegerBoundsAsFixedTypeLiterals() throws {
+  let cases: [(typeName: String, member: String, value: Int64, type: SemanticType)] = [
+    ("Int", "min", Int64.min, .swiftInt),
+    ("Int", "max", Int64.max, .swiftInt),
+    ("UInt8", "min", 0, .swiftUInt8),
+    ("UInt8", "max", Int64(UInt8.max), .swiftUInt8),
+  ]
+
+  for boundary in cases {
+    let spelling = "\(boundary.typeName).\(boundary.member)"
+    let function = makeFunction(
+      symbolID: "Core::\(boundary.typeName)\(boundary.member)()",
+      name: "boundary",
+      parameters: [],
+      returnType: namedType(boundary.typeName),
+      annotations: try annotations(
+        "//@ verify",
+        "//@ ensures \\result == \(spelling)"
+      ),
+      bodyTokens: ["{", "return", boundary.typeName, ".", boundary.member, "}"]
+    )
+    let typed = try SemanticResolver().resolveOrThrow(bundle(containing: function))
+    let typedFunction = try #require(typed.functions.first)
+    guard case .return(.some(let result), _) = typedFunction.body.first,
+      case .integerLiteral(let value) = result.kind
+    else {
+      Issue.record("Expected \(spelling) to resolve as an integer literal.")
+      continue
+    }
+    #expect(value == boundary.value)
+    #expect(result.type == boundary.type)
+  }
+}
+
+@Test
+func rejectsStaticIntegerBoundWhenItsFixedTypeDoesNotMatchTheContext() throws {
+  let function = makeFunction(
+    symbolID: "Core::wrongBound()",
+    name: "wrongBound",
+    parameters: [],
+    returnType: namedType("Int"),
+    annotations: try annotations("//@ verify"),
+    bodyTokens: ["{", "return", "UInt8", ".", "max", "}"]
+  )
+
+  let result = SemanticResolver().resolve(bundle(containing: function))
+  #expect(!result.succeeded)
+  #expect(result.diagnostics.contains { $0.code == "semantic.type.mismatch" })
+  #expect(!result.diagnostics.contains { $0.code == "semantic.name.unresolved" })
+}
+
+@Test
 func doesNotFoldParenthesizedOrLargerOutOfRangeMagnitudes() throws {
   let cases = [
     ("parenthesized", ["-", "(", "9223372036854775808", ")"]),
@@ -156,13 +208,16 @@ func failsClosedForUnresolvedNamesAndUnsupportedCalls() throws {
   )
 
   let result = SemanticResolver().resolve(
-    RawExtractionBundle(files: [sourceFile(path: "Broken.swift", declarations: [call, unknownName])])
+    RawExtractionBundle(files: [
+      sourceFile(path: "Broken.swift", declarations: [call, unknownName])
+    ])
   )
   #expect(result.module == nil)
-  #expect(result.diagnostics.map(\.code) == [
-    "semantic.call.unknown",
-    "semantic.name.unresolved",
-  ])
+  #expect(
+    result.diagnostics.map(\.code) == [
+      "semantic.call.unknown",
+      "semantic.name.unresolved",
+    ])
   #expect(throws: SemanticResolutionError.self) {
     _ = try SemanticResolver().resolveOrThrow(bundle(containing: unknownName))
   }

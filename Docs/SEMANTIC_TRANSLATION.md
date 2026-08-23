@@ -126,6 +126,11 @@ still has an in-range precondition, division still requires a nonzero divisor, d
 remainder truncate toward zero, closed ranges retain Swift's construction check, and bitwise
 operations retain fixed-width bit-pattern behavior.
 
+The source spellings `Int.min`, `Int.max`, `UInt8.min`, and `UInt8.max` resolve to typed integer
+constants in both contracts and executable bodies. They then lower through the ordinary integer
+literal node, preserving the receiver's source type while avoiding duplicated decimal bounds in
+Swift source.
+
 Swift's direct `-9223372036854775808` spelling is parsed as one `Int64.min` literal before the
 positive magnitude reaches the IR's `Int64` carrier. Valid underscore grouping is normalized the
 same way. The value therefore emits directly in both profiles rather than becoming executable
@@ -237,8 +242,10 @@ function JSTruncDiv(a: int, b: int): int
 ```
 
 `JSRem` similarly gives the remainder the dividend's sign. In executable `swiftChecked` code,
-`DivideInt64` and `RemainderInt64` additionally require bounded operands and rule out
-`Int64Min / -1`, whose mathematical result is not representable in Swift.
+`DivideInt64` and `RemainderInt64` are trap-checking wrappers around those same shared value
+definitions. They additionally require bounded operands and rule out `Int64Min / -1`, whose
+mathematical result is not representable in Swift. Using one value definition keeps executable
+results and mathematical specifications directly connected.
 
 ### Fixed-width bit operations
 

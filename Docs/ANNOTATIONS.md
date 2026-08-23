@@ -86,6 +86,7 @@ Contract expressions are not Swift. They read close to it, with these difference
   normalize to the same syntax tree
 - `nil` and `undefined` both mean absence
 - decimal integer literals may use Swift-style separators, such as `100_000_000`
+- `Int.min`, `Int.max`, `UInt8.min`, and `UInt8.max` are typed constant expressions
 - `.length` and `.count` both mean size
 - comparisons do not chain
 - `&` and `<<` use the same fixed-width integer semantics as verified Swift expressions
