@@ -5,6 +5,7 @@
 
 import Foundation
 import LemmaSwiftCompiler
+import LemmaSwiftHashing
 
 /// Values stamped into every manifest. `schemaVersion` moves only when the on-disk
 /// shape changes; `defaultToolVersion` moves whenever a release should invalidate
