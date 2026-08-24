@@ -16,8 +16,8 @@ public struct RawExtractionBundle: Codable, Equatable, Sendable {
 /// One extracted source file, stamped with the versions and content hash a consumer
 /// needs to decide whether downstream artefacts are still current.
 public struct RawSourceFile: Codable, Equatable, Sendable {
-  /// v3 adds typed quantifier binders and `type` refinements to annotations.
-  public static let schemaVersion = 3
+  /// v4 gives enum-case declarations constructor signatures for associated values.
+  public static let schemaVersion = 4
 
   public let schemaVersion: Int
   public let generatorVersion: String

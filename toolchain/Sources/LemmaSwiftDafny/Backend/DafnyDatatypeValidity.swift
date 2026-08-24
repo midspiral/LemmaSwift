@@ -1,30 +1,32 @@
-// Plans the named validity predicates needed when a Swift value type recursively contains
-// itself. A finite list of field-path obligations cannot describe every descendant of such a
-// value, so recursive components with semantic restrictions receive a Dafny least predicate.
+// Plans named validity predicates where field-path obligations cannot faithfully describe a
+// Swift value. Recursive structs need one for unbounded descendants; enums need one whenever an
+// associated value is constrained because a constructor-specific payload has no common selector.
 
 import LemmaSwiftCompiler
 
 enum DafnyDatatypeValidity {
-  /// Allocates a deterministic predicate name for every recursive datatype that can reach a
-  /// generated type obligation. Names are freshened away from user declarations, shared support,
-  /// and other generated declarations supplied by the caller.
+  /// Allocates a deterministic predicate name for every datatype whose obligations need a named
+  /// structural match. Names are freshened away from user declarations, shared support, and other
+  /// generated declarations supplied by the caller.
   static func predicateNames(
     datatypes: [VerificationDatatype],
     integerModel: VerificationIntegerModel,
     additionalTaken: Set<String>
   ) throws -> [String: String] {
-    let constrainedRecursiveNames = constrainedRecursiveNames(
+    let predicateBearingNames = predicateBearingNames(
       in: datatypes,
       integerModel: integerModel
     )
     var taken = additionalTaken
     taken.formUnion(
-      datatypes.flatMap { [$0.qualifiedName] + $0.enumCases }.compactMap(DafnyIdentifier.mangled)
+      datatypes.flatMap {
+        [$0.qualifiedName] + $0.enumCases.map(\.qualifiedName)
+      }.compactMap(DafnyIdentifier.mangled)
     )
     var result: [String: String] = [:]
 
     for datatype in datatypes.sorted(by: { $0.qualifiedName < $1.qualifiedName })
-    where constrainedRecursiveNames.contains(datatype.qualifiedName) {
+    where predicateBearingNames.contains(datatype.qualifiedName) {
       guard let datatypeName = DafnyIdentifier.mangled(datatype.qualifiedName) else {
         throw DafnyBackendError.unrepresentableName(
           qualifiedName: datatype.qualifiedName,
@@ -42,7 +44,7 @@ enum DafnyDatatypeValidity {
   /// A recursive component only needs a predicate if some value reachable from it carries an
   /// actual proof obligation. This avoids narrowing mathematical mode with a recursively defined
   /// predicate that would otherwise mean `true` for every integer-only tree.
-  static func constrainedRecursiveNames(
+  static func predicateBearingNames(
     in datatypes: [VerificationDatatype],
     integerModel: VerificationIntegerModel
   ) -> Set<String> {
@@ -51,8 +53,8 @@ enum DafnyDatatypeValidity {
       uniqueKeysWithValues: datatypes.map { datatype in
         (
           datatype.qualifiedName,
-          datatype.fields.reduce(into: Set<String>()) { names, field in
-            names.formUnion(referencedDatatypeNames(in: field.type).intersection(knownNames))
+          datatype.components.reduce(into: Set<String>()) { names, component in
+            names.formUnion(referencedDatatypeNames(in: component.type).intersection(knownNames))
           }
         )
       }
@@ -61,7 +63,7 @@ enum DafnyDatatypeValidity {
 
     var constrained = Set(
       datatypes.lazy.filter { datatype in
-        datatype.fields.contains {
+        datatype.components.contains {
           hasIntrinsicConstraint($0.type, integerModel: integerModel)
         }
       }.map(\.qualifiedName)
@@ -77,7 +79,11 @@ enum DafnyDatatypeValidity {
         changed = true
       }
     }
-    return recursiveNames.intersection(constrained)
+    let constrainedEnums = Set(
+      datatypes.lazy.filter { !$0.enumCases.isEmpty && constrained.contains($0.qualifiedName) }
+        .map(\.qualifiedName)
+    )
+    return recursiveNames.intersection(constrained).union(constrainedEnums)
   }
 
   /// A name is recursive exactly when following at least one datatype edge can reach that name
@@ -136,5 +142,11 @@ enum DafnyDatatypeValidity {
     case .void, .boolean, .boundedInteger, .string, .character:
       []
     }
+  }
+}
+
+private extension VerificationDatatype {
+  var components: [VerificationParameter] {
+    fields + enumCases.flatMap(\.parameters)
   }
 }

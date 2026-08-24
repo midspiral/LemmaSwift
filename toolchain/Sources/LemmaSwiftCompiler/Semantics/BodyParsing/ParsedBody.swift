@@ -104,6 +104,7 @@ indirect enum ParsedExpression: Sendable {
   var needsExpectedType: Bool {
     switch self {
     case .integer, .nilLiteral, .implicitMember: true
+    case .call(let callee, _, _): callee.needsExpectedType
     default: false
     }
   }

@@ -53,8 +53,8 @@ extension RawBodyParser {
     }
   }
 
-  /// Parses an exhaustive value switch. This slice accepts enum case patterns without associated
-  /// bindings; the semantic resolver checks that every constructor is covered exactly once.
+  /// Parses an exhaustive enum switch. Associated values may be bound immutably; the semantic
+  /// resolver checks constructor arity, labels, types, and exhaustiveness.
   private mutating func parseSwitch(keyword: ParsedToken) throws -> ParsedStatement {
     advance()
     let subject = try parseExpression()
@@ -135,12 +135,29 @@ extension RawBodyParser {
   }
 
   private mutating func parseSwitchPatterns() throws -> [ParsedCasePattern] {
+    let bindingIntroducer: String?
+    if currentText == "let" || currentText == "var" {
+      bindingIntroducer = currentText
+      advance()
+    } else {
+      bindingIntroducer = nil
+    }
+    if bindingIntroducer == "var" {
+      throw error(
+        code: "semantic.switch.mutable-binding",
+        message: "Mutable enum case bindings are outside the current verification subset."
+      )
+    }
     var patterns: [ParsedCasePattern] = []
-    repeat { patterns.append(try parseSwitchPattern()) } while consumeIf(",")
+    repeat {
+      patterns.append(try parseSwitchPattern(bindingIntroducer: bindingIntroducer))
+    } while consumeIf(",")
     return patterns
   }
 
-  private mutating func parseSwitchPattern() throws -> ParsedCasePattern {
+  private mutating func parseSwitchPattern(
+    bindingIntroducer: String?
+  ) throws -> ParsedCasePattern {
     let start = current?.span ?? previousSpan ?? emptySwitchSpan
     var components: [ParsedToken] = []
     let isContextual: Bool
@@ -161,12 +178,9 @@ extension RawBodyParser {
         components.append(try consumeIdentifier("Expected a member name after '.'."))
       }
     }
-    if currentText == "(" {
-      throw error(
-        code: "semantic.switch.associated-pattern",
-        message: "Enum associated-value patterns are outside the current verification subset."
-      )
-    }
+    let bindings = consumeIf("(")
+      ? try parseAssociatedCaseBindings(bindingIntroducer: bindingIntroducer)
+      : nil
     if currentText == "where" {
       throw error(
         code: "semantic.switch.where-clause",
@@ -179,8 +193,74 @@ extension RawBodyParser {
         ? nil
         : components.dropLast().map(\.text).joined(separator: "."),
       caseName: final.text,
-      bindings: nil,
-      span: joined(start, final.span)
+      bindings: bindings,
+      span: joined(start, previousSpan ?? final.span)
+    )
+  }
+
+  /// Called with '(' consumed. A binding may be introduced once for the whole case (`case let
+  /// .value(x)`) or at its own position (`case .value(let x)`). `_` deliberately binds nothing.
+  private mutating func parseAssociatedCaseBindings(
+    bindingIntroducer: String?
+  ) throws -> [ParsedCaseBinding] {
+    var bindings: [ParsedCaseBinding] = []
+    if !consumeIf(")") {
+      repeat {
+        bindings.append(try parseAssociatedCaseBinding(bindingIntroducer: bindingIntroducer))
+      } while consumeIf(",")
+      guard consumeIf(")") else {
+        throw error(
+          code: "semantic.switch.unclosed-associated-pattern",
+          message: "Expected ')' after enum associated-value bindings."
+        )
+      }
+    }
+    return bindings
+  }
+
+  private mutating func parseAssociatedCaseBinding(
+    bindingIntroducer: String?
+  ) throws -> ParsedCaseBinding {
+    let start = current?.span ?? previousSpan ?? emptySwitchSpan
+    var label: String?
+    if let token = current, ASCII.isIdentifier(token.text), peekText == ":" {
+      label = token.text == "_" ? nil : token.text
+      advance()
+      advance()
+    }
+
+    let bindsValue: Bool
+    if consumeIf("let") {
+      if bindingIntroducer != nil {
+        throw error(
+          code: "semantic.switch.nested-binding",
+          message: "An enum pattern cannot nest 'let' inside a case-wide 'let'."
+        )
+      }
+      bindsValue = true
+    } else if consumeIf("var") {
+      throw error(
+        code: "semantic.switch.mutable-binding",
+        message: "Mutable enum case bindings are outside the current verification subset."
+      )
+    } else {
+      bindsValue = bindingIntroducer == "let"
+    }
+
+    let name = try consumeIdentifier(
+      "Expected an immutable binding or '_' in the enum associated-value pattern."
+    )
+    guard bindsValue || name.text == "_" else {
+      throw RawBodyParseError(
+        code: "semantic.switch.value-pattern",
+        message: "Enum associated values must be bound with 'let' or ignored with '_'.",
+        span: name.span
+      )
+    }
+    return ParsedCaseBinding(
+      label: label,
+      name: name.text == "_" ? nil : name.text,
+      span: joined(start, name.span)
     )
   }
 

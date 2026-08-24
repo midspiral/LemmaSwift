@@ -183,7 +183,7 @@ struct StatementResolver {
     )
   }
 
-  /// Resolves a payload-free enum switch and proves its source arms exhaustive before a match
+  /// Resolves an enum switch and proves its source arms exhaustive before a match
   /// reaches lowering. Each arm gets its own lexical scope, just like an `if` branch.
   private func resolveSwitch(
     subject: ParsedExpression,
@@ -206,23 +206,19 @@ struct StatementResolver {
     }
 
     let declaredNames = Set(
-      nominal.enumCases.compactMap { $0.split(separator: ".").last.map(String.init) }
+      nominal.enumCases.compactMap {
+        $0.qualifiedName.split(separator: ".").last.map(String.init)
+      }
     )
     var covered: Set<String> = []
     var arms: [TypedMatchArm] = []
     for item in cases {
       var constructors: [String] = []
+      var resolvedBindings: [TypedCaseBinding] = []
+      var bindingNames: Set<String> = []
       var armIsValid = true
+      var reportedGroupedAssociatedPattern = false
       for pattern in item.patterns {
-        if pattern.bindings != nil {
-          sink.diagnostic(
-            code: "semantic.switch.associated-pattern",
-            message: "Enum associated-value patterns are outside the current verification subset.",
-            span: pattern.span
-          )
-          armIsValid = false
-          continue
-        }
         if let typeName = pattern.typeName {
           guard let patternType = types.nominals.lookup(typeName),
             patternType.symbolID == symbolID
@@ -239,11 +235,36 @@ struct StatementResolver {
           }
         }
         guard declaredNames.contains(pattern.caseName),
-          let constructor = types.nominals.enumCase(pattern.caseName, of: symbolID)
+          let enumCase = types.nominals.enumCase(pattern.caseName, of: symbolID)
         else {
           sink.diagnostic(
             code: "semantic.switch.unknown-case",
             message: "Enum '\(nominal.qualifiedName)' has no case named '\(pattern.caseName)'.",
+            span: pattern.span
+          )
+          armIsValid = false
+          continue
+        }
+        if item.patterns.count > 1, !enumCase.parameters.isEmpty {
+          if !reportedGroupedAssociatedPattern {
+            sink.diagnostic(
+              code: "semantic.switch.grouped-associated-pattern",
+              message:
+                "Grouped cases with associated-value bindings are outside the current "
+                + "verification subset.",
+              span: item.span
+            )
+            reportedGroupedAssociatedPattern = true
+          }
+          armIsValid = false
+          continue
+        }
+        if pattern.bindings != nil, enumCase.parameters.isEmpty {
+          sink.diagnostic(
+            code: "semantic.switch.unexpected-associated-pattern",
+            message:
+              "Payload-free enum case '.\(pattern.caseName)' must not have an associated-value "
+              + "pattern.",
             span: pattern.span
           )
           armIsValid = false
@@ -258,15 +279,80 @@ struct StatementResolver {
           armIsValid = false
           continue
         }
-        constructors.append(constructor)
+        let parsedBindings = pattern.bindings ?? []
+        guard parsedBindings.count == enumCase.parameters.count else {
+          sink.diagnostic(
+            code: "semantic.switch.associated-arity",
+            message:
+              "Enum case '.\(pattern.caseName)' carries \(enumCase.parameters.count) "
+              + "associated value(s), but the pattern has \(parsedBindings.count).",
+            span: pattern.span
+          )
+          armIsValid = false
+          continue
+        }
+
+        var patternBindings: [TypedCaseBinding] = []
+        var patternIsValid = true
+        for (index, pair) in zip(parsedBindings, enumCase.parameters).enumerated() {
+          let (binding, parameter) = pair
+          if let label = binding.label, label != parameter.externalName {
+            sink.diagnostic(
+              code: "semantic.switch.associated-label",
+              message:
+                "Associated-value label '\(label)' does not match "
+                + "'\(parameter.externalName ?? "_")'.",
+              span: binding.span
+            )
+            patternIsValid = false
+            continue
+          }
+          if let name = binding.name {
+            if ReservedNames.isReserved(name) {
+              sink.diagnostic(
+                code: "semantic.name.reserved",
+                message: ReservedNames.message(for: name),
+                span: binding.span
+              )
+              patternIsValid = false
+              continue
+            }
+            guard bindingNames.insert(name).inserted else {
+              sink.diagnostic(
+                code: "semantic.switch.duplicate-binding",
+                message: "Switch binding '\(name)' appears more than once in this pattern.",
+                span: binding.span
+              )
+              patternIsValid = false
+              continue
+            }
+          }
+          patternBindings.append(
+            TypedCaseBinding(name: binding.name, fieldIndex: index, type: parameter.type)
+          )
+        }
+        guard patternIsValid, patternBindings.count == parsedBindings.count else {
+          armIsValid = false
+          continue
+        }
+        constructors.append(enumCase.qualifiedName)
+        resolvedBindings += patternBindings
       }
       var armContext = context
+      for binding in resolvedBindings {
+        guard let name = binding.name else { continue }
+        armContext.bindings[name] = LocalBinding(
+          type: binding.type,
+          isMutable: false,
+          span: item.span
+        )
+      }
       let body = resolveStatements(item.body, context: &armContext)
       if armIsValid, !constructors.isEmpty {
         arms.append(
           TypedMatchArm(
             constructorQualifiedNames: constructors,
-            bindings: [],
+            bindings: resolvedBindings,
             body: body,
             span: item.span
           )

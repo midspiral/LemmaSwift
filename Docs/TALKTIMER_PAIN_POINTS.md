@@ -7,9 +7,9 @@ issue visible beside LemmaSwift's subset and roadmap.
 
 | ID | Status / severity | Observed friction | Workaround or resolution in the case study |
 |---|---:|---|---|
-| LS-01 | Fixed 2026-08-23 | Payload-free verified enums and exhaustive `switch` were unsupported, forcing the reducer discriminant into an integer. | LemmaSwift now lowers enum cases to Dafny constructors and switches to checked matches; Talk Timer uses `TalkTimerActionKind` and an exhaustive 17-case switch. |
+| LS-01 | Fixed 2026-08-23 | Verified enums, associated values, and exhaustive `switch` were unsupported, forcing an integer discriminant and one carrier containing every payload. | LemmaSwift now lowers payload-bearing cases to Dafny constructors and immutable switch bindings to match patterns; Talk Timer uses one 17-case associated-value `TalkTimerAction`. |
 | LS-02 | High | Every imperative `//@ pure` declaration initially emitted an empty logical function body and failed Dafny parsing with `invalid UnaryExpression`. | Author logical sequence/update definitions in the additions-only proof file. |
-| LS-03 | High | Swift postconditions were emitted on companion lemmas but were unavailable as modular facts at downstream logical function calls. | Repeat contracts on manual function definitions and explicitly invoke two tag-helper companion lemmas. |
+| LS-03 | Intentional design | A contract that still needs proving lives on a companion lemma, so a function call does not automatically gain that unproved fact. | Prove and invoke the companion lemma explicitly; the case study does so for two tag helpers. |
 | LS-04 | Medium | A public custom initializer disqualifies structural constructor lowering, while Swift's synthesized memberwise initializer is internal across targets. | Retain synthesized constructors and expose unverified public factories. |
 | LS-05 | Medium | `helper(value, label: value)` failed specification parsing; omitting the label then failed semantic resolution as a missing Swift argument label. | Give specification-visible helpers `_` external parameter labels. |
 | LS-06 | Medium | Conditional `?:` expressions were rejected in both annotations and verified Swift bodies. | Explicit returning branches plus paired implication postconditions. |
@@ -24,16 +24,13 @@ issue visible beside LemmaSwift's subset and roadmap.
 
 ## Highest-value tool improvements
 
-1. Extend the now-supported payload-free enums and exhaustive switches to associated-value cases
-   and pattern bindings. The integer discriminant and invalid-action state space are already gone.
-2. Make source contracts modular on pure logical functions without hand-copying them into `.dfy`.
-3. Generate parseable, declaration-named placeholders for intentional `function by method`
+1. Generate parseable, declaration-named placeholders for intentional `function by method`
    logical slots.
-4. Reconcile Swift argument labels with the specification call grammar.
-5. Permit structural public initializers, or generate a verified/public constructor boundary.
-6. Attach every annotation and proof-slot diagnostic to the owning Swift source span.
-7. Add conditional expressions and generic sequence helpers before broader collection support.
-8. Stabilize or document the generated proof-config layout used by audit automation.
+2. Reconcile Swift argument labels with the specification call grammar.
+3. Permit structural public initializers, or generate a verified/public constructor boundary.
+4. Attach every annotation and proof-slot diagnostic to the owning Swift source span.
+5. Add conditional expressions and generic sequence helpers before broader collection support.
+6. Stabilize or document the generated proof-config layout used by audit automation.
 
 ## Successful stress result
 
@@ -45,12 +42,26 @@ declarations.
 ## Resolved: LS-01
 
 LS-01 was fixed on 2026-08-23 in both the translator and the originating case study. The frontend
-now records reachable payload-free enum shapes and rejects raw/associated-value forms explicitly;
-resolution supports contextual and qualified case construction and diagnoses non-enum,
-unknown-case, duplicate-case, and non-exhaustive switches; Typed and Verification IR carry enum
-constructors and matches; and the Dafny backend emits multi-constructor datatypes and `match`.
+records constructor signatures for reachable enum cases; resolution checks contextual and
+qualified construction, labels, payload types, pattern arity, binding scope, uniqueness, and
+exhaustiveness; Typed and Verification IR carry constructor parameters and match binders; and the
+Dafny backend emits payload-bearing datatypes, constructor patterns, and validity predicates for
+payload restrictions such as checked integers.
 
-The Talk Timer proof is the acceptance test: its verified action discriminator is
-`TalkTimerActionKind`, its reducer is a Swift `switch` over all 17 cases, and Dafny verifies the
-resulting match with 5,045 obligations and zero errors. Associated-value enums remain a separately
-documented subset boundary; they are not silently claimed as part of this fix.
+This fix covers Swift argument labels on constructors and patterns. It does not change LS-05: the
+specification call grammar remains positional, so a labeled constructor cannot yet be written in a
+contract expression.
+
+The Talk Timer proof is the acceptance test: `TalkTimerAction` itself is a 17-case associated-value
+enum, the universal payload carrier and separate `TalkTimerActionKind` no longer exist, and the
+reducer binds each case's exact payloads in one exhaustive Swift `switch`. Dafny verifies the
+resulting match with 5,045 obligations and zero errors.
+
+## Clarified: LS-03 is intentional
+
+LS-03 was initially registered as high-severity friction. That classification was incorrect. If a
+contract is the theorem that still needs proving, it cannot also be placed on the function as an
+already available interface fact. LemmaSwift's deterministic `<function>_ensures` companion is the
+explicit proof boundary: downstream proofs invoke it when they need the established theorem. The
+two explicit tag-helper invocations in Talk Timer are therefore expected proof structure, not an
+enum follow-up or a tool defect to remove.

@@ -80,7 +80,8 @@ struct VerificationReachability {
         } else if nominal.kind == .enumeration, declaration.kind == .enumCase,
           declaration.parentSymbolID == nominal.symbolID
         {
-          include(candidateIndex, forProcessing: false)
+          // Associated-value types are part of the enum's complete shape and must be followed.
+          include(candidateIndex)
         } else if nominal.kind == .structure, declaration.kind == .initializer,
           declaration.parentSymbolID == nominal.symbolID
             || declaration.qualifiedName == nominal.qualifiedName + ".init"
@@ -123,6 +124,14 @@ struct VerificationReachability {
       }
       for name in references.typeNames.sorted() {
         for match in lookup(name, among: nominalTypes) { includeNominal(match) }
+      }
+      for reference in references.potentialEnumConstructors.sorted(by: {
+        ($0.callableName, $0.typeName) < ($1.callableName, $1.typeName)
+      }) where lookup(reference.callableName, among: callableCandidates).isEmpty {
+        for match in lookup(reference.typeName, among: nominalTypes)
+        where match.declaration.kind == .enumeration {
+          includeNominal(match)
+        }
       }
     }
 

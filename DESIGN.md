@@ -184,7 +184,7 @@ conformance corpus under `examples/Comparison`.
 ### 3.3 Raw IR
 
 Swift-shaped, source-accurate, no resolved semantics. `Codable`, versioned
-(`RawSourceFile.schemaVersion == 3`), deterministic under encoding, inspectable via
+(`RawSourceFile.schemaVersion == 4`), deterministic under encoding, inspectable via
 `lemmaswift extract`, and composed of expression nodes rather than opaque strings
 ([IR/Raw/](toolchain/Sources/LemmaSwiftCompiler/IR/Raw/)).
 
@@ -239,7 +239,7 @@ A module is produced only when no error was recorded; warnings are tolerated, on
 ### 3.5 Verification lowering → Verification IR
 
 Turns resolved Swift semantics into backend-neutral IR
-([Lowering/](toolchain/Sources/LemmaSwiftCompiler/Lowering/), module schema version 8). The
+([Lowering/](toolchain/Sources/LemmaSwiftCompiler/Lowering/), module schema version 10). The
 module carries `VerificationIntegerModel`, so a backend cannot accidentally emit a proof without
 knowing whether overflow safety is in scope. `VerificationDeclaration` keeps datatypes and
 callables in the same mixed sequence as Typed IR, so lowering cannot discard their relative source
@@ -469,9 +469,9 @@ Four independently versioned schemas, so one can move without forcing the others
 
 | Schema | Version | Defined in |
 |---|---|---|
-| Raw IR | 3 | `RawSourceFile.schemaVersion` |
-| Typed IR | 8 | `TypedModule.schemaVersion` |
-| Verification IR | 9 | `VerificationModule.schemaVersion` |
+| Raw IR | 4 | `RawSourceFile.schemaVersion` |
+| Typed IR | 9 | `TypedModule.schemaVersion` |
+| Verification IR | 10 | `VerificationModule.schemaVersion` |
 | Proof manifest | 3 | `ProofManifestConstants.schemaVersion` |
 | Specification language | `lemmaswift-spec-0.2` | `RawSourceFile.specificationLanguageVersion` |
 

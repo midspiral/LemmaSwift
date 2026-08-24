@@ -50,7 +50,23 @@ public struct VerificationLowerer: Sendable {
                   span: $0.span
                 )
               },
-              enumCases: datatype.enumCases,
+              enumCases: datatype.enumCases.enumerated().map { caseIndex, enumCase in
+                VerificationEnumCase(
+                  qualifiedName: enumCase.qualifiedName,
+                  parameters: enumCase.parameters.enumerated().map { index, parameter in
+                    VerificationParameter(
+                      // Dafny constructor parameter names are datatype destructors. Keep them
+                      // unique across cases even when two Swift payload positions have different
+                      // types; switch binders remain the author's local names and are positional.
+                      name: "case\(caseIndex)Value\(index)",
+                      type: lower(parameter.type),
+                      integerType: parameter.integerType,
+                      span: parameter.span
+                    )
+                  },
+                  span: enumCase.span
+                )
+              },
               span: datatype.span
             )
           )

@@ -4,6 +4,12 @@
 struct VerificationReferences {
   var callableNames: Set<String> = []
   var typeNames: Set<String> = []
+  var potentialEnumConstructors: Set<PotentialEnumConstructorReference> = []
+}
+
+struct PotentialEnumConstructorReference: Hashable {
+  let callableName: String
+  let typeName: String
 }
 
 enum VerificationReferenceCollector {
@@ -121,6 +127,11 @@ enum VerificationReferenceCollector {
     case .call(let callee, let arguments, _):
       if let name = dottedName(of: callee) {
         references.callableNames.insert(name)
+        if case .member(let base, _, _) = callee, let typeName = dottedName(of: base) {
+          references.potentialEnumConstructors.insert(
+            PotentialEnumConstructorReference(callableName: name, typeName: typeName)
+          )
+        }
       } else {
         collectExpression(callee, into: &references)
       }

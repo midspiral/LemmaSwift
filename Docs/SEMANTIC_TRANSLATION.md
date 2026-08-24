@@ -79,11 +79,14 @@ therefore resolves cross-file and mutually recursive declarations as one program
 per-file import graph. Different configured modules receive different project files and are
 verified separately.
 
-Payload-free Swift enums become Dafny datatypes with one nullary constructor per case. An
-exhaustive Swift `switch` becomes a Dafny `match`; semantic resolution rejects a non-enum subject,
-unknown or repeated cases, and a missing constructor before lowering. Grouped Swift cases are
-expanded into equivalent match arms. Associated and raw values are not discarded: reachable enums
-using either form fail with a source diagnostic until those representations are implemented.
+Swift enums become Dafny datatypes with one constructor per case. Associated values of verified
+types become positional constructor fields; payload construction is checked for arity, labels, and
+types. In `swiftChecked`, constructor-sensitive validity predicates preserve bounds and other type
+restrictions across the sum-type boundary. An exhaustive Swift `switch` becomes a Dafny `match`;
+immutable payload bindings become constructor-pattern binders and `_` stays a wildcard. Semantic
+resolution rejects a non-enum subject, unknown, repeated, mislabeled, wrong-arity, or missing cases
+before lowering. Grouped payload-free Swift cases are expanded into equivalent match arms.
+Raw-value, generic, indirect, and advanced-pattern forms are refused rather than erased.
 
 The workspace copies the selection into every source unit, generated artifact report, and manifest
 entry. Changing it produces `staleIntegerModel` until the proofs are regenerated. The generated

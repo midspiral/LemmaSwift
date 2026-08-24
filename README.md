@@ -79,9 +79,10 @@ the enclosing loop, matching LemmaScript; put the inner loop's annotations insid
 functions, while imperative pure bodies emit as `function by method`; their postconditions use a
 deterministically named `<function>_ensures` companion lemma.
 
-Payload-free enums are verified as Dafny datatypes, and exhaustive Swift `switch` statements are
-verified as Dafny matches. Contextual and qualified case construction, grouped cases, and
-`default` are supported. Associated-value, raw-value, and generic enums remain explicit
+Enums whose cases carry verified associated-value types are verified as Dafny datatypes, and
+exhaustive Swift `switch` statements are verified as Dafny matches. Contextual and qualified case
+construction, immutable payload bindings, payload-free grouped cases, ignored payloads, and
+`default` are supported. Raw-value, generic, indirect, and advanced-pattern enums remain explicit
 source-located refusals; see [SUBSET.md](Docs/SUBSET.md) for the exact boundary.
 
 Three things it deliberately does *not* say:

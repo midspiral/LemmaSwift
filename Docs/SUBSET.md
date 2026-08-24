@@ -24,7 +24,7 @@ A declaration is verified when it carries `//@ verify`. Without it a contract is
 | `[T]` for a verified `T` | `Dictionary`, `Set` |
 | `T?` for a verified `T` | tuples, closures |
 | structs whose stored properties are all verified types, including recursive carriers through admitted containers | classes |
-| payload-free enums with marker conformances such as `Equatable` and `Sendable` | associated-value, raw-value, and generic enums |
+| enums with marker conformances whose associated values are verified types | raw-value, generic, indirect, and defaulted-payload enums |
 | `String`, **over ASCII only** — see below | |
 
 Recursive value carriers are supported through admitted containers, including `[Node]` and nested
@@ -78,7 +78,7 @@ was a model that is quietly wrong on any non-ASCII text.
 |---|---|
 | `let` / `var` bindings, reassignment | `defer`, labelled break/continue |
 | `if` / `else if` / `else` | `repeat` |
-| exhaustive enum `switch`, including grouped cases and `default` | associated-value patterns, `where`, `fallthrough` |
+| exhaustive enum `switch`, including immutable associated-value bindings, payload-free grouped cases, `_`, and `default` | grouped payload bindings, mutable/value patterns, `where`, `fallthrough` |
 | early `return`, `guard` | `throw`, `try` |
 | `while`, with `//@ invariant` and `//@ decreases` | |
 | `for x in a..<b`, `for x in a...b`, `for x in sequence` | `for` over anything else |
@@ -142,19 +142,32 @@ Calling a struct's compiler-synthesised memberwise initializer is structural con
 verified. If the struct declares any initializer, constructor calls are refused: user-written
 initializer bodies may transform their arguments and do not have datatype-constructor semantics.
 
-### Payload-free enums and switches
+### Enums and switches
 
-A reachable payload-free enum becomes a Dafny datatype with one nullary constructor per Swift
-case. Case values may be written contextually (`.running`) or with their type
-(`TimerMode.running`) in executable Swift; specifications use the qualified spelling. Enum
-equality is structural unless the enum declares a custom `==`, in which case it is refused under
-the same rule as a struct.
+A reachable enum becomes a Dafny datatype with one constructor per Swift case. Payload-free cases
+become nullary constructors; associated values become positional constructor fields and may use
+any otherwise verified, non-`Void` type. In `swiftChecked`, a generated constructor-sensitive
+validity predicate carries integer, sequence-length, text, and nested-datatype restrictions through
+the enum boundary.
+
+Case values may be written contextually (`.value(input)`) when an expected enum type is available,
+or with their type (`Event.value(input)`). Constructor arity, argument labels, and payload types
+must match the declaration. Specifications use the qualified spelling and, because the current
+specification call grammar is positional, can construct only cases whose external payload labels
+are `_`. Enum equality is structural only when every payload type has faithful structural
+equality; a custom `==` is refused under the same rule as a struct.
 
 A verified `switch` must have an enum subject. Without `default`, every declared case must appear
-exactly once; grouped cases are allowed and lower to equivalent constructor arms. A `default` arm
-also makes the match exhaustive. Unknown, duplicate, and missing cases are source-located errors.
-Raw-value enums, associated values and bindings, generic enums, `where` clauses, and `fallthrough`
-remain outside the subset and are rejected rather than erased.
+exactly once. Payloads can be bound with `case let .value(x)` or `case .value(let x)`, labels may be
+spelled in the pattern, and `_` ignores a payload position. Bindings are immutable and scoped to
+their arm. Grouped payload-free cases lower to equivalent constructor arms, while a grouped case
+that carries payloads is refused because Dafny cannot bind one name across disjunctive constructor
+patterns. A `default` arm also makes the match exhaustive. Unknown, duplicate, mislabeled,
+wrong-arity, and missing cases are source-located errors.
+
+Raw-value, generic, indirect, recursive, defaulted-payload, inout-payload, and variadic-payload
+enums remain outside the subset. Mutable bindings, literal/value patterns, `where` clauses, and
+`fallthrough` are also rejected rather than approximated.
 
 ## Contracts
 

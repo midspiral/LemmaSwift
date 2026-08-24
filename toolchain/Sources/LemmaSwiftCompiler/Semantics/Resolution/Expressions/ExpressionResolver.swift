@@ -125,12 +125,10 @@ struct ExpressionResolver {
   }
 }
 
-// MARK: - Payload-free enum cases
+// MARK: - Enum cases
 
 extension ExpressionResolver {
-  /// Swift's `.caseName` spelling receives its enum type from the surrounding expression. The
-  /// constructor is nullary in this slice; associated values remain an explicit eligibility
-  /// error on the enum declaration.
+  /// Swift's `.caseName` spelling receives its enum type from the surrounding expression.
   func resolveImplicitEnumCase(
     _ member: String,
     span: SourceSpan,
@@ -146,7 +144,7 @@ extension ExpressionResolver {
       )
       return nil
     }
-    guard let constructor = nominals.enumCase(member, of: symbolID) else {
+    guard let enumCase = nominals.enumCase(member, of: symbolID) else {
       sink.diagnostic(
         code: "semantic.enum-case.unknown",
         message: "Enum '\(nominal.qualifiedName)' has no case named '\(member)'.",
@@ -154,10 +152,18 @@ extension ExpressionResolver {
       )
       return nil
     }
+    guard enumCase.parameters.isEmpty else {
+      sink.diagnostic(
+        code: "semantic.enum-case.missing-arguments",
+        message: "Enum case '.\(member)' requires \(enumCase.parameters.count) associated value(s).",
+        span: span
+      )
+      return nil
+    }
     return TypedExpression(
       kind: .enumCase(
         datatypeSymbolID: symbolID,
-        constructorQualifiedName: constructor,
+        constructorQualifiedName: enumCase.qualifiedName,
         arguments: []
       ),
       type: expected,
@@ -178,10 +184,20 @@ extension ExpressionResolver {
     else { return nil }
     let type = SemanticType.nominal(symbolID: nominal.symbolID)
     guard types.requireExpected(type, expected: expected, span: span) else { return .some(nil) }
-    guard let constructor = nominals.enumCase(member, of: nominal.symbolID) else {
+    guard let enumCase = nominals.enumCase(member, of: nominal.symbolID) else {
       sink.diagnostic(
         code: "semantic.enum-case.unknown",
         message: "Enum '\(nominal.qualifiedName)' has no case named '\(member)'.",
+        span: span
+      )
+      return .some(nil)
+    }
+    guard enumCase.parameters.isEmpty else {
+      sink.diagnostic(
+        code: "semantic.enum-case.missing-arguments",
+        message:
+          "Enum case '\(nominal.qualifiedName).\(member)' requires "
+          + "\(enumCase.parameters.count) associated value(s).",
         span: span
       )
       return .some(nil)
@@ -190,12 +206,130 @@ extension ExpressionResolver {
       TypedExpression(
         kind: .enumCase(
           datatypeSymbolID: nominal.symbolID,
-          constructorQualifiedName: constructor,
+          constructorQualifiedName: enumCase.qualifiedName,
           arguments: []
         ),
         type: type,
         span: span
       )
+    )
+  }
+
+  /// Resolves `.caseName(arguments)` and `Type.caseName(arguments)`. Nil without a diagnostic
+  /// means the callee is not an enum constructor and ordinary callable resolution should continue.
+  func resolveEnumConstructorCall(
+    callee: ParsedExpression,
+    arguments: [ParsedArgument],
+    span: SourceSpan,
+    expected: SemanticType?,
+    context: inout ExpressionContext
+  ) -> TypedExpression?? {
+    if case .implicitMember(let member, _) = callee {
+      guard let expected, case .nominal(let symbolID) = expected,
+        let nominal = nominals.type(of: symbolID), nominal.isEnumeration
+      else {
+        sink.diagnostic(
+          code: "semantic.enum-case.missing-context",
+          message: "Leading-dot enum constructor '.\(member)' needs an expected enum type.",
+          span: span
+        )
+        return .some(nil)
+      }
+      return .some(
+        resolveEnumConstructor(
+          member: member,
+          nominal: nominal,
+          arguments: arguments,
+          span: span,
+          expected: expected,
+          context: &context
+        )
+      )
+    }
+
+    guard case .member(let base, let member, _) = callee,
+      let typeName = Self.dottedName(of: base),
+      let nominal = nominals.lookup(typeName), nominal.isEnumeration
+    else { return nil }
+    // An enum can also own verified static methods. Claim this call as construction only when the
+    // member is actually a case; otherwise ordinary callable lookup must get its chance.
+    guard nominals.enumCase(member, of: nominal.symbolID) != nil else { return nil }
+    return .some(
+      resolveEnumConstructor(
+        member: member,
+        nominal: nominal,
+        arguments: arguments,
+        span: span,
+        expected: expected,
+        context: &context
+      )
+    )
+  }
+
+  private func resolveEnumConstructor(
+    member: String,
+    nominal: NominalType,
+    arguments: [ParsedArgument],
+    span: SourceSpan,
+    expected: SemanticType?,
+    context: inout ExpressionContext
+  ) -> TypedExpression? {
+    guard let enumCase = nominals.enumCase(member, of: nominal.symbolID) else {
+      sink.diagnostic(
+        code: "semantic.enum-case.unknown",
+        message: "Enum '\(nominal.qualifiedName)' has no case named '\(member)'.",
+        span: span
+      )
+      return nil
+    }
+    guard !enumCase.parameters.isEmpty else {
+      sink.diagnostic(
+        code: "semantic.enum-case.unexpected-call",
+        message:
+          "Payload-free enum case '\(enumCase.qualifiedName)' is a value and must not be called.",
+        span: span
+      )
+      return nil
+    }
+    guard enumCase.parameters.count == arguments.count else {
+      sink.diagnostic(
+        code: "semantic.enum-case.arity",
+        message:
+          "Enum case '\(enumCase.qualifiedName)' takes \(enumCase.parameters.count) "
+          + "associated value(s), not \(arguments.count).",
+        span: span
+      )
+      return nil
+    }
+
+    var typedArguments: [TypedExpression] = []
+    for (parameter, argument) in zip(enumCase.parameters, arguments) {
+      guard parameter.externalName == argument.label else {
+        sink.diagnostic(
+          code: "semantic.enum-case.argument-label",
+          message: labelMismatch(expected: parameter.externalName, found: argument.label),
+          span: argument.value.span
+        )
+        return nil
+      }
+      guard let typed = resolveExpression(
+        argument.value,
+        expected: parameter.type,
+        context: &context
+      ) else { return nil }
+      typedArguments.append(typed)
+    }
+
+    let resultType = SemanticType.nominal(symbolID: nominal.symbolID)
+    guard types.requireExpected(resultType, expected: expected, span: span) else { return nil }
+    return TypedExpression(
+      kind: .enumCase(
+        datatypeSymbolID: nominal.symbolID,
+        constructorQualifiedName: enumCase.qualifiedName,
+        arguments: typedArguments
+      ),
+      type: resultType,
+      span: span
     )
   }
 }
@@ -214,6 +348,16 @@ extension ExpressionResolver {
     expected: SemanticType?,
     context: inout ExpressionContext
   ) -> TypedExpression? {
+    if let enumConstructor = resolveEnumConstructorCall(
+      callee: callee,
+      arguments: arguments,
+      span: span,
+      expected: expected,
+      context: &context
+    ) {
+      return enumConstructor
+    }
+
     // An immutable struct's compiler-synthesised memberwise initializer has exactly the same
     // semantics as the single constructor of the Dafny datatype we emit for that struct. This is
     // deliberately tried before callable lookup: the synthesized initializer has no declaration

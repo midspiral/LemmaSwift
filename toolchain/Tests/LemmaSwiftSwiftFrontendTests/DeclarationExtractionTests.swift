@@ -7,6 +7,36 @@ import LemmaSwiftSwiftFrontend
 import Testing
 
 @Test
+func extractsEnumAssociatedValuesAsConstructorParameters() throws {
+  let source = """
+    enum Event {
+      case idle
+      case value(Int)
+      case pair(left: Int, _ right: UInt8)
+    }
+    """
+
+  let file = SwiftSourceFrontend().parse(
+    source: source,
+    sourcePath: "/repo/Event.swift",
+    moduleName: "Core"
+  )
+  let cases = file.declarations.filter { $0.kind == .enumCase }
+  let idle = try #require(cases.first { $0.name == "idle" })
+  let value = try #require(cases.first { $0.name == "value" })
+  let pair = try #require(cases.first { $0.name == "pair" })
+
+  #expect(file.schemaVersion == 4)
+  #expect(!file.hasErrors)
+  #expect(idle.callableSignature?.parameters.isEmpty == true)
+  #expect(value.callableSignature?.parameters.first?.externalName == nil)
+  #expect(value.callableSignature?.parameters.first?.type.spelling == "Int")
+  #expect(pair.callableSignature?.parameters.map(\.externalName) == ["left", nil])
+  #expect(pair.callableSignature?.parameters.map(\.localName) == ["left", "right"])
+  #expect(pair.callableSignature?.parameters.map(\.type.spelling) == ["Int", "UInt8"])
+}
+
+@Test
 func attachesDeclarationLeadingContractsAndBuildsStableSymbol() throws {
   let source = #"""
     enum Scorer {

@@ -59,11 +59,34 @@ extension DeclarationScanner {
     for element in node.elements {
       let qualifiedName = qualify(element.name.text)
       var eligibilityIssues: [RawEligibilityIssue] = []
-      if element.parameterClause != nil {
+      let parameters = element.parameterClause?.parameters.enumerated().map {
+        enumCaseParameter($0.element, index: $0.offset)
+      } ?? []
+      for parameter in element.parameterClause?.parameters ?? [] {
+        if !parameter.modifiers.isEmpty {
+          eligibilityIssues.append(
+            RawEligibilityIssue(
+              code: "eligibility.enum.associated-modifier",
+              message: "Ownership modifiers on enum associated values are outside the current verification subset.",
+              span: sourceMapper.span(of: parameter)
+            )
+          )
+        }
+        if parameter.defaultValue != nil {
+          eligibilityIssues.append(
+            RawEligibilityIssue(
+              code: "eligibility.enum.associated-default",
+              message: "Defaulted enum associated values are outside the current verification subset.",
+              span: sourceMapper.span(of: parameter)
+            )
+          )
+        }
+      }
+      if node.modifiers.contains(where: { $0.name.text == "indirect" }) {
         eligibilityIssues.append(
           RawEligibilityIssue(
-            code: "eligibility.enum.associated-values",
-            message: "Enum associated values are outside the current verification subset.",
+            code: "eligibility.enum.indirect-case",
+            message: "Indirect enum cases are outside the current verification subset.",
             span: sourceMapper.span(of: element)
           )
         )
@@ -86,11 +109,50 @@ extension DeclarationScanner {
           parentSymbolID: contexts.last?.symbolID,
           modifiers: modifierNames(node.modifiers),
           attributes: attributeNames(node.attributes),
+          callableSignature: enumCaseSignature(parameters: parameters),
           eligibilityIssues: eligibilityIssues,
           span: sourceMapper.span(of: element)
         )
       )
     }
+  }
+
+  /// Enum cases are constructors, so their Raw signature uses the same parameter shape as a
+  /// callable. The enclosing enum is the result type; resolution reads only the parameters.
+  private func enumCaseSignature(parameters: [RawParameter]) -> RawCallableSignature {
+    let owner = contexts.last?.qualifiedName ?? "Self"
+    return RawCallableSignature(
+      parameters: parameters,
+      returnType: RawTypeReference(kind: .named, spelling: owner, name: owner),
+      effects: RawCallableEffects(
+        isStatic: true,
+        isMutating: false,
+        isAsync: false,
+        throwsKind: .none,
+        thrownType: nil
+      )
+    )
+  }
+
+  private func enumCaseParameter(
+    _ parameter: EnumCaseParameterSyntax,
+    index: Int
+  ) -> RawParameter {
+    let firstName = parameter.firstName?.text
+    let secondName = parameter.secondName?.text
+    let externalName = firstName.flatMap { $0 == "_" ? nil : $0 }
+    let localName = [secondName, firstName]
+      .compactMap { $0 }
+      .first { $0 != "_" } ?? "value\(index)"
+    return RawParameter(
+      externalName: externalName,
+      localName: localName,
+      type: typeBuilder.build(parameter.type),
+      isInOut: parameter.type.trimmedDescription.hasPrefix("inout "),
+      isVariadic: false,
+      hasDefaultValue: parameter.defaultValue != nil,
+      span: sourceMapper.span(of: parameter)
+    )
   }
 
   private func collectNominal(

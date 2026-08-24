@@ -2,25 +2,38 @@
 // functions. `lower` walks the same declaration sequence into the backend IR.
 
 /// A user-defined type as the resolver settled it. Structs have one constructor described by
-/// `fields`; payload-free enums have one nullary constructor per entry in `enumCases`.
+/// `fields`; enums have one constructor per entry in `enumCases`.
 public struct TypedDatatype: Codable, Equatable, Sendable {
   public let symbolID: String
   public let qualifiedName: String
   public let fields: [TypedParameter]
-  public let enumCases: [String]
+  public let enumCases: [TypedEnumCase]
   public let span: SourceSpan
 
   public init(
     symbolID: String,
     qualifiedName: String,
     fields: [TypedParameter],
-    enumCases: [String] = [],
+    enumCases: [TypedEnumCase] = [],
     span: SourceSpan
   ) {
     self.symbolID = symbolID
     self.qualifiedName = qualifiedName
     self.fields = fields
     self.enumCases = enumCases
+    self.span = span
+  }
+}
+
+/// One Swift enum case after its associated values have been resolved positionally.
+public struct TypedEnumCase: Codable, Equatable, Sendable {
+  public let qualifiedName: String
+  public let parameters: [TypedParameter]
+  public let span: SourceSpan
+
+  public init(qualifiedName: String, parameters: [TypedParameter], span: SourceSpan) {
+    self.qualifiedName = qualifiedName
+    self.parameters = parameters
     self.span = span
   }
 }
@@ -35,7 +48,7 @@ public enum TypedDeclaration: Codable, Equatable, Sendable {
 /// Every declaration one resolution run produced. Source files are sorted by path so a
 /// multi-file module has a deterministic file order; declarations retain source order within it.
 public struct TypedModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 8
+  public static let schemaVersion = 9
 
   public let schemaVersion: Int
   public let name: String
@@ -183,11 +196,11 @@ public struct TypedMatchArm: Codable, Equatable, Sendable {
 }
 
 public struct TypedCaseBinding: Codable, Equatable, Sendable {
-  public let name: String
+  public let name: String?
   public let fieldIndex: Int
   public let type: SemanticType
 
-  public init(name: String, fieldIndex: Int, type: SemanticType) {
+  public init(name: String?, fieldIndex: Int, type: SemanticType) {
     self.name = name
     self.fieldIndex = fieldIndex
     self.type = type

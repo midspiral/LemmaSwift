@@ -139,8 +139,12 @@ public struct DafnyBackend: Sendable {
     statementFormCallees: Set<String>,
     knownDatatypes: Set<String>
   ) throws -> RenderedDafnyModule {
+    // Struct fields and enum payloads are both semantic components of a named Swift value. The
+    // type traversal uses this table to discover every nested bound and model restriction.
     let datatypeFields = Dictionary(
-      module.datatypes.map { ($0.qualifiedName, $0.fields) },
+      module.datatypes.map {
+        ($0.qualifiedName, $0.fields + $0.enumCases.flatMap(\.parameters))
+      },
       uniquingKeysWith: { first, _ in first }
     )
     var printer = DafnyFunctionPrinter(
@@ -244,7 +248,9 @@ public struct DafnyBackend: Sendable {
   ) -> [String: String] {
     var taken = Set(callableNames.values)
     taken.formUnion(
-      datatypes.flatMap { [$0.qualifiedName] + $0.enumCases }.compactMap(DafnyIdentifier.mangled)
+      datatypes.flatMap {
+        [$0.qualifiedName] + $0.enumCases.map(\.qualifiedName)
+      }.compactMap(DafnyIdentifier.mangled)
     )
     taken.formUnion(additionalTaken)
     var result: [String: String] = [:]
@@ -277,13 +283,13 @@ public struct DafnyBackend: Sendable {
       }
       try claim(name: name, owner: datatype.qualifiedName, in: &owners)
       for enumCase in datatype.enumCases {
-        guard let constructor = DafnyIdentifier.mangled(enumCase) else {
+        guard let constructor = DafnyIdentifier.mangled(enumCase.qualifiedName) else {
           throw DafnyBackendError.unrepresentableName(
-            qualifiedName: enumCase,
-            span: datatype.span
+            qualifiedName: enumCase.qualifiedName,
+            span: enumCase.span
           )
         }
-        try claim(name: constructor, owner: enumCase, in: &owners)
+        try claim(name: constructor, owner: enumCase.qualifiedName, in: &owners)
       }
     }
     for function in functions {
@@ -309,7 +315,9 @@ public struct DafnyBackend: Sendable {
         users[name] = datatype.qualifiedName
       }
       for enumCase in datatype.enumCases {
-        if let name = DafnyIdentifier.mangled(enumCase) { users[name] = enumCase }
+        if let name = DafnyIdentifier.mangled(enumCase.qualifiedName) {
+          users[name] = enumCase.qualifiedName
+        }
       }
     }
     for function in functions {
@@ -341,20 +349,22 @@ public struct DafnyBackend: Sendable {
     integerModel: VerificationIntegerModel,
     requirements: inout DafnyPreludeRequirements
   ) {
-    for field in datatypes.flatMap(\.fields) {
+    for component in datatypes.flatMap({
+      $0.fields + $0.enumCases.flatMap(\.parameters)
+    }) {
       if integerModel == .swiftChecked {
-        for integer in DafnyType.integerTypes(in: field.type, datatypes: datatypeFields) {
+        for integer in DafnyType.integerTypes(in: component.type, datatypes: datatypeFields) {
           requirements.require(integer)
         }
       }
-      if DafnyType.mentionsOptional(field.type) { requirements.requireOptional() }
+      if DafnyType.mentionsOptional(component.type) { requirements.requireOptional() }
     }
   }
 
   /// Names the sources the module was built from, so a proof file can be traced back without
   /// consulting the manifest. Hashes rather than timestamps, so the text stays reproducible.
   /// One Dafny datatype per user-defined type. A Swift struct has one structural constructor;
-  /// a payload-free Swift enum has one nullary constructor per case.
+  /// a Swift enum has one constructor per case, with positional fields for associated values.
   private func datatypeDeclaration(
     _ datatype: VerificationDatatype,
     knownDatatypes: Set<String>,
@@ -368,16 +378,60 @@ public struct DafnyBackend: Sendable {
       )
     }
     if !datatype.enumCases.isEmpty {
-      let constructors = try datatype.enumCases.map { qualifiedName -> String in
-        guard let constructor = DafnyIdentifier.mangled(qualifiedName) else {
+      let constructors = try datatype.enumCases.map { enumCase -> String in
+        guard let constructor = DafnyIdentifier.mangled(enumCase.qualifiedName) else {
           throw DafnyBackendError.unrepresentableName(
-            qualifiedName: qualifiedName,
-            span: datatype.span
+            qualifiedName: enumCase.qualifiedName,
+            span: enumCase.span
           )
         }
-        return constructor
+        let parameters = try enumCase.parameters.map { parameter -> String in
+          guard let spelling = DafnyType.spelling(of: parameter.type, known: knownDatatypes) else {
+            throw DafnyBackendError.unsupportedType(
+              description: DafnyType.description(of: parameter.type), span: parameter.span
+            )
+          }
+          return "\(parameter.name): \(spelling)"
+        }
+        guard !parameters.isEmpty else { return constructor }
+        return "\(constructor)(\(parameters.joined(separator: ", ")))"
       }
-      return "datatype \(name) = \(constructors.joined(separator: " | "))\n"
+      var output = "datatype \(name) = \(constructors.joined(separator: " | "))\n"
+      guard let predicateName = validityPredicateNames[datatype.qualifiedName] else {
+        return output
+      }
+
+      output += "\nleast predicate \(predicateName)(subject: \(name))\n{\n"
+      output += "  match subject {\n"
+      for enumCase in datatype.enumCases {
+        guard let constructor = DafnyIdentifier.mangled(enumCase.qualifiedName) else {
+          throw DafnyBackendError.unrepresentableName(
+            qualifiedName: enumCase.qualifiedName, span: enumCase.span
+          )
+        }
+        let binders = enumCase.parameters.map(\.name)
+        let pattern = binders.isEmpty
+          ? constructor
+          : "\(constructor)(\(binders.joined(separator: ", ")))"
+        let constraints = enumCase.parameters.flatMap { parameter in
+          DafnyType.integerPositions(
+            of: parameter.type,
+            about: parameter.name,
+            datatypes: datatypeFields,
+            datatypeValidityPredicates: validityPredicateNames,
+            integerModel: integerModel
+          )
+        }
+        output += "    case \(pattern) =>\n"
+        if constraints.isEmpty {
+          output += "      true\n"
+        } else {
+          output += constraints.map { "      (\($0))" }
+            .joined(separator: "\n      && ") + "\n"
+        }
+      }
+      output += "  }\n}\n"
+      return output
     }
 
     let fields = try datatype.fields.map { field -> String in

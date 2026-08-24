@@ -59,7 +59,8 @@ enum StructuralEquality {
             + "field the way Dafny does"
         )
       }
-      for field in nominal.fields {
+      let components = nominal.fields + nominal.enumCases.flatMap(\.parameters)
+      for field in components {
         if case .unfaithful(let reason) = verdict(for: field.type, nominals: nominals) {
           return .unfaithful(reason: "its field '\(field.localName)' cannot be compared: \(reason)")
         }

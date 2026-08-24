@@ -217,9 +217,9 @@ extension SemanticResolverEngine {
     return resolvedStructures + nominalEnums(in: declarations)
   }
 
-  /// Payload-free enums become Dafny datatypes with one nullary constructor per case. Raw-value,
-  /// associated-value, generic, and non-marker inheritance forms remain fail-closed until their
-  /// Swift semantics have a representation in every IR layer.
+  /// Enums become Dafny datatypes with one constructor per case. Raw-value, generic, indirect,
+  /// and non-marker inheritance forms remain fail-closed until their Swift semantics have a
+  /// representation in every IR layer.
   private func nominalEnums(in declarations: [RawDeclaration]) -> [NominalType] {
     let enumerations = declarations.filter { $0.kind == .enumeration }
     let allowedConformances = Set(["Equatable", "Sendable", "Hashable", "CaseIterable", "Codable"])
@@ -227,6 +227,14 @@ extension SemanticResolverEngine {
 
     for enumeration in enumerations {
       let signature = enumeration.nominalSignature
+      if enumeration.modifiers.contains("indirect") {
+        sink.diagnostic(
+          code: "semantic.enum.indirect",
+          message: "Indirect enums are outside the current verification subset.",
+          span: enumeration.span
+        )
+        continue
+      }
       if !(signature?.genericParameters.isEmpty ?? true) {
         sink.diagnostic(
           code: "semantic.enum.generic",
@@ -273,12 +281,72 @@ extension SemanticResolverEngine {
         continue
       }
 
+      var typedCases: [TypedEnumCase] = []
+      var casesAreComplete = true
+      for enumCase in cases {
+        var parameters: [TypedParameter] = []
+        let rawParameters = enumCase.callableSignature?.parameters ?? []
+        for parameter in rawParameters {
+          if parameter.isInOut || parameter.isVariadic || parameter.hasDefaultValue {
+            sink.diagnostic(
+              code: "semantic.enum.associated-parameter",
+              message:
+                "Inout, variadic, and defaulted enum associated values are outside the "
+                + "current verification subset.",
+              span: parameter.span
+            )
+            casesAreComplete = false
+            continue
+          }
+          guard let type = types.resolveType(parameter.type, span: parameter.span) else {
+            casesAreComplete = false
+            continue
+          }
+          guard type != .void else {
+            sink.diagnostic(
+              code: "semantic.enum.void-associated-value",
+              message: "Void enum associated values are outside the current verification subset.",
+              span: parameter.span
+            )
+            casesAreComplete = false
+            continue
+          }
+          guard !containsNominal(enumeration.symbolID, in: type) else {
+            sink.diagnostic(
+              code: "semantic.enum.recursive-associated-value",
+              message: "Recursive enum associated values require 'indirect', which is not supported.",
+              span: parameter.span
+            )
+            casesAreComplete = false
+            continue
+          }
+          parameters.append(
+            TypedParameter(
+              externalName: parameter.externalName,
+              localName: parameter.localName,
+              type: type,
+              span: parameter.span
+            )
+          )
+        }
+        if parameters.count == rawParameters.count {
+          typedCases.append(
+            TypedEnumCase(
+              qualifiedName: enumCase.qualifiedName,
+              parameters: parameters,
+              span: enumCase.span
+            )
+          )
+        }
+      }
+      guard casesAreComplete, typedCases.count == cases.count else { continue }
+
       result.append(
         NominalType(
           symbolID: enumeration.symbolID,
           qualifiedName: enumeration.qualifiedName,
           fields: [],
-          enumCases: cases.map(\.qualifiedName),
+          enumCases: typedCases,
           span: enumeration.span,
           isComplete: true,
           hasUserDefinedInitializer: false,
@@ -289,6 +357,18 @@ extension SemanticResolverEngine {
       )
     }
     return result
+  }
+
+  private func containsNominal(_ symbolID: String, in type: SemanticType) -> Bool {
+    switch type {
+    case .nominal(let candidate): candidate == symbolID
+    case .optional(let wrapped), .sequence(let wrapped), .set(let wrapped):
+      containsNominal(symbolID, in: wrapped)
+    case .dictionary(let key, let value):
+      containsNominal(symbolID, in: key) || containsNominal(symbolID, in: value)
+    case .void, .boolean, .boundedInteger, .string, .character:
+      false
+    }
   }
 
   /// Initializers declared in the primary struct name that struct as their parent. Initializers

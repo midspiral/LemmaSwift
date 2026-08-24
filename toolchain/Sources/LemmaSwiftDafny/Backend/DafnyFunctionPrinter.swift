@@ -359,9 +359,9 @@ struct DafnyFunctionPrinter {
   }
 
   private func matchPatterns(for arm: VerificationMatchArm) throws -> [String] {
-    guard arm.binders.isEmpty else {
+    guard arm.binders.isEmpty || arm.constructorNames.count == 1 else {
       throw DafnyBackendError.unsupportedStatement(
-        description: "an enum switch with associated-value bindings",
+        description: "a grouped enum switch with associated-value bindings",
         span: arm.span
       )
     }
@@ -370,7 +370,8 @@ struct DafnyFunctionPrinter {
       guard let constructor = DafnyIdentifier.mangled(name) else {
         throw DafnyBackendError.unrepresentableName(qualifiedName: name, span: arm.span)
       }
-      return constructor
+      guard !arm.binders.isEmpty else { return constructor }
+      return "\(constructor)(\(arm.binders.map { $0 ?? "_" }.joined(separator: ", ")))"
     }
   }
 

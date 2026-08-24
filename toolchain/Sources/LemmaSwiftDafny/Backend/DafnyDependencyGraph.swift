@@ -26,7 +26,8 @@ struct DafnyDependencyGraph {
           sourcePath: datatype.span.file,
           kind: .datatype
         )
-        direct[datatype.symbolID] = datatype.fields.reduce(into: Set<String>()) {
+        let components = datatype.fields + datatype.enumCases.flatMap(\.parameters)
+        direct[datatype.symbolID] = components.reduce(into: Set<String>()) {
           $0.formUnion($1.type.referencedDatatypeIDs(using: datatypeIDs))
         }
 
