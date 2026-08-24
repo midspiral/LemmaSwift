@@ -26,7 +26,7 @@ func extractsEnumAssociatedValuesAsConstructorParameters() throws {
   let value = try #require(cases.first { $0.name == "value" })
   let pair = try #require(cases.first { $0.name == "pair" })
 
-  #expect(file.schemaVersion == 4)
+  #expect(file.schemaVersion == 5)
   #expect(!file.hasErrors)
   #expect(idle.callableSignature?.parameters.isEmpty == true)
   #expect(value.callableSignature?.parameters.first?.externalName == nil)

@@ -138,9 +138,15 @@ ranges remain outside this verified subset.
 
 Subscripting is checked: an out-of-range index is a proof obligation, matching Swift's trap.
 
-Calling a struct's compiler-synthesised memberwise initializer is structural construction and is
-verified. If the struct declares any initializer, constructor calls are refused: user-written
-initializer bodies may transform their arguments and do not have datatype-constructor semantics.
+Calling a struct's memberwise initializer is structural construction and is verified — whether it
+is the compiler-synthesised one or a hand-written initializer whose body is exactly the memberwise
+assignments: every stored property set once from the parameter labelled after it, and nothing
+else. That hand-written form is what makes a verified struct constructible from other Swift
+modules, since the synthesised initializer is `internal`. Any other initializer that could own the
+construction call — one that validates, transforms, reorders, or discards an argument, or is
+failable, throwing, or generic — refuses constructor calls instead: its body does something the
+emitted datatype constructor would silently ignore. Initializers declared in extensions under
+other argument labels never own the call and do not affect construction.
 
 ### Enums and switches
 

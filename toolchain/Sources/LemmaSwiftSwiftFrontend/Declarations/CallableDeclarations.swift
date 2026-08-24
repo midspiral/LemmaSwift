@@ -27,6 +27,7 @@ extension DeclarationScanner {
         signature: signature,
         annotations: annotations,
         body: rawBody(of: node.body, excluding: annotations),
+        initializerBodyShape: nil,
         span: sourceMapper.span(of: node)
       )
     )
@@ -59,6 +60,7 @@ extension DeclarationScanner {
         signature: signature,
         annotations: annotations,
         body: rawBody(of: node.body, excluding: annotations),
+        initializerBodyShape: InitializerBodyShapeReader.shape(of: node),
         span: sourceMapper.span(of: node)
       )
     )
@@ -101,6 +103,7 @@ extension DeclarationScanner {
         annotations: parts.annotations,
         selection: selection(for: parts.annotations),
         body: parts.body,
+        initializerBodyShape: parts.initializerBodyShape,
         eligibilityIssues: EligibilityRules.issues(
           kind: parts.kind,
           signature: parts.signature,
@@ -124,5 +127,6 @@ private struct CallableDeclarationParts {
   let signature: RawCallableSignature
   let annotations: [RawAnnotation]
   let body: RawBody
+  let initializerBodyShape: RawInitializerBodyShape?
   let span: SourceSpan
 }
