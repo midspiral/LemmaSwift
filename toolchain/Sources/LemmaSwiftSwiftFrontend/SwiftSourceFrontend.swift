@@ -3,6 +3,7 @@
 // sources are combined here so the rest of the frontend never has to think about ordering.
 
 import LemmaSwiftCompiler
+import LemmaSwiftHashing
 import SwiftDiagnostics
 import SwiftParser
 import SwiftParserDiagnostics

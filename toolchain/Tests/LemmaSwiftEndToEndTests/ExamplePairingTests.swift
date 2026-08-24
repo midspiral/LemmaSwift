@@ -1,5 +1,6 @@
 import Foundation
 import LemmaSwiftCompiler
+import LemmaSwiftHashing
 import Testing
 
 struct ExamplePairManifest: Decodable {

@@ -77,11 +77,18 @@ Two design consequences worth naming:
 
 ### 2.1 Libraries
 
-**One external package.** [swift-syntax](https://github.com/swiftlang/swift-syntax), pinned
-`exact: "601.0.1"` (revision `f99ae8aa`), with `Package.resolved` committed. The version tracks
-the Swift compiler — 601.x is the swift-syntax line for Swift 6.1 — and is never floated
-independently of it: the frontend reads a syntax tree the local `swiftc` produced, so a
-mismatched parser would be reading a different language.
+**Two external packages**, both pinned exactly, with `Package.resolved` committed.
+
+[swift-syntax](https://github.com/swiftlang/swift-syntax), pinned `exact: "601.0.1"` (revision
+`f99ae8aa`). The version tracks the Swift compiler — 601.x is the swift-syntax line for Swift
+6.1 — and is never floated independently of it: the frontend reads a syntax tree the local
+`swiftc` produced, so a mismatched parser would be reading a different language.
+
+[swift-crypto](https://github.com/apple/swift-crypto), pinned `exact: "3.15.1"` — CryptoKit's
+open-source, cross-platform sibling, supplying the SHA-256 behind `SourceDigest`. It is
+confined to the `LemmaSwiftHashing` target so `LemmaSwiftCompiler` keeps no dependencies at
+all; the digest stamps IR and proof manifests for freshness, and a standard implementation
+replaces a hand-written compression loop a reader would otherwise have to trust.
 
 Four of its products are used, all confined to `LemmaSwiftSwiftFrontend`:
 
