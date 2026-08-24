@@ -17,6 +17,7 @@ public struct RawDeclaration: Codable, Equatable, Sendable {
   public let annotations: [RawAnnotation]
   public let selection: RawSelection
   public let body: RawBody
+  public let initializerBodyShape: RawInitializerBodyShape?
   public let eligibilityIssues: [RawEligibilityIssue]
   public let span: SourceSpan
 
@@ -33,6 +34,7 @@ public struct RawDeclaration: Codable, Equatable, Sendable {
     annotations: [RawAnnotation] = [],
     selection: RawSelection = .unannotated,
     body: RawBody = RawBody(status: .absent, syntax: nil),
+    initializerBodyShape: RawInitializerBodyShape? = nil,
     eligibilityIssues: [RawEligibilityIssue] = [],
     span: SourceSpan
   ) {
@@ -48,8 +50,39 @@ public struct RawDeclaration: Codable, Equatable, Sendable {
     self.annotations = annotations
     self.selection = selection
     self.body = body
+    self.initializerBodyShape = initializerBodyShape
     self.eligibilityIssues = eligibilityIssues
     self.span = span
+  }
+}
+
+/// The frontend's syntactic record of an initializer body, for the one question the resolver
+/// asks about it: is this initializer nothing but memberwise assignment? The frontend records
+/// what it can see without resolution; matching members against stored properties and sources
+/// against parameters happens in the resolver, which owns both.
+public struct RawInitializerBodyShape: Codable, Equatable, Sendable {
+  /// Each `self.<member> = <source>` statement in the body, in source order, where `source` is
+  /// a bare identifier. A statement of any other form is not recorded and instead clears
+  /// `isPlainAssignmentSequence`.
+  public let selfAssignments: [RawSelfAssignment]
+  /// True only when the declaration could be memberwise construction: not failable, throwing,
+  /// asynchronous, or generic, and its body consists solely of the recorded assignments.
+  public let isPlainAssignmentSequence: Bool
+
+  public init(selfAssignments: [RawSelfAssignment], isPlainAssignmentSequence: Bool) {
+    self.selfAssignments = selfAssignments
+    self.isPlainAssignmentSequence = isPlainAssignmentSequence
+  }
+}
+
+/// One `self.<member> = <source>` statement inside an initializer body.
+public struct RawSelfAssignment: Codable, Equatable, Sendable {
+  public let member: String
+  public let source: String
+
+  public init(member: String, source: String) {
+    self.member = member
+    self.source = source
   }
 }
 

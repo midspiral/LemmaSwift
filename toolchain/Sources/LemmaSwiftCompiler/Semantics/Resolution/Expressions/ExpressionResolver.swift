@@ -450,12 +450,12 @@ extension ExpressionResolver {
       )
       return nil
     }
-    guard !nominal.hasUserDefinedInitializer else {
+    guard nominal.permitsStructuralConstruction else {
       sink.diagnostic(
         code: "semantic.constructor.custom-initializer",
         message:
-          "'\(nominal.qualifiedName)' has a user-defined initializer; only synthesized "
-          + "memberwise struct construction has verified semantics.",
+          "'\(nominal.qualifiedName)' declares an initializer that is not plain memberwise "
+          + "assignment; only memberwise struct construction has verified semantics.",
         span: span
       )
       return nil
