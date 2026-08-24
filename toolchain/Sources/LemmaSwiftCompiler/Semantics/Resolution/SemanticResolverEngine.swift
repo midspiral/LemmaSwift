@@ -189,6 +189,7 @@ extension SemanticResolverEngine {
     let resolvedStructures: [NominalType] = structures.compactMap { structure in
       let owned = properties.filter { $0.qualifiedName.hasPrefix(structure.qualifiedName + ".") }
       var fields: [TypedParameter] = []
+      var structuralFields: [StructuralConstructionAnalyzer.Field] = []
       for property in owned.sorted(by: { $0.span.start.utf8Offset < $1.span.start.utf8Offset }) {
         guard let rawType = property.callableSignature?.returnType,
           let type = types.resolveType(rawType, span: property.span)
@@ -196,6 +197,9 @@ extension SemanticResolverEngine {
         let name = String(property.qualifiedName.dropFirst(structure.qualifiedName.count + 1))
         fields.append(
           TypedParameter(externalName: name, localName: name, type: type, span: property.span)
+        )
+        structuralFields.append(
+          StructuralConstructionAnalyzer.Field(name: name, type: type)
         )
       }
       guard !fields.isEmpty else { return nil }
@@ -206,8 +210,12 @@ extension SemanticResolverEngine {
         enumCases: [],
         span: structure.span,
         isComplete: true,
-        permitsStructuralConstruction: permitsStructuralConstruction(
-          for: structure, declarations: declarations, fields: fields),
+        permitsStructuralConstruction: StructuralConstructionAnalyzer(
+          structure: structure,
+          fields: structuralFields,
+          declarations: declarations,
+          types: types
+        ).permitsStructuralConstruction(),
         declaresCustomEquality: declarations.contains {
           $0.qualifiedName == structure.qualifiedName + ".=="
         }
@@ -370,69 +378,4 @@ extension SemanticResolverEngine {
     }
   }
 
-  /// Whether `Type(field:...)` in verified code provably reaches memberwise construction.
-  ///
-  /// The call site types every argument against the field's type and requires field labels in
-  /// declaration order, so the only Swift initializer that call can dispatch to is one whose
-  /// external labels are exactly the field names. Therefore:
-  ///
-  /// - with no declared initializer, the call reaches Swift's synthesized memberwise
-  ///   initializer, which is memberwise assignment by construction;
-  /// - a declared initializer whose labels match the field names is the possible owner of the
-  ///   call, and every such candidate must be nothing but the memberwise assignments;
-  /// - with no candidate, an initializer declared in the primary struct body means Swift
-  ///   synthesizes no memberwise initializer at all, so the call has no owner and is refused,
-  ///   while initializers declared only in extensions leave the synthesized one in place.
-  private func permitsStructuralConstruction(
-    for structure: RawDeclaration,
-    declarations: [RawDeclaration],
-    fields: [TypedParameter]
-  ) -> Bool {
-    let initializers = declarations.filter {
-      $0.kind == .initializer
-        && ($0.parentSymbolID == structure.symbolID
-          || $0.qualifiedName == structure.qualifiedName + ".init")
-    }
-    guard !initializers.isEmpty else { return true }
-    let fieldNames = fields.map(\.localName)
-    let candidates = initializers.filter { externalLabels(of: $0) == fieldNames }
-    guard !candidates.isEmpty else {
-      return !initializers.contains { $0.parentSymbolID == structure.symbolID }
-    }
-    return candidates.allSatisfy { isMemberwiseAssignment($0, fieldNames: fieldNames) }
-  }
-
-  private func externalLabels(of initializer: RawDeclaration) -> [String]? {
-    guard let parameters = initializer.callableSignature?.parameters else { return nil }
-    var labels: [String] = []
-    for parameter in parameters {
-      guard let label = parameter.externalName else { return nil }
-      labels.append(label)
-    }
-    return labels
-  }
-
-  /// True when the initializer body is exactly the memberwise assignments: each stored property
-  /// assigned once from the local name of the parameter labelled after it, and nothing else.
-  /// The local name matters — `init(start s: Int, end start: Int)` binds the name `start` to the
-  /// second argument, so `self.start = start` would store the wrong value.
-  private func isMemberwiseAssignment(
-    _ initializer: RawDeclaration,
-    fieldNames: [String]
-  ) -> Bool {
-    guard let shape = initializer.initializerBodyShape,
-      shape.isPlainAssignmentSequence,
-      let parameters = initializer.callableSignature?.parameters,
-      parameters.allSatisfy({ !$0.isVariadic && !$0.isInOut }),
-      shape.selfAssignments.count == fieldNames.count
-    else { return false }
-    var assigned: Set<String> = []
-    for assignment in shape.selfAssignments {
-      guard let parameter = parameters.first(where: { $0.externalName == assignment.member }),
-        parameter.localName == assignment.source,
-        assigned.insert(assignment.member).inserted
-      else { return false }
-    }
-    return assigned == Set(fieldNames)
-  }
 }
