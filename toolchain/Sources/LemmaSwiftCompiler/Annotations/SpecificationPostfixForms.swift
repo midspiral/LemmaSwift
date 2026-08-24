@@ -109,9 +109,23 @@ extension SpecificationExpressionParser {
 
     var arguments: [SpecificationExpression] = []
     repeat {
+      try rejectArgumentLabel()
       arguments.append(try parseExpression(minimumPrecedence: 0))
     } while consumeIf(symbol: ",") != nil
     return arguments
+  }
+
+  /// `label: value` is Swift's call syntax, not the specification dialect's. The dialect is
+  /// positional — shared with LemmaScript, which has no argument labels — and each argument's
+  /// label is read from the Swift declaration instead. Without this check a written label dies
+  /// as `Expected ')'`, a dead end that reads like a parser defect rather than a rule.
+  private mutating func rejectArgumentLabel() throws {
+    if case .identifier = current.kind, peek.kind == .symbol(":") {
+      throw error(
+        "Specification calls are positional; omit the argument label — it is read from the Swift declaration",
+        at: current.start
+      )
+    }
   }
 
   private mutating func parseSubscript(of expression: SpecificationExpression) throws

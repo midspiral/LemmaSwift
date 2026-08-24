@@ -141,6 +141,11 @@ struct SpecificationExpressionParser {
     tokens[index]
   }
 
+  /// The token after `current`, or the trailing `.end` when there is none.
+  var peek: SpecificationToken {
+    tokens[min(index + 1, tokens.count - 1)]
+  }
+
   /// Stops on the trailing `.end` token, so an over-advance is harmless rather than fatal.
   mutating func advance() {
     if index < tokens.count - 1 { index += 1 }
