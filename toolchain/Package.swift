@@ -7,6 +7,7 @@ let package = Package(
   platforms: [.macOS(.v13)],
   products: [
     .library(name: "LemmaSwiftCompiler", targets: ["LemmaSwiftCompiler"]),
+    .library(name: "LemmaSwiftHashing", targets: ["LemmaSwiftHashing"]),
     .library(name: "LemmaSwiftSwiftFrontend", targets: ["LemmaSwiftSwiftFrontend"]),
     .library(name: "LemmaSwiftDafny", targets: ["LemmaSwiftDafny"]),
     .library(name: "LemmaSwiftWorkspace", targets: ["LemmaSwiftWorkspace"]),
@@ -16,14 +17,23 @@ let package = Package(
     .package(
       url: "https://github.com/swiftlang/swift-syntax.git",
       exact: "601.0.1"
-    )
+    ),
+    .package(
+      url: "https://github.com/apple/swift-crypto.git",
+      exact: "3.15.1"
+    ),
   ],
   targets: [
     .target(name: "LemmaSwiftCompiler"),
     .target(
+      name: "LemmaSwiftHashing",
+      dependencies: [.product(name: "Crypto", package: "swift-crypto")]
+    ),
+    .target(
       name: "LemmaSwiftSwiftFrontend",
       dependencies: [
         "LemmaSwiftCompiler",
+        "LemmaSwiftHashing",
         .product(name: "SwiftDiagnostics", package: "swift-syntax"),
         .product(name: "SwiftOperators", package: "swift-syntax"),
         .product(name: "SwiftParser", package: "swift-syntax"),
@@ -37,7 +47,7 @@ let package = Package(
     ),
     .target(
       name: "LemmaSwiftWorkspace",
-      dependencies: ["LemmaSwiftCompiler"]
+      dependencies: ["LemmaSwiftCompiler", "LemmaSwiftHashing"]
     ),
     .executableTarget(
       name: "LemmaSwiftCLI",
@@ -50,7 +60,11 @@ let package = Package(
     ),
     .testTarget(
       name: "LemmaSwiftCompilerTests",
-      dependencies: ["LemmaSwiftCompiler"]
+      dependencies: ["LemmaSwiftCompiler", "LemmaSwiftHashing"]
+    ),
+    .testTarget(
+      name: "LemmaSwiftHashingTests",
+      dependencies: ["LemmaSwiftHashing"]
     ),
     .testTarget(
       name: "LemmaSwiftSwiftFrontendTests",
@@ -67,6 +81,7 @@ let package = Package(
     .testTarget(
       name: "LemmaSwiftEndToEndTests",
       dependencies: [
+        "LemmaSwiftHashing",
         "LemmaSwiftCompiler",
         "LemmaSwiftDafny",
         "LemmaSwiftSwiftFrontend",

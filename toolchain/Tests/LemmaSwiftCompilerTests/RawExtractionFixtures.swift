@@ -3,6 +3,7 @@
 // Internal rather than private so the test files in this target share one set of builders.
 
 import LemmaSwiftCompiler
+import LemmaSwiftHashing
 
 func bundle(containing declaration: RawDeclaration) -> RawExtractionBundle {
   RawExtractionBundle(files: [sourceFile(path: "Example.swift", declarations: [declaration])])

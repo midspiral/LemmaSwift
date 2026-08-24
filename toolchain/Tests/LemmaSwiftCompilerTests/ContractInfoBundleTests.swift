@@ -3,6 +3,7 @@
 // nothing to report and must not appear in it at all.
 
 import LemmaSwiftCompiler
+import LemmaSwiftHashing
 import Testing
 
 @Test

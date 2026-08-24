@@ -1,5 +1,6 @@
 import Foundation
 import LemmaSwiftCompiler
+import LemmaSwiftHashing
 
 struct NormalizedDafnyComparison {
   let sha256: String
