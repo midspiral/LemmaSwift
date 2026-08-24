@@ -18,7 +18,17 @@ func resolvesPureScalarContractsAndLowersOverflowChecks() throws {
       "//@ requires value >= 0",
       "//@ ensures \\result == value + 1"
     ),
-    bodyTokens: ["{", "let", "next", ":", "Int", "=", "value", "+", "1", "return", "next", "}"]
+    body: [
+      .local(
+        name: "next",
+        isMutable: false,
+        annotation: namedType("Int"),
+        initializer: .binary(
+          "+", .identifier("value", testSpan()), .integer(1, testSpan()), testSpan()),
+        span: testSpan()
+      ),
+      .return(.identifier("next", testSpan()), testSpan()),
+    ]
   )
 
   let result = SemanticResolver().resolve(bundle(containing: function))
@@ -59,7 +69,7 @@ func carriesTheDirectSignedMinimumAsALiteralThroughTypedAndVerificationIR() thro
       "//@ verify",
       "//@ ensures \\result == -9223372036854775808"
     ),
-    bodyTokens: ["{", "return", "-", "9_223_372_036_854_775_808", "}"]
+    body: [.return(.integer(Int64.min, testSpan()), testSpan())]
   )
 
   let typed = try SemanticResolver().resolveOrThrow(bundle(containing: function))
@@ -103,7 +113,11 @@ func resolvesStaticIntegerBoundsAsFixedTypeLiterals() throws {
         "//@ verify",
         "//@ ensures \\result == \(spelling)"
       ),
-      bodyTokens: ["{", "return", boundary.typeName, ".", boundary.member, "}"]
+      body: [
+        .return(
+          .member(.identifier(boundary.typeName, testSpan()), boundary.member, testSpan()),
+          testSpan())
+      ]
     )
     let typed = try SemanticResolver().resolveOrThrow(bundle(containing: function))
     let typedFunction = try #require(typed.functions.first)
@@ -126,7 +140,9 @@ func rejectsStaticIntegerBoundWhenItsFixedTypeDoesNotMatchTheContext() throws {
     parameters: [],
     returnType: namedType("Int"),
     annotations: try annotations("//@ verify"),
-    bodyTokens: ["{", "return", "UInt8", ".", "max", "}"]
+    body: [
+      .return(.member(.identifier("UInt8", testSpan()), "max", testSpan()), testSpan())
+    ]
   )
 
   let result = SemanticResolver().resolve(bundle(containing: function))
@@ -136,25 +152,39 @@ func rejectsStaticIntegerBoundWhenItsFixedTypeDoesNotMatchTheContext() throws {
 }
 
 @Test
-func doesNotFoldParenthesizedOrLargerOutOfRangeMagnitudes() throws {
-  let cases = [
-    ("parenthesized", ["-", "(", "9223372036854775808", ")"]),
-    ("tooSmall", ["-", "9223372036854775809"]),
-  ]
-  for (name, expressionTokens) in cases {
-    let function = makeFunction(
-      symbolID: "Core::\(name)()",
-      name: name,
-      parameters: [],
-      returnType: namedType("Int"),
-      annotations: try annotations("//@ verify"),
-      bodyTokens: ["{", "return"] + expressionTokens + ["}"]
-    )
+func surfacesARecordedLoweringFailureOnlyForSelectedDeclarations() throws {
+  // Int.min magnitude folding is the frontend lowerer's job now; what the resolver owns is
+  // surfacing a recorded failure at the selected declaration and nowhere else.
+  let failure = CompilerDiagnostic(
+    severity: .error,
+    code: "semantic.expression.unsupported",
+    message: "Expression token '9223372036854775809' is outside the verification subset.",
+    span: testSpan()
+  )
+  var function = makeFunction(
+    symbolID: "Core::tooSmall()",
+    name: "tooSmall",
+    parameters: [],
+    returnType: namedType("Int"),
+    annotations: try annotations("//@ verify"),
+    body: []
+  )
+  function = RawDeclaration(
+    symbolID: function.symbolID,
+    kind: function.kind,
+    name: function.name,
+    qualifiedName: function.qualifiedName,
+    parentSymbolID: function.parentSymbolID,
+    callableSignature: function.callableSignature,
+    annotations: function.annotations,
+    selection: function.selection,
+    body: RawBody(status: .syntaxPreserved, syntax: nil, loweringFailure: failure),
+    span: function.span
+  )
 
-    let result = SemanticResolver().resolve(bundle(containing: function))
-    #expect(!result.succeeded)
-    #expect(result.diagnostics.contains { $0.code == "semantic.expression.unsupported" })
-  }
+  let result = SemanticResolver().resolve(bundle(containing: function))
+  #expect(!result.succeeded)
+  #expect(result.diagnostics.contains { $0.code == "semantic.expression.unsupported" })
 }
 
 @Test
@@ -172,7 +202,12 @@ func resolvesSequenceCountAndSubscriptInContractsAndBodies() throws {
       "//@ requires index >= 0 && index < values.count",
       "//@ ensures \\result == values[index]"
     ),
-    bodyTokens: ["{", "return", "values", "[", "index", "]", "}"]
+    body: [
+      .return(
+        .subscriptAccess(
+          .identifier("values", testSpan()), .identifier("index", testSpan()), testSpan()),
+        testSpan())
+    ]
   )
 
   let result = SemanticResolver().resolve(bundle(containing: function))
@@ -196,7 +231,7 @@ func failsClosedForUnresolvedNamesAndUnsupportedCalls() throws {
     parameters: [parameter("value", type: namedType("Int"))],
     returnType: namedType("Int"),
     annotations: try annotations("//@ verify"),
-    bodyTokens: ["{", "return", "missing", "}"]
+    body: [.return(.identifier("missing", testSpan()), testSpan())]
   )
   let call = makeFunction(
     symbolID: "Core::called(_:Int)",
@@ -204,7 +239,14 @@ func failsClosedForUnresolvedNamesAndUnsupportedCalls() throws {
     parameters: [parameter("value", type: namedType("Int"))],
     returnType: namedType("Int"),
     annotations: try annotations("//@ verify"),
-    bodyTokens: ["{", "return", "helper", "(", "value", ")", "}"]
+    body: [
+      .return(
+        .call(
+          .identifier("helper", testSpan()),
+          [ParsedArgument(label: nil, value: .identifier("value", testSpan()))],
+          testSpan()),
+        testSpan())
+    ]
   )
 
   let result = SemanticResolver().resolve(
@@ -231,7 +273,7 @@ func failsClosedForFrontendEligibilityIssues() throws {
     parameters: [parameter("value", type: namedType("Int"))],
     returnType: namedType("Int"),
     annotations: try annotations("//@ verify"),
-    bodyTokens: ["{", "return", "value", "}"]
+    body: [.return(.identifier("value", testSpan()), testSpan())]
   )
   function = RawDeclaration(
     symbolID: function.symbolID,
@@ -266,7 +308,7 @@ func preservesSourceDeclarationOrderWithinDeterministicFileOrder() throws {
     parameters: [parameter("value", type: namedType("Int"))],
     returnType: namedType("Int"),
     annotations: try annotations("//@ verify"),
-    bodyTokens: ["{", "return", "value", "}"],
+    body: [.return(.identifier("value", testSpan()), testSpan())],
     span: testSpan(file: "Alpha.swift", startUTF8Offset: 20)
   )
   let zeta = makeFunction(
@@ -275,7 +317,7 @@ func preservesSourceDeclarationOrderWithinDeterministicFileOrder() throws {
     parameters: [parameter("value", type: namedType("Int"))],
     returnType: namedType("Int"),
     annotations: try annotations("//@ verify"),
-    bodyTokens: ["{", "return", "value", "}"],
+    body: [.return(.identifier("value", testSpan()), testSpan())],
     span: testSpan(file: "Alpha.swift", startUTF8Offset: 10)
   )
   let omega = makeFunction(
@@ -284,7 +326,7 @@ func preservesSourceDeclarationOrderWithinDeterministicFileOrder() throws {
     parameters: [parameter("value", type: namedType("Int"))],
     returnType: namedType("Int"),
     annotations: try annotations("//@ verify"),
-    bodyTokens: ["{", "return", "value", "}"],
+    body: [.return(.identifier("value", testSpan()), testSpan())],
     span: testSpan(file: "Zeta.swift", startUTF8Offset: 10)
   )
   let raw = RawExtractionBundle(files: [

@@ -1,21 +1,32 @@
-// The function body the extractor preserves verbatim as a syntax tree, so `resolve` can
-// re-parse it without depending on SwiftSyntax. Constructs the extractor cannot represent
-// are recorded rather than dropped, so the resolver can say what it refused and where.
+// The function body as the frontend extracted it. The lowered `statements` are what `resolve`
+// verifies — the frontend translates swift-syntax into that tree directly, so no later stage
+// re-parses Swift. The verbatim `syntax` tree is retained for extraction fidelity, and
+// constructs the frontend cannot represent are recorded rather than dropped, so the resolver
+// can say what it refused and where.
 
-/// A declaration's body as preserved for later re-parsing.
+/// A declaration's body as preserved for resolution.
 public struct RawBody: Codable, Equatable, Sendable {
   public let status: RawBodyStatus
   public let syntax: RawSyntaxNode?
   public let unsupportedSyntax: [RawUnsupportedSyntax]
+  /// The body lowered to the verification subset's statement tree, when lowering succeeded.
+  public let statements: [ParsedStatement]?
+  /// Why lowering failed. Recorded for every preserved body but surfaced only when the
+  /// declaration is selected, so unverified code may contain what the subset cannot express.
+  public let loweringFailure: CompilerDiagnostic?
 
   public init(
     status: RawBodyStatus,
     syntax: RawSyntaxNode?,
-    unsupportedSyntax: [RawUnsupportedSyntax] = []
+    unsupportedSyntax: [RawUnsupportedSyntax] = [],
+    statements: [ParsedStatement]? = nil,
+    loweringFailure: CompilerDiagnostic? = nil
   ) {
     self.status = status
     self.syntax = syntax
     self.unsupportedSyntax = unsupportedSyntax
+    self.statements = statements
+    self.loweringFailure = loweringFailure
   }
 }
 

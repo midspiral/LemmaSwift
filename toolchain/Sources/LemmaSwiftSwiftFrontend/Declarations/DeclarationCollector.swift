@@ -8,8 +8,9 @@ import SwiftSyntax
 final class DeclarationCollector: SyntaxVisitor {
   private let scanner: DeclarationScanner
 
-  init(moduleName: String?, sourceMapper: SourceMapper) {
-    scanner = DeclarationScanner(moduleName: moduleName, sourceMapper: sourceMapper)
+  init(moduleName: String?, sourceMapper: SourceMapper, foldErrors: FoldErrorIndex) {
+    scanner = DeclarationScanner(
+      moduleName: moduleName, sourceMapper: sourceMapper, foldErrors: foldErrors)
     super.init(viewMode: .sourceAccurate)
   }
 
