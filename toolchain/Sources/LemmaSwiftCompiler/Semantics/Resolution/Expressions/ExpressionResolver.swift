@@ -358,10 +358,9 @@ extension ExpressionResolver {
       return enumConstructor
     }
 
-    // An immutable struct's compiler-synthesised memberwise initializer has exactly the same
-    // semantics as the single constructor of the Dafny datatype we emit for that struct. This is
-    // deliberately tried before callable lookup: the synthesized initializer has no declaration
-    // for the frontend to register as a callable.
+    // A struct construction whose complete initializer set is proved memberwise has exactly the
+    // semantics of the single Dafny datatype constructor. This is tried before callable lookup:
+    // initializers are analyzed as a set and are not registered as ordinary verified callables.
     if let name = Self.dottedName(of: callee), let nominal = nominals.lookup(name) {
       return resolveMemberwiseConstructor(
         nominal,
@@ -423,9 +422,10 @@ extension ExpressionResolver {
     )
   }
 
-  /// Resolves only compiler-synthesised memberwise construction. A user-written initializer can
-  /// validate, normalize, or replace any argument, so modelling it as a structural constructor
-  /// would prove a different program and is refused.
+  /// Resolves construction only after initializer-set analysis proved that every initializer the
+  /// call could select has memberwise semantics. A user-written initializer can validate,
+  /// normalize, or replace any argument, so guessing at overload selection would prove a
+  /// different program.
   private func resolveMemberwiseConstructor(
     _ nominal: NominalType,
     arguments: [ParsedArgument],
@@ -454,8 +454,9 @@ extension ExpressionResolver {
       sink.diagnostic(
         code: "semantic.constructor.custom-initializer",
         message:
-          "'\(nominal.qualifiedName)' declares an initializer that is not plain memberwise "
-          + "assignment; only memberwise struct construction has verified semantics.",
+          "Swift initializer dispatch for '\(nominal.qualifiedName)' is not guaranteed to be "
+          + "plain memberwise assignment; only structurally unambiguous construction has "
+          + "verified semantics.",
         span: span
       )
       return nil
@@ -464,7 +465,7 @@ extension ExpressionResolver {
       sink.diagnostic(
         code: "semantic.constructor.arity",
         message:
-          "The synthesized memberwise initializer for '\(nominal.qualifiedName)' takes "
+          "Structural construction of '\(nominal.qualifiedName)' takes "
           + "\(nominal.fields.count) argument(s), not \(arguments.count).",
         span: span
       )

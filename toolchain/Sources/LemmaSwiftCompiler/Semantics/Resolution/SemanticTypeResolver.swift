@@ -6,6 +6,30 @@ struct SemanticTypeResolver {
   let sink: DiagnosticSink
   let nominals: NominalTable
 
+  /// The same type interpretation as `resolveType`, without diagnostics. Analyses of unselected
+  /// declarations use this to ask whether a type is demonstrably the same as a selected type;
+  /// an unsupported spelling is simply not evidence and therefore fails closed.
+  func resolveTypeIfSupported(_ rawType: RawTypeReference) -> SemanticType? {
+    switch rawType.kind {
+    case .named:
+      return supportedNamedType(rawType)
+    case .optional:
+      guard rawType.children.count == 1,
+        let wrapped = resolveTypeIfSupported(rawType.children[0]),
+        wrapped != .void
+      else { return nil }
+      return .optional(wrapped)
+    case .array:
+      guard rawType.children.count == 1,
+        let element = resolveTypeIfSupported(rawType.children[0]),
+        element != .void
+      else { return nil }
+      return .sequence(element)
+    case .dictionary, .tuple, .function, .unsupported:
+      return nil
+    }
+  }
+
   func resolveType(_ rawType: RawTypeReference, span: SourceSpan) -> SemanticType? {
     switch rawType.kind {
     case .named: return resolveNamedType(rawType, span: span)
@@ -18,6 +42,13 @@ struct SemanticTypeResolver {
   /// The closed table of scalar types the subset admits, spelled both bare and
   /// module-qualified because the extractor preserves whichever the source wrote.
   private func resolveNamedType(_ rawType: RawTypeReference, span: SourceSpan) -> SemanticType? {
+    guard let type = supportedNamedType(rawType) else {
+      return reportUnsupportedType(rawType, span: span)
+    }
+    return type
+  }
+
+  private func supportedNamedType(_ rawType: RawTypeReference) -> SemanticType? {
     switch rawType.name ?? rawType.spelling {
     case "Bool", "Swift.Bool": return .boolean
     case "Int", "Swift.Int": return .swiftInt
@@ -26,9 +57,7 @@ struct SemanticTypeResolver {
     case "String", "Swift.String": return .string
     default:
       // A user-defined type is admitted once the module declares it; anything else is refused.
-      guard let nominal = nominals.lookup(rawType.name ?? rawType.spelling) else {
-        return reportUnsupportedType(rawType, span: span)
-      }
+      guard let nominal = nominals.lookup(rawType.name ?? rawType.spelling) else { return nil }
       return .nominal(symbolID: nominal.symbolID)
     }
   }

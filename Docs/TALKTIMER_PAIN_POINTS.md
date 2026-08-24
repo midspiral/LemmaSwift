@@ -10,7 +10,7 @@ issue visible beside LemmaSwift's subset and roadmap.
 | LS-01 | Fixed 2026-08-23 | Verified enums, associated values, and exhaustive `switch` were unsupported, forcing an integer discriminant and one carrier containing every payload. | LemmaSwift now lowers payload-bearing cases to Dafny constructors and immutable switch bindings to match patterns; Talk Timer uses one 17-case associated-value `TalkTimerAction`. |
 | LS-02 | High | Every imperative `//@ pure` declaration initially emitted an empty logical function body and failed Dafny parsing with `invalid UnaryExpression`. | Author logical sequence/update definitions in the additions-only proof file. |
 | LS-03 | Intentional design | A contract that still needs proving lives on a companion lemma, so a function call does not automatically gain that unproved fact. | Prove and invoke the companion lemma explicitly; the case study does so for two tag helpers. |
-| LS-04 | Fixed 2026-08-23 | A public custom initializer disqualified structural constructor lowering, while Swift's synthesized memberwise initializer is internal across targets. | LemmaSwift now admits hand-written initializers whose body is exactly the memberwise assignments, judged per initializer body; factories are no longer needed for cross-module construction. |
+| LS-04 | Fixed 2026-08-23 | A public custom initializer disqualified structural constructor lowering, while Swift's synthesized memberwise initializer is internal across targets. | LemmaSwift admits hand-written memberwise initializers only when complete initializer-set analysis proves that the field-label call has structural semantics; factories are no longer needed for cross-module construction. |
 | LS-05 | Medium | `helper(value, label: value)` failed specification parsing; omitting the label then failed semantic resolution as a missing Swift argument label. | Give specification-visible helpers `_` external parameter labels. |
 | LS-06 | Medium | Conditional `?:` expressions were rejected in both annotations and verified Swift bodies. | Explicit returning branches plus paired implication postconditions. |
 | LS-07 | Medium | Generic `setAt<T>` / `removeAt<T>` helpers from LemmaScript cannot be verified. | Specialize take, template, and replay-sequence helpers, multiplying annotations and logical slots. |
@@ -61,18 +61,20 @@ resulting match with 5,045 obligations and zero errors.
 ## Resolved: LS-04
 
 LS-04 was fixed on 2026-08-23. The refusal was keyed to the existence of any declared
-initializer; it is now keyed to what the initializer does. The frontend records each initializer
-body's self-assignment shape in the Raw IR (schema v5), and resolution admits structural
-construction when the initializer that could own the memberwise-shaped call is exactly the
-memberwise assignments — every stored property set once from the parameter labelled after it,
-and nothing else. A struct can therefore declare the ordinary `public init` it needs for
-cross-module construction and remain structurally constructible in verified code.
+initializer; it is now keyed to the complete set of initializers that can accept the call. The
+frontend records each initializer body's self-assignment shape in the Raw IR, and resolution
+admits structural construction only when every candidate for the memberwise-shaped call is
+exactly the memberwise assignments — every stored property set once from the parameter labelled
+after it, and nothing else. A struct can therefore declare the ordinary `public init` it needs
+for cross-module construction and remain structurally constructible in verified code.
 
 Everything else stays refused on its behavior: initializers that validate, transform, reorder,
 or discard arguments, failable/throwing/generic initializers, and bodies with any non-assignment
-statement. An initializer declared in an extension under other labels never owns the memberwise
-call — Swift keeps the synthesized initializer alongside it — so it no longer suppresses
-construction either. Public factory functions remain valid style but are no longer required.
+statement. The analysis also accounts for omitted defaulted and variadic parameters: an extension
+overload that can accept the field-label call remains a possible owner even when its complete
+parameter list has additional labels. An extension initializer whose parameter shape cannot
+accept that call does not suppress construction. Public factory functions remain valid style but
+are no longer required.
 
 ## Clarified: LS-03 is intentional
 

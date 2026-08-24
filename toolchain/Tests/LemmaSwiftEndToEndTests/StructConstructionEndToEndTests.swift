@@ -1,8 +1,8 @@
 // Which initializers a struct may declare while `Type(field:...)` in verified code stays
 // structural construction. The sound question is not whether an initializer exists but whether
-// the one that owns that call is plain memberwise assignment: each stored property set once from
-// the parameter labelled after it, and nothing else. These tests pin both directions — the
-// memberwise shapes that must be admitted, and the transforming, constant-assigning, and
+// every initializer that can own that call is plain memberwise assignment: each stored property
+// set once from the parameter labelled after it, and nothing else. These tests pin both directions
+// — the memberwise shapes that must be admitted, and the transforming, constant-assigning, and
 // name-crossing shapes that must stay refused because the emitted datatype constructor would not
 // match what they do.
 
@@ -12,7 +12,7 @@ import LemmaSwiftDafny
 import LemmaSwiftSwiftFrontend
 import Testing
 
-private func structConstructionPipeline(_ source: String) -> SemanticResolutionResult {
+func structConstructionPipeline(_ source: String) -> SemanticResolutionResult {
   let raw = SwiftSourceFrontend().parse(
     source: source,
     sourcePath: "Span.swift",
@@ -22,7 +22,7 @@ private func structConstructionPipeline(_ source: String) -> SemanticResolutionR
     .resolve(RawExtractionBundle(files: [raw]))
 }
 
-private func expectConstruction(
+func expectConstruction(
   _ source: String,
   refused: Bool,
   sourceLocation: Testing.SourceLocation = #_sourceLocation
@@ -36,7 +36,7 @@ private func expectConstruction(
   )
 }
 
-private let constructingFunction = """
+let constructingFunction = """
   //@ contract Builds a span.
   //@ pure
   //@ verify
@@ -119,7 +119,7 @@ func extensionInitializerWithOtherLabelsPreservesStructuralConstruction() {
     }
 
     extension Span {
-      public init(from: Int, to: Int) {
+      public init(from: Int, to: Int, clamp: Bool = false) {
         self.init(start: from, end: to)
       }
     }

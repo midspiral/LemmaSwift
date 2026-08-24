@@ -17,11 +17,9 @@ struct NominalType: Sendable {
   /// Predeclared names participate in type resolution before their fields are known. Only a
   /// complete entry may reach datatype emission.
   let isComplete: Bool
-  /// True when `Type(field:...)` in verified code provably reaches memberwise construction:
-  /// either no initializer is declared (the call reaches Swift's synthesized memberwise one), or
-  /// every declared initializer that could own the call is nothing but the memberwise
-  /// assignments. Treating any other initializer as a datatype constructor would silently ignore
-  /// arbitrary executable code in it.
+  /// True only when initializer-set analysis proves that `Type(field:...)` cannot dispatch to
+  /// behavior other than memberwise assignment. This includes overloads that accept the same
+  /// call after defaulted or variadic parameters are omitted.
   let permitsStructuralConstruction: Bool
   /// Whether the type declares its own `==`. A custom conformance can compare anything at all,
   /// so structural equality stops being a faithful model of the program's.

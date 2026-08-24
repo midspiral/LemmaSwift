@@ -117,7 +117,8 @@ struct VerificationReachability {
         where match.declaration.selection == .external {
           include(locationKey(match.fileIndex, match.declarationIndex))
         }
-        // A call whose callee is a struct name is a synthesized memberwise constructor.
+        // A call whose callee is a struct name may be structural construction. Include the type's
+        // complete initializer set so later analysis can prove that dispatch is memberwise.
         for match in lookup(name, among: nominalTypes) where match.declaration.kind == .structure {
           includeNominal(match)
         }

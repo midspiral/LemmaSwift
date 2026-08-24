@@ -141,12 +141,13 @@ Subscripting is checked: an out-of-range index is a proof obligation, matching S
 Calling a struct's memberwise initializer is structural construction and is verified — whether it
 is the compiler-synthesised one or a hand-written initializer whose body is exactly the memberwise
 assignments: every stored property set once from the parameter labelled after it, and nothing
-else. That hand-written form is what makes a verified struct constructible from other Swift
-modules, since the synthesised initializer is `internal`. Any other initializer that could own the
-construction call — one that validates, transforms, reorders, or discards an argument, or is
-failable, throwing, or generic — refuses constructor calls instead: its body does something the
-emitted datatype constructor would silently ignore. Initializers declared in extensions under
-other argument labels never own the call and do not affect construction.
+else, with the same declared parameter types. That hand-written form is what makes a verified
+struct constructible from other Swift modules, since the synthesised initializer is `internal`.
+Any other initializer that could own the construction call — including an overload that accepts
+the field labels after defaulted or variadic parameters are omitted — refuses constructor calls
+instead. LemmaSwift deliberately proves structural dispatch from the complete initializer set
+rather than recreating Swift's type-directed overload ranking. Extension initializers whose
+parameter shape cannot accept the field-label call do not affect construction.
 
 ### Enums and switches
 
