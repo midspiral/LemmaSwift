@@ -20,21 +20,41 @@ final class DeclarationScanner {
   var collectedDiagnostics: [CompilerDiagnostic] = []
   var attachedAnnotationOffsets: Set<Int> = []
 
-  init(moduleName: String?, sourceMapper: SourceMapper) {
+  let bodyLowerer: BodyLowerer
+
+  init(moduleName: String?, sourceMapper: SourceMapper, foldErrors: FoldErrorIndex) {
     self.moduleName = moduleName
     self.sourceMapper = sourceMapper
     syntaxBuilder = RawSyntaxBuilder(sourceMapper: sourceMapper)
     signatureBuilder = CallableSignatureBuilder(sourceMapper: sourceMapper)
     annotationAttachment = AnnotationAttachment(sourceMapper: sourceMapper)
+    bodyLowerer = BodyLowerer(
+      sourceMapper: sourceMapper,
+      annotationAttachment: annotationAttachment,
+      foldErrors: foldErrors
+    )
   }
 
-  /// Takes a body scan's findings into the scanner's own state. Statement annotations are parsed
-  /// while the body is preserved, so their diagnostics and attached offsets arrive here rather
-  /// than through the declaration-level attachment path.
-  func adopt(_ scan: RawBodyScan) -> RawBody {
-    collectedDiagnostics += scan.diagnostics
-    attachedAnnotationOffsets.formUnion(scan.attachedOffsets)
-    return scan.body
+  /// Preserves and lowers one declaration body. Statement annotations are parsed here, while
+  /// the body's trivia is still in hand, so their diagnostics and attached offsets arrive
+  /// through this path rather than the declaration-level attachment one. The lowered statements
+  /// are what the resolver verifies; the token tree is retained for extraction fidelity.
+  func preservedBody(
+    of node: (some SyntaxProtocol)?,
+    excludingAnnotationOffsets: Set<Int>
+  ) -> RawBody {
+    guard let node else { return RawBody(status: .absent, syntax: nil) }
+    let lowered = bodyLowerer.lower(
+      Syntax(node), excludingAnnotationOffsets: excludingAnnotationOffsets)
+    collectedDiagnostics += lowered.diagnostics
+    attachedAnnotationOffsets.formUnion(lowered.attachedOffsets)
+    return RawBody(
+      status: .syntaxPreserved,
+      syntax: syntaxBuilder.build(node),
+      unsupportedSyntax: syntaxBuilder.unsupportedSyntax(in: node),
+      statements: lowered.statements,
+      loweringFailure: lowered.failure
+    )
   }
 
   /// Imports and declarations are ordered by source offset here rather than as they are walked,

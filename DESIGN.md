@@ -134,10 +134,13 @@ Each stage has one job, one output type, and one rule about what it refuses.
 
 ### 3.1 Swift frontend — `LemmaSwiftSwiftFrontend`
 
-Parses with SwiftParser, retaining trivia and precise UTF-8 spans, and mirrors each verified
-declaration's body syntax into Raw IR so no later stage needs swift-syntax.
+Parses with SwiftParser, folds operator sequences with SwiftOperators' standard table so every
+infix expression carries Swift's own grouping, and lowers each preserved body directly into the
+Raw IR's structured statement tree — so no later stage needs swift-syntax and no later stage
+re-parses Swift. A fold error is recorded and recovered from; a selected body it touched is
+refused rather than given an invented grouping.
 
-Three things happen here and nowhere else:
+Four things happen here and nowhere else:
 
 1. **Annotation attachment.** `//@` comment blocks bind to exactly one construct or proof point.
    Three placements exist: `declarationLeading`, permanent `bodyPrefix`, and `statementLeading`.
@@ -157,6 +160,14 @@ Three things happen here and nowhere else:
    Refused body syntax is a table keyed by swift-syntax node kind; both the keys and messages
    are user-visible output
    ([Syntax/RawSyntaxBuilder.swift](toolchain/Sources/LemmaSwiftSwiftFrontend/Syntax/RawSyntaxBuilder.swift)).
+4. **Body lowering.** Each preserved body is translated from the operator-folded syntax tree
+   into the structured `ParsedStatement` tree the resolver verifies
+   ([Syntax/BodyLowerer.swift](toolchain/Sources/LemmaSwiftSwiftFrontend/Syntax/BodyLowerer.swift)).
+   Recognition is by concrete node type, and every node the subset cannot express fails closed
+   as a recorded lowering failure — surfaced only if the declaration is selected, so unverified
+   code may contain what the subset cannot say. Because grouping comes from the standard
+   operator table, precedence and associativity are Swift's by construction rather than a
+   hand-maintained table's.
 
 The frontend orders its diagnostics by UTF-8 offset. Later stages order theirs by
 (file, offset, code, message) via `sortedForDeterminism()` — deliberately a *different*
@@ -184,13 +195,14 @@ conformance corpus under `examples/Comparison`.
 ### 3.3 Raw IR
 
 Swift-shaped, source-accurate, no resolved semantics. `Codable`, versioned
-(`RawSourceFile.schemaVersion == 4`), deterministic under encoding, inspectable via
+(`RawSourceFile.schemaVersion == 5`), deterministic under encoding, inspectable via
 `lemmaswift extract`, and composed of expression nodes rather than opaque strings
 ([IR/Raw/](toolchain/Sources/LemmaSwiftCompiler/IR/Raw/)).
 
 Every declaration carries a stable `symbolID` (`Core::WordRules.attemptNumber(...)`), its
 annotations, a `RawSelection` (`unannotated` / `contractOnly` / `selected` / `external`),
-preserved body syntax, and its eligibility issues. Nothing is dropped: an ineligible
+its body — both the verbatim token tree, for extraction fidelity, and the lowered
+`ParsedStatement` tree the resolver verifies — and its eligibility issues. Nothing is dropped: an ineligible
 declaration is still emitted, carrying the reasons it cannot be verified.
 
 ### 3.4 Semantic resolution → Typed IR

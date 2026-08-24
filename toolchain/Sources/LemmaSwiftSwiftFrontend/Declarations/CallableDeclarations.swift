@@ -79,9 +79,10 @@ extension DeclarationScanner {
     of body: CodeBlockSyntax?,
     excluding annotations: [RawAnnotation]
   ) -> RawBody {
-    guard let body else { return RawBody(status: .absent, syntax: nil) }
-    let offsets = Set(annotations.map { $0.span.start.utf8Offset })
-    return adopt(syntaxBuilder.rawBody(body, excludingAnnotationOffsets: offsets))
+    preservedBody(
+      of: body,
+      excludingAnnotationOffsets: Set(annotations.map { $0.span.start.utf8Offset })
+    )
   }
 
   private func collectCallable(_ parts: CallableDeclarationParts) {

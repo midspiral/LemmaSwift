@@ -87,11 +87,9 @@ extension DeclarationScanner {
       kind: .computedProperty,
       symbolIDSuffix: "get",
       signature: signatureBuilder.propertySignature(type: type, modifiers: modifiers),
-      body: adopt(
-        syntaxBuilder.rawBody(
-          accessorBlock,
-          excludingAnnotationOffsets: Set(annotations.map { $0.span.start.utf8Offset })
-        )
+      body: preservedBody(
+        of: accessorBlock,
+        excludingAnnotationOffsets: Set(annotations.map { $0.span.start.utf8Offset })
       )
     )
   }

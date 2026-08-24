@@ -1,66 +1,20 @@
-// Mirrors a Swift body's syntax tree into the Raw IR so later stages can re-read it without
-// swift-syntax, and names the node kinds the v0.1 verification subset refuses.
-// A refused kind surfaces as an `eligibility.syntax.<kind>` issue on the enclosing declaration,
-// which is how the frontend fails closed instead of emitting IR the resolver would reject.
+// Mirrors a Swift body's syntax tree into the Raw IR verbatim, for extraction fidelity, and
+// names the node kinds the v0.1 verification subset refuses. A refused kind surfaces as an
+// `eligibility.syntax.<kind>` issue on the enclosing declaration, which is how the frontend
+// fails closed instead of emitting IR the resolver would reject. The tree carries no statement
+// annotations: those live on the lowered statements, which are what the resolver reads.
 
 import LemmaSwiftCompiler
 import SwiftSyntax
 
-/// A body's preserved syntax together with what scanning its statement annotations produced.
-/// Returned rather than accumulated into shared state so the builder stays a value.
-struct RawBodyScan {
-  let body: RawBody
-  let diagnostics: [CompilerDiagnostic]
-  let attachedOffsets: Set<Int>
-}
-
 struct RawSyntaxBuilder {
   let sourceMapper: SourceMapper
 
-  private var comments: AnnotationAttachment { AnnotationAttachment(sourceMapper: sourceMapper) }
-
-  /// A declaration body: the preserved syntax, the statement annotations written inside it, and
-  /// everything in it the subset cannot verify.
-  func rawBody(
-    _ body: some SyntaxProtocol,
-    excludingAnnotationOffsets: Set<Int> = []
-  ) -> RawBodyScan {
-    var diagnostics: [CompilerDiagnostic] = []
-    var attachedOffsets: Set<Int> = []
-    let syntax = build(
-      Syntax(body),
-      excludingAnnotationOffsets: excludingAnnotationOffsets,
-      diagnostics: &diagnostics,
-      attachedOffsets: &attachedOffsets
-    )
-    return RawBodyScan(
-      body: RawBody(
-        status: .syntaxPreserved,
-        syntax: syntax,
-        unsupportedSyntax: unsupportedSyntax(in: body)
-      ),
-      diagnostics: diagnostics,
-      attachedOffsets: attachedOffsets
-    )
-  }
-
   func build(_ node: some SyntaxProtocol) -> RawSyntaxNode {
-    var diagnostics: [CompilerDiagnostic] = []
-    var attachedOffsets: Set<Int> = []
-    return build(
-      Syntax(node),
-      excludingAnnotationOffsets: [],
-      diagnostics: &diagnostics,
-      attachedOffsets: &attachedOffsets
-    )
+    build(Syntax(node))
   }
 
-  func build(
-    _ syntax: Syntax,
-    excludingAnnotationOffsets: Set<Int>,
-    diagnostics: inout [CompilerDiagnostic],
-    attachedOffsets: inout Set<Int>
-  ) -> RawSyntaxNode {
+  func build(_ syntax: Syntax) -> RawSyntaxNode {
     let token = syntax.as(TokenSyntax.self).map { token in
       RawSyntaxToken(
         kind: String(describing: token.tokenKind),
@@ -68,47 +22,11 @@ struct RawSyntaxBuilder {
         isMissing: token.presence == .missing
       )
     }
-    let children = syntax.children(viewMode: .sourceAccurate).map {
-      build(
-        $0,
-        excludingAnnotationOffsets: excludingAnnotationOffsets,
-        diagnostics: &diagnostics,
-        attachedOffsets: &attachedOffsets
-      )
-    }
     return RawSyntaxNode(
       kind: String(describing: syntax.kind),
       token: token,
-      children: children,
-      span: sourceMapper.span(of: syntax),
-      annotations: statementAnnotations(
-        of: syntax,
-        excludingAnnotationOffsets: excludingAnnotationOffsets,
-        diagnostics: &diagnostics,
-        attachedOffsets: &attachedOffsets
-      )
-    )
-  }
-
-  /// One statement in a block is a `CodeBlockItem`, and its first token is where the `//@`
-  /// comments above the statement attach. Scanning anywhere else would either miss them or
-  /// attach the same comment to several nested nodes.
-  private func statementAnnotations(
-    of syntax: Syntax,
-    excludingAnnotationOffsets: Set<Int>,
-    diagnostics: inout [CompilerDiagnostic],
-    attachedOffsets: inout Set<Int>
-  ) -> [RawAnnotation] {
-    guard syntax.is(CodeBlockItemSyntax.self) else { return [] }
-    let scanner = comments
-    let found = scanner.comments(preceding: syntax.firstToken(viewMode: .sourceAccurate))
-      .filter { !excludingAnnotationOffsets.contains($0.span.start.utf8Offset) }
-    guard !found.isEmpty else { return [] }
-    return scanner.parse(
-      comments: found,
-      placement: .statementLeading,
-      diagnostics: &diagnostics,
-      attachedOffsets: &attachedOffsets
+      children: syntax.children(viewMode: .sourceAccurate).map(build),
+      span: sourceMapper.span(of: syntax)
     )
   }
 

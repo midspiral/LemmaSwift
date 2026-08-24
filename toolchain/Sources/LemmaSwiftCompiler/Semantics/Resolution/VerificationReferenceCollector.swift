@@ -35,11 +35,8 @@ enum VerificationReferenceCollector {
           ParsedExpression.fromSpecification(expression, span: annotation.span), into: &result)
       }
     }
-    if declaration.body.status == .syntaxPreserved,
-      var parser = try? RawBodyParser(body: declaration.body),
-      let statements = try? parser.parse()
-    {
-      for statement in statements { collectStatement(statement, into: &result) }
+    for statement in declaration.body.statements ?? [] {
+      collectStatement(statement, into: &result)
     }
     return result
   }

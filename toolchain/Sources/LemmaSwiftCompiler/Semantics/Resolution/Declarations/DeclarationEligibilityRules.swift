@@ -87,8 +87,12 @@ extension FunctionSignatureResolver {
     return valid
   }
 
+  /// A body is present when the frontend lowered it, or recorded why it could not — either way
+  /// there was an implementation to read. Whether the lowered body is usable is judged later,
+  /// where the recorded failure carries its own precise diagnostic.
   private func hasPreservedBody(_ declaration: RawDeclaration) -> Bool {
-    declaration.body.status == .syntaxPreserved && declaration.body.syntax != nil
+    declaration.body.status == .syntaxPreserved
+      && (declaration.body.statements != nil || declaration.body.loweringFailure != nil)
   }
 
   private func hasUnsupportedEffects(_ effects: RawCallableEffects) -> Bool {

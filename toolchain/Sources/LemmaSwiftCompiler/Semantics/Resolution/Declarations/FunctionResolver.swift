@@ -42,23 +42,21 @@ struct FunctionResolver {
     )
   }
 
-  /// A parse failure reports the parser's own code when it has one, and falls back to a
-  /// generic body diagnostic pinned to the declaration otherwise.
+  /// The body arrives already lowered by the frontend. A recorded lowering failure surfaces
+  /// here — and only here — so unselected declarations may contain what the subset cannot
+  /// express without costing a diagnostic.
   private func parseBody(of declaration: RawDeclaration) -> [ParsedStatement]? {
-    do {
-      var parser = try RawBodyParser(body: declaration.body)
-      return try parser.parse()
-    } catch let error as RawBodyParseError {
-      sink.diagnostic(code: error.code, message: error.message, span: error.span)
-      return nil
-    } catch {
-      sink.diagnostic(
-        code: "semantic.body.invalid",
-        message: "Could not parse the preserved Swift body: \(error).",
-        span: declaration.span
-      )
+    if let statements = declaration.body.statements { return statements }
+    if let failure = declaration.body.loweringFailure {
+      sink.diagnostic(code: failure.code, message: failure.message, span: failure.span)
       return nil
     }
+    sink.diagnostic(
+      code: "semantic.body.missing-syntax",
+      message: "The selected declaration has no preserved body syntax.",
+      span: declaration.span
+    )
+    return nil
   }
 
   /// The scope both the body and the contract start from. Parameters are immutable: the

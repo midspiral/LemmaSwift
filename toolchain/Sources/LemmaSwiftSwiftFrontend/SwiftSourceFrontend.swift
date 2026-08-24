@@ -4,6 +4,7 @@
 
 import LemmaSwiftCompiler
 import SwiftDiagnostics
+import SwiftOperators
 import SwiftParser
 import SwiftParserDiagnostics
 import SwiftSyntax
@@ -29,8 +30,19 @@ public struct SwiftSourceFrontend: SourceFrontend, Sendable {
       converter: SourceLocationConverter(fileName: sourcePath, tree: tree)
     )
 
-    let collector = DeclarationCollector(moduleName: moduleName, sourceMapper: sourceMapper)
-    collector.walk(tree)
+    // Operator folding is what gives infix expressions Swift's grouping; body lowering reads the
+    // folded tree, so precedence is the standard operator table's, never a table of this
+    // project's. A fold error is recorded and recovered from: it only surfaces if a selected
+    // body still contains the flat sequence it left behind.
+    var foldErrors = FoldErrorIndex()
+    let folded =
+      OperatorTable.standardOperators
+      .foldAll(tree) { foldErrors.record($0, sourceMapper: sourceMapper) }
+      .as(SourceFileSyntax.self) ?? tree
+
+    let collector = DeclarationCollector(
+      moduleName: moduleName, sourceMapper: sourceMapper, foldErrors: foldErrors)
+    collector.walk(folded)
     let collected = collector.result
     let diagnostics = sortedDiagnostics(
       source: source, tree: tree, sourceMapper: sourceMapper, collected: collected)

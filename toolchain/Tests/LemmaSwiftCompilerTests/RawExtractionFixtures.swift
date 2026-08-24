@@ -27,7 +27,7 @@ func makeFunction(
   parameters: [RawParameter],
   returnType: RawTypeReference,
   annotations: [RawAnnotation],
-  bodyTokens: [String],
+  body: [ParsedStatement],
   span: SourceSpan = testSpan()
 ) -> RawDeclaration {
   return RawDeclaration(
@@ -51,8 +51,9 @@ func makeFunction(
     selection: .selected,
     body: RawBody(
       status: .syntaxPreserved,
-      syntax: syntax(for: bodyTokens),
-      unsupportedSyntax: []
+      syntax: nil,
+      unsupportedSyntax: [],
+      statements: body
     ),
     span: span
   )
@@ -83,27 +84,6 @@ func annotations(_ lines: String...) throws -> [RawAnnotation] {
   return try lines.compactMap { line in
     try parser.parse(line: line, placement: .declarationLeading, span: testSpan())
   }
-}
-
-func syntax(for tokens: [String]) -> RawSyntaxNode {
-  RawSyntaxNode(
-    kind: "codeBlock",
-    token: nil,
-    children: tokens.enumerated().map { index, text in
-      let span = SourceSpan(
-        file: "Example.swift",
-        start: SourcePosition(utf8Offset: index, line: 1, column: index + 1),
-        end: SourcePosition(utf8Offset: index + text.utf8.count, line: 1, column: index + text.utf8.count + 1)
-      )
-      return RawSyntaxNode(
-        kind: "token",
-        token: RawSyntaxToken(kind: "token", text: text, isMissing: false),
-        children: [],
-        span: span
-      )
-    },
-    span: testSpan()
-  )
 }
 
 func testSpan(file: String = "Example.swift", startUTF8Offset: Int = 0) -> SourceSpan {
