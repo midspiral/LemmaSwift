@@ -46,8 +46,9 @@ extension RawBodyParser {
     }
   }
 
-  /// Prefix `!` and `-` bind tighter than every infix operator in the table, which
-  /// is what the minimum precedence of 9 encodes.
+  /// Prefix `!` and `-` bind tighter than every infix operator in the table. The cutoff sits above
+  /// the highest infix precedence (`<<` at 10), so a unary operand never absorbs an infix operator
+  /// — `-a & b` folds `(-a) & b`, matching Swift.
   private mutating func parseUnary(operatorToken: ParsedToken) throws -> ParsedExpression {
     advance()
     // Swift treats the directly prefixed spelling of Int.min as one integer literal. Parsing the
@@ -60,7 +61,7 @@ extension RawBodyParser {
       advance()
       return .integer(Int64.min, joined(operatorToken.span, magnitude.span))
     }
-    let operand = try parseExpression(minimumPrecedence: 9)
+    let operand = try parseExpression(minimumPrecedence: 11)
     return .unary(operatorToken.text, operand, joined(operatorToken.span, operand.span))
   }
 
@@ -196,10 +197,14 @@ extension RawBodyParser {
     ">=": 6,
     "+": 7,
     "-": 7,
-    "&": 8,
+    // `&` is in Swift's MultiplicationPrecedence, alongside `*` `/` `%` — not a group of its own
+    // between addition and multiplication. At 8 it made `a & b * c` fold `a & (b * c)` where Swift
+    // folds `(a & b) * c`, a silent reinterpretation since both trees stay Int-typed. The lasting
+    // fix is to fold with SwiftOperators rather than maintain this table by hand.
     "*": 9,
     "/": 9,
     "%": 9,
+    "&": 9,
     "<<": 10,
   ]
 }
