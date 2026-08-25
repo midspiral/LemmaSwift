@@ -186,7 +186,8 @@ extension VerificationExpression {
       .text(_, let values):
       values.calledSymbolIDs
     case .unary(_, let value), .sequenceCount(let value), .dictionaryKeys(let value),
-      .fieldAccess(let value, _):
+      .fieldAccess(let value, _), .enumRawValue(let value, _),
+      .rawEnumInitialization(let value, _):
       value.calledSymbolIDs
     case .binary(_, let left, let right, _, _), .subscriptAccess(let left, let right),
       .collectionContains(let left, let right):
@@ -218,7 +219,8 @@ extension VerificationExpression {
       .text(_, let values):
       result += values.flatMap(\.allTypes)
     case .unary(_, let value), .sequenceCount(let value), .dictionaryKeys(let value),
-      .fieldAccess(let value, _):
+      .fieldAccess(let value, _), .enumRawValue(let value, _),
+      .rawEnumInitialization(let value, _):
       result += value.allTypes
     case .binary(_, let left, let right, _, _), .subscriptAccess(let left, let right),
       .collectionContains(let left, let right):

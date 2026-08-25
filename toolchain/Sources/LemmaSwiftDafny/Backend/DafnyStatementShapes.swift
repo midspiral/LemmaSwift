@@ -123,7 +123,8 @@ private extension VerificationExpression {
       .constructor(_, let elements), .text(_, let elements):
       elements.calledSymbolIDs
     case .unary(_, let operand), .sequenceCount(let operand), .dictionaryKeys(let operand),
-      .fieldAccess(let operand, _):
+      .fieldAccess(let operand, _), .enumRawValue(let operand, _),
+      .rawEnumInitialization(let operand, _):
       operand.calledSymbolIDs
     case .binary(_, let left, let right, _, _),
       .subscriptAccess(let left, let right),

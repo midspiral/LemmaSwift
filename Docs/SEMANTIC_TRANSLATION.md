@@ -86,7 +86,17 @@ restrictions across the sum-type boundary. An exhaustive Swift `switch` becomes 
 immutable payload bindings become constructor-pattern binders and `_` stays a wildcard. Semantic
 resolution rejects a non-enum subject, unknown, repeated, mislabeled, wrong-arity, or missing cases
 before lowering. Grouped payload-free Swift cases are expanded into equivalent match arms.
-Raw-value, generic, indirect, and advanced-pattern forms are refused rather than erased.
+
+An `Int`- or `UInt8`-backed raw enum keeps that same finite datatype representation. Resolution
+computes every case's integer—honoring explicit decimal literals and Swift's zero/previous-plus-one
+inference—and rejects duplicates, overflow, and out-of-range `UInt8` values. It carries the raw type
+and complete constructor/value table through Typed and Verification IR. Reading `.rawValue` emits a
+total constructor match. Calling the synthesized `Enum(rawValue:)` emits a finite conditional lookup
+whose result is `Some(case)` for assigned integers and `None` otherwise. Thus raw conversion is
+available without weakening the enum into an unrestricted integer or changing switch
+exhaustiveness. Payload-bearing raw enums, string/character, floating-point and other integer raw
+types, non-decimal or computed raw expressions, generic and indirect enums, and advanced patterns
+are refused rather than erased.
 
 The workspace copies the selection into every source unit, generated artifact report, and manifest
 entry. Changing it produces `staleIntegerModel` until the proofs are regenerated. The generated

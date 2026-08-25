@@ -64,9 +64,11 @@ public struct VerificationLowerer: Sendable {
                       span: parameter.span
                     )
                   },
+                  rawValue: enumCase.rawValue,
                   span: enumCase.span
                 )
               },
+              rawType: datatype.rawType.map(lower),
               span: datatype.span
             )
           )

@@ -358,10 +358,19 @@ extension ExpressionResolver {
       return enumConstructor
     }
 
-    // A struct construction whose complete initializer set is proved memberwise has exactly the
-    // semantics of the single Dafny datatype constructor. This is tried before callable lookup:
-    // initializers are analyzed as a set and are not registered as ordinary verified callables.
+    // A nominal call may be a raw enum's synthesized initializer or a struct construction whose
+    // complete initializer set is proved memberwise. Both are tried before callable lookup:
+    // initializers are semantic type operations, not ordinary verified callables.
     if let name = Self.dottedName(of: callee), let nominal = nominals.lookup(name) {
+      if nominal.rawType != nil {
+        return resolveRawEnumInitializer(
+          nominal,
+          arguments: arguments,
+          span: span,
+          expected: expected,
+          context: &context
+        )
+      }
       return resolveMemberwiseConstructor(
         nominal,
         arguments: arguments,
@@ -419,6 +428,62 @@ extension ExpressionResolver {
       span: span,
       expected: expected,
       context: &context
+    )
+  }
+
+  /// Resolves the compiler-synthesized, failable `Enum(rawValue:)` initializer. Keeping this
+  /// separate from ordinary callable lookup prevents an authored overload from being invented
+  /// and makes the finite failure case explicit in Typed IR.
+  private func resolveRawEnumInitializer(
+    _ nominal: NominalType,
+    arguments: [ParsedArgument],
+    span: SourceSpan,
+    expected: SemanticType?,
+    context: inout ExpressionContext
+  ) -> TypedExpression? {
+    guard nominal.isEnumeration, let rawType = nominal.rawType else { return nil }
+    guard arguments.count == 1, let argument = arguments.first else {
+      sink.diagnostic(
+        code: "semantic.enum.raw-initializer-arity",
+        message: "'\(nominal.qualifiedName)(rawValue:)' takes exactly one argument.",
+        span: span
+      )
+      return nil
+    }
+    guard labelSatisfies(argument.label, expected: "rawValue", inContract: context.inContract)
+    else {
+      sink.diagnostic(
+        code: "semantic.enum.raw-initializer-label",
+        message: labelMismatch(expected: "rawValue", found: argument.label),
+        span: argument.value.span
+      )
+      return nil
+    }
+    guard
+      let typedRawValue = resolveExpression(
+        argument.value,
+        expected: rawType,
+        context: &context
+      )
+    else { return nil }
+    let resultType = SemanticType.optional(.nominal(symbolID: nominal.symbolID))
+    let mappings = nominal.rawValueCases
+    guard mappings.count == nominal.enumCases.count else {
+      sink.diagnostic(
+        code: "semantic.enum.incomplete-raw-mapping",
+        message: "Enum '\(nominal.qualifiedName)' does not have a complete raw-value mapping.",
+        span: span
+      )
+      return nil
+    }
+    guard types.requireExpected(resultType, expected: expected, span: span) else { return nil }
+    return TypedExpression(
+      kind: .rawEnumInitialization(
+        rawValue: typedRawValue,
+        cases: mappings
+      ),
+      type: resultType,
+      span: span
     )
   }
 

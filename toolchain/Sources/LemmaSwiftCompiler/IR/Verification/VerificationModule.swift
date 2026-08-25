@@ -12,7 +12,7 @@ public enum VerificationDeclaration: Codable, Equatable, Sendable {
 /// One lowering run's whole program. Source files use a deterministic path order and
 /// declarations preserve their source order within that file sequence.
 public struct VerificationModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 10
+  public static let schemaVersion = 11
 
   public let schemaVersion: Int
   public let name: String
@@ -63,6 +63,8 @@ public struct VerificationDatatype: Codable, Equatable, Sendable {
   public let qualifiedName: String
   public let fields: [VerificationParameter]
   public let enumCases: [VerificationEnumCase]
+  /// The lowered integer type backing a raw-value enum. Nil for every other datatype.
+  public let rawType: VerificationType?
   public let span: SourceSpan
 
   public init(
@@ -70,12 +72,14 @@ public struct VerificationDatatype: Codable, Equatable, Sendable {
     qualifiedName: String,
     fields: [VerificationParameter],
     enumCases: [VerificationEnumCase] = [],
+    rawType: VerificationType? = nil,
     span: SourceSpan
   ) {
     self.symbolID = symbolID
     self.qualifiedName = qualifiedName
     self.fields = fields
     self.enumCases = enumCases
+    self.rawType = rawType
     self.span = span
   }
 }
@@ -84,15 +88,18 @@ public struct VerificationDatatype: Codable, Equatable, Sendable {
 public struct VerificationEnumCase: Codable, Equatable, Sendable {
   public let qualifiedName: String
   public let parameters: [VerificationParameter]
+  public let rawValue: Int64?
   public let span: SourceSpan
 
   public init(
     qualifiedName: String,
     parameters: [VerificationParameter],
+    rawValue: Int64? = nil,
     span: SourceSpan
   ) {
     self.qualifiedName = qualifiedName
     self.parameters = parameters
+    self.rawValue = rawValue
     self.span = span
   }
 }
