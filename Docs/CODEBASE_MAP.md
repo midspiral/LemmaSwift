@@ -1,0 +1,472 @@
+# LemmaSwift codebase map
+
+This is the orientation guide for returning to LemmaSwift after time away. It answers three
+questions:
+
+1. Where does a piece of behavior belong?
+2. How does information move from Swift source to a proof?
+3. Which edits are semantic decisions, and which are mechanical plumbing?
+
+For the reasons behind the architecture, read [DESIGN.md](../DESIGN.md). For the exact supported
+language, read [SUBSET.md](SUBSET.md). This map describes the current working tree and was checked
+against it on 2026-08-24.
+
+## The five-minute version
+
+The product path is assembled in
+[`CheckCommand`](../toolchain/Sources/LemmaSwiftCLI/CheckCommand.swift). The workspace controls the
+outer transaction and invokes `CheckCommand.render` as its complete-module compiler callback:
+
+```text
+lemmaswift check
+  └─ CheckCommand.run
+       ├─ ProofWorkspaceGenerator.regenerate
+       │    ├─ configuration and complete-module source collection
+       │    ├─ CheckCommand.render(module)
+       │    │    ├─ SwiftSourceFrontend.parse
+       │    │    │    Swift text → RawSourceFile / RawExtractionBundle
+       │    │    ├─ SemanticResolver.resolve
+       │    │    │    Raw IR → TypedModule
+       │    │    ├─ VerificationLowerer.lower
+       │    │    │    Typed IR → VerificationModule
+       │    │    └─ DafnyBackend.emissionPlan
+       │    │         Verification IR → support + source-owned Dafny fragments
+       │    └─ validate, plan, and atomically commit
+       │         fragments → .dfy.gen + .dfy + manifest + dfyconfig.toml
+       └─ DafnyRunner.verify
+            dfyconfig.toml → Dafny 4.11.0 result
+```
+
+If only three facts stick:
+
+- The frontend records syntax; semantic resolution decides what it means.
+- Typed IR contains resolved Swift meaning; Verification IR contains the backend-neutral proof
+  problem.
+- The workspace owns files and freshness, while the Dafny backend owns emitted Dafny text. Neither
+  should absorb the other's policy.
+
+## Package boundaries
+
+The SwiftPM package is [`toolchain/Package.swift`](../toolchain/Package.swift). Its dependencies
+point inward; the CLI is the composition root.
+
+| Target | Direct dependencies | Owns |
+|---|---|---|
+| `LemmaSwiftCompiler` | none | annotations/specification grammar, diagnostics, all three IRs, semantic resolution, verification lowering |
+| `LemmaSwiftHashing` | swift-crypto | SHA-256 source and artifact digests |
+| `LemmaSwiftSwiftFrontend` | Compiler, Hashing, swift-syntax | Swift parsing, annotation attachment, declaration extraction, syntax eligibility, SwiftSyntax-to-Raw lowering |
+| `LemmaSwiftDafny` | Compiler | Verification IR emission and the Dafny process runner |
+| `LemmaSwiftWorkspace` | Compiler, Hashing | configuration, complete-module discovery, proof layout, additions-only merging, manifests, freshness, atomic writes |
+| `LemmaSwiftCLI` | Compiler, Frontend, Dafny, Workspace | commands, options, input wiring, JSON and terminal output |
+
+Two seams are intentional:
+
+- [`SourceFrontend`](../toolchain/Sources/LemmaSwiftCompiler/Pipeline/SourceFrontend.swift) keeps
+  swift-syntax out of the compiler core.
+- [`DafnyModuleArtifactRenderer`](../toolchain/Sources/LemmaSwiftWorkspace/Rendering/DafnyArtifactRenderer.swift)
+  lets the workspace request a rendered complete module without depending on the Dafny target.
+  `CheckCommand` supplies the real backend as a closure.
+
+## Stage-by-stage ownership
+
+### 1. CLI, configuration, and module collection
+
+[`LemmaSwiftCommand`](../toolchain/Sources/LemmaSwiftCLI/LemmaSwiftCommand.swift) is `@main` and
+dispatches `extract`, `info`, `proof-paths`, `check`, `regen`, and `freshness`.
+
+| Concern | Primary file |
+|---|---|
+| option grammar | [`CommandOptions.swift`](../toolchain/Sources/LemmaSwiftCLI/CommandOptions.swift) |
+| paths, configuration lookup, and raw bundle extraction | [`CommandInputs.swift`](../toolchain/Sources/LemmaSwiftCLI/CommandInputs.swift) |
+| end-to-end verification command | [`CheckCommand.swift`](../toolchain/Sources/LemmaSwiftCLI/CheckCommand.swift) |
+| freshness command | [`FreshnessCommand.swift`](../toolchain/Sources/LemmaSwiftCLI/FreshnessCommand.swift) |
+| `lemmaswift.toml` model and parser | [`LemmaSwiftConfiguration.swift`](../toolchain/Sources/LemmaSwiftWorkspace/Configuration/LemmaSwiftConfiguration.swift), [`ConfigurationParser.swift`](../toolchain/Sources/LemmaSwiftWorkspace/Configuration/ConfigurationParser.swift) |
+| configured source discovery | [`Workspace.swift`](../toolchain/Sources/LemmaSwiftWorkspace/Discovery/Workspace.swift), [`VerifiedSources.swift`](../toolchain/Sources/LemmaSwiftWorkspace/Discovery/VerifiedSources.swift) |
+
+A path passed to `check` selects its configured module, not an isolated file. Every source in that
+module is parsed and remains part of proof provenance. Later,
+[`VerificationReachability`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/VerificationReachability.swift)
+filters unrelated declarations while retaining the complete file and hash set.
+
+### 2. Swift frontend
+
+[`SwiftSourceFrontend.parse`](../toolchain/Sources/LemmaSwiftSwiftFrontend/SwiftSourceFrontend.swift)
+is the public entry point. It always returns a `RawSourceFile`, even when parsing or extraction
+recorded diagnostics.
+
+The frontend responsibilities are:
+
+| Job | Owner |
+|---|---|
+| parse Swift and fold standard operators | [`SwiftSourceFrontend.swift`](../toolchain/Sources/LemmaSwiftSwiftFrontend/SwiftSourceFrontend.swift) |
+| walk declarations and preserve source order | [`DeclarationCollector.swift`](../toolchain/Sources/LemmaSwiftSwiftFrontend/Declarations/DeclarationCollector.swift), [`DeclarationScanner.swift`](../toolchain/Sources/LemmaSwiftSwiftFrontend/Declarations/DeclarationScanner.swift) |
+| attach and validate `//@` comments | [`Annotations/`](../toolchain/Sources/LemmaSwiftSwiftFrontend/Annotations) |
+| classify declaration syntax eligibility | [`EligibilityRules.swift`](../toolchain/Sources/LemmaSwiftSwiftFrontend/Eligibility/EligibilityRules.swift) |
+| lower SwiftSyntax bodies to structured Raw expressions/statements | [`Syntax/BodyLowerer.swift`](../toolchain/Sources/LemmaSwiftSwiftFrontend/Syntax/BodyLowerer.swift) and its extensions |
+| preserve token-level syntax and unsupported-node inventory | [`RawSyntaxBuilder.swift`](../toolchain/Sources/LemmaSwiftSwiftFrontend/Syntax/RawSyntaxBuilder.swift) |
+| build structural signatures and type spellings | [`CallableSignatureBuilder.swift`](../toolchain/Sources/LemmaSwiftSwiftFrontend/Syntax/CallableSignatureBuilder.swift), [`TypeReferenceBuilder.swift`](../toolchain/Sources/LemmaSwiftSwiftFrontend/Syntax/TypeReferenceBuilder.swift) |
+| convert SwiftSyntax positions to stable UTF-8 spans | [`SourceMapper.swift`](../toolchain/Sources/LemmaSwiftSwiftFrontend/Syntax/SourceMapper.swift) |
+
+`RawSyntaxBuilder` and `BodyLowerer` are deliberately different. The first preserves source
+fidelity for inspection and diagnostics. The second creates the structured tree the resolver will
+actually verify. Semantic resolution never reparses Swift tokens.
+
+### 3. Annotations and the specification dialect
+
+The frontend decides which comment attaches where. The compiler core parses the contents of that
+comment without depending on SwiftSyntax.
+
+| Concern | Owner |
+|---|---|
+| directive vocabulary and parsed annotations | [`RawAnnotation.swift`](../toolchain/Sources/LemmaSwiftCompiler/Annotations/RawAnnotation.swift), [`AnnotationParser.swift`](../toolchain/Sources/LemmaSwiftCompiler/Annotations/AnnotationParser.swift) |
+| specification lexer | [`SpecificationLexer.swift`](../toolchain/Sources/LemmaSwiftCompiler/Annotations/SpecificationLexer.swift) |
+| expression grammar and precedence | [`SpecificationParser.swift`](../toolchain/Sources/LemmaSwiftCompiler/Annotations/SpecificationParser.swift), prefix/postfix form files |
+| user-facing language reference | [`ANNOTATIONS.md`](ANNOTATIONS.md) |
+
+Do not add a syntax alias in only the Swift frontend or only the specification parser. Executable
+Swift bodies and `//@` expressions enter through different parsers and meet only during semantic
+resolution.
+
+### 4. Raw IR
+
+[`IR/Raw/`](../toolchain/Sources/LemmaSwiftCompiler/IR/Raw) is Swift-shaped, unresolved, `Codable`,
+and source-accurate.
+
+The main types are:
+
+- `RawExtractionBundle` and `RawSourceFile`: module input, provenance, schema, diagnostics.
+- `RawDeclaration`: a declaration, its selection, annotations, signatures, body, and eligibility
+  issues.
+- `ParsedExpression` and `ParsedStatement` in `ParsedBody.swift`: structured syntax with no name or
+  type resolution.
+- `RawTypeReference`: the structural spelling of a type, including unsupported shapes.
+
+Raw IR may say “the source wrote `x + y`” or “this enum case has an explicit expression after `=`.”
+It must not decide which overload is called, what type an expression has, or what value Swift
+infers for omitted enum raw values.
+
+### 5. Reachability and semantic resolution
+
+[`SemanticResolver`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/SemanticResolver.swift) is the
+public facade. [`SemanticResolverEngine`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/SemanticResolverEngine.swift)
+owns the ordered resolution pass:
+
+1. Validate Raw schema versions and adopt frontend diagnostics.
+2. Compute verification reachability from `//@ verify` roots.
+3. Register nominal stubs so recursive type names can resolve.
+4. Complete structs and enums.
+5. Predeclare function signatures and register callable names.
+6. Resolve contracts and bodies.
+7. Return no `TypedModule` if any error exists.
+
+The semantic policy is split by subject:
+
+| Subject | Primary owner |
+|---|---|
+| supported type spellings and type equality | [`SemanticTypeResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/SemanticTypeResolver.swift) |
+| nominal types, fields, enum cases | [`NominalTable.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/NominalTable.swift) |
+| call lookup and ambiguity | [`CallableTable.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/CallableTable.swift) |
+| function signatures | [`FunctionSignatureResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Declarations/FunctionSignatureResolver.swift) |
+| contracts and functions | [`ContractResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Declarations/ContractResolver.swift), [`FunctionResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Declarations/FunctionResolver.swift) |
+| statements and control flow | [`StatementResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Statements/StatementResolver.swift) |
+| expressions, calls, construction, member access | [`Expressions/`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Expressions) |
+| structural struct construction | [`StructuralConstructionAnalyzer.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/StructuralConstructionAnalyzer.swift) |
+| equality soundness | [`StructuralEquality.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/StructuralEquality.swift) |
+| integer raw-enum rules | [`RawEnumResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/RawEnumResolver.swift) |
+| selected-declaration dependency closure | [`VerificationReachability.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/VerificationReachability.swift), [`VerificationReferenceCollector.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/VerificationReferenceCollector.swift) |
+
+[`DiagnosticSink`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/DiagnosticSink.swift)
+collects errors across collaborators. A resolver should diagnose and return `nil`; it should not
+invent a fallback meaning merely to keep building a module.
+
+### 6. Typed IR and verification lowering
+
+[`IR/Typed/`](../toolchain/Sources/LemmaSwiftCompiler/IR/Typed) contains resolved Swift semantics:
+every expression has a `SemanticType`, every call has a selected symbol and trust classification,
+and operations that were implicit in Swift are explicit nodes.
+
+[`VerificationLowerer`](../toolchain/Sources/LemmaSwiftCompiler/Lowering/VerificationLowerer.swift)
+translates that module to [`IR/Verification/`](../toolchain/Sources/LemmaSwiftCompiler/IR/Verification).
+The split is:
+
+| File | Lowers |
+|---|---|
+| [`VerificationLowerer.swift`](../toolchain/Sources/LemmaSwiftCompiler/Lowering/VerificationLowerer.swift) | modules, declarations, functions, contracts |
+| [`VerificationLowerer+Expressions.swift`](../toolchain/Sources/LemmaSwiftCompiler/Lowering/VerificationLowerer+Expressions.swift) | expression variants |
+| [`VerificationLowerer+Statements.swift`](../toolchain/Sources/LemmaSwiftCompiler/Lowering/VerificationLowerer+Statements.swift) | statement variants and loop forms |
+| [`VerificationLowerer+TypeAndOperatorMapping.swift`](../toolchain/Sources/LemmaSwiftCompiler/Lowering/VerificationLowerer+TypeAndOperatorMapping.swift) | leaf types and operators |
+
+Verification IR is backend-neutral but proof-oriented. It carries the selected integer model and
+records proof-relevant decisions such as checked arithmetic obligations. It must not contain Dafny
+names or text.
+
+### 7. Dafny backend
+
+[`DafnyBackend`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyBackend.swift) has two public
+views of the same renderer:
+
+- `emit(_:)` produces one flattened Dafny module, mainly for tests and embedding.
+- `emissionPlan(_:)` is the product path. It returns shared support once, source-owned declaration
+  fragments, and dependency metadata for the workspace.
+
+| Concern | Owner |
+|---|---|
+| whole-module planning and datatype emission | [`DafnyBackend.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyBackend.swift) |
+| function/lemma selection and contracts | [`DafnyFunctionPrinter.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyFunctionPrinter.swift) |
+| executable statement form and call normalization | [`DafnyMethodPrinter.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyMethodPrinter.swift) |
+| expression text | [`DafnyExpressionPrinter.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyExpressionPrinter.swift) |
+| type text and integer refinements | [`DafnyType.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyType.swift), [`DafnyDatatypeValidity.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyDatatypeValidity.swift) |
+| demand-driven helpers and checked operators | [`DafnyPrelude.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyPrelude.swift) |
+| stable Swift-to-Dafny names | [`DafnyIdentifier.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyIdentifier.swift), [`DafnyResultName.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyResultName.swift) |
+| declaration dependencies and source ownership | [`DafnyDependencyGraph.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyDependencyGraph.swift), [`DafnyEmissionPlan.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyEmissionPlan.swift) |
+
+Backend output is deterministic. Do not introduce filesystem state, timestamps, locale-sensitive
+formatting, or absolute paths into `Backend/`.
+
+### 8. Proof workspace and freshness
+
+[`ProofWorkspaceGenerator`](../toolchain/Sources/LemmaSwiftWorkspace/Generation/ProofWorkspaceGenerator.swift)
+is a collect → render → validate → plan → commit pipeline. It does not write until every selected
+module has planned successfully.
+
+| Concern | Owner |
+|---|---|
+| source/proof path mapping | [`ProofPathMapper.swift`](../toolchain/Sources/LemmaSwiftWorkspace/Discovery/ProofPathMapper.swift) |
+| generated and manual artifact planning | [`ProofArtifactPlanner.swift`](../toolchain/Sources/LemmaSwiftWorkspace/Generation/ProofArtifactPlanner.swift) |
+| additions-only proof preservation | [`ProofAdditionsOnly.swift`](../toolchain/Sources/LemmaSwiftWorkspace/ProofAdditionsOnly.swift) |
+| atomic writes | [`ProofWorkspaceCommitter.swift`](../toolchain/Sources/LemmaSwiftWorkspace/Generation/ProofWorkspaceCommitter.swift) |
+| manifest schema and hashes | [`ProofManifest.swift`](../toolchain/Sources/LemmaSwiftWorkspace/Manifest/ProofManifest.swift) |
+| stale-proof diagnosis | [`ProofFreshness.swift`](../toolchain/Sources/LemmaSwiftWorkspace/Freshness/ProofFreshness.swift) |
+| module project file | [`DfyConfig.swift`](../toolchain/Sources/LemmaSwiftWorkspace/Rendering/DfyConfig.swift) |
+
+The artifact roles are different:
+
+- `.dfy.gen` is the exact generated baseline.
+- `.dfy` is the proof Dafny reads; it may contain additions, but the generated baseline must remain
+  an ordered subsequence.
+- the shared support artifact contains helpers required by the whole configured module.
+- `dfyconfig.toml` lists the module's exact Dafny inputs.
+- the manifest ties those files to source, contracts, dependencies, tool version, and Dafny
+  version.
+
+`check` calls `regenerate()`, not `generate()`. Regeneration moves new generated text forward while
+preserving valid human additions. Calling `generate()` intentionally leaves an existing manual
+proof alone and is therefore not enough to prove changed source.
+
+### 9. Dafny process boundary
+
+[`DafnyRunner`](../toolchain/Sources/LemmaSwiftDafny/Runner/DafnyRunner.swift) turns a
+`dfyconfig.toml` and an operation into a process result. Actual process management is behind
+[`DafnyProcessLaunching`](../toolchain/Sources/LemmaSwiftDafny/Process/DafnyProcessLaunching.swift),
+which keeps runner tests deterministic and free of real subprocesses. The runner publishes the
+supported version for reporting but does not interrogate the installed executable; CI performs the
+actual `dafny --version == 4.11.0` gate.
+
+## The three IRs
+
+The IR layers are intentionally repetitive because each is a serialized contract with a different
+consumer.
+
+| IR | Current schema | Answers | Must not contain |
+|---|---:|---|---|
+| Raw | 7 | What Swift syntax and annotations were present? | resolved names/types, inferred semantics |
+| Typed | 10 | What does the admitted Swift program mean? | backend-specific names or Dafny text |
+| Verification | 11 | What backend-neutral proof problem should be emitted? | SwiftSyntax, unresolved calls, Dafny text |
+
+Schema constants live on `RawSourceFile`, `TypedModule`, and `VerificationModule`. Change a schema
+version whenever its `Codable` shape or encoded meaning changes. Update round-trip tests and every
+documented version in the same change.
+
+Source spans should survive every stage, and declaration symbol IDs should remain stable across
+the resolved layers. If a later error cannot point back to Swift, the information was dropped too
+early.
+
+## Semantic code versus plumbing
+
+When reviewing a large feature diff, separate these categories.
+
+Semantic decisions normally live in:
+
+- frontend eligibility when a SwiftSyntax shape cannot be preserved faithfully;
+- semantic resolvers when a preserved shape needs name, type, overload, or Swift-language meaning;
+- Verification lowering when a resolved Swift operation needs an explicit proof obligation;
+- Dafny printers when choosing the exact mathematical encoding;
+- workspace freshness/additions-only code when the proof artifact contract changes.
+
+Mechanical plumbing normally includes:
+
+- adding `Codable` fields or enum cases to the three IRs;
+- copying a field through `VerificationLowerer`;
+- teaching dependency, name-use, and statement-shape walkers to recurse into a new expression;
+- bumping schemas and round-trip expectations;
+- fixture construction that accepts a new defaulted property.
+
+The plumbing still matters for soundness, but it should not contain a second, slightly different
+definition of the feature's semantics.
+
+### Expression fan-out
+
+There is not yet one shared visitor for `VerificationExpressionKind`. Adding an expression variant
+usually requires auditing all of these:
+
+1. [`TypedExpression.swift`](../toolchain/Sources/LemmaSwiftCompiler/IR/Typed/TypedExpression.swift)
+2. the appropriate semantic expression resolver
+3. [`VerificationLowerer+Expressions.swift`](../toolchain/Sources/LemmaSwiftCompiler/Lowering/VerificationLowerer+Expressions.swift)
+4. [`VerificationExpression.swift`](../toolchain/Sources/LemmaSwiftCompiler/IR/Verification/VerificationExpression.swift)
+5. [`DafnyExpressionPrinter.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyExpressionPrinter.swift)
+6. [`DafnyMethodPrinter.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyMethodPrinter.swift), for executable normalization
+7. [`DafnyDependencyGraph.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyDependencyGraph.swift), for symbols and types
+8. [`DafnyResultName.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyResultName.swift), for name capture
+9. [`DafnyStatementShapes.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyStatementShapes.swift), for method-call propagation
+
+Compiler exhaustiveness catches some missed sites, but grouped switch arms can compile while
+silently omitting new child expressions. Treat this list as a review checklist until traversal is
+centralized.
+
+### Raw-value enums as a concrete trace
+
+Raw enums illustrate the whole feature path without adding another subsystem:
+
+```text
+TypeDeclarations
+  extracts the explicit case expression
+      ↓
+RawDeclaration.enumRawValue
+  preserves written syntax; omitted remains nil
+      ↓
+RawEnumResolver
+  admits Int/UInt8, infers omitted values, validates uniqueness/range
+      ↓
+TypedDatatype / TypedEnumCase / TypedExpressionKind
+  carry raw type, resolved values, .rawValue, and Enum(rawValue:)
+      ↓
+VerificationLowerer
+  copies the finite constructor/value mapping
+      ↓
+DafnyExpressionPrinter
+  emits a total constructor match or a finite optional lookup
+```
+
+The semantic center is `RawEnumResolver`; the IR and walker edits around it are transport and
+backend coverage.
+
+## Where to make a change
+
+| I want to change… | Start here | Expect to audit |
+|---|---|---|
+| annotation attachment or placement | Frontend `Annotations/` | compiler annotation model, `ANNOTATIONS.md`, frontend tests |
+| specification syntax | Compiler `Annotations/` parser | shared conformance corpus, contract resolver, `ANNOTATIONS.md` |
+| admitted declaration syntax | frontend declaration scanner and eligibility rules | Raw declaration schema, reachability, semantic declaration resolver |
+| executable expression syntax | `BodyLowerer+Expressions.swift` | Raw expression, semantic expression resolver, both later IRs, backend walkers |
+| statement/control-flow syntax | `BodyLowerer+Statements.swift` or `BodyLowerer+Switch.swift` | statement resolver, lowerer, method printer, end-to-end verification |
+| supported type | `TypeReferenceBuilder` and `SemanticTypeResolver` | both type IRs, `DafnyType`, datatype validity, checked bounds |
+| call/overload behavior | `CallableTable`, signature and expression resolvers | reachability, dependency graph, label tests |
+| struct or enum meaning | `SemanticResolverEngine`, `NominalTable`, focused resolver/analyzer | datatype IRs, equality, construction, backend datatype emission |
+| integer semantics | `VerificationIntegerModel`, operator resolvers, lowerer | Dafny prelude/type validity, both profiles, `SEMANTIC_TRANSLATION.md` |
+| emitted Dafny spelling | Dafny backend printer | golden/normalization tests, deterministic emission, Dafny verification and audit |
+| proof file layout or preservation | Workspace generation | manifest/freshness, additions-only tests, generation drift |
+| command behavior | CLI command file | usage text, exit status, workspace integration |
+
+## Diagnosing a failure by symptom
+
+| Symptom | First place to inspect |
+|---|---|
+| annotation attached to the wrong declaration or loop | Frontend `Annotations/` |
+| valid Swift shape is reported unsupported during extraction | frontend `Eligibility/` and `Syntax/BodyLowerer*` |
+| Raw JSON is missing or misrepresenting syntax | declaration scanners, signature/type builders, Raw IR |
+| unknown name, ambiguity, wrong label, or type mismatch | semantic resolution tables and expression/declaration resolvers |
+| unrelated application code blocks a selected proof | `VerificationReachability` and `VerificationReferenceCollector` |
+| Typed IR is right but Verification IR is wrong | `VerificationLowerer*` |
+| Verification IR is right but Dafny text is wrong | `LemmaSwiftDafny/Backend` |
+| flattened test emission works but generated proof ownership is wrong | `DafnyBackend.emissionPlan`, dependency graph, Workspace generation |
+| generated text is right but manual proof content is lost or rejected | `ProofArtifactPlanner`, `ProofAdditionsOnly` |
+| freshness reports the wrong reason | `ProofManifest`, `ProofFreshness` |
+| Dafny invocation, timeout, transcript, or version is wrong | `DafnyRunner` and `Process/` |
+
+## Tests and checks
+
+Tests mirror package boundaries:
+
+| Target | Best for |
+|---|---|
+| `LemmaSwiftHashingTests` | digest behavior |
+| `LemmaSwiftSwiftFrontendTests` | Swift extraction, annotations, source diagnostics |
+| `LemmaSwiftCompilerTests` | specification parsing, semantic and lowering IR behavior |
+| `LemmaSwiftDafnyTests` | isolated rendering, validity obligations, injected runner behavior |
+| `LemmaSwiftWorkspaceTests` | configuration, generation, additions-only preservation, freshness |
+| `LemmaSwiftEndToEndTests` | Swift text through emitted or actually verified Dafny |
+
+From the repository root, the usual confidence ladder is:
+
+```sh
+./scripts/swift-toolchain-test.sh
+./scripts/swift-examples-build.sh
+./scripts/check-generation-drift.sh
+./scripts/lemmaswift-check.sh
+./scripts/dafny-verify.sh
+./scripts/dafny-audit.sh
+```
+
+Use focused tests while iterating, but a feature is not complete merely because its resolver unit
+test passes. A semantic feature should normally have:
+
+- extraction evidence when new Swift syntax is involved;
+- positive and negative semantic cases;
+- Typed and Verification IR round trips when schemas change;
+- emitted-shape assertions;
+- at least one real Dafny verification when the proof encoding changes;
+- documentation of both support and refusal boundaries.
+
+[`scripts/check-modularity.sh`](../scripts/check-modularity.sh) is currently a debt report, not a
+passing gate. It identifies large files and functions that make ownership harder to see.
+
+## Similar names that are easy to confuse
+
+| Name A | Name B | Difference |
+|---|---|---|
+| `RawSyntaxBuilder` | `BodyLowerer` | token/source-fidelity tree versus structured semantics input |
+| `SemanticResolver` | `SemanticResolverEngine` | public result/error facade versus internal ordered pass |
+| `DafnyBackend.emit` | `DafnyBackend.emissionPlan` | flattened test/embedding output versus source-owned product output |
+| `ProofWorkspaceGenerator.generate` | `.regenerate` | preserve an existing proof verbatim versus merge current generated text forward; `check` uses regeneration |
+| `.dfy.gen` | `.dfy` | generated baseline versus Dafny input that may contain additions |
+| `example/` | `examples/` | Wordle application case study versus standalone translator/comparison corpus |
+| `mathematical` | `swiftChecked` | unbounded executable integer model versus explicit Swift-width safety obligations |
+
+## Documentation authority
+
+| Document | Question it answers |
+|---|---|
+| [README.md](../README.md) | What is LemmaSwift and how do I run it? |
+| this map | Where does the code live and how does a change propagate? |
+| [DESIGN.md](../DESIGN.md) | Why is the architecture shaped this way, and what invariants protect soundness? |
+| [SUBSET.md](SUBSET.md) | What Swift is accepted or refused today? |
+| [SEMANTIC_TRANSLATION.md](SEMANTIC_TRANSLATION.md) | What mathematical meaning is assigned to admitted Swift? |
+| [ANNOTATIONS.md](ANNOTATIONS.md) | How are contracts and proof directives written? |
+| [DESIGN_SWIFT_CHECKED.md](../DESIGN_SWIFT_CHECKED.md) | What evidence supports the checked-integer model? |
+| [GEN.md](../GEN.md) | What is implemented, what comes next, and how does LemmaScript alignment guide it? |
+| [TALKTIMER_PAIN_POINTS.md](TALKTIMER_PAIN_POINTS.md) | What did the Talk Timer case study expose? |
+| [LEMMA_SWIFT_DAFNY_PLAN.md](LEMMA_SWIFT_DAFNY_PLAN.md) | Historical context only; its old state snapshots are not current requirements |
+
+When behavior changes, update the narrow authoritative document rather than repeating the same rule
+everywhere. `README` should summarize and link; `SUBSET` owns the acceptance boundary;
+`SEMANTIC_TRANSLATION` owns semantic detail; `DESIGN` owns architectural rationale.
+
+## Current navigation debt
+
+The map should make the existing debt visible rather than disguise it:
+
+- Verification-expression traversal is duplicated across several backend files. A shared visitor
+  would reduce feature fan-out and missed-child risk.
+- [`SequenceAccessResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Expressions/SequenceAccessResolver.swift)
+  now resolves general member access such as enum `.rawValue`; its name understates its role.
+- `SemanticResolverEngine` coordinates nominal discovery as well as the whole pass. Focused
+  resolvers such as `RawEnumResolver` help, but more nominal policy can still be extracted.
+- Typed and Verification IR repeat structurally similar trees. That repetition preserves clean
+  stage contracts, but schema changes are correspondingly broad and need disciplined round-trip
+  tests.
+- Workspace planning is intentionally elaborate because it protects manual proofs and atomicity.
+  Changes there should be evaluated as artifact-contract changes, not treated as ordinary output
+  formatting.
+
+These are refactoring targets, not permission to merge stages. The useful boundaries are the reason
+a reader can determine where a verification claim was introduced.
