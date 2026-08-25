@@ -82,6 +82,42 @@ public indirect enum VerificationExpressionKind: Codable, Equatable, Sendable {
   )
 }
 
+extension VerificationExpression {
+  /// The immediate expression children in one deterministic structural order. Backends use this
+  /// for analyses that care only about the tree, while printers and executable normalization
+  /// still switch on `kind` when a node has language-specific evaluation behavior.
+  ///
+  /// Keeping this switch exhaustive makes a new Verification IR expression choose its traversal
+  /// once instead of relying on several backend-local recursive switches to stay in sync.
+  public var directChildren: [VerificationExpression] {
+    switch kind {
+    case .booleanLiteral, .integerLiteral, .nilLiteral, .variable, .result, .stringLiteral,
+      .characterLiteral:
+      []
+    case .sequenceLiteral(let children), .setLiteral(let children),
+      .constructor(_, let children), .text(_, let children):
+      children
+    case .unary(_, let child), .sequenceCount(let child), .dictionaryKeys(let child),
+      .fieldAccess(let child, _), .enumRawValue(let child, _),
+      .rawEnumInitialization(let child, _):
+      [child]
+    case .binary(_, let left, let right, _, _), .subscriptAccess(let left, let right),
+      .collectionContains(let left, let right):
+      [left, right]
+    case .call(_, _, let arguments):
+      arguments
+    case .quantifier(_, _, _, let body):
+      [body]
+    case .sequenceQuantifier(_, let sequence, _, let body):
+      [sequence, body]
+    case .dictionaryLiteral(let entries):
+      entries.flatMap { [$0.key, $0.value] }
+    case .dictionaryLookup(let dictionary, let key, let fallback):
+      [dictionary, key] + (fallback.map { [$0] } ?? [])
+    }
+  }
+}
+
 /// Case names are the on-disk spelling: renaming one changes the emitted JSON.
 /// Case names are the on-disk spelling.
 public enum VerificationTextOperation: String, Codable, Equatable, Sendable {
