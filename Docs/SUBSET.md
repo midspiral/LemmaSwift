@@ -188,6 +188,9 @@ Written in the specification dialect, not in Swift:
 - typed binders such as `forall(index: nat, body)` and `exists(value: int, body)`
 - `nil` and `undefined` both mean absence
 - `.count` and `.length` both mean sequence length
+- calls are positional — the dialect is shared with LemmaScript, which has no argument labels,
+  so `matches(x, x)` names the Swift function `matches(_:to:)` and each argument's label is read
+  from the declaration; a written label gets a diagnostic saying so
 - decimal integer literals may use Swift-style separators, such as `100_000_000`
 - comparisons do not chain: `a == b < c` is rejected, `a == (b < c)` is not
 

@@ -304,7 +304,7 @@ extension ExpressionResolver {
 
     var typedArguments: [TypedExpression] = []
     for (parameter, argument) in zip(enumCase.parameters, arguments) {
-      guard parameter.externalName == argument.label else {
+      guard labelSatisfies(argument.label, expected: parameter.externalName, inContract: context.inContract) else {
         sink.diagnostic(
           code: "semantic.enum-case.argument-label",
           message: labelMismatch(expected: parameter.externalName, found: argument.label),
@@ -474,7 +474,7 @@ extension ExpressionResolver {
 
     var typedArguments: [TypedExpression] = []
     for (field, argument) in zip(nominal.fields, arguments) {
-      guard argument.label == field.localName else {
+      guard labelSatisfies(argument.label, expected: field.localName, inContract: context.inContract) else {
         sink.diagnostic(
           code: "semantic.constructor.argument-label",
           message: labelMismatch(expected: field.localName, found: argument.label),
@@ -528,7 +528,7 @@ extension ExpressionResolver {
 
     var typedArguments: [TypedExpression] = receiver.map { [$0] } ?? []
     for (parameter, argument) in zip(declared, arguments) {
-      guard argument.label == parameter.externalName else {
+      guard labelSatisfies(argument.label, expected: parameter.externalName, inContract: context.inContract) else {
         sink.diagnostic(
           code: "semantic.call.argument-label",
           message: labelMismatch(expected: parameter.externalName, found: argument.label),
@@ -556,6 +556,16 @@ extension ExpressionResolver {
       type: callable.returnType,
       span: span
     )
+  }
+
+  /// Whether a written argument label satisfies the declaration. In a body the label must match:
+  /// Swift requires it there, and the lowered call carries exactly what the author wrote. In a
+  /// specification the dialect is positional — shared with LemmaScript, which has no argument
+  /// labels — so no label is written and the parameter's own external name stands in. Position
+  /// already binds each argument to its parameter (Swift fixes argument order), so the label is
+  /// a spelling check on the call, never what resolves it.
+  private func labelSatisfies(_ label: String?, expected: String?, inContract: Bool) -> Bool {
+    label == expected || (inContract && label == nil)
   }
 
   private func labelMismatch(expected: String?, found: String?) -> String {
