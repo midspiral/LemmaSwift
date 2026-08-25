@@ -121,6 +121,36 @@ struct DafnyExpressionPrinter {
       }
       return "\(constructor)(\(try arguments.map { try render($0) }.joined(separator: ", ")))"
 
+    case .enumRawValue(let base, let cases):
+      let subject = try render(base)
+      let arms = try cases.map { mapping -> String in
+        guard let constructor = DafnyIdentifier.mangled(mapping.constructorName) else {
+          throw DafnyBackendError.unrepresentableName(
+            qualifiedName: mapping.constructorName,
+            span: expression.span
+          )
+        }
+        return "case \(constructor) => \(renderedInteger(mapping.rawValue))"
+      }
+      return "(match \(subject) { \(arms.joined(separator: " ")) })"
+
+    case .rawEnumInitialization(let rawValue, let cases):
+      requirements.requireOptional()
+      let candidate = try render(rawValue)
+      var result = "None"
+      for mapping in cases.reversed() {
+        guard let constructor = DafnyIdentifier.mangled(mapping.constructorName) else {
+          throw DafnyBackendError.unrepresentableName(
+            qualifiedName: mapping.constructorName,
+            span: expression.span
+          )
+        }
+        result =
+          "(if (\(candidate) == \(renderedInteger(mapping.rawValue))) "
+          + "then Some(\(constructor)) else \(result))"
+      }
+      return result
+
     case .stringLiteral, .characterLiteral, .text, .sequenceQuantifier,
       .dictionaryLiteral, .setLiteral, .dictionaryLookup, .dictionaryKeys, .collectionContains:
       // Unreachable in a correct pipeline: nothing constructs these until their feature lands.
@@ -149,6 +179,10 @@ struct DafnyExpressionPrinter {
       // trapping subscript, so no semantic wrapper is needed.
       return "\(try render(sequence))[\(try render(index))]"
     }
+  }
+
+  private func renderedInteger(_ value: Int64) -> String {
+    value < 0 ? "(\(value))" : "\(value)"
   }
 
   /// A value-returning Dafny method can be invoked only as a statement. Nil means this expression

@@ -308,7 +308,7 @@ extension ExpressionResolver {
 
     var typedArguments: [TypedExpression] = []
     for (parameter, argument) in zip(enumCase.parameters, arguments) {
-      guard parameter.externalName == argument.label else {
+      guard labelSatisfies(argument.label, expected: parameter.externalName, inContract: context.inContract) else {
         sink.diagnostic(
           code: "semantic.enum-case.argument-label",
           message: labelMismatch(expected: parameter.externalName, found: argument.label),
@@ -362,10 +362,19 @@ extension ExpressionResolver {
       return enumConstructor
     }
 
-    // A struct construction whose complete initializer set is proved memberwise has exactly the
-    // semantics of the single Dafny datatype constructor. This is tried before callable lookup:
-    // initializers are analyzed as a set and are not registered as ordinary verified callables.
+    // A nominal call may be a raw enum's synthesized initializer or a struct construction whose
+    // complete initializer set is proved memberwise. Both are tried before callable lookup:
+    // initializers are semantic type operations, not ordinary verified callables.
     if let name = Self.dottedName(of: callee), let nominal = nominals.lookup(name) {
+      if nominal.rawType != nil {
+        return resolveRawEnumInitializer(
+          nominal,
+          arguments: arguments,
+          span: span,
+          expected: expected,
+          context: &context
+        )
+      }
       return resolveMemberwiseConstructor(
         nominal,
         arguments: arguments,
@@ -426,6 +435,62 @@ extension ExpressionResolver {
     )
   }
 
+  /// Resolves the compiler-synthesized, failable `Enum(rawValue:)` initializer. Keeping this
+  /// separate from ordinary callable lookup prevents an authored overload from being invented
+  /// and makes the finite failure case explicit in Typed IR.
+  private func resolveRawEnumInitializer(
+    _ nominal: NominalType,
+    arguments: [ParsedArgument],
+    span: SourceSpan,
+    expected: SemanticType?,
+    context: inout ExpressionContext
+  ) -> TypedExpression? {
+    guard nominal.isEnumeration, let rawType = nominal.rawType else { return nil }
+    guard arguments.count == 1, let argument = arguments.first else {
+      sink.diagnostic(
+        code: "semantic.enum.raw-initializer-arity",
+        message: "'\(nominal.qualifiedName)(rawValue:)' takes exactly one argument.",
+        span: span
+      )
+      return nil
+    }
+    guard labelSatisfies(argument.label, expected: "rawValue", inContract: context.inContract)
+    else {
+      sink.diagnostic(
+        code: "semantic.enum.raw-initializer-label",
+        message: labelMismatch(expected: "rawValue", found: argument.label),
+        span: argument.value.span
+      )
+      return nil
+    }
+    guard
+      let typedRawValue = resolveExpression(
+        argument.value,
+        expected: rawType,
+        context: &context
+      )
+    else { return nil }
+    let resultType = SemanticType.optional(.nominal(symbolID: nominal.symbolID))
+    let mappings = nominal.rawValueCases
+    guard mappings.count == nominal.enumCases.count else {
+      sink.diagnostic(
+        code: "semantic.enum.incomplete-raw-mapping",
+        message: "Enum '\(nominal.qualifiedName)' does not have a complete raw-value mapping.",
+        span: span
+      )
+      return nil
+    }
+    guard types.requireExpected(resultType, expected: expected, span: span) else { return nil }
+    return TypedExpression(
+      kind: .rawEnumInitialization(
+        rawValue: typedRawValue,
+        cases: mappings
+      ),
+      type: resultType,
+      span: span
+    )
+  }
+
   /// Resolves construction only after initializer-set analysis proved that every initializer the
   /// call could select has memberwise semantics. A user-written initializer can validate,
   /// normalize, or replace any argument, so guessing at overload selection would prove a
@@ -478,7 +543,7 @@ extension ExpressionResolver {
 
     var typedArguments: [TypedExpression] = []
     for (field, argument) in zip(nominal.fields, arguments) {
-      guard argument.label == field.localName else {
+      guard labelSatisfies(argument.label, expected: field.localName, inContract: context.inContract) else {
         sink.diagnostic(
           code: "semantic.constructor.argument-label",
           message: labelMismatch(expected: field.localName, found: argument.label),
@@ -532,7 +597,7 @@ extension ExpressionResolver {
 
     var typedArguments: [TypedExpression] = receiver.map { [$0] } ?? []
     for (parameter, argument) in zip(declared, arguments) {
-      guard argument.label == parameter.externalName else {
+      guard labelSatisfies(argument.label, expected: parameter.externalName, inContract: context.inContract) else {
         sink.diagnostic(
           code: "semantic.call.argument-label",
           message: labelMismatch(expected: parameter.externalName, found: argument.label),
@@ -560,6 +625,16 @@ extension ExpressionResolver {
       type: callable.returnType,
       span: span
     )
+  }
+
+  /// Whether a written argument label satisfies the declaration. In a body the label must match:
+  /// Swift requires it there, and the lowered call carries exactly what the author wrote. In a
+  /// specification the dialect is positional — shared with LemmaScript, which has no argument
+  /// labels — so no label is written and the parameter's own external name stands in. Position
+  /// already binds each argument to its parameter (Swift fixes argument order), so the label is
+  /// a spelling check on the call, never what resolves it.
+  private func labelSatisfies(_ label: String?, expected: String?, inContract: Bool) -> Bool {
+    label == expected || (inContract && label == nil)
   }
 
   private func labelMismatch(expected: String?, found: String?) -> String {

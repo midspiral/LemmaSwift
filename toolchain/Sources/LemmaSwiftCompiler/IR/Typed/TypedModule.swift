@@ -8,6 +8,8 @@ public struct TypedDatatype: Codable, Equatable, Sendable {
   public let qualifiedName: String
   public let fields: [TypedParameter]
   public let enumCases: [TypedEnumCase]
+  /// The integer type backing a raw-value enum. Nil for structs and payload enums.
+  public let rawType: SemanticType?
   public let span: SourceSpan
 
   public init(
@@ -15,12 +17,14 @@ public struct TypedDatatype: Codable, Equatable, Sendable {
     qualifiedName: String,
     fields: [TypedParameter],
     enumCases: [TypedEnumCase] = [],
+    rawType: SemanticType? = nil,
     span: SourceSpan
   ) {
     self.symbolID = symbolID
     self.qualifiedName = qualifiedName
     self.fields = fields
     self.enumCases = enumCases
+    self.rawType = rawType
     self.span = span
   }
 }
@@ -29,11 +33,19 @@ public struct TypedDatatype: Codable, Equatable, Sendable {
 public struct TypedEnumCase: Codable, Equatable, Sendable {
   public let qualifiedName: String
   public let parameters: [TypedParameter]
+  /// The fully resolved raw value, including values Swift synthesizes for omitted literals.
+  public let rawValue: Int64?
   public let span: SourceSpan
 
-  public init(qualifiedName: String, parameters: [TypedParameter], span: SourceSpan) {
+  public init(
+    qualifiedName: String,
+    parameters: [TypedParameter],
+    rawValue: Int64? = nil,
+    span: SourceSpan
+  ) {
     self.qualifiedName = qualifiedName
     self.parameters = parameters
+    self.rawValue = rawValue
     self.span = span
   }
 }
@@ -48,7 +60,7 @@ public enum TypedDeclaration: Codable, Equatable, Sendable {
 /// Every declaration one resolution run produced. Source files are sorted by path so a
 /// multi-file module has a deterministic file order; declarations retain source order within it.
 public struct TypedModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 10
+  public static let schemaVersion = 11
 
   public let schemaVersion: Int
   public let name: String

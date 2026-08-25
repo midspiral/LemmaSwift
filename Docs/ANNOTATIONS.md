@@ -88,6 +88,9 @@ Contract expressions are not Swift. They read close to it, with these difference
 - decimal integer literals may use Swift-style separators, such as `100_000_000`
 - `Int.min`, `Int.max`, `UInt8.min`, and `UInt8.max` are typed constant expressions
 - `.length` and `.count` both mean size
+- calls, enum-case payloads, and struct construction are positional; argument labels are read
+  from the Swift declaration rather than written (a written label is refused with a diagnostic
+  naming this rule)
 - `condition ? thenValue : elseValue` selects one of two values; it binds tighter than `==>` and
   looser than `||`, and a trailing conditional folds to the right
 - comparisons do not chain

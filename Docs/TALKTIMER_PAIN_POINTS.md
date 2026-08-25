@@ -11,7 +11,7 @@ issue visible beside LemmaSwift's subset and roadmap.
 | LS-02 | High | Every imperative `//@ pure` declaration initially emitted an empty logical function body and failed Dafny parsing with `invalid UnaryExpression`. | Author logical sequence/update definitions in the additions-only proof file. |
 | LS-03 | Intentional design | A contract that still needs proving lives on a companion lemma, so a function call does not automatically gain that unproved fact. | Prove and invoke the companion lemma explicitly; the case study does so for two tag helpers. |
 | LS-04 | Fixed 2026-08-23 | A public custom initializer disqualified structural constructor lowering, while Swift's synthesized memberwise initializer is internal across targets. | LemmaSwift admits hand-written memberwise initializers only when complete initializer-set analysis proves that the field-label call has structural semantics; factories are no longer needed for cross-module construction. |
-| LS-05 | Medium | `helper(value, label: value)` failed specification parsing; omitting the label then failed semantic resolution as a missing Swift argument label. | Give specification-visible helpers `_` external parameter labels. |
+| LS-05 | Fixed 2026-08-24 | `helper(value, label: value)` failed specification parsing; omitting the label then failed semantic resolution as a missing Swift argument label. | Specification calls are positional: the resolver reads each argument's label from the Swift declaration, so specification-visible helpers keep idiomatic labels. |
 | LS-06 | Fixed 2026-08-24 | Conditional `?:` expressions were rejected in both annotations and verified Swift bodies. | `condition ? a : b` now lowers in bodies and specifications alike, emitting Dafny's `if condition then a else b`. |
 | LS-07 | Medium | Generic `setAt<T>` / `removeAt<T>` helpers from LemmaScript cannot be verified. | Specialize take, template, and replay-sequence helpers, multiplying annotations and logical slots. |
 | LS-08 | Medium | Verified `String` is ASCII-only for sound Swift/Dafny equality and count semantics. | Store arbitrary user labels/tags as UTF-8 `[UInt8]`; treat encoding validity as UI-boundary trust. |
@@ -26,7 +26,8 @@ issue visible beside LemmaSwift's subset and roadmap.
 
 1. Generate parseable, declaration-named placeholders for intentional `function by method`
    logical slots.
-2. Reconcile Swift argument labels with the specification call grammar.
+2. ~~Reconcile Swift argument labels with the specification call grammar.~~ Done — see
+   Resolved: LS-05.
 3. ~~Permit structural public initializers, or generate a verified/public constructor
    boundary.~~ Done — see Resolved: LS-04.
 4. Attach every annotation and proof-slot diagnostic to the owning Swift source span.
@@ -50,9 +51,9 @@ exhaustiveness; Typed and Verification IR carry constructor parameters and match
 Dafny backend emits payload-bearing datatypes, constructor patterns, and validity predicates for
 payload restrictions such as checked integers.
 
-This fix covers Swift argument labels on constructors and patterns. It does not change LS-05: the
-specification call grammar remains positional, so a labeled constructor cannot yet be written in a
-contract expression.
+This fix covers Swift argument labels on constructors and patterns. LS-05 has since been resolved
+on the positional side: the specification call grammar remains positional and the resolver reads
+labels from the declaration, so a positional constructor is written in a contract expression.
 
 The Talk Timer proof is the acceptance test: `TalkTimerAction` itself is a 17-case associated-value
 enum, the universal payload carrier and separate `TalkTimerActionKind` no longer exist, and the
@@ -76,6 +77,23 @@ overload that can accept the field-label call remains a possible owner even when
 parameter list has additional labels. An extension initializer whose parameter shape cannot
 accept that call does not suppress construction. Public factory functions remain valid style but
 are no longer required.
+
+## Resolved: LS-05
+
+LS-05 was fixed on 2026-08-24, on the positional side of the fork. The specification dialect stays
+byte-compatible with LemmaScript — no label syntax is added to the grammar — and the resolver
+binds a specification call's arguments by position, taking each argument's label from the Swift
+declaration. Position already binds arguments (Swift fixes argument order), so the label was
+always a spelling check rather than what resolves the call; ambiguity cannot arise because two
+callables with one base name are already refused (Dafny has no overloading). One rule covers all
+three label sites — function calls, enum-case payloads, and memberwise construction — and applies
+in every specification context, loop invariants included.
+
+Body calls are unchanged: Swift requires the label there, and the resolver still does. A label
+written inside a specification is no longer a dead-end `Expected ')'`; it is refused with a
+diagnostic stating the rule and where the label comes from. The accepted trade, made deliberately:
+a contract and its body spell the same call differently (`matches(x, x)` against
+`matches(x, to: x)`), which is the price of keeping the dialect identical to LemmaScript's.
 
 ## Resolved: LS-06
 

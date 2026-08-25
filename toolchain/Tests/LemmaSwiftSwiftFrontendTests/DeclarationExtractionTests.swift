@@ -2,6 +2,7 @@
 // builds for them, where their annotations sit, and the effects read off a signature.
 // This is the extract stage; resolving those declarations is LemmaSwiftCompilerTests.
 
+import Foundation
 import LemmaSwiftCompiler
 import LemmaSwiftSwiftFrontend
 import Testing
@@ -26,7 +27,7 @@ func extractsEnumAssociatedValuesAsConstructorParameters() throws {
   let value = try #require(cases.first { $0.name == "value" })
   let pair = try #require(cases.first { $0.name == "pair" })
 
-  #expect(file.schemaVersion == 7)
+  #expect(file.schemaVersion == 8)
   #expect(!file.hasErrors)
   #expect(idle.callableSignature?.parameters.isEmpty == true)
   #expect(value.callableSignature?.parameters.first?.externalName == nil)
@@ -34,6 +35,40 @@ func extractsEnumAssociatedValuesAsConstructorParameters() throws {
   #expect(pair.callableSignature?.parameters.map(\.externalName) == ["left", nil])
   #expect(pair.callableSignature?.parameters.map(\.localName) == ["left", "right"])
   #expect(pair.callableSignature?.parameters.map(\.type.spelling) == ["Int", "UInt8"])
+}
+
+@Test
+func extractsExplicitEnumRawValuesWithoutInventingImplicitOnes() throws {
+  let file = SwiftSourceFrontend().parse(
+    source: """
+      enum Code: Int {
+        case missing = -1
+        case ready
+        case accepted = 2_00
+      }
+      """,
+    sourcePath: "/repo/Code.swift",
+    moduleName: "Core"
+  )
+
+  let cases = file.declarations.filter { $0.kind == .enumCase }
+  let missing = try #require(cases.first { $0.name == "missing" })
+  let ready = try #require(cases.first { $0.name == "ready" })
+  let accepted = try #require(cases.first { $0.name == "accepted" })
+
+  #expect(file.schemaVersion == 8)
+  #expect(!file.hasErrors)
+  guard case .some(.unary("-", .integer(1, _), _)) = missing.enumRawValue else {
+    Issue.record("Expected the prefixed raw-value literal to be preserved")
+    return
+  }
+  #expect(ready.enumRawValue == nil)
+  guard case .some(.integer(200, _)) = accepted.enumRawValue else {
+    Issue.record("Expected the grouped decimal raw-value literal to be preserved")
+    return
+  }
+  let encoded = try JSONEncoder().encode(file)
+  #expect(try JSONDecoder().decode(RawSourceFile.self, from: encoded) == file)
 }
 
 @Test

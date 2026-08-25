@@ -424,6 +424,22 @@ struct DafnyMethodPrinter {
         expression: rebuilt(.constructor(name: name, arguments: normalized.expressions))
       )
 
+    case .enumRawValue(let base, let cases):
+      let normalized = try normalize(base, indent: indent)
+      return NormalizedExecutableExpression(
+        prefix: normalized.prefix,
+        expression: rebuilt(.enumRawValue(base: normalized.expression, cases: cases))
+      )
+
+    case .rawEnumInitialization(let rawValue, let cases):
+      let normalized = try normalize(rawValue, indent: indent)
+      return NormalizedExecutableExpression(
+        prefix: normalized.prefix,
+        expression: rebuilt(
+          .rawEnumInitialization(rawValue: normalized.expression, cases: cases)
+        )
+      )
+
     case .dictionaryLiteral(let entries):
       var prefix = ""
       var normalizedEntries: [VerificationDictionaryEntry] = []

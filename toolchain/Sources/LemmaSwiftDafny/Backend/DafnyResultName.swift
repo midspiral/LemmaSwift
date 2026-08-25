@@ -156,6 +156,12 @@ extension VerificationExpression {
       return binder == name || body.usesDafnyName(name, callableNames: callableNames)
     case .fieldAccess(let base, _):
       return base.usesDafnyName(name, callableNames: callableNames)
+    case .enumRawValue(let base, let cases):
+      return base.usesDafnyName(name, callableNames: callableNames)
+        || cases.contains { DafnyIdentifier.mangled($0.constructorName) == name }
+    case .rawEnumInitialization(let rawValue, let cases):
+      return rawValue.usesDafnyName(name, callableNames: callableNames)
+        || cases.contains { DafnyIdentifier.mangled($0.constructorName) == name }
     case .sequenceQuantifier(_, let sequence, let binder, let body):
       return binder == name
         || sequence.usesDafnyName(name, callableNames: callableNames)

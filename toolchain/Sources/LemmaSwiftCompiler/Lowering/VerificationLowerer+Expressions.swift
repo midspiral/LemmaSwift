@@ -68,6 +68,28 @@ extension VerificationLowerer {
       guard let loweredArguments = lowerExpressions(arguments, diagnostics: &diagnostics)
       else { return nil }
       return .constructor(name: constructorQualifiedName, arguments: loweredArguments)
+    case .enumRawValue(let base, let cases):
+      guard let loweredBase = lower(base, diagnostics: &diagnostics) else { return nil }
+      return .enumRawValue(
+        base: loweredBase,
+        cases: cases.map {
+          VerificationRawEnumCase(
+            constructorName: $0.constructorQualifiedName,
+            rawValue: $0.rawValue
+          )
+        }
+      )
+    case .rawEnumInitialization(let rawValue, let cases):
+      guard let loweredRawValue = lower(rawValue, diagnostics: &diagnostics) else { return nil }
+      return .rawEnumInitialization(
+        rawValue: loweredRawValue,
+        cases: cases.map {
+          VerificationRawEnumCase(
+            constructorName: $0.constructorQualifiedName,
+            rawValue: $0.rawValue
+          )
+        }
+      )
     case .stringLiteral, .characterLiteral, .text, .sequenceQuantifier,
       .dictionaryLiteral, .setLiteral, .dictionaryLookup, .dictionaryKeys, .collectionContains:
       // Reachable only if a resolver arm lands before its lowering arm does. Reported rather than

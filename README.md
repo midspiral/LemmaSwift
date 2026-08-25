@@ -82,8 +82,10 @@ deterministically named `<function>_ensures` companion lemma.
 Enums whose cases carry verified associated-value types are verified as Dafny datatypes, and
 exhaustive Swift `switch` statements are verified as Dafny matches. Contextual and qualified case
 construction, immutable payload bindings, payload-free grouped cases, ignored payloads, and
-`default` are supported. Raw-value, generic, indirect, and advanced-pattern enums remain explicit
-source-located refusals; see [SUBSET.md](Docs/SUBSET.md) for the exact boundary.
+`default` are supported. Payload-free raw enums backed by `Int` or `UInt8` additionally support
+explicit and inferred case values, `.rawValue`, and the synthesized failable `Enum(rawValue:)`
+initializer. String-backed and other raw types, generic and indirect enums, and advanced patterns
+remain explicit source-located refusals; see [SUBSET.md](Docs/SUBSET.md) for the exact boundary.
 
 Three things it deliberately does *not* say:
 
@@ -106,6 +108,7 @@ done about each.
 
 | | |
 |---|---|
+| [CODEBASE_MAP.md](Docs/CODEBASE_MAP.md) | where behavior lives and how a change travels through the pipeline |
 | [SEMANTIC_TRANSLATION.md](Docs/SEMANTIC_TRANSLATION.md) | first principles, and how Swift becomes Dafny |
 | [SUBSET.md](Docs/SUBSET.md) | what can be verified today, and what is refused |
 | [ANNOTATIONS.md](Docs/ANNOTATIONS.md) | every `//@` directive and the specification dialect |

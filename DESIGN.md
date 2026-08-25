@@ -202,15 +202,17 @@ conformance corpus under `examples/Comparison`.
 ### 3.3 Raw IR
 
 Swift-shaped, source-accurate, no resolved semantics. `Codable`, versioned
-(`RawSourceFile.schemaVersion == 5`), deterministic under encoding, inspectable via
+(`RawSourceFile.schemaVersion == 7`), deterministic under encoding, inspectable via
 `lemmaswift extract`, and composed of expression nodes rather than opaque strings
 ([IR/Raw/](toolchain/Sources/LemmaSwiftCompiler/IR/Raw/)).
 
 Every declaration carries a stable `symbolID` (`Core::WordRules.attemptNumber(...)`), its
 annotations, a `RawSelection` (`unannotated` / `contractOnly` / `selected` / `external`),
 its body — both the verbatim token tree, for extraction fidelity, and the lowered
-`ParsedStatement` tree the resolver verifies — and its eligibility issues. Nothing is dropped: an ineligible
-declaration is still emitted, carrying the reasons it cannot be verified.
+`ParsedStatement` tree the resolver verifies — and its eligibility issues. Enum-case declarations
+also retain the lowered expression after an explicit raw-value `=`; inference belongs to semantic
+resolution, not extraction. Nothing is dropped: an ineligible declaration is still emitted,
+carrying the reasons it cannot be verified.
 
 ### 3.4 Semantic resolution → Typed IR
 
@@ -250,6 +252,10 @@ Key semantic commitments:
 - **A struct is a datatype.** Structs whose every stored property resolves become
   `TypedDatatype`. A field whose type the subset does not admit drops the whole type rather than
   producing a datatype missing a field a body could still mention.
+- **A raw enum is still a finite datatype.** For admitted `Int` and `UInt8` raw types, resolution
+  computes and validates the complete case/value bijection. `.rawValue` is a total projection and
+  `Enum(rawValue:)` is a finite failable lookup; neither operation permits an integer that is not
+  one of the enum's constructors to masquerade as an enum value.
 - **Calls are classified, never assumed.** `TypedCallClassification` is `verifiedPure` or
   `trustedExternal`. There is no third case and no inference of trust.
 
@@ -258,7 +264,7 @@ A module is produced only when no error was recorded; warnings are tolerated, on
 ### 3.5 Verification lowering → Verification IR
 
 Turns resolved Swift semantics into backend-neutral IR
-([Lowering/](toolchain/Sources/LemmaSwiftCompiler/Lowering/), module schema version 10). The
+([Lowering/](toolchain/Sources/LemmaSwiftCompiler/Lowering/), module schema version 11). The
 module carries `VerificationIntegerModel`, so a backend cannot accidentally emit a proof without
 knowing whether overflow safety is in scope. `VerificationDeclaration` keeps datatypes and
 callables in the same mixed sequence as Typed IR, so lowering cannot discard their relative source
@@ -283,6 +289,9 @@ Maps Verification IR to Dafny 4 text. The mapping:
 | append | native `s := s + [value]`; `swiftChecked` first asserts the new length fits `Int64` |
 | top-level contract or invariant `a && b` | two ordered Dafny clauses; nested conjunctions remain expressions |
 | optional | `datatype Option<T> = None \| Some(value: T)` |
+| enum | datatype with one constructor per case |
+| integer raw-enum `.rawValue` | exhaustive constructor `match` returning the resolved integer |
+| integer `Enum(rawValue:)` | finite conditional lookup returning `Option<Enum>` |
 | `String` | `string`, admitted only over ASCII — stated as a per-element `< 128` obligation |
 | struct | `datatype Name = Name(field: T, …)` |
 | function body that is one expression | `function` |
@@ -488,9 +497,9 @@ Four independently versioned schemas, so one can move without forcing the others
 
 | Schema | Version | Defined in |
 |---|---|---|
-| Raw IR | 4 | `RawSourceFile.schemaVersion` |
-| Typed IR | 9 | `TypedModule.schemaVersion` |
-| Verification IR | 10 | `VerificationModule.schemaVersion` |
+| Raw IR | 7 | `RawSourceFile.schemaVersion` |
+| Typed IR | 10 | `TypedModule.schemaVersion` |
+| Verification IR | 11 | `VerificationModule.schemaVersion` |
 | Proof manifest | 3 | `ProofManifestConstants.schemaVersion` |
 | Specification language | `lemmaswift-spec-0.2` | `RawSourceFile.specificationLanguageVersion` |
 
