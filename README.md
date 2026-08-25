@@ -108,6 +108,7 @@ done about each.
 
 | | |
 |---|---|
+| [CODEBASE_MAP.md](Docs/CODEBASE_MAP.md) | where behavior lives and how a change travels through the pipeline |
 | [SEMANTIC_TRANSLATION.md](Docs/SEMANTIC_TRANSLATION.md) | first principles, and how Swift becomes Dafny |
 | [SUBSET.md](Docs/SUBSET.md) | what can be verified today, and what is refused |
 | [ANNOTATIONS.md](Docs/ANNOTATIONS.md) | every `//@` directive and the specification dialect |
