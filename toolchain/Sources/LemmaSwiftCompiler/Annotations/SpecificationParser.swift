@@ -46,10 +46,30 @@ struct SpecificationExpressionParser {
     var leftWasGrouped = lastOperandWasParenthesised
     left = try parsePostfix(left)
 
-    while case .symbol(let operation) = current.kind,
-      let precedence = Self.precedence[operation],
-      precedence >= minimumPrecedence
-    {
+    while true {
+      // `condition ? thenValue : elseValue`. The then-branch parses to the `:` (which has no
+      // precedence entry, so any expression stops there); the else-branch reparses at the
+      // conditional's own level, which is what makes a trailing conditional fold to the right.
+      if current.kind == .symbol("?"), Self.conditionalPrecedence >= minimumPrecedence {
+        advance()
+        let thenValue = try parseExpression(minimumPrecedence: 0)
+        try consume(symbol: ":")
+        let elseValue = try parseExpression(minimumPrecedence: Self.conditionalPrecedence)
+        left = SpecificationExpression(
+          kind: .conditional,
+          children: [left, thenValue, elseValue],
+          span: RelativeSourceSpan(
+            startUTF8Offset: left.span.startUTF8Offset,
+            endUTF8Offset: elseValue.span.endUTF8Offset
+          )
+        )
+        leftWasGrouped = true
+        continue
+      }
+      guard case .symbol(let operation) = current.kind,
+        let precedence = Self.precedence[operation],
+        precedence >= minimumPrecedence
+      else { break }
       advance()
       lastOperandWasParenthesised = false
       let right = try parseRightOperand(of: operation, at: precedence)
@@ -168,24 +188,31 @@ struct SpecificationExpressionParser {
   private static let precedence: [String: Int] = [
     "<==>": 1,
     "==>": 2,
-    "||": 3,
-    "&&": 4,
-    "===": 5,
-    "!==": 5,
-    "==": 5,
-    "!=": 5,
-    "<": 6,
-    "<=": 6,
-    ">": 6,
-    ">=": 6,
-    "+": 7,
-    "-": 7,
-    "&": 8,
-    "*": 9,
-    "/": 9,
-    "%": 9,
-    "<<": 10,
+    // 3 is the conditional `? :`, folded by `parseExpression` itself: `?` is a ternary trigger,
+    // not a binary operator, so it cannot live in this table.
+    "||": 4,
+    "&&": 5,
+    "===": 6,
+    "!==": 6,
+    "==": 6,
+    "!=": 6,
+    "<": 7,
+    "<=": 7,
+    ">": 7,
+    ">=": 7,
+    "+": 8,
+    "-": 8,
+    "&": 9,
+    "*": 10,
+    "/": 10,
+    "%": 10,
+    "<<": 11,
   ]
+
+  /// The conditional sits between implication and disjunction: `p ==> a ? b : c` reads the
+  /// conditional as the consequent, and `a || b ? c : d` reads the disjunction as the condition
+  /// — the grouping TypeScript gives the same text, minus the implications it does not have.
+  static let conditionalPrecedence = 3
 
   // Must stay private to this parser. The body grammar folds every operator to the left;
   // if it ever picked up this set, `a ==> b ==> c` would silently re-associate from

@@ -368,6 +368,11 @@ struct DafnyMethodPrinter {
         )
       )
 
+    case .conditional(let condition, let thenValue, let elseValue):
+      return try normalizeConditional(
+        expression, condition: condition, thenValue: thenValue, elseValue: elseValue,
+        indent: indent, rebuilt: rebuilt)
+
     case .sequenceCount(let sequence):
       let normalized = try normalize(sequence, indent: indent)
       return NormalizedExecutableExpression(
@@ -507,6 +512,57 @@ struct DafnyMethodPrinter {
       result.append(normalized.expression)
     }
     return (prefix, result)
+  }
+
+  /// A conditional whose branch needs statement-form work cannot hoist that work out of the
+  /// expression: hoisting runs it unconditionally, while Swift evaluates only the taken branch.
+  /// The same guarded-temporary shape as short-circuit `&&`/`||` keeps evaluation conditional —
+  /// and a conditional with pure branches stays the Dafny expression it lowered to.
+  private mutating func normalizeConditional(
+    _ original: VerificationExpression,
+    condition: VerificationExpression,
+    thenValue: VerificationExpression,
+    elseValue: VerificationExpression,
+    indent: String,
+    rebuilt: (VerificationExpressionKind) -> VerificationExpression
+  ) throws -> NormalizedExecutableExpression {
+    let normalizedCondition = try normalize(condition, indent: indent)
+    let normalizedThen = try normalize(thenValue, indent: indent + "  ")
+    let normalizedElse = try normalize(elseValue, indent: indent + "  ")
+    guard !normalizedThen.prefix.isEmpty || !normalizedElse.prefix.isEmpty else {
+      return NormalizedExecutableExpression(
+        prefix: normalizedCondition.prefix,
+        expression: rebuilt(
+          .conditional(
+            condition: normalizedCondition.expression,
+            thenValue: normalizedThen.expression,
+            elseValue: normalizedElse.expression
+          )
+        )
+      )
+    }
+
+    register(original.type)
+    guard let spelling = DafnyType.spelling(of: original.type, known: knownDatatypes) else {
+      throw DafnyBackendError.unsupportedType(
+        description: DafnyType.description(of: original.type),
+        span: original.span
+      )
+    }
+    let temporary = temporaryNames.next()
+    var prefix = normalizedCondition.prefix
+    prefix += "\(indent)var \(temporary): \(spelling);\n"
+    prefix += "\(indent)if \(try printer.render(normalizedCondition.expression)) {\n"
+    prefix += normalizedThen.prefix
+    prefix += "\(indent)  \(temporary) := \(try printer.render(normalizedThen.expression));\n"
+    prefix += "\(indent)} else {\n"
+    prefix += normalizedElse.prefix
+    prefix += "\(indent)  \(temporary) := \(try printer.render(normalizedElse.expression));\n"
+    prefix += "\(indent)}\n"
+    return NormalizedExecutableExpression(
+      prefix: prefix,
+      expression: rebuilt(.variable(temporary))
+    )
   }
 
   private mutating func normalizeShortCircuit(

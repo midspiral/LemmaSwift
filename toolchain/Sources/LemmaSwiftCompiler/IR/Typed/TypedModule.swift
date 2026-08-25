@@ -60,7 +60,7 @@ public enum TypedDeclaration: Codable, Equatable, Sendable {
 /// Every declaration one resolution run produced. Source files are sorted by path so a
 /// multi-file module has a deterministic file order; declarations retain source order within it.
 public struct TypedModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 10
+  public static let schemaVersion = 11
 
   public let schemaVersion: Int
   public let name: String
