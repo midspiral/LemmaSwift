@@ -207,6 +207,9 @@ The positive and negative modules are now permanent regression tests in
 The safe fixture must pass the actual verifier and report zero audit findings; the trap fixture
 must make the actual verifier report all five intended errors. The subset-type experiments remain
 throwaway design fixtures. The remaining trap and differential boundaries are covered in §5.7.
+The enum end-to-end matrix separately verifies a `UInt8`-backed raw enum: its `.rawValue`
+projection retains the `InUInt8` result obligation, while `Enum(rawValue:)` is a finite optional
+lookup and introduces no arithmetic trap.
 
 ### 5.4 Recursive carrier matrix
 
@@ -456,6 +459,8 @@ evidence, and every intentionally excluded shift-count class has a paired native
 - **Append checks the new count.** Appending at `Int.max` was rejected.
 - **Recursive value carriers are supported.** Cycle-safe least predicates constrain every
   descendant through admitted array and optional nesting without adding trust.
+- **Raw-enum projection retains its bound.** A `UInt8`-backed enum's resolved case values are
+  range-checked during resolution and `.rawValue` returns a `UInt8`-typed verification expression.
 - **Specifications remain mathematical.** Helpers appear only in executable rendering.
 - **The checked prelude adds no trust.** The audited fixture had no axioms or assumptions.
 - **An empty `function by method` logical body is not an emitter bug.** It is the intended manual

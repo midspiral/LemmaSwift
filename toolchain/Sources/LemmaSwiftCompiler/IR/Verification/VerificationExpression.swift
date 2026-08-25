@@ -15,6 +15,17 @@ public struct VerificationExpression: Codable, Equatable, Sendable {
   }
 }
 
+/// A constructor/integer pair for a lowered raw enum operation.
+public struct VerificationRawEnumCase: Codable, Equatable, Sendable {
+  public let constructorName: String
+  public let rawValue: Int64
+
+  public init(constructorName: String, rawValue: Int64) {
+    self.constructorName = constructorName
+    self.rawValue = rawValue
+  }
+}
+
 /// The expression forms a backend must handle. The two `binary` check flags are decided
 /// during `lower`; each one that is `true` becomes its own proof obligation in `render`.
 public indirect enum VerificationExpressionKind: Codable, Equatable, Sendable {
@@ -52,6 +63,11 @@ public indirect enum VerificationExpressionKind: Codable, Equatable, Sendable {
     body: VerificationExpression
   )
   case constructor(name: String, arguments: [VerificationExpression])
+  case enumRawValue(base: VerificationExpression, cases: [VerificationRawEnumCase])
+  case rawEnumInitialization(
+    rawValue: VerificationExpression,
+    cases: [VerificationRawEnumCase]
+  )
   case dictionaryLiteral([VerificationDictionaryEntry])
   case setLiteral([VerificationExpression])
   case dictionaryLookup(

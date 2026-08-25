@@ -11,6 +11,8 @@ struct NominalType: Sendable {
   /// Qualified constructor names for an enum. Empty for structs; reachable empty enums are
   /// rejected before a complete nominal reaches this table.
   let enumCases: [TypedEnumCase]
+  /// The admitted integer backing type for a raw-value enum. Nil for structs and payload enums.
+  let rawType: SemanticType?
   /// The nominal declaration's own span, not its first field's. This is the position used when
   /// datatypes and callables are put back into their shared source order.
   let span: SourceSpan
@@ -26,6 +28,16 @@ struct NominalType: Sendable {
   let declaresCustomEquality: Bool
 
   var isEnumeration: Bool { !enumCases.isEmpty }
+
+  var rawValueCases: [TypedRawEnumCase] {
+    enumCases.compactMap { enumCase in
+      guard let rawValue = enumCase.rawValue else { return nil }
+      return TypedRawEnumCase(
+        constructorQualifiedName: enumCase.qualifiedName,
+        rawValue: rawValue
+      )
+    }
+  }
 }
 
 final class NominalTable: @unchecked Sendable {

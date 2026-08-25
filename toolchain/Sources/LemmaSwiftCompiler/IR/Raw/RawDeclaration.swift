@@ -14,6 +14,10 @@ public struct RawDeclaration: Codable, Equatable, Sendable {
   public let attributes: [String]
   public let callableSignature: RawCallableSignature?
   public let nominalSignature: RawNominalSignature?
+  /// The expression after `=` on an enum case. A nil value means the case has no explicit raw
+  /// value; whether Swift synthesizes one is decided from the enclosing enum's raw type during
+  /// semantic resolution.
+  public let enumRawValue: ParsedExpression?
   public let annotations: [RawAnnotation]
   public let selection: RawSelection
   public let body: RawBody
@@ -31,6 +35,7 @@ public struct RawDeclaration: Codable, Equatable, Sendable {
     attributes: [String] = [],
     callableSignature: RawCallableSignature? = nil,
     nominalSignature: RawNominalSignature? = nil,
+    enumRawValue: ParsedExpression? = nil,
     annotations: [RawAnnotation] = [],
     selection: RawSelection = .unannotated,
     body: RawBody = RawBody(status: .absent, syntax: nil),
@@ -47,6 +52,7 @@ public struct RawDeclaration: Codable, Equatable, Sendable {
     self.attributes = attributes
     self.callableSignature = callableSignature
     self.nominalSignature = nominalSignature
+    self.enumRawValue = enumRawValue
     self.annotations = annotations
     self.selection = selection
     self.body = body

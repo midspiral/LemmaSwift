@@ -8,8 +8,8 @@ rejected with a source location and a reason — the toolchain never approximate
 
 | verified | not yet |
 |---|---|
-| free functions, static methods | initializers |
-| instance methods on structs | anything on a class (reference identity) |
+| free functions, static methods | authored initializer declarations as proof obligations |
+| instance methods on verified structs and enums | anything on a class (reference identity) |
 | computed properties (instance) | `mutating`, `async`, `throws` |
 | protocol requirements marked `//@ extern` | generics |
 
@@ -24,7 +24,7 @@ A declaration is verified when it carries `//@ verify`. Without it a contract is
 | `[T]` for a verified `T` | `Dictionary`, `Set` |
 | `T?` for a verified `T` | tuples, closures |
 | structs whose stored properties are all verified types, including recursive carriers through admitted containers | classes |
-| enums with marker conformances whose associated values are verified types | raw-value, generic, indirect, and defaulted-payload enums |
+| enums with marker conformances whose associated values are verified types; payload-free `Int`- and `UInt8`-backed raw enums | `String` and other raw types; generic, indirect, and defaulted-payload enums |
 | `String`, **over ASCII only** — see below | |
 
 Recursive value carriers are supported through admitted containers, including `[Node]` and nested
@@ -121,7 +121,8 @@ the assignment requires the new length to fit Swift `Int`.
 
 Arithmetic (`+ - * / %`, unary `-`), bitwise AND (`&`), left shift (`<<`), comparison, `&&`,
 `||`, `!`, calls to verified functions, sequence `count`/`length` and subscripting, struct field
-reads, and instance dispatch. Decimal integer literals may use Swift-style `_` separators.
+reads, instance dispatch, integer-enum `.rawValue`, and synthesized failable
+`Enum(rawValue:)` construction. Decimal integer literals may use Swift-style `_` separators.
 
 The static bounds `Int.min`, `Int.max`, `UInt8.min`, and `UInt8.max` are admitted in both
 executable expressions and specifications. Each keeps the type named by its receiver; it is not
@@ -164,6 +165,19 @@ specification call grammar is positional, can construct only cases whose externa
 are `_`. Enum equality is structural only when every payload type has faithful structural
 equality; a custom `==` is refused under the same rule as a struct.
 
+A payload-free enum may declare `Int` or `UInt8` as the first inherited type, followed by any
+supported marker conformances. Explicit raw values must be decimal integer literals; a directly
+prefixed minus and Swift `_` digit separators are accepted. Omitted values use Swift's integer
+rule: the first is zero and each later omitted value is one greater than the preceding case.
+Resolution rejects duplicates, `Int` overflow, and values outside `UInt8`. The enum stays a finite
+Dafny datatype rather than becoming an arbitrary integer, so ordinary enum equality and exhaustive
+switches keep their existing meaning.
+
+For such an enum, `value.rawValue` lowers to a total match from constructors to their resolved
+integers. `Enum(rawValue: value)` lowers to a finite lookup returning `Enum?`, with `None` for every
+integer not assigned to a case. Swift bodies must spell the `rawValue:` label; specifications use
+the positional dialect spelling `Enum(value)`, as they do for every labeled Swift call.
+
 A verified `switch` must have an enum subject. Without `default`, every declared case must appear
 exactly once. Payloads can be bound with `case let .value(x)` or `case .value(let x)`, labels may be
 spelled in the pattern, and `_` ignores a payload position. Bindings are immutable and scoped to
@@ -172,9 +186,11 @@ that carries payloads is refused because Dafny cannot bind one name across disju
 patterns. A `default` arm also makes the match exhaustive. Unknown, duplicate, mislabeled,
 wrong-arity, and missing cases are source-located errors.
 
-Raw-value, generic, indirect, recursive, defaulted-payload, inout-payload, and variadic-payload
-enums remain outside the subset. Mutable bindings, literal/value patterns, `where` clauses, and
-`fallthrough` are also rejected rather than approximated.
+`String`, `Character`, floating-point and other integer raw types, hexadecimal/binary literals, and
+computed raw-value expressions remain outside raw-enum support. Raw enums with associated values
+are refused. Generic, indirect, recursive, defaulted-payload, inout-payload, and variadic-payload
+enums also remain outside the subset. Mutable bindings, literal/value patterns, `where` clauses,
+and `fallthrough` are rejected rather than approximated.
 
 ## Contracts
 

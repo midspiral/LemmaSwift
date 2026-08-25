@@ -36,15 +36,35 @@ extension ExpressionResolver {
     // A user-defined type's stored property is read by the same syntax, so that is tried first:
     // `.count` on a struct that declares one must mean the struct's field, not a sequence count.
     if let typedBase = resolveExpression(base, expected: nil, context: &context),
-      case .nominal(let symbolID) = typedBase.type,
-      let field = nominals.field(member, of: symbolID)
+      case .nominal(let symbolID) = typedBase.type
     {
-      guard types.requireExpected(field.type, expected: expected, span: span) else { return nil }
-      return TypedExpression(
-        kind: .fieldAccess(base: typedBase, field: member),
-        type: field.type,
-        span: span
-      )
+      if let field = nominals.field(member, of: symbolID) {
+        guard types.requireExpected(field.type, expected: expected, span: span) else { return nil }
+        return TypedExpression(
+          kind: .fieldAccess(base: typedBase, field: member),
+          type: field.type,
+          span: span
+        )
+      }
+      if member == "rawValue", let nominal = nominals.type(of: symbolID),
+        let rawType = nominal.rawType
+      {
+        let mappings = nominal.rawValueCases
+        guard mappings.count == nominal.enumCases.count else {
+          sink.diagnostic(
+            code: "semantic.enum.incomplete-raw-mapping",
+            message: "Enum '\(nominal.qualifiedName)' does not have a complete raw-value mapping.",
+            span: span
+          )
+          return nil
+        }
+        guard types.requireExpected(rawType, expected: expected, span: span) else { return nil }
+        return TypedExpression(
+          kind: .enumRawValue(base: typedBase, cases: mappings),
+          type: rawType,
+          span: span
+        )
+      }
     }
 
     // A computed property is written like a field and is a call on the receiver. Tried after a

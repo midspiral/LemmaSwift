@@ -59,6 +59,7 @@ extension DeclarationScanner {
     for element in node.elements {
       let qualifiedName = qualify(element.name.text)
       var eligibilityIssues: [RawEligibilityIssue] = []
+      var enumRawValue: ParsedExpression?
       let parameters = element.parameterClause?.parameters.enumerated().map {
         enumCaseParameter($0.element, index: $0.offset)
       } ?? []
@@ -91,14 +92,28 @@ extension DeclarationScanner {
           )
         )
       }
-      if element.rawValue != nil {
-        eligibilityIssues.append(
-          RawEligibilityIssue(
-            code: "eligibility.enum.raw-value",
-            message: "Enum raw values are outside the current verification subset.",
-            span: sourceMapper.span(of: element)
+      if let rawValue = element.rawValue {
+        do {
+          enumRawValue = try bodyLowerer.lowerExpression(rawValue.value)
+        } catch let error as LoweringError {
+          eligibilityIssues.append(
+            RawEligibilityIssue(
+              code: "eligibility.enum.raw-value-expression",
+              message:
+                "Enum raw values must be decimal integer literals in the current verification "
+                + "subset: \(error.message)",
+              span: error.span
+            )
           )
-        )
+        } catch {
+          eligibilityIssues.append(
+            RawEligibilityIssue(
+              code: "eligibility.enum.raw-value-expression",
+              message: "Could not extract the enum raw-value expression: \(error).",
+              span: sourceMapper.span(of: rawValue.value)
+            )
+          )
+        }
       }
       collectedDeclarations.append(
         RawDeclaration(
@@ -110,6 +125,7 @@ extension DeclarationScanner {
           modifiers: modifierNames(node.modifiers),
           attributes: attributeNames(node.attributes),
           callableSignature: enumCaseSignature(parameters: parameters),
+          enumRawValue: enumRawValue,
           eligibilityIssues: eligibilityIssues,
           span: sourceMapper.span(of: element)
         )

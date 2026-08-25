@@ -238,6 +238,204 @@ func emitsPayloadFreeEnumsCasesAndExhaustiveSwitches() throws {
 }
 
 @Test
+func resolvesIntegerRawValuesAndVerifiesSynthesizedOperations() throws {
+  let source = """
+    public enum Status: Int, Equatable, Sendable {
+      case missing = -1,
+           idle,
+           active = 4,
+           paused
+    }
+
+    //@ contract Projects the exact integer assigned by Swift.
+    //@ pure
+    //@ verify
+    //@ ensures \\result == status.rawValue
+    public func statusRawValue(_ status: Status) -> Int {
+      return status.rawValue
+    }
+
+    //@ contract Reconstructs every existing case through Swift's failable initializer.
+    //@ pure
+    //@ verify
+    //@ ensures \\result == Status(status.rawValue)
+    public func rebuildStatus(_ status: Status) -> Status? {
+      return Status(rawValue: status.rawValue)
+    }
+
+    //@ contract Projects a qualified case directly.
+    //@ pure
+    //@ verify
+    //@ ensures \\result == -1
+    public func missingRawValue() -> Int {
+      return Status.missing.rawValue
+    }
+    """
+
+  let resolution = enumSwitchPipeline(source)
+  let typed = try #require(resolution.module)
+  let status = try #require(typed.datatypes.first { $0.qualifiedName == "Status" })
+  #expect(status.rawType == .swiftInt)
+  #expect(status.enumCases.map(\.rawValue) == [-1, 0, 4, 5])
+  let encodedTyped = try JSONEncoder().encode(typed)
+  #expect(try JSONDecoder().decode(TypedModule.self, from: encodedTyped) == typed)
+
+  let lowered = try VerificationLowerer().lowerOrThrow(typed)
+  let loweredStatus = try #require(
+    lowered.datatypes.first { $0.qualifiedName == "Status" }
+  )
+  #expect(loweredStatus.rawType == .boundedInteger(bits: 64, signed: true))
+  #expect(loweredStatus.enumCases.map(\.rawValue) == [-1, 0, 4, 5])
+  let encodedVerification = try JSONEncoder().encode(lowered)
+  #expect(
+    try JSONDecoder().decode(VerificationModule.self, from: encodedVerification) == lowered
+  )
+
+  let dafny = try DafnyBackend().emit(lowered)
+  #expect(dafny.contains("match status { case Status_missing => (-1)"))
+  #expect(dafny.contains("then Some(Status_missing)"))
+  #expect(dafny.contains("then Some(Status_paused) else None"))
+  let verification = try verifyEnumSwitchDafny(dafny)
+  #expect(verification.succeeded, Comment(rawValue: verification.stdout + verification.stderr))
+}
+
+@Test
+func verifiesUInt8RawEnumsUnderCheckedIntegerSemantics() throws {
+  let dafny = try enumSwitchDafny(
+    """
+    enum ByteCode: UInt8, Equatable {
+      case zero
+      case high = 255
+    }
+
+    //@ contract Projects a bounded raw value.
+    //@ pure
+    //@ verify
+    //@ ensures \\result >= 0 && \\result <= 255
+    func byteRawValue(_ code: ByteCode) -> UInt8 {
+      return code.rawValue
+    }
+
+    //@ contract Applies the synthesized failable initializer.
+    //@ pure
+    //@ verify
+    func byteCode(_ raw: UInt8) -> ByteCode? {
+      return ByteCode(rawValue: raw)
+    }
+    """,
+    integerModel: .swiftChecked
+  )
+
+  #expect(dafny.contains("datatype ByteCode = ByteCode_zero | ByteCode_high"))
+  #expect(dafny.contains("case ByteCode_high => 255"))
+  #expect(dafny.contains("InUInt8"))
+  let verification = try verifyEnumSwitchDafny(dafny)
+  #expect(verification.succeeded, Comment(rawValue: verification.stdout + verification.stderr))
+}
+
+@Test
+func reachesRawEnumNamedOnlyBySynthesizedInitializer() throws {
+  let dafny = try enumSwitchDafny(
+    """
+    enum Code: Swift.Int { case zero, one }
+
+    //@ contract Recognizes exactly the integers assigned to Code.
+    //@ pure
+    //@ verify
+    func isCode(_ raw: Int) -> Bool {
+      return Code(rawValue: raw) != nil
+    }
+    """
+  )
+
+  #expect(dafny.contains("datatype Code = Code_zero | Code_one"))
+  #expect(dafny.contains("then Some(Code_zero)"))
+  let verification = try verifyEnumSwitchDafny(dafny)
+  #expect(verification.succeeded, Comment(rawValue: verification.stdout + verification.stderr))
+}
+
+@Test
+func rejectsRawEnumFormsWhoseSwiftMeaningIsNotRepresented() {
+  let expression = enumSwitchPipeline(
+    """
+    enum Code: Int { case answer = 40 + 2 }
+    //@ verify
+    func identity(_ code: Code) -> Code { code }
+    """
+  )
+  #expect(expression.diagnostics.contains { $0.code == "semantic.enum.raw-value-expression" })
+
+  let hexadecimal = enumSwitchPipeline(
+    """
+    enum Code: Int { case answer = 0x2A; case zero = 0 }
+    //@ verify
+    func identity(_ code: Code) -> Code { code }
+    """
+  )
+  #expect(hexadecimal.diagnostics.contains { $0.code == "semantic.enum.raw-value-expression" })
+
+  let duplicate = enumSwitchPipeline(
+    """
+    enum Code: Int { case first = 1; case second = 1 }
+    //@ verify
+    func identity(_ code: Code) -> Code { code }
+    """
+  )
+  #expect(duplicate.diagnostics.contains { $0.code == "semantic.enum.duplicate-raw-value" })
+
+  let outOfRange = enumSwitchPipeline(
+    """
+    enum Code: UInt8 { case tooLarge = 256 }
+    //@ verify
+    func identity(_ code: Code) -> Code { code }
+    """
+  )
+  #expect(outOfRange.diagnostics.contains { $0.code == "semantic.enum.raw-value-range" })
+
+  let overflow = enumSwitchPipeline(
+    """
+    enum Code: Int { case maximum = 9223372036854775807; case overflow }
+    //@ verify
+    func identity(_ code: Code) -> Code { code }
+    """
+  )
+  #expect(overflow.diagnostics.contains { $0.code == "semantic.enum.raw-value-overflow" })
+
+  let associatedValue = enumSwitchPipeline(
+    """
+    enum Code: Int { case payload(Int) }
+    //@ verify
+    func identity(_ code: Code) -> Code { code }
+    """
+  )
+  #expect(
+    associatedValue.diagnostics.contains { $0.code == "semantic.enum.raw-associated-value" }
+  )
+
+  let wrongInitializerLabel = enumSwitchPipeline(
+    """
+    enum Code: Int { case zero }
+    //@ verify
+    func code(_ raw: Int) -> Code? { Code(value: raw) }
+    """
+  )
+  #expect(
+    wrongInitializerLabel.diagnostics.contains {
+      $0.code == "semantic.enum.raw-initializer-label"
+    }
+  )
+
+  let wrongInitializerType = enumSwitchPipeline(
+    """
+    enum Code: Int { case zero }
+    //@ verify
+    func code(_ raw: Bool) -> Code? { Code(rawValue: raw) }
+    """
+  )
+  #expect(wrongInitializerType.diagnostics.contains { $0.code == "semantic.type.mismatch" })
+}
+
+@Test
 func rejectsNonExhaustiveAndDuplicateEnumSwitchCases() {
   let nonExhaustive = enumSwitchPipeline(
     """
@@ -300,17 +498,15 @@ func rejectsNonExhaustiveAndDuplicateEnumSwitchCases() {
 
 @Test
 func rejectsUnsupportedEnumFormsButIgnoresUnreachableOnes() {
-  let rawValue = enumSwitchPipeline(
+  let unsupportedRawType = enumSwitchPipeline(
     """
-    enum Code: Int { case ok = 200 }
+    enum Code: String { case ok = "ok" }
     //@ verify
     func identity(_ code: Code) -> Code { code }
     """
   )
   #expect(
-    rawValue.diagnostics.contains {
-      $0.code == "semantic.enum.inheritance" || $0.code == "semantic.enum.raw-value"
-    }
+    unsupportedRawType.diagnostics.contains { $0.code == "semantic.enum.raw-type" }
   )
 
   let generic = enumSwitchPipeline(

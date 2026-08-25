@@ -37,6 +37,18 @@ public enum TypedQuantifier: String, Codable, Equatable, Sendable {
   case exists
 }
 
+/// One arm of the finite correspondence between a raw enum's constructors and integers. This is
+/// copied onto raw-value expressions so their meaning remains self-contained in serialized IR.
+public struct TypedRawEnumCase: Codable, Equatable, Sendable {
+  public let constructorQualifiedName: String
+  public let rawValue: Int64
+
+  public init(constructorQualifiedName: String, rawValue: Int64) {
+    self.constructorQualifiedName = constructorQualifiedName
+    self.rawValue = rawValue
+  }
+}
+
 public indirect enum TypedExpressionKind: Codable, Equatable, Sendable {
   case booleanLiteral(Bool)
   case integerLiteral(Int64)
@@ -74,6 +86,10 @@ public indirect enum TypedExpressionKind: Codable, Equatable, Sendable {
     constructorQualifiedName: String,
     arguments: [TypedExpression]
   )
+  /// The synthesized `RawRepresentable.rawValue` projection on an admitted integer raw enum.
+  case enumRawValue(base: TypedExpression, cases: [TypedRawEnumCase])
+  /// Swift's synthesized failable `Enum(rawValue:)` initializer.
+  case rawEnumInitialization(rawValue: TypedExpression, cases: [TypedRawEnumCase])
   case dictionaryLiteral([TypedDictionaryEntry])
   case setLiteral([TypedExpression])
   case dictionaryLookup(dictionary: TypedExpression, key: TypedExpression, default: TypedExpression?)

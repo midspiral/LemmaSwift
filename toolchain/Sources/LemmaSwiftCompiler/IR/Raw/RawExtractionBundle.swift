@@ -16,10 +16,9 @@ public struct RawExtractionBundle: Codable, Equatable, Sendable {
 /// One extracted source file, stamped with the versions and content hash a consumer
 /// needs to decide whether downstream artefacts are still current.
 public struct RawSourceFile: Codable, Equatable, Sendable {
-  /// v6 carries function bodies lowered to the structured statement tree (the token stream is no
-  /// longer re-parsed by the resolver) and records the self-assignment shape of initializer
-  /// bodies (so the resolver can admit hand-written memberwise initializers).
-  public static let schemaVersion = 6
+  /// v7 carries explicit enum-case raw-value expressions. As in function bodies, the frontend
+  /// lowers these from SwiftSyntax so semantic resolution never reparses source text.
+  public static let schemaVersion = 7
 
   public let schemaVersion: Int
   public let generatorVersion: String

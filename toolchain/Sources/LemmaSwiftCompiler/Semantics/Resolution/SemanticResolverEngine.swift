@@ -94,6 +94,7 @@ struct SemanticResolverEngine {
         qualifiedName: $0.qualifiedName,
         fields: $0.fields,
         enumCases: $0.enumCases,
+        rawType: $0.rawType,
         span: $0.span
       )
     }
@@ -164,6 +165,7 @@ extension SemanticResolverEngine {
         qualifiedName: nominal.qualifiedName,
         fields: [],
         enumCases: [],
+        rawType: nil,
         span: nominal.span,
         isComplete: false,
         permitsStructuralConstruction: false,
@@ -208,6 +210,7 @@ extension SemanticResolverEngine {
         qualifiedName: structure.qualifiedName,
         fields: fields,
         enumCases: [],
+        rawType: nil,
         span: structure.span,
         isComplete: true,
         permitsStructuralConstruction: StructuralConstructionAnalyzer(
@@ -224,12 +227,11 @@ extension SemanticResolverEngine {
     return resolvedStructures + nominalEnums(in: declarations)
   }
 
-  /// Enums become Dafny datatypes with one constructor per case. Raw-value, generic, indirect,
-  /// and non-marker inheritance forms remain fail-closed until their Swift semantics have a
-  /// representation in every IR layer.
+  /// Enums become Dafny datatypes with one constructor per case. Integer raw enums retain that
+  /// constructor identity and additionally carry the finite constructor/raw-value correspondence.
+  /// Generic, indirect, payload-bearing raw enums, and unsupported raw types remain fail-closed.
   private func nominalEnums(in declarations: [RawDeclaration]) -> [NominalType] {
     let enumerations = declarations.filter { $0.kind == .enumeration }
-    let allowedConformances = Set(["Equatable", "Sendable", "Hashable", "CaseIterable", "Codable"])
     var result: [NominalType] = []
 
     for enumeration in enumerations {
@@ -250,21 +252,6 @@ extension SemanticResolverEngine {
         )
         continue
       }
-      let unsupportedInheritance = signature?.inheritedTypes.filter {
-        guard $0.kind == .named, let name = $0.name else { return true }
-        return !allowedConformances.contains(name)
-      } ?? []
-      if let inherited = unsupportedInheritance.first {
-        sink.diagnostic(
-          code: "semantic.enum.inheritance",
-          message:
-            "Enum inheritance '\(inherited.spelling)' is not a supported marker conformance; "
-            + "raw-value enums are not yet verified.",
-          span: enumeration.span
-        )
-        continue
-      }
-
       let cases = declarations.filter {
         $0.kind == .enumCase && $0.parentSymbolID == enumeration.symbolID
       }.sorted { $0.span.start.utf8Offset < $1.span.start.utf8Offset }
@@ -276,6 +263,10 @@ extension SemanticResolverEngine {
         )
         continue
       }
+      let rawEnumResolver = RawEnumResolver(sink: sink)
+      guard let rawInheritance = rawEnumResolver.resolveInheritance(of: enumeration) else {
+        continue
+      }
       let issues = cases.flatMap(\.eligibilityIssues)
       if !issues.isEmpty {
         for issue in issues {
@@ -285,6 +276,9 @@ extension SemanticResolverEngine {
             span: issue.span ?? enumeration.span
           )
         }
+        continue
+      }
+      guard let rawEnum = rawEnumResolver.resolveCases(cases, inheritance: rawInheritance) else {
         continue
       }
 
@@ -341,6 +335,7 @@ extension SemanticResolverEngine {
             TypedEnumCase(
               qualifiedName: enumCase.qualifiedName,
               parameters: parameters,
+              rawValue: rawEnum.valuesByCaseSymbolID[enumCase.symbolID],
               span: enumCase.span
             )
           )
@@ -354,6 +349,7 @@ extension SemanticResolverEngine {
           qualifiedName: enumeration.qualifiedName,
           fields: [],
           enumCases: typedCases,
+          rawType: rawEnum.type,
           span: enumeration.span,
           isComplete: true,
           permitsStructuralConstruction: false,

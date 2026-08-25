@@ -117,9 +117,9 @@ struct VerificationReachability {
         where match.declaration.selection == .external {
           include(locationKey(match.fileIndex, match.declarationIndex))
         }
-        // A call whose callee is a struct name may be structural construction. Include the type's
-        // complete initializer set so later analysis can prove that dispatch is memberwise.
-        for match in lookup(name, among: nominalTypes) where match.declaration.kind == .structure {
+        // A call whose callee is a nominal name may be structural struct construction or a raw
+        // enum's synthesized initializer. Include its complete shape before either is resolved.
+        for match in lookup(name, among: nominalTypes) {
           includeNominal(match)
         }
       }
