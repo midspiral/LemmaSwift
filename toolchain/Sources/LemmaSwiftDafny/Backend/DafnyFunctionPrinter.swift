@@ -42,10 +42,16 @@ struct DafnyFunctionPrinter {
     printer.requirements = requirements
     defer { requirements = printer.requirements }
 
+    let genericParameters = try DafnyGenericParameterList.render(
+      function.genericParameters,
+      disallowing: unavailableGenericTypeNames,
+      span: function.span
+    )
     let parameters = try renderParameters(function)
     let returnSpelling = try renderReturnType(function)
     let signature = renderSignature(
       name: name,
+      genericParameters: genericParameters,
       parameters: parameters,
       returnSpelling: returnSpelling,
       resultName: resultName
@@ -113,14 +119,16 @@ struct DafnyFunctionPrinter {
 
   private func renderSignature(
     name: String,
+    genericParameters: String,
     parameters: String,
     returnSpelling: String,
     resultName: String?
   ) -> String {
     guard let resultName else {
-      return "function \(name)(\(parameters)): \(returnSpelling)"
+      return "function \(name)\(genericParameters)(\(parameters)): \(returnSpelling)"
     }
-    return "method \(name)(\(parameters)) returns (\(resultName): \(returnSpelling))"
+    return
+      "method \(name)\(genericParameters)(\(parameters)) returns (\(resultName): \(returnSpelling))"
   }
 
   private func renderParameters(_ function: VerificationFunction) throws -> String {
@@ -228,11 +236,20 @@ struct DafnyFunctionPrinter {
     parameters: String,
     printer: inout DafnyExpressionPrinter
   ) throws -> String {
-    var output = "lemma \(name)(\(parameters))\n"
+    let genericParameters = try DafnyGenericParameterList.render(
+      function.genericParameters,
+      disallowing: unavailableGenericTypeNames,
+      span: function.span
+    )
+    var output = "lemma \(name)\(genericParameters)(\(parameters))\n"
     output += try renderRequirements(function, includeDecreases: false, printer: &printer)
     output += try renderAuthoredEnsures(function, printer: &printer)
     output += "{\n}\n"
     return output
+  }
+
+  private var unavailableGenericTypeNames: Set<String> {
+    Set(knownDatatypes.compactMap(DafnyIdentifier.mangled)).union(["Option"])
   }
 
   /// A Dafny function body is one expression, so the statement list has to reduce to one.

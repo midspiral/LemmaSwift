@@ -1,5 +1,6 @@
 // The rules that decide whether a selected declaration can be verified at all: extractor
-// eligibility issues, a preserved body, no generics, no effects, and no exotic parameters.
+// eligibility issues, a preserved body, only the admitted generic shape, no effects, and no
+// exotic parameters.
 // They run during predeclaration so the frontend fails closed with every precise reason at
 // once, instead of emitting a signature the later passes would reject one problem at a time.
 
@@ -41,7 +42,8 @@ extension FunctionSignatureResolver {
     guard !hasPreservedBody(declaration) else { return true }
     sink.diagnostic(
       code: "semantic.body.absent",
-      message: "Selected declaration '\(declaration.qualifiedName)' requires a Swift implementation body.",
+      message:
+        "Selected declaration '\(declaration.qualifiedName)' requires a Swift implementation body.",
       span: declaration.span
     )
     return false
@@ -52,12 +54,57 @@ extension FunctionSignatureResolver {
     signature: RawCallableSignature
   ) -> Bool {
     guard !signature.genericParameters.isEmpty else { return true }
-    sink.diagnostic(
-      code: "semantic.generics.unsupported",
-      message: "Generic parameters are outside the initial verification subset.",
-      span: declaration.span
-    )
-    return false
+    var valid = true
+
+    if declaration.kind != .freeFunction {
+      sink.diagnostic(
+        code: "semantic.generics.unsupported-declaration",
+        message: "Generic verification currently supports free functions only.",
+        span: declaration.span
+      )
+      valid = false
+    }
+    if declaration.selection == .external {
+      sink.diagnostic(
+        code: "semantic.generics.trusted-unsupported",
+        message:
+          "A generic callable must be verified from its body; generic extern contracts cannot "
+          + "state concrete type-validity obligations.",
+        span: declaration.span
+      )
+      valid = false
+    }
+
+    var seen: Set<String> = []
+    for parameter in signature.genericParameters {
+      if !seen.insert(parameter).inserted {
+        sink.diagnostic(
+          code: "semantic.generics.duplicate-parameter",
+          message: "Generic parameter '\(parameter)' appears more than once.",
+          span: declaration.span
+        )
+        valid = false
+      }
+      if ReservedNames.isReserved(parameter) {
+        sink.diagnostic(
+          code: "semantic.name.reserved",
+          message: ReservedNames.message(for: parameter),
+          span: declaration.span
+        )
+        valid = false
+      }
+      if !signature.parameters.contains(where: { $0.type.containsNamedType(parameter) }) {
+        sink.diagnostic(
+          code: "semantic.generics.not-inferred",
+          message:
+            "Generic parameter '\(parameter)' must occur in a value parameter so generated "
+            + "Dafny companion references can infer it.",
+          span: declaration.span
+        )
+        valid = false
+      }
+    }
+    return valid
   }
 
   private func validateEffects(
@@ -67,7 +114,8 @@ extension FunctionSignatureResolver {
     guard hasUnsupportedEffects(signature.effects) else { return true }
     sink.diagnostic(
       code: "semantic.effects.unsupported",
-      message: "Async, throwing, and mutating declarations are outside the pure verification subset.",
+      message:
+        "Async, throwing, and mutating declarations are outside the pure verification subset.",
       span: declaration.span
     )
     return false
@@ -79,7 +127,8 @@ extension FunctionSignatureResolver {
     for parameter in signature.parameters where hasUnsupportedModifier(parameter) {
       sink.diagnostic(
         code: "semantic.parameter.unsupported-modifier",
-        message: "Inout, variadic, and defaulted parameters are outside the pure verification subset.",
+        message:
+          "Inout, variadic, and defaulted parameters are outside the pure verification subset.",
         span: parameter.span
       )
       valid = false
@@ -101,5 +150,12 @@ extension FunctionSignatureResolver {
 
   private func hasUnsupportedModifier(_ parameter: RawParameter) -> Bool {
     parameter.isInOut || parameter.isVariadic || parameter.hasDefaultValue
+  }
+}
+
+extension RawTypeReference {
+  fileprivate func containsNamedType(_ candidate: String) -> Bool {
+    (kind == .named && (name ?? spelling) == candidate)
+      || children.contains { $0.containsNamedType(candidate) }
   }
 }

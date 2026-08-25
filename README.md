@@ -79,6 +79,16 @@ the enclosing loop, matching LemmaScript; put the inner loop's annotations insid
 functions, while imperative pure bodies emit as `function by method`; their postconditions use a
 deterministically named `<function>_ensures` companion lemma.
 
+Unconstrained generic `//@ verify` free functions are supported as standalone declarations when
+every type parameter occurs in a value parameter. They emit native Dafny `<T>` declarations, while
+the parameter stays opaque: constraints, packs, generic `where` clauses, generic methods and
+externs, and equality on the generic value remain refused. Swift-source calls to these helpers are
+also refused until the frontend carries compiler-resolved declaration identities; syntax alone
+cannot exclude imported or implicit-standard-library competitors. Generic verification requires a
+source bundle with no explicit imports, attributes, or freestanding declaration macros. An
+imperative generic `//@ pure` helper still needs the logical-body proof-workspace edit required by
+the `function by method` shape above.
+
 Enums whose cases carry verified associated-value types are verified as Dafny datatypes, and
 exhaustive Swift `switch` statements are verified as Dafny matches. Contextual and qualified case
 construction, immutable payload bindings, payload-free grouped cases, ignored payloads, and

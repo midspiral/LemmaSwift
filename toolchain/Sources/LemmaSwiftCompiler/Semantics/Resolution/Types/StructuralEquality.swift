@@ -27,6 +27,13 @@ enum StructuralEquality {
     case .boolean, .boundedInteger:
       return .faithful
 
+    case .genericParameter(let name):
+      return .unfaithful(
+        reason:
+          "generic parameter '\(name)' may use equality semantics that are not represented by "
+          + "an unconstrained Dafny type"
+      )
+
     case .character:
       // An admitted character is a single ASCII scalar, and comparing scalars is comparing values.
       return .faithful

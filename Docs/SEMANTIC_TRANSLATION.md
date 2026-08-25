@@ -98,6 +98,96 @@ exhaustiveness. Payload-bearing raw enums, string/character, floating-point and 
 types, non-decimal or computed raw expressions, generic and indirect enums, and advanced patterns
 are refused rather than erased.
 
+### 2.1 Unconstrained generic free functions
+
+LemmaSwift admits one parametric declaration shape: an unconstrained free function selected with
+`//@ verify`. Its ordered type parameters survive as scoped type variables through Raw, Typed, and
+Verification IR and become bare Dafny parameters:
+
+```swift
+//@ pure
+//@ verify
+func singleton<Element>(_ value: Element) -> [Element] {
+  return [value]
+}
+```
+
+```dafny
+function singleton<Element>(value: Element): seq<Element>
+```
+
+Every type parameter must occur in a value parameter. Dafny can then infer the bare `<Element>`
+parameter in the backend-generated self-application used by a function-by-method companion lemma.
+Swift-source calls do not produce Typed IR in this initial admission. A return-only type parameter
+is refused rather than left to backend guesswork.
+
+The type variable is opaque. A body can transport its values through admitted operations such as
+array construction, append, indexing, optionals, and return, but it cannot use integer operations
+or equality on the variable itself. In particular, Swift equality may be a custom `Equatable`
+implementation, so mapping unconstrained `Element` equality to Dafny's structural equality would
+be unsound. LemmaSwift refuses it instead of adding a Dafny `(==)` characteristic.
+
+Constraints and conformance semantics are not represented in the current IR. An inline
+constraint, parameter pack, or generic `where` requirement is therefore rejected by frontend
+eligibility rather than erased. Generic methods, initializers, nominal types, and `//@ extern`
+declarations also remain outside this admission. A generic extern has no verified body from which
+Swift type-validity obligations could be established for arbitrary instantiations.
+
+The declaration boundary includes inherited lexical scope. A method nested in `Box<Element>` is
+rejected even when the method declares no type parameters itself, because Swift still resolves
+`Element` through the owner. The check uses the complete Raw declaration graph before reachability
+filtering, so a selected static method cannot lose the generic nominal that defines its scope.
+Class- and actor-owned callables are also rejected because reference identity, isolation, and
+dynamic owner semantics are not represented. Likewise, a selected extension callable is admitted
+only when its target resolves to an exactly named, unqualified same-module non-generic struct or
+enum. Module-qualified target spellings fail closed because a same-named top-level nominal may own
+that prefix. Extensions of classes, actors, protocols, imported types, and unresolved targets are
+refused: the current model cannot represent their owner semantics, and SwiftSyntax alone cannot
+prove that an unknown target contributes no implicit generic parameters.
+This does not change the explicit trust boundary for a concrete protocol requirement marked
+`//@ extern`; that declaration shape remains supported directly on the protocol.
+
+Swift-source calls to an admitted generic free function are refused with
+`semantic.generics.call-unsupported`. Imports and Swift's implicit standard library are not complete
+Raw declarations, and even a module-qualified spelling can select a static member on an implicitly
+available Swift type rather than the extracted free function. Generic helpers are therefore
+verified as standalone declarations until the frontend carries compiler-resolved declaration
+identities. Backend-generated self-application in a function-by-method companion lemma is not a
+Swift-source call and remains inferable from the helper's value parameters.
+
+The generic declaration boundary is module-wide. Any explicit import refuses generic verification
+because imported types, overloads, and extensions can change a signature or body while remaining
+absent from Raw IR. Likewise, the syntax-only frontend does not expand plugins or resolve an
+attribute's macro role. It records any attribute or freestanding declaration macro as
+declaration-expansion risk, and semantic resolution refuses every selected generic free function
+in such a module. Treating all attributes as potential macros is conservative, but it is the only
+syntax-only boundary that does not silently verify the pre-expansion program.
+
+Separately, if any selected or external callable shares its qualified name with another callable
+in the complete extracted module, predeclaration rejects that overload set before reachability can
+discard the unannotated competitor. The verifier never substitutes its own dispatch for Swift's
+overload ranking.
+
+The complete Raw declaration namespace also controls callable and user-type lookup. Resolution
+walks actual Raw parent links, and the first extracted root blocks later scopes even when it is an
+unannotated property, alias, type, or callable absent from the proof model. A member declared in
+`extension Outer.Inner` therefore probes `Outer.Inner.name` and file-scope `name`, but never
+`Outer.name`; the extension is not lexically nested in `Outer`. Qualified calls and receiver-typed
+instance dispatch keep their exact owner. Protocol requirements marked `//@ extern` require an
+explicit qualified reference: a bare-name suffix fallback cannot be sound when imports and the
+implicit standard library are absent from Raw extraction.
+
+In `swiftChecked`, `[Element]` still receives the Swift `Int` length bound, but the compiler does
+not invent an element-range or text-validity predicate for opaque `Element`. Concrete uses retain
+their concrete expression types and must prove the corresponding obligations from the verified
+generic body and their actual inputs. This is why the initial feature is restricted to verified
+bodies and excludes generic extern contracts.
+
+This support is independent of body shape. An expression-shaped generic body emits as an
+ordinary function. An imperative `//@ pure` helper such as indexed-loop `setAt<Element>` emits as
+`function by method` and still has the existing additions-only logical-body slot described in §9;
+generic support does not synthesize that LS-02 proof definition.
+
 The workspace copies the selection into every source unit, generated artifact report, and manifest
 entry. Changing it produces `staleIntegerModel` until the proofs are regenerated. The generated
 header says either:
@@ -386,6 +476,9 @@ hand-written `==` may ignore fields or apply arbitrary logic.
 Equality is therefore admitted only when it is structural all the way down. A struct that declares
 its own equality is refused rather than silently given Dafny datatype equality.
 
+An unconstrained generic type parameter also fails this test: Swift may instantiate it with a type
+whose equality is custom, while a bare Dafny type parameter would use the prover's equality.
+
 An admitted Swift struct becomes a one-constructor Dafny datatype, and a stored-property read
 becomes a datatype destructor. In `swiftChecked`, the range traversal in §5 reaches through every
 field, using a named validity predicate at recursive boundaries. In mathematical mode, the
@@ -445,6 +538,10 @@ rule LemmaScript applies to nested loops.
 `//@ extern` emits an axiom declaration carrying its contract. Callers still prove its
 preconditions; what is trusted is that the external implementation establishes its postconditions.
 Every generated header lists these declarations under `TRUSTED, NOT PROVED`.
+
+Generic externs are refused rather than added to this trust surface. Their opaque type parameters
+cannot state the concrete Swift validity obligations that a caller may require, and there is no
+verified body to recover them.
 
 `//@ assume` emits `assume {:axiom}` at the exact proof point. The attribute makes the unproved step
 visible and keeps Dafny's warning-as-error run from treating deliberate trust as an accidental

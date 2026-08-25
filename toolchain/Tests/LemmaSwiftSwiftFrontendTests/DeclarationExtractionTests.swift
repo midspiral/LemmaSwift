@@ -27,7 +27,7 @@ func extractsEnumAssociatedValuesAsConstructorParameters() throws {
   let value = try #require(cases.first { $0.name == "value" })
   let pair = try #require(cases.first { $0.name == "pair" })
 
-  #expect(file.schemaVersion == 7)
+  #expect(file.schemaVersion == 9)
   #expect(!file.hasErrors)
   #expect(idle.callableSignature?.parameters.isEmpty == true)
   #expect(value.callableSignature?.parameters.first?.externalName == nil)
@@ -56,7 +56,7 @@ func extractsExplicitEnumRawValuesWithoutInventingImplicitOnes() throws {
   let ready = try #require(cases.first { $0.name == "ready" })
   let accepted = try #require(cases.first { $0.name == "accepted" })
 
-  #expect(file.schemaVersion == 7)
+  #expect(file.schemaVersion == 9)
   #expect(!file.hasErrors)
   guard case .some(.unary("-", .integer(1, _), _)) = missing.enumRawValue else {
     Issue.record("Expected the prefixed raw-value literal to be preserved")

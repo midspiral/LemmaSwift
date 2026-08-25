@@ -16,9 +16,8 @@ public struct RawExtractionBundle: Codable, Equatable, Sendable {
 /// One extracted source file, stamped with the versions and content hash a consumer
 /// needs to decide whether downstream artefacts are still current.
 public struct RawSourceFile: Codable, Equatable, Sendable {
-  /// v7 carries explicit enum-case raw-value expressions. As in function bodies, the frontend
-  /// lowers these from SwiftSyntax so semantic resolution never reparses source text.
-  public static let schemaVersion = 7
+  /// v9 records whether unexpanded syntax could generate declarations or replace a body.
+  public static let schemaVersion = 9
 
   public let schemaVersion: Int
   public let generatorVersion: String
@@ -26,6 +25,10 @@ public struct RawSourceFile: Codable, Equatable, Sendable {
   public let moduleName: String?
   public let sourcePath: String
   public let sourceHash: String
+  /// True when syntax-only extraction saw an attribute or freestanding declaration macro.
+  /// Attribute roles require compiler expansion to classify, so every attribute is conservative
+  /// evidence that a peer, member, extension, accessor, or body macro may change Swift semantics.
+  public let hasPotentialDeclarationMacros: Bool
   public let imports: [RawImport]
   public let declarations: [RawDeclaration]
   public let diagnostics: [CompilerDiagnostic]
@@ -36,6 +39,7 @@ public struct RawSourceFile: Codable, Equatable, Sendable {
     moduleName: String?,
     sourcePath: String,
     sourceHash: String,
+    hasPotentialDeclarationMacros: Bool = false,
     imports: [RawImport],
     declarations: [RawDeclaration],
     diagnostics: [CompilerDiagnostic]
@@ -46,6 +50,7 @@ public struct RawSourceFile: Codable, Equatable, Sendable {
     self.moduleName = moduleName
     self.sourcePath = sourcePath
     self.sourceHash = sourceHash
+    self.hasPotentialDeclarationMacros = hasPotentialDeclarationMacros
     self.imports = imports
     self.declarations = declarations
     self.diagnostics = diagnostics

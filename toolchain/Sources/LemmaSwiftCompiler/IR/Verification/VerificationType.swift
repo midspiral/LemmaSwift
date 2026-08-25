@@ -7,6 +7,7 @@ public indirect enum VerificationType: Codable, Equatable, Sendable {
   case void
   case boolean
   case boundedInteger(bits: Int, signed: Bool)
+  case genericParameter(String)
   case optional(VerificationType)
   case sequence(VerificationType)
   /// Swift's `String`. Modelled as a character sequence, which is faithful only over ASCII —

@@ -34,14 +34,17 @@ struct ContractResolver {
           bindings: context.bindings,
           returnType: context.returnType,
           permitsResult: annotation.kind == .ensures,
-          inContract: true
+          inContract: true,
+          genericParameters: context.genericParameters,
+          callableSymbolID: context.callableSymbolID
         )
         let expression = ParsedExpression.fromSpecification(specification, span: annotation.span)
-        guard let typed = expressions.resolveExpression(
-          expression,
-          expected: .boolean,
-          context: &context
-        ), types.requireType(typed.type, equals: .boolean, span: typed.span)
+        guard
+          let typed = expressions.resolveExpression(
+            expression,
+            expected: .boolean,
+            context: &context
+          ), types.requireType(typed.type, equals: .boolean, span: typed.span)
         else { continue }
         if annotation.kind == .requires {
           requires.append(typed)
@@ -61,14 +64,17 @@ struct ContractResolver {
           bindings: context.bindings,
           returnType: context.returnType,
           permitsResult: false,
-          inContract: true
+          inContract: true,
+          genericParameters: context.genericParameters,
+          callableSymbolID: context.callableSymbolID
         )
         let expression = ParsedExpression.fromSpecification(specification, span: annotation.span)
-        guard let typed = expressions.resolveExpression(
-          expression,
-          expected: .swiftInt,
-          context: &context
-        ), types.requireType(typed.type, equals: .swiftInt, span: typed.span)
+        guard
+          let typed = expressions.resolveExpression(
+            expression,
+            expected: .swiftInt,
+            context: &context
+          ), types.requireType(typed.type, equals: .swiftInt, span: typed.span)
         else { continue }
         decreases = typed
       case .extern:
@@ -78,7 +84,8 @@ struct ContractResolver {
       case .invariant, .assert, .assume:
         sink.diagnostic(
           code: "semantic.contract.unsupported-directive",
-          message: "Contract directive '\(annotation.kind.rawValue)' is outside the verified subset.",
+          message:
+            "Contract directive '\(annotation.kind.rawValue)' is outside the verified subset.",
           span: annotation.span
         )
       }

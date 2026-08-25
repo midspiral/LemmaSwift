@@ -60,6 +60,10 @@ final class NominalTable: @unchecked Sendable {
     return matches.count == 1 ? matches[0] : nil
   }
 
+  func lookupExact(_ qualifiedName: String) -> NominalType? {
+    byQualifiedName[qualifiedName]
+  }
+
   /// The qualified name a symbol ID stands for, so a receiver's type can be turned back into the
   /// prefix its methods are declared under.
   func qualifiedName(of symbolID: String) -> String? {

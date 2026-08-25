@@ -55,6 +55,30 @@ func reportsKnownUnsupportedSyntaxWithoutRejectingExtraction() throws {
 }
 
 @Test
+func identifiesExplicitGenericSpecializationAsTheUnsupportedFeature() throws {
+  let source = """
+    //@ verify
+    func use(_ value: Int) -> Int {
+      return identity<Int>(value)
+    }
+    """
+
+  let file = SwiftSourceFrontend().parse(
+    source: source,
+    sourcePath: "/repo/ExplicitSpecialization.swift",
+    moduleName: "Core"
+  )
+  let declaration = try #require(file.declarations.first { $0.name == "use" })
+  let issue = try #require(
+    declaration.eligibilityIssues.first {
+      $0.code == "eligibility.syntax.genericSpecializationExpr"
+    }
+  )
+
+  #expect(issue.message.contains("Explicit generic specialization"))
+}
+
+@Test
 func rejectsLoopDirectivesThatGovernNoLoop() {
   let source = #"""
     //@ contract Identity.

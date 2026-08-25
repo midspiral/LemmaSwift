@@ -124,6 +124,7 @@ public struct VerificationLowerer: Sendable {
     return VerificationFunction(
       symbolID: function.symbolID,
       qualifiedName: function.qualifiedName,
+      genericParameters: function.genericParameters,
       parameters: function.parameters.map {
         VerificationParameter(
           name: $0.localName,

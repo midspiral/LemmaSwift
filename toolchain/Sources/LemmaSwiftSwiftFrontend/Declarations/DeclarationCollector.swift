@@ -1,5 +1,5 @@
 // Walks one parsed Swift file and hands every declaration to DeclarationScanner.
-// swift-syntax forbids `override` in an extension, so all 17 visit hooks have to live in this one
+// swift-syntax forbids `override` in an extension, so all 20 visit hooks have to live in this one
 // file; what each of them builds lives in the scanner's siblings in this folder.
 
 import LemmaSwiftCompiler
@@ -23,10 +23,10 @@ final class DeclarationCollector: SyntaxVisitor {
 
   // MARK: - Type declarations
   //
-  // These five are the only hooks that return `.visitChildren`, because they are the only ones
-  // that can contain further declarations. Each names its own kind and generic parameters here,
-  // where the difference between them is visible; everything they share the scanner reads off
-  // the node via DeclGroupSyntax.
+  // These six declaration-group hooks return `.visitChildren` because they can contain nested
+  // declarations. The conditional-compilation hook below also visits children, but only to retain
+  // every branch as conservative namespace evidence. Each group names its own kind and generic
+  // parameters here; everything shared comes from DeclGroupSyntax.
 
   override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind {
     scanner.enterNominal(
@@ -61,9 +61,7 @@ final class DeclarationCollector: SyntaxVisitor {
       node,
       name: node.name.text,
       kind: .protocol,
-      genericParameters: node.primaryAssociatedTypeClause?.primaryAssociatedTypes.map {
-        $0.name.text
-      } ?? []
+      genericParameters: node.verificationGenericParameterNames
     )
     return .visitChildren
   }
@@ -86,6 +84,20 @@ final class DeclarationCollector: SyntaxVisitor {
     scanner.exitNominal()
   }
 
+  override func visit(_ node: ActorDeclSyntax) -> SyntaxVisitorContinueKind {
+    scanner.enterNominal(
+      node,
+      name: node.name.text,
+      kind: .actor,
+      genericParameters: node.genericParameterClause?.parameters.map { $0.name.text } ?? []
+    )
+    return .visitChildren
+  }
+
+  override func visitPost(_ node: ActorDeclSyntax) {
+    scanner.exitNominal()
+  }
+
   override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind {
     scanner.enterNominal(
       node,
@@ -98,6 +110,15 @@ final class DeclarationCollector: SyntaxVisitor {
 
   override func visitPost(_ node: ExtensionDeclSyntax) {
     scanner.exitNominal()
+  }
+
+  override func visit(_ node: IfConfigDeclSyntax) -> SyntaxVisitorContinueKind {
+    scanner.enterConditionalCompilation()
+    return .visitChildren
+  }
+
+  override func visitPost(_ node: IfConfigDeclSyntax) {
+    scanner.exitConditionalCompilation()
   }
 
   override func visit(_ node: TypeAliasDeclSyntax) -> SyntaxVisitorContinueKind {

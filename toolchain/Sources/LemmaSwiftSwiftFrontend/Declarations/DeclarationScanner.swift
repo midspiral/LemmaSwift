@@ -15,6 +15,7 @@ final class DeclarationScanner {
   let annotationAttachment: AnnotationAttachment
 
   var contexts: [DeclarationContext] = []
+  var conditionalCompilationDepth = 0
   var collectedImports: [RawImport] = []
   var collectedDeclarations: [RawDeclaration] = []
   var collectedDiagnostics: [CompilerDiagnostic] = []

@@ -24,11 +24,14 @@ struct FunctionResolver {
 
     validateIntegerRefinements(signature, body: typedBody)
 
-    guard let contract = resolveContract(of: declaration, signature: signature, parameterScope: parameterScope)
+    guard
+      let contract = resolveContract(
+        of: declaration, signature: signature, parameterScope: parameterScope)
     else { return nil }
     return TypedFunction(
       symbolID: declaration.symbolID,
       qualifiedName: declaration.qualifiedName,
+      genericParameters: signature.genericParameters,
       parameters: signature.parameters,
       returnType: signature.returnType,
       returnIntegerType: signature.returnIntegerType,
@@ -61,7 +64,8 @@ struct FunctionResolver {
 
   /// The scope both the body and the contract start from. Parameters are immutable: the
   /// subset has no `inout`, so no parameter can be assigned to.
-  private func parameterBindings(for signature: ResolvedFunctionSignature) -> [String: LocalBinding] {
+  private func parameterBindings(for signature: ResolvedFunctionSignature) -> [String: LocalBinding]
+  {
     var bindings: [String: LocalBinding] = [:]
     for parameter in signature.parameters {
       bindings[parameter.localName] = LocalBinding(
@@ -83,7 +87,9 @@ struct FunctionResolver {
       returnType: signature.returnType,
       permitsResult: false,
       inContract: false,
-      integerRefinements: signature.integerRefinements.mapValues(\.type)
+      integerRefinements: signature.integerRefinements.mapValues(\.type),
+      genericParameters: Set(signature.genericParameters),
+      callableSymbolID: signature.declaration.symbolID
     )
     // Normalization is only meaningful on a body that resolved cleanly; running it after a
     // failure would pile speculative diagnostics on top of the real one.
@@ -108,7 +114,9 @@ struct FunctionResolver {
       bindings: parameterScope,
       returnType: signature.returnType,
       permitsResult: false,
-      inContract: true
+      inContract: true,
+      genericParameters: Set(signature.genericParameters),
+      callableSymbolID: signature.declaration.symbolID
     )
     return contracts.resolveContract(declaration.annotations, context: &context)
   }
@@ -131,7 +139,8 @@ struct FunctionResolver {
       guard let matches = bindings[target], !matches.isEmpty else {
         sink.diagnostic(
           code: "semantic.type-refinement.unknown-target",
-          message: "Type refinement target '\(target)' is not a parameter, result, or local binding.",
+          message:
+            "Type refinement target '\(target)' is not a parameter, result, or local binding.",
           span: signature.integerRefinements[target]?.span
         )
         continue
@@ -139,7 +148,8 @@ struct FunctionResolver {
       for (type, span) in matches where type != .swiftInt {
         sink.diagnostic(
           code: "semantic.type-refinement.non-int",
-          message: "Type refinement target '\(target)' has Swift type \(type.displayName), not Int.",
+          message:
+            "Type refinement target '\(target)' has Swift type \(type.displayName), not Int.",
           span: span
         )
       }
@@ -169,25 +179,4 @@ struct FunctionResolver {
       }
     }
   }
-}
-
-/// One name in scope. The span is the declaration site, so a diagnostic about a later use
-/// can still point at where the name came from.
-struct LocalBinding: Sendable {
-  let type: SemanticType
-  let isMutable: Bool
-  let span: SourceSpan
-}
-
-/// The lexical scope an expression is resolved in. `permitsResult` and `inContract` are what
-/// separate contract-only syntax such as `\result` and `==>` from executable body syntax.
-struct ExpressionContext: Sendable {
-  var bindings: [String: LocalBinding]
-  let returnType: SemanticType
-  let permitsResult: Bool
-  /// True while resolving a specification — a contract clause or a loop invariant. Quantifiers
-  /// are allowed here and nowhere else.
-  var inContract: Bool
-  /// Declaration-wide LemmaScript-style refinements, consulted when their local binding appears.
-  var integerRefinements: [String: IntegerVerificationType] = [:]
 }
