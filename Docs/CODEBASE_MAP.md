@@ -297,7 +297,7 @@ Mechanical plumbing normally includes:
 
 - adding `Codable` fields or enum cases to the three IRs;
 - copying a field through `VerificationLowerer`;
-- teaching dependency, name-use, and statement-shape walkers to recurse into a new expression;
+- classifying any node-local names while canonical `directChildren` supplies structural recursion;
 - bumping schemas and round-trip expectations;
 - fixture construction that accepts a new defaulted property.
 
@@ -306,22 +306,25 @@ definition of the feature's semantics.
 
 ### Expression fan-out
 
-There is not yet one shared visitor for `VerificationExpressionKind`. Adding an expression variant
-usually requires auditing all of these:
+`VerificationExpression.directChildren` is the canonical structural traversal.
+[`DafnyVerificationAnalysis.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyVerificationAnalysis.swift)
+uses it once for called-symbol and referenced-type collection, and result-name analysis uses it for
+recursive descent. Adding an expression variant still requires auditing its semantic owners:
 
 1. [`TypedExpression.swift`](../toolchain/Sources/LemmaSwiftCompiler/IR/Typed/TypedExpression.swift)
 2. the appropriate semantic expression resolver
 3. [`VerificationLowerer+Expressions.swift`](../toolchain/Sources/LemmaSwiftCompiler/Lowering/VerificationLowerer+Expressions.swift)
-4. [`VerificationExpression.swift`](../toolchain/Sources/LemmaSwiftCompiler/IR/Verification/VerificationExpression.swift)
+4. `VerificationExpressionKind` and its `directChildren` arm in [`VerificationExpression.swift`](../toolchain/Sources/LemmaSwiftCompiler/IR/Verification/VerificationExpression.swift)
 5. [`DafnyExpressionPrinter.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyExpressionPrinter.swift)
 6. [`DafnyMethodPrinter.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyMethodPrinter.swift), for executable normalization
-7. [`DafnyDependencyGraph.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyDependencyGraph.swift), for symbols and types
-8. [`DafnyResultName.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyResultName.swift), for name capture
-9. [`DafnyStatementShapes.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyStatementShapes.swift), for method-call propagation
+7. [`DafnyResultName.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyResultName.swift), only when the node itself introduces a Dafny-visible name
 
-Compiler exhaustiveness catches some missed sites, but grouped switch arms can compile while
-silently omitting new child expressions. Treat this list as a review checklist until traversal is
-centralized.
+Dependency discovery and statement-shape propagation no longer need node-by-node recursion edits.
+The compiler makes `directChildren` exhaustive, and
+[`VerificationExpressionTraversalTests.swift`](../toolchain/Tests/LemmaSwiftCompilerTests/VerificationExpressionTraversalTests.swift)
+pins every current variant and its canonical child order;
+[`DafnyExpressionAnalysisTests.swift`](../toolchain/Tests/LemmaSwiftDafnyTests/DafnyExpressionAnalysisTests.swift)
+pins the shared node-local call and recursive type collection.
 
 ### Raw-value enums as a concrete trace
 
@@ -455,8 +458,9 @@ everywhere. `README` should summarize and link; `SUBSET` owns the acceptance bou
 
 The map should make the existing debt visible rather than disguise it:
 
-- Verification-expression traversal is duplicated across several backend files. A shared visitor
-  would reduce feature fan-out and missed-child risk.
+- Structural Verification-expression traversal is centralized, but reconstructive transforms such
+  as executable normalization still require an exhaustive semantic switch. A future shared mapper
+  could reduce that boilerplate without hiding evaluation-order decisions.
 - [`SequenceAccessResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Expressions/SequenceAccessResolver.swift)
   now resolves general member access such as enum `.rawValue`; its name understates its role.
 - `SemanticResolverEngine` coordinates nominal discovery as well as the whole pass. Focused

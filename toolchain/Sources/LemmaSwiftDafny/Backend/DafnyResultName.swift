@@ -129,55 +129,24 @@ extension Array where Element == VerificationExpression {
 
 extension VerificationExpression {
   fileprivate func usesDafnyName(_ name: String, callableNames: [String: String]) -> Bool {
+    let ownsName: Bool
     switch kind {
-    case .booleanLiteral, .integerLiteral, .nilLiteral, .result, .stringLiteral,
-      .characterLiteral:
-      return false
+    case .booleanLiteral, .integerLiteral, .nilLiteral, .result, .stringLiteral, .characterLiteral,
+      .sequenceLiteral, .unary, .binary, .sequenceCount, .subscriptAccess, .fieldAccess, .text,
+      .dictionaryLiteral, .setLiteral, .dictionaryLookup, .dictionaryKeys, .collectionContains,
+      .conditional:
+      ownsName = false
     case .variable(let variable):
-      return variable == name
-    case .sequenceLiteral(let elements), .setLiteral(let elements),
-      .text(_, let elements):
-      return elements.usesDafnyName(name, callableNames: callableNames)
-    case .unary(_, let operand), .sequenceCount(let operand), .dictionaryKeys(let operand):
-      return operand.usesDafnyName(name, callableNames: callableNames)
-    case .binary(_, let left, let right, _, _),
-      .subscriptAccess(let left, let right),
-      .collectionContains(let left, let right):
-      return left.usesDafnyName(name, callableNames: callableNames)
-        || right.usesDafnyName(name, callableNames: callableNames)
-    case .conditional(let condition, let thenValue, let elseValue):
-      return condition.usesDafnyName(name, callableNames: callableNames)
-        || thenValue.usesDafnyName(name, callableNames: callableNames)
-        || elseValue.usesDafnyName(name, callableNames: callableNames)
-    case .call(let symbolID, _, let arguments):
-      return callableNames[symbolID] == name
-        || arguments.usesDafnyName(name, callableNames: callableNames)
-    case .quantifier(_, let binder, _, let body):
-      return binder == name || body.usesDafnyName(name, callableNames: callableNames)
-    case .fieldAccess(let base, _):
-      return base.usesDafnyName(name, callableNames: callableNames)
-    case .enumRawValue(let base, let cases):
-      return base.usesDafnyName(name, callableNames: callableNames)
-        || cases.contains { DafnyIdentifier.mangled($0.constructorName) == name }
-    case .rawEnumInitialization(let rawValue, let cases):
-      return rawValue.usesDafnyName(name, callableNames: callableNames)
-        || cases.contains { DafnyIdentifier.mangled($0.constructorName) == name }
-    case .sequenceQuantifier(_, let sequence, let binder, let body):
-      return binder == name
-        || sequence.usesDafnyName(name, callableNames: callableNames)
-        || body.usesDafnyName(name, callableNames: callableNames)
-    case .constructor(let constructor, let arguments):
-      return DafnyIdentifier.mangled(constructor) == name
-        || arguments.usesDafnyName(name, callableNames: callableNames)
-    case .dictionaryLiteral(let entries):
-      return entries.contains {
-        $0.key.usesDafnyName(name, callableNames: callableNames)
-          || $0.value.usesDafnyName(name, callableNames: callableNames)
-      }
-    case .dictionaryLookup(let dictionary, let key, let fallback):
-      return dictionary.usesDafnyName(name, callableNames: callableNames)
-        || key.usesDafnyName(name, callableNames: callableNames)
-        || fallback?.usesDafnyName(name, callableNames: callableNames) == true
+      ownsName = variable == name
+    case .call(let symbolID, _, _):
+      ownsName = callableNames[symbolID] == name
+    case .quantifier(_, let binder, _, _), .sequenceQuantifier(_, _, let binder, _):
+      ownsName = binder == name
+    case .constructor(let constructor, _):
+      ownsName = DafnyIdentifier.mangled(constructor) == name
+    case .enumRawValue(_, let cases), .rawEnumInitialization(_, let cases):
+      ownsName = cases.contains { DafnyIdentifier.mangled($0.constructorName) == name }
     }
+    return ownsName || directChildren.usesDafnyName(name, callableNames: callableNames)
   }
 }
