@@ -86,6 +86,10 @@ public indirect enum TypedExpressionKind: Codable, Equatable, Sendable {
     binderType: IntegerVerificationType,
     body: TypedExpression
   )
+  /// One value selected by a condition. Dafny's `if condition then thenValue else elseValue`
+  /// expression is the identical construct, so selection lowers with no obligation of its own.
+  case conditional(
+    condition: TypedExpression, thenValue: TypedExpression, elseValue: TypedExpression)
 }
 
 public enum TypedUnaryOperator: String, Codable, Equatable, Sendable {

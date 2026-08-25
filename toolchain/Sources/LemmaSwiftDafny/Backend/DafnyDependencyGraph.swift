@@ -191,6 +191,8 @@ extension VerificationExpression {
     case .binary(_, let left, let right, _, _), .subscriptAccess(let left, let right),
       .collectionContains(let left, let right):
       left.calledSymbolIDs.union(right.calledSymbolIDs)
+    case .conditional(let condition, let thenValue, let elseValue):
+      condition.calledSymbolIDs.union(thenValue.calledSymbolIDs).union(elseValue.calledSymbolIDs)
     case .call(let symbolID, _, let arguments):
       arguments.calledSymbolIDs.union([symbolID])
     case .quantifier(_, _, _, let body):
@@ -223,6 +225,8 @@ extension VerificationExpression {
     case .binary(_, let left, let right, _, _), .subscriptAccess(let left, let right),
       .collectionContains(let left, let right):
       result += left.allTypes + right.allTypes
+    case .conditional(let condition, let thenValue, let elseValue):
+      result += condition.allTypes + thenValue.allTypes + elseValue.allTypes
     case .call(_, _, let arguments):
       result += arguments.flatMap(\.allTypes)
     case .quantifier(_, _, _, let body):

@@ -129,6 +129,8 @@ private extension VerificationExpression {
       .subscriptAccess(let left, let right),
       .collectionContains(let left, let right):
       left.calledSymbolIDs.union(right.calledSymbolIDs)
+    case .conditional(let condition, let thenValue, let elseValue):
+      condition.calledSymbolIDs.union(thenValue.calledSymbolIDs).union(elseValue.calledSymbolIDs)
     case .call(let symbolID, _, let arguments):
       arguments.calledSymbolIDs.union([symbolID])
     case .quantifier(_, _, _, let body):

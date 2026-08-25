@@ -12,7 +12,7 @@ issue visible beside LemmaSwift's subset and roadmap.
 | LS-03 | Intentional design | A contract that still needs proving lives on a companion lemma, so a function call does not automatically gain that unproved fact. | Prove and invoke the companion lemma explicitly; the case study does so for two tag helpers. |
 | LS-04 | Fixed 2026-08-23 | A public custom initializer disqualified structural constructor lowering, while Swift's synthesized memberwise initializer is internal across targets. | LemmaSwift admits hand-written memberwise initializers only when complete initializer-set analysis proves that the field-label call has structural semantics; factories are no longer needed for cross-module construction. |
 | LS-05 | Medium | `helper(value, label: value)` failed specification parsing; omitting the label then failed semantic resolution as a missing Swift argument label. | Give specification-visible helpers `_` external parameter labels. |
-| LS-06 | Medium | Conditional `?:` expressions were rejected in both annotations and verified Swift bodies. | Explicit returning branches plus paired implication postconditions. |
+| LS-06 | Fixed 2026-08-24 | Conditional `?:` expressions were rejected in both annotations and verified Swift bodies. | `condition ? a : b` now lowers in bodies and specifications alike, emitting Dafny's `if condition then a else b`. |
 | LS-07 | Medium | Generic `setAt<T>` / `removeAt<T>` helpers from LemmaScript cannot be verified. | Specialize take, template, and replay-sequence helpers, multiplying annotations and logical slots. |
 | LS-08 | Medium | Verified `String` is ASCII-only for sound Swift/Dafny equality and count semantics. | Store arbitrary user labels/tags as UTF-8 `[UInt8]`; treat encoding validity as UI-boundary trust. |
 | LS-09 | Medium | No `Set`, `Dictionary`, generic collection algorithms, property-path mutation, or general array mutation in the subset. | Indexed local-append loops; unique display-key discovery remains in unverified UI code. |
@@ -30,7 +30,8 @@ issue visible beside LemmaSwift's subset and roadmap.
 3. ~~Permit structural public initializers, or generate a verified/public constructor
    boundary.~~ Done — see Resolved: LS-04.
 4. Attach every annotation and proof-slot diagnostic to the owning Swift source span.
-5. Add conditional expressions and generic sequence helpers before broader collection support.
+5. ~~Add conditional expressions~~ (done — see Resolved: LS-06) and generic sequence helpers
+   before broader collection support.
 6. Stabilize or document the generated proof-config layout used by audit automation.
 
 ## Successful stress result
@@ -75,6 +76,22 @@ overload that can accept the field-label call remains a possible owner even when
 parameter list has additional labels. An extension initializer whose parameter shape cannot
 accept that call does not suppress construction. Public factory functions remain valid style but
 are no longer required.
+
+## Resolved: LS-06
+
+LS-06 was fixed on 2026-08-24. `condition ? thenValue : elseValue` is one Parsed expression that
+both surfaces reach: a Swift body lowers Swift's ternary from the folded syntax tree, and the
+specification dialect folds `? :` between implication and disjunction — `p ==> a ? b : c` reads
+the conditional as the consequent, `a || b ? c : d` reads the disjunction as the condition, and a
+trailing conditional folds to the right, the grouping TypeScript gives the same text. The
+condition must be Bool, the branches must agree on one type, and selection itself carries no
+proof obligation: choosing between two already-checked values cannot trap.
+
+Emission is Dafny's identical construct, `if condition then thenValue else elseValue`. In a
+method, a branch that needs statement-form work (a call to a loop-bearing callable) becomes a
+guarded temporary — the same shape as short-circuit `&&`/`||` — so only the taken branch's calls
+execute, preserving Swift's evaluation order. The paired-implication workaround remains valid
+style; it is no longer required.
 
 ## Clarified: LS-03 is intentional
 

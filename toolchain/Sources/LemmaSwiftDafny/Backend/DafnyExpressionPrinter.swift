@@ -96,6 +96,11 @@ struct DafnyExpressionPrinter {
     case .binary(let operation, let left, let right, _, _):
       return try render(operation, left: left, right: right)
 
+    case .conditional(let condition, let thenValue, let elseValue):
+      // Dafny's conditional expression, parenthesised like every composite here: its else-arm
+      // extends as far right as it can, which would otherwise capture a following operator.
+      return "(if \(try render(condition)) then \(try render(thenValue)) else \(try render(elseValue)))"
+
     case .quantifier(let quantifier, let binder, let binderType, let body):
       // Parenthesised because Dafny's `::` extends as far right as it can, which would otherwise
       // swallow a following conjunct.

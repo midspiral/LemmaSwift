@@ -145,6 +145,10 @@ extension VerificationExpression {
       .collectionContains(let left, let right):
       return left.usesDafnyName(name, callableNames: callableNames)
         || right.usesDafnyName(name, callableNames: callableNames)
+    case .conditional(let condition, let thenValue, let elseValue):
+      return condition.usesDafnyName(name, callableNames: callableNames)
+        || thenValue.usesDafnyName(name, callableNames: callableNames)
+        || elseValue.usesDafnyName(name, callableNames: callableNames)
     case .call(let symbolID, _, let arguments):
       return callableNames[symbolID] == name
         || arguments.usesDafnyName(name, callableNames: callableNames)

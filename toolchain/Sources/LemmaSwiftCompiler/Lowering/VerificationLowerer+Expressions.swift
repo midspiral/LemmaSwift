@@ -95,6 +95,13 @@ extension VerificationLowerer {
     case .fieldAccess(let base, let field):
       guard let loweredBase = lower(base, diagnostics: &diagnostics) else { return nil }
       return .fieldAccess(base: loweredBase, field: field)
+    case .conditional(let condition, let thenValue, let elseValue):
+      guard let loweredCondition = lower(condition, diagnostics: &diagnostics),
+        let loweredThen = lower(thenValue, diagnostics: &diagnostics),
+        let loweredElse = lower(elseValue, diagnostics: &diagnostics)
+      else { return nil }
+      return .conditional(
+        condition: loweredCondition, thenValue: loweredThen, elseValue: loweredElse)
     case .call(let call):
       return lowerCall(call, diagnostics: &diagnostics)
     }
