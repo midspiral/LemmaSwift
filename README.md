@@ -87,7 +87,9 @@ also refused until the frontend carries compiler-resolved declaration identities
 cannot exclude imported or implicit-standard-library competitors. Generic verification requires a
 source bundle with no explicit imports, attributes, or freestanding declaration macros. An
 imperative generic `//@ pure` helper still needs the logical-body proof-workspace edit required by
-the `function by method` shape above.
+the `function by method` shape above. See
+[DESIGN_GENERIC_FREE_FUNCTIONS.md](DESIGN_GENERIC_FREE_FUNCTIONS.md) for the implemented/missing
+status and the constraint roadmap.
 
 Enums whose cases carry verified associated-value types are verified as Dafny datatypes, and
 exhaustive Swift `switch` statements are verified as Dafny matches. Contextual and qualified case
@@ -122,6 +124,7 @@ done about each.
 | [SEMANTIC_TRANSLATION.md](Docs/SEMANTIC_TRANSLATION.md) | first principles, and how Swift becomes Dafny |
 | [SUBSET.md](Docs/SUBSET.md) | what can be verified today, and what is refused |
 | [ANNOTATIONS.md](Docs/ANNOTATIONS.md) | every `//@` directive and the specification dialect |
+| [DESIGN_GENERIC_FREE_FUNCTIONS.md](DESIGN_GENERIC_FREE_FUNCTIONS.md) | implemented generic declaration support, missing constraints/calls, and staged design |
 | [TALKTIMER_PAIN_POINTS.md](Docs/TALKTIMER_PAIN_POINTS.md) | friction register from the 17-action Talk Timer case study |
 | [GEN.md](GEN.md) | generation roadmap and current implementation status |
 

@@ -31,7 +31,9 @@ issue visible beside LemmaSwift's subset and roadmap.
 3. ~~Permit structural public initializers, or generate a verified/public constructor
    boundary.~~ Done — see Resolved: LS-04.
 4. Attach every annotation and proof-slot diagnostic to the owning Swift source span.
-5. Add conditional expressions; generic sequence helpers are done — see Resolved: LS-07.
+5. Add conditional expressions; standalone unconstrained generic sequence-helper declarations are
+   supported, while generic calls and constraints remain deferred — see Resolved: LS-07 and
+   [DESIGN_GENERIC_FREE_FUNCTIONS.md](../DESIGN_GENERIC_FREE_FUNCTIONS.md).
 6. Stabilize or document the generated proof-config layout used by audit automation.
 
 ## Successful stress result
@@ -102,6 +104,9 @@ emits the function and its companion lemma with native Dafny `<T>` parameters. T
 therefore verify one `setAt<T>` and one `removeAt<T>` instead of specializing their proofs for every
 action payload. Swift-source calls to generic verified helpers remain fail-closed until the
 frontend carries compiler-resolved declaration identities.
+
+The exact implemented/missing status and the design sequence for constraints are maintained in
+[DESIGN_GENERIC_FREE_FUNCTIONS.md](../DESIGN_GENERIC_FREE_FUNCTIONS.md).
 
 The admission is deliberately parametric. Every type parameter must occur in a value parameter;
 constraints, parameter packs, `where` requirements, generic methods and initializers, generic

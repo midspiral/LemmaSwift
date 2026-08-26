@@ -100,6 +100,9 @@ are refused rather than erased.
 
 ### 2.1 Unconstrained generic free functions
 
+The dedicated [generic free-function design](../DESIGN_GENERIC_FREE_FUNCTIONS.md) records the
+implemented status, missing capabilities, invariants, and staged plan for constraints and calls.
+
 LemmaSwift admits one parametric declaration shape: an unconstrained free function selected with
 `//@ verify`. Its ordered type parameters survive as scoped type variables through Raw, Typed, and
 Verification IR and become bare Dafny parameters:

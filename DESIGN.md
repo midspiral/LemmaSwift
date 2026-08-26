@@ -2,8 +2,9 @@
 
 How the toolchain is built and why it is built that way. This describes the design as
 implemented on the current tree, with `file` citations you can follow. The forward-looking
-generation roadmap lives in [GEN.md](GEN.md), and the checked-integer design audit lives in
-[DESIGN_SWIFT_CHECKED.md](DESIGN_SWIFT_CHECKED.md). The older
+generation roadmap lives in [GEN.md](GEN.md), the checked-integer design audit lives in
+[DESIGN_SWIFT_CHECKED.md](DESIGN_SWIFT_CHECKED.md), and the generic declaration boundary lives in
+[DESIGN_GENERIC_FREE_FUNCTIONS.md](DESIGN_GENERIC_FREE_FUNCTIONS.md). The older
 [engineering plan](Docs/LEMMA_SWIFT_DAFNY_PLAN.md) is retained as historical context only.
 
 Verified against the working tree on 2026-08-23. Local Swift 6.1.2, Dafny 4.11.0
@@ -256,7 +257,9 @@ Key semantic commitments:
   computes and validates the complete case/value bijection. `.rawValue` is a total projection and
   `Enum(rawValue:)` is a finite failable lookup; neither operation permits an integer that is not
   one of the enum's constructors to masquerade as an enum value.
-- **A generic type parameter is declaration-scoped and opaque.** An unconstrained generic is
+- **A generic type parameter is declaration-scoped and opaque.** The detailed boundary and roadmap
+  are maintained in [DESIGN_GENERIC_FREE_FUNCTIONS.md](DESIGN_GENERIC_FREE_FUNCTIONS.md). An
+  unconstrained generic is
   admitted only on a verified free function, and every type parameter must occur in a value
   parameter so generated Dafny companion calls can infer it. Swift-source calls to generic
   declarations are refused until the frontend carries compiler-resolved identities; syntax-only

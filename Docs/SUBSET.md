@@ -15,7 +15,9 @@ rejected with a source location and a reason — the toolchain never approximate
 
 A declaration is verified when it carries `//@ verify`. Without it a contract is documentation.
 
-An admitted generic declaration is an unconstrained verified free function such as
+The detailed status and roadmap are in
+[DESIGN_GENERIC_FREE_FUNCTIONS.md](../DESIGN_GENERIC_FREE_FUNCTIONS.md). An admitted generic
+declaration is an unconstrained verified free function such as
 `func setAt<Element>(_ values: [Element], _ index: Int, _ value: Element) -> [Element]`. Every
 type parameter must occur in a value parameter, which lets the generated Dafny companion call infer
 it. The type parameter is otherwise opaque: code may move, store, return, append, or subscript its

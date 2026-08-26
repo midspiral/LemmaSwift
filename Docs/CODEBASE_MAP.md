@@ -8,8 +8,9 @@ questions:
 3. Which edits are semantic decisions, and which are mechanical plumbing?
 
 For the reasons behind the architecture, read [DESIGN.md](../DESIGN.md). For the exact supported
-language, read [SUBSET.md](SUBSET.md). This map describes the current working tree and was checked
-against it on 2026-08-24.
+language, read [SUBSET.md](SUBSET.md). The generic declaration boundary and its staged roadmap live
+in [DESIGN_GENERIC_FREE_FUNCTIONS.md](../DESIGN_GENERIC_FREE_FUNCTIONS.md). This map describes the
+current working tree and was checked against it on 2026-08-25.
 
 ## The five-minute version
 
@@ -155,12 +156,13 @@ public facade. [`SemanticResolverEngine`](../toolchain/Sources/LemmaSwiftCompile
 owns the ordered resolution pass:
 
 1. Validate Raw schema versions and adopt frontend diagnostics.
-2. Compute verification reachability from `//@ verify` roots.
-3. Register nominal stubs so recursive type names can resolve.
-4. Complete structs and enums.
-5. Predeclare function signatures and register callable names.
-6. Resolve contracts and bodies.
-7. Return no `TypedModule` if any error exists.
+2. Apply module-wide generic macro and import boundaries.
+3. Compute verification reachability from `//@ verify` roots.
+4. Register nominal stubs so recursive type names can resolve.
+5. Complete structs and enums.
+6. Predeclare function signatures and register callable names.
+7. Resolve contracts and bodies.
+8. Return no `TypedModule` if any error exists.
 
 The engine delegates nominal registration and completion to
 [`NominalDeclarationStubs.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/NominalDeclarationStubs.swift),
@@ -465,6 +467,7 @@ passing gate. It identifies large files and functions that make ownership harder
 | [README.md](../README.md) | What is LemmaSwift and how do I run it? |
 | this map | Where does the code live and how does a change propagate? |
 | [DESIGN.md](../DESIGN.md) | Why is the architecture shaped this way, and what invariants protect soundness? |
+| [DESIGN_GENERIC_FREE_FUNCTIONS.md](../DESIGN_GENERIC_FREE_FUNCTIONS.md) | What generic declaration support exists, what remains missing, and what must land before constraints? |
 | [SUBSET.md](SUBSET.md) | What Swift is accepted or refused today? |
 | [SEMANTIC_TRANSLATION.md](SEMANTIC_TRANSLATION.md) | What mathematical meaning is assigned to admitted Swift? |
 | [ANNOTATIONS.md](ANNOTATIONS.md) | How are contracts and proof directives written? |
