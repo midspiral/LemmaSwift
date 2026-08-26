@@ -113,6 +113,7 @@ done about each.
 | [SUBSET.md](Docs/SUBSET.md) | what can be verified today, and what is refused |
 | [ANNOTATIONS.md](Docs/ANNOTATIONS.md) | every `//@` directive and the specification dialect |
 | [TALKTIMER_PAIN_POINTS.md](Docs/TALKTIMER_PAIN_POINTS.md) | friction register from the 17-action Talk Timer case study |
+| [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md) | proposed Swift generic semantics, Swift–Dafny mismatches, and staged support boundary |
 | [GEN.md](GEN.md) | generation roadmap and current implementation status |
 
 ## Commands

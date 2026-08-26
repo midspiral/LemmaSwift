@@ -506,6 +506,12 @@ arithmetic helpers remain the selected baseline, not merely a compatibility shap
 [design audit](../DESIGN_SWIFT_CHECKED.md) records the permanent validation matrix and the concrete
 coverage and usability issues still to fix before reconsidering that representation.
 
+Generic callables selected for proof or admitted as reachable externs are currently rejected
+before a successful Typed module is produced; unrelated unselected generic source can coexist.
+[DESIGN_SWIFT_GENERICS.md](../DESIGN_SWIFT_GENERICS.md) defines the proposed translation and, in
+particular, why Swift constraints, conformances, equality, and subtyping cannot be inferred from
+similarly spelled Dafny constructs.
+
 [GEN.md](../GEN.md) sequences that hardening and the later subset expansion. The toolchain is
 unreleased, so generated files, IR schemas, and manifests may change directly when evidence
 supports a better translation; reference documentation and checked-in examples change with it.

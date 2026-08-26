@@ -9,7 +9,7 @@ questions:
 
 For the reasons behind the architecture, read [DESIGN.md](../DESIGN.md). For the exact supported
 language, read [SUBSET.md](SUBSET.md). This map describes the current working tree and was checked
-against it on 2026-08-24.
+against it on 2026-08-25.
 
 ## The five-minute version
 
@@ -363,6 +363,7 @@ backend coverage.
 | executable expression syntax | `BodyLowerer+Expressions.swift` | Raw expression, semantic expression resolver, both later IRs, backend walkers |
 | statement/control-flow syntax | `BodyLowerer+Statements.swift` or `BodyLowerer+Switch.swift` | statement resolver, lowerer, method printer, end-to-end verification |
 | supported type | `TypeReferenceBuilder` and `SemanticTypeResolver` | both type IRs, `DafnyType`, datatype validity, checked bounds |
+| generic declaration or constraint | signature extraction and declaration eligibility | compiler binding, semantic types, both later IRs, Dafny signatures/witnesses, adversarial tests, `DESIGN_SWIFT_GENERICS.md` |
 | call/overload behavior | `CallableTable`, signature and expression resolvers | reachability, dependency graph, label tests |
 | struct or enum meaning | `SemanticResolverEngine`, `NominalTable`, focused resolver/analyzer | datatype IRs, equality, construction, backend datatype emission |
 | integer semantics | `VerificationIntegerModel`, operator resolvers, lowerer | Dafny prelude/type validity, both profiles, `SEMANTIC_TRANSLATION.md` |
@@ -446,6 +447,7 @@ passing gate. It identifies large files and functions that make ownership harder
 | [SEMANTIC_TRANSLATION.md](SEMANTIC_TRANSLATION.md) | What mathematical meaning is assigned to admitted Swift? |
 | [ANNOTATIONS.md](ANNOTATIONS.md) | How are contracts and proof directives written? |
 | [DESIGN_SWIFT_CHECKED.md](../DESIGN_SWIFT_CHECKED.md) | What evidence supports the checked-integer model? |
+| [DESIGN_SWIFT_GENERICS.md](../DESIGN_SWIFT_GENERICS.md) | What generic semantics are proposed, where Swift and Dafny differ, and what remains unimplemented? |
 | [GEN.md](../GEN.md) | What is implemented, what comes next, and how does LemmaScript alignment guide it? |
 | [TALKTIMER_PAIN_POINTS.md](TALKTIMER_PAIN_POINTS.md) | What did the Talk Timer case study expose? |
 | [LEMMA_SWIFT_DAFNY_PLAN.md](LEMMA_SWIFT_DAFNY_PLAN.md) | Historical context only; its old state snapshots are not current requirements |

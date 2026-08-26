@@ -14,6 +14,10 @@ rejected with a source location and a reason — the toolchain never approximate
 | protocol requirements marked `//@ extern` | generics |
 
 A declaration is verified when it carries `//@ verify`. Without it a contract is documentation.
+Generic callables selected for proof or admitted as reachable externs remain rejected on `main`;
+unrelated unselected generic source can coexist.
+[DESIGN_SWIFT_GENERICS.md](../DESIGN_SWIFT_GENERICS.md) separates the narrow declaration prototype
+from future constraints, calls, and generic owners.
 
 ## Types
 
