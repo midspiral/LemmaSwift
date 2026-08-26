@@ -5,35 +5,54 @@ verification capability. It defines the semantic target before generic verificat
 [PR #15](https://github.com/midspiral/LemmaSwift/pull/15) is prototype evidence for one narrow
 stage, not the current product boundary.
 
-## 1. Decision
+## 1. Problem statement
 
-LemmaSwift must not assume that a Swift generic relationship is preserved merely because Dafny
-accepts similar angle-bracket syntax. Swift and Dafny have different rules for subtyping,
-conformance, equality, variance, ownership, reference identity, and type inference.
+“Generic support” is not one feature. LemmaSwift must solve three independent proof problems:
 
-The governing rule is:
+| Problem | Swift example | Missing evidence or representation |
+|---|---|---|
+| **P1 — Declaration polymorphism** | `func identity<T>(_ value: T) -> T` | Scope an opaque caller-chosen type through semantic analysis, both IRs, and Dafny; prove the body once for every admitted `T`. |
+| **P2 — Call binding and instantiation** | `identity(1)` | Preserve the exact overload, `T ↦ Int` substitution, implicit conversions, and conformance evidence selected by Swift. |
+| **P3 — Constrained semantics** | `func same<T: Equatable>(_ a: T, _ b: T) -> Bool` | Represent permitted operations, abstract or resolved conformance evidence supplying them, associated types, dependent requirements, and any laws the proof uses. |
+
+Solving P1 does not solve P2 or P3. PR #15 prototypes only P1 for standalone,
+source-unconstrained free-function declarations; it deliberately rejects Swift call sites and
+constraints. Its `setAt<T>` / `removeAt<T>` proofs establish parametric declarations, not callable
+generic APIs. Generic owners, opaque/existential types, packs, and cross-module use compose these
+problems and remain later work.
+
+## 2. Fundamental differences between Swift and Dafny
+
+Both languages spell a type parameter as `<T>`, but that syntax is their only simple overlap.
+
+| Dimension | Swift | Dafny | Translation consequence |
+|---|---|---|---|
+| Type parameter | Caller-chosen; bare parameters normally carry implicit `Copyable` | A backend type parameter with Dafny characteristics | Native `<T>` is sound only for genuinely parametric, copy-insensitive code. |
+| Constraints | Protocol, superclass, composition, same-type, and associated-type requirements | Characteristics restrict type parameters; traits and subset types are separate backend mechanisms | Preserve Swift requirements as type facts and conformance evidence, never value-level `requires`. |
+| Conformance and dispatch | Generic bodies consume abstract requirement evidence; calls supply forwarded abstract evidence or resolved concrete, conditional, or inherited evidence | No automatic representation of Swift witness selection or default implementations | Carry structured conformance evidence and its dependent conformances. |
+| Equality | `T: Equatable` dispatches through the conformance-provided, possibly custom `==` | `T(==)` only enables Dafny runtime equality | Never translate `Equatable` to `(==)` or silently use Dafny equality. |
+| Subtyping and conversions | Includes inheritance, existential erasure, optional injection, special collection rules, and function variance; the documented relation is not always transitive | Uses its own class/trait, subset, and declared-variance rules | Preserve each compiler-selected Swift conversion explicitly or reject it. |
+| Variance | Comes from specific Swift conversion rules | `+`, `-`, `*`, and `!` describe Dafny variance and cardinality | Start invariant; choose Dafny cardinality from the encoded representation, not Swift syntax. |
+| Opaque and existential types | Parameter `some P` is caller-chosen sugar; result `some P` is implementation-chosen; `any P` stores a runtime-selected type and conformance | A plain type parameter or trait does not preserve those quantifiers and packages | Model each separately; initially reject all three constrained forms. |
+| Inference | Swift jointly selects overloads, substitutions, witnesses, and conversions | Dafny performs independent backend inference | Dafny or LemmaSwift re-inference is not evidence about a Swift call. |
+| Ownership | `Copyable`, `~Copyable`, borrowing, consuming, `inout`, and exclusivity | `(0)` and `(!new)` concern initialization and allocation-state dependence | Admit only implicit-`Copyable`, ownership-insensitive use initially. |
+
+The central mismatch is therefore: **Swift subtyping and capabilities are not automatically
+conserved in Dafny**. Similar syntax cannot justify a proof about the Swift program.
+
+## 3. Design rule and translation flow
 
 > Unless a construct is a closed, separately modeled primitive, preserve every compiler-selected
 > reference, requirement, conformance, substitution, and conversion explicitly. If Verification IR
 > cannot express required evidence faithfully, LemmaSwift rejects the declaration or reference.
 
-Non-negotiable invariants:
+Consequently, source spellings never replace required identities; constraints never become Dafny
+value predicates; calls never use a second inference engine; and missing or stale required evidence
+prevents a successful Typed module.
 
-- source spellings never substitute for required compiler binding identities;
-- generic requirements are compile-time type facts, never Dafny value-level preconditions;
-- protocol capabilities use compiler-resolved conformance evidence, never backend characteristics;
-- source calls use compiler-selected substitutions and conversions, never LemmaSwift re-inference;
-- missing, stale, or unsupported required evidence prevents a successful Typed module.
-
-The first admission is therefore deliberately small: standalone, source-unconstrained generic free
-functions whose type parameters are used opaquely. (Swift's implicit constraints, including
-`Copyable`, still apply.) Generic calls, explicit bounds, and generic owners need more than a
-textual `T` before they can support a Swift-semantics proof claim.
-
-## 2. Translation flow
-
-A flowchart is more useful than a sequence diagram here: generic translation is a static evidence
-pipeline, not a runtime conversation between objects. This is the target pipeline from Stage 3:
+Stage 2 admits only opaque transport and a closed set of modeled sequence operations, while barring
+calls, imports, macros, overloads, ambiguous owners, explicit constraints, and ownership features.
+The target pipeline for binding-dependent support begins in Stage 3:
 
 ```mermaid
 flowchart TD
@@ -47,46 +66,10 @@ flowchart TD
   V -->|"unfaithful Dafny model"| R
 ```
 
-Stage 2 takes a narrower syntax-only path: opaque transport and a closed set of modeled sequence
-operations, with calls, imports, macros, overloads, and ambiguous owners barred. Calls and
-constraints require the binding artifact, which records the compiler and flags, active branches,
-macros, imports, declaration identities, selected overloads and members, substitutions,
-conversions, and conformance evidence. Those inputs become proof-freshness inputs. Syntax-only
-name lookup is never a fallback for a feature whose semantics depend on compiler binding.
-
-## 3. Swift and Dafny are not the same generic system
-
-Swift bounds are written with forms such as `<T: Foo>` and `where C.Element: Foo`; superclass,
-protocol-composition, and same-type requirements are also available. Swift separately models
-caller-chosen constrained parameters, opaque `some Foo` types, and runtime-boxed `any Foo`
-existentials. Those distinctions must remain explicit in the translation.
-
-| Swift meaning | Tempting Dafny encoding | Design decision |
-|---|---|---|
-| Source-unconstrained `T` in a pure pass-through function | Dafny `<T>` | Near match only while `T` remains opaque and the body observes no unsupported capability. |
-| A same-type requirement such as `C.Element == D.Element` | A Boolean `requires` or axiom | Canonicalize both dependent projections as one type term. Type equality is not a value proposition. |
-| `T: P` | Dafny trait, subset type, or predicate | None is equivalent. Carry abstract requirement evidence, later instantiated with a resolved concrete or conditional conformance. |
-| `T: Equatable` | Dafny `T(==)` | Refused. `(==)` permits Dafny runtime equality; it does not denote Swift's conformance-provided, possibly custom, `==`. |
-| `T: SomeClass` | Dafny trait extension | Deferred with classes: Swift reference identity, inheritance, overriding, and dispatch need a dedicated model. |
-| Associated type `C.Element` | A second unrelated type parameter | Represent a dependent type term and bind it through the conformance evidence. |
-| Parameter-position `some P` | A fixed hidden Dafny type | This is caller-chosen unnamed generic sugar; it still needs modeled constraint evidence. |
-| Result/property `some P` | An unconstrained Dafny type parameter | Deferred. Swift fixes one hidden underlying type expression per boundary, instantiated by enclosing generic arguments; a function type parameter is caller-chosen. |
-| `any P` | A Dafny trait reference | Deferred. Swift boxes a runtime-chosen value plus conformance evidence, including value types. |
-| Swift subtype/conversion relation | Reuse Dafny subtyping | Never assumed. Swift includes inheritance, existential erasure, optional injection, special collection rules, and function variance; its documented subtype relation is not always transitive. |
-| Generic constructor variance | Copy Dafny variance/cardinality markers | Start invariant and choose Dafny cardinality independently from the encoded representation. Neither proves a Swift conversion. |
-| `~Copyable`, borrowing, consuming, and ownership rules | Dafny `(0)` or `(!new)` | Refused initially. Stage 2 permits only copy-insensitive opaque use under Swift's normal implicit `Copyable` bound; Dafny's characteristics mean different things. |
-| Conditional or imported conformance | A globally available axiom | Require a versioned verified summary or record explicit trust; otherwise reject. |
-
-The central concern is correct: **Swift subtyping is not automatically conserved in Dafny**. An
-accepted conversion must arrive from the pinned Swift compiler as a bound conversion node, and its
-Dafny lowering must preserve the relevant value, identity, and dispatch behavior.
-Initially, every parameterized nominal is treated invariantly unless a compiler-bound, specifically
-modeled conversion says otherwise; without one, only exact canonical types are accepted.
-
-Dafny subset types are value sets restricted by predicates; they are not Swift protocol
-conformances. Dafny traits are reference-type supertypes that classes and traits extend; Swift
-protocols can be adopted by structs and enums and select requirement implementations. These are
-different mechanisms despite similar interface vocabulary.
+The binding artifact records the compiler and flags, active branches, macro expansion, imports,
+declaration/reference identities, selected overloads and members, substitutions, conversions, and
+conformance evidence. Those inputs become proof-freshness inputs; syntax-only lookup is never a
+fallback for binding-dependent semantics.
 
 ## 4. Proposed backend-neutral model
 
