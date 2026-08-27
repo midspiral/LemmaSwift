@@ -101,7 +101,8 @@ are refused rather than erased.
 ### 2.1 Unconstrained generic free functions
 
 The dedicated [generic free-function design](../DESIGN_GENERIC_FREE_FUNCTIONS.md) records the
-implemented status, missing capabilities, invariants, and staged plan for constraints and calls.
+implemented declaration boundary, missing capabilities, and invariants. The future semantics for
+constraints and calls are in [DESIGN_SWIFT_GENERICS.md](../DESIGN_SWIFT_GENERICS.md).
 
 LemmaSwift admits one parametric declaration shape: an unconstrained free function selected with
 `//@ verify`. Its ordered type parameters survive as scoped type variables through Raw, Typed, and
@@ -627,6 +628,14 @@ The profile split and whole-module project layout described here are implemented
 arithmetic helpers remain the selected baseline, not merely a compatibility shape. The
 [design audit](../DESIGN_SWIFT_CHECKED.md) records the permanent validation matrix and the concrete
 coverage and usability issues still to fix before reconsidering that representation.
+
+Standalone, source-unconstrained generic free-function declarations are implemented under the
+fail-closed boundary in
+[DESIGN_GENERIC_FREE_FUNCTIONS.md](../DESIGN_GENERIC_FREE_FUNCTIONS.md). Swift-source generic calls,
+constraints, generic owners, and conformance-driven operations remain rejected.
+[DESIGN_SWIFT_GENERICS.md](../DESIGN_SWIFT_GENERICS.md) defines the proposed translation for those
+later capabilities and, in particular, why Swift constraints, conformances, equality, and subtyping
+cannot be inferred from similarly spelled Dafny constructs.
 
 [GEN.md](../GEN.md) sequences that hardening and the later subset expansion. The toolchain is
 unreleased, so generated files, IR schemas, and manifests may change directly when evidence
