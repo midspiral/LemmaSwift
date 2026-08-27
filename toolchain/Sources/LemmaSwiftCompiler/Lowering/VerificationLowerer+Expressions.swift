@@ -93,7 +93,8 @@ extension VerificationLowerer {
           )
         }
       )
-    case .stringLiteral, .characterLiteral, .text, .sequenceQuantifier,
+    case .stringLiteral(let value): return .stringLiteral(value)
+    case .characterLiteral, .text, .sequenceQuantifier,
       .dictionaryLiteral, .setLiteral, .dictionaryLookup, .dictionaryKeys, .collectionContains:
       // Reachable only if a resolver arm lands before its lowering arm does. Reported rather than
       // dropped so a half-applied feature fails loudly.

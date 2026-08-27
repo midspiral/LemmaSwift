@@ -440,6 +440,12 @@ Every `String` value therefore carries a visible obligation that all elements ar
 are not CR. CR must be excluded because `"\r\n"` is one Swift `Character` but two Dafny characters;
 admitting it would make `.count` and `|s|` disagree even though both scalars are ASCII.
 
+String literal construction is deliberately narrower than the value model: bodies and contracts
+admit only ordinary single-line printable ASCII whose Dafny spelling needs no escaping. The
+frontend preserves that exact value, Typed and Verification IR retain a `stringLiteral` node, and
+the backend emits the identical quoted text. Interpolation, escapes, raw or multiline strings,
+control characters, and Unicode remain explicit failures.
+
 In `swiftChecked`, the obligation also bounds `|s|` to `Int64`; mathematical mode omits that length
 bound. The semantic character restriction applies in both. Standalone Swift `Character` remains
 outside the verified source subset.

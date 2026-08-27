@@ -61,8 +61,8 @@ struct ExpressionResolver {
     case .subscriptAccess(let sequence, let index, let span):
       return resolveSubscriptAccess(
         sequence: sequence, index: index, span: span, expected: expected, context: &context)
-    case .string(_, let span):
-      return unimplemented("A string literal", span: span)
+    case .string(let value, let span):
+      return resolveStringLiteral(value, span: span, expected: expected)
     case .implicitMember(let member, let span):
       return resolveImplicitEnumCase(member, span: span, expected: expected)
     case .closure(_, _, let span):

@@ -310,7 +310,7 @@ Maps Verification IR to Dafny 4 text. The mapping:
 | enum | datatype with one constructor per case |
 | integer raw-enum `.rawValue` | exhaustive constructor `match` returning the resolved integer |
 | integer `Enum(rawValue:)` | finite conditional lookup returning `Option<Enum>` |
-| `String` | `string`, admitted only over ASCII — stated as a per-element `< 128` obligation |
+| `String` | `string`, admitted only over ASCII — stated as a per-element `< 128` obligation; literal construction starts with unescaped printable ASCII |
 | struct | `datatype Name = Name(field: T, …)` |
 | function body that is one expression | `function` |
 | imperative body without `pure` | `method … returns (res: T)`; `res'` when `res` would collide |
@@ -558,7 +558,7 @@ recursion across files · quantifiers in contracts.
 | Declaration kind | classes, actors, initializers | `eligibility.class`, `eligibility.actor`, `eligibility.initializer` |
 | Effects | `async`, `throws` (incl. typed), `inout` | `eligibility.async`, `eligibility.throws`, `eligibility.inout` |
 | Types | `Character`, `UUID`, `Dictionary`, `[K: V]` | `eligibility.type.*`, `eligibility.dictionary` |
-| Body syntax (38 node kinds) | closures, `for`/`repeat`, `try`/`throw`/`do`, `defer`, casts, force-unwrap, explicit generic specialization, key paths, macros, `#if`, regex, floats, `await`, ownership | `eligibility.syntax.<swiftSyntaxKind>` |
+| Body syntax | closures, `for`/`repeat`, `try`/`throw`/`do`, `defer`, casts, force-unwrap, explicit generic specialization, key paths, macros, `#if`, regex, floats, `await`, ownership | `eligibility.syntax.<swiftSyntaxKind>` |
 | Generics outside the narrow admission | source calls, constraints, parameter packs, `where` requirements, methods, externs, uninferable parameters, equality on `T`, modules with imports or unexpanded attribute/declaration macros | `semantic.eligibility.generic-constraints`, `semantic.generics.*`, `semantic.equality.unfaithful` |
 | Callable overload sets | selected or external callable sharing a qualified name with any extracted competitor | `semantic.callable.overload-unsupported` |
 | Contract members | `.trim`, `.toUpperCase`, `.charCodeAt` | `eligibility.spec-member.*` |
@@ -613,8 +613,8 @@ specifications inside checked modules, exact truncating division/remainder, chec
 sequences, quantified contracts, the early-return shape, `guard`, method form, direct method
 returns, result-name collisions, typed `int`/`nat` binders and refinements, pure functions and
 freshened companion lemmas, both loop-clause placements including nested-loop precedence, proof
-steps, struct datatypes, source order across declaration kinds, instance methods, ASCII strings,
-and cross-file name isolation.
+steps, struct datatypes, source order across declaration kinds, instance methods, ASCII strings and
+literal construction, and cross-file name isolation.
 `emissionIsDeterministic` asserts I5 directly.
 
 `runsTheSharedSpecificationLanguageConformanceCorpus` checks LemmaSwift's parser against the

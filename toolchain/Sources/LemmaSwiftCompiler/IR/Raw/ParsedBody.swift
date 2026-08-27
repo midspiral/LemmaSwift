@@ -307,7 +307,10 @@ extension ParsedExpression {
         span
       )
     case .stringLiteral:
-      return .unsupported("String literals are outside the scalar/sequence subset.", span)
+      guard let value = expression.value else {
+        return .unsupported("Malformed string literal specification expression.", span)
+      }
+      return .string(value, span)
     case .quantifier:
       guard let quantifier = ParsedQuantifier(rawValue: expression.value ?? ""),
         let binder = expression.names.first,

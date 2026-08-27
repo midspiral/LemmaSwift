@@ -114,12 +114,17 @@ checked mode additionally proves the bounded Swift execution cannot divide by ze
 ### Strings are ASCII-only, and say so
 
 Dafny's `string` compares code units. Swift's `String` compares canonical equivalence and counts
-grapheme clusters. Those agree **exactly on ASCII with carriage return excluded**, so every `String` parameter
-carries an obligation that each character is ASCII and is not CR, which the caller must discharge.
-CR has to go specifically: `"\r\n"` is one Swift `Character` and two Dafny `char`s while both
-scalars are ASCII, so admitting it would make `s.count == |s|` false for a string the obligation
-accepted. Under the restriction as stated, `.count` really is `|s|`. This is narrower than Swift, deliberately: the alternative
-was a model that is quietly wrong on any non-ASCII text.
+grapheme clusters. Those agree **exactly on ASCII with carriage return excluded**, so every
+`String` parameter carries an obligation that each character is ASCII and is not CR, which the
+caller must discharge. CR has to go specifically: `"\r\n"` is one Swift `Character` and two Dafny
+`char`s while both scalars are ASCII, so admitting it would make `s.count == |s|` false for a
+string the obligation accepted. Under the restriction as stated, `.count` really is `|s|`. This
+is narrower than Swift, deliberately: the alternative was a model that is quietly wrong on any
+non-ASCII text.
+
+Literal construction begins with a narrower exact spelling: ordinary single-line printable ASCII
+that needs no escaping. Empty literals are included; interpolation, escapes, raw and multiline
+literals, control characters, and Unicode are refused rather than decoded approximately.
 
 ## Statements
 
@@ -176,9 +181,9 @@ the assignment requires the new length to fit Swift `Int`.
 Arithmetic (`+ - * / %`, unary `-`), bitwise AND (`&`), left shift (`<<`), comparison, `&&`,
 `||`, `!`, calls to verified functions, sequence `count`/`length` and subscripting, struct field
 reads, instance dispatch, implicit-`self` stored/computed property reads, integer-enum `.rawValue`,
-and synthesized failable `Enum(rawValue:)` construction. Calls to generic verified functions and
-source-level explicit generic specialization remain outside the body subset. Decimal integer
-literals may use Swift-style `_` separators.
+plain ASCII string literals, and synthesized failable `Enum(rawValue:)` construction. Calls to
+generic verified functions and source-level explicit generic specialization remain outside the
+body subset. Decimal integer literals may use Swift-style `_` separators.
 
 Parameters and locals shadow implicit `self` members. Method and property spellings remain
 distinct: `value.method` and `value.property()` are refused rather than reinterpreted as calls.
@@ -279,6 +284,8 @@ Written in the specification dialect, not in Swift:
   so `matches(x, x)` names the Swift function `matches(_:to:)` and each argument's label is read
   from the declaration; a written label gets a diagnostic saying so
 - decimal integer literals may use Swift-style separators, such as `100_000_000`
+- plain single-line printable ASCII string literals use the same narrow construction boundary as
+  verified Swift bodies
 - comparisons do not chain: `a == b < c` is rejected, `a == (b < c)` is not
 
 Declaration contracts, flags, and type refinements may be immediately above a declaration or at

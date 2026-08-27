@@ -2111,6 +2111,76 @@ func admitsStringsOnlyOverASCIIAndSaysSo() throws {
 }
 
 @Test
+func emitsAndVerifiesPlainASCIIStringLiterals() throws {
+  let dafny = try emitDafny(
+    for: #"""
+      public enum Label {
+        case primary
+        case fallback
+
+        //@ contract The shipped labels retain their exact spellings.
+        //@ pure
+        //@ verify
+        //@ ensures \result == "primary" <==> self == Label.primary
+        //@ ensures \result == "fallback" <==> self == Label.fallback
+        public var name: String {
+          switch self {
+          case .primary: return "primary"
+          case .fallback: return "fallback"
+          }
+        }
+
+        //@ contract The optional legacy label remains an explicitly injected string.
+        //@ pure
+        //@ verify
+        //@ ensures \result == "main" <==> self == Label.primary
+        //@ ensures \result == nil <==> self == Label.fallback
+        public var alias: String? {
+          switch self {
+          case .primary: return "main"
+          case .fallback: return nil
+          }
+        }
+
+        //@ contract The empty literal is still a represented ASCII string.
+        //@ pure
+        //@ verify
+        //@ ensures \result == ""
+        public static func empty() -> String { return "" }
+      }
+      """#
+  )
+
+  #expect(dafny.contains("function Label_name(self: Label): string"))
+  #expect(dafny.contains("case Label_primary =>\n        \"primary\""))
+  #expect(dafny.contains("case Label_fallback =>\n        \"fallback\""))
+  #expect(dafny.contains("function Label_alias(self: Label): Option<string>"))
+  #expect(dafny.contains("case Label_primary =>\n        Some(\"main\")"))
+  #expect(dafny.contains("function Label_empty(): string"))
+  let verification = try verifyDafnyText(dafny)
+  #expect(verification.succeeded, Comment(rawValue: verification.stdout + verification.stderr))
+}
+
+@Test
+func rejectsStringLiteralsOutsideThePlainASCIIBoundary() {
+  for body in [#""café""#, #""line\nfeed""#, #""value: \(value)""#] {
+    #expect(throws: (any Error).self) {
+      try emitDafny(
+        for: """
+          public enum Label {
+            //@ pure
+            //@ verify
+            public static func text(_ value: Int) -> String {
+              return \(body)
+            }
+          }
+          """
+      )
+    }
+  }
+}
+
+@Test
 func emitsTrustedDeclarationsAsAxiomsAndRecordsThem() throws {
   let dafny = try emitDafny(
     for: """

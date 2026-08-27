@@ -84,7 +84,6 @@ struct RawSyntaxBuilder {
     "regexLiteralExpr": "Regex semantics are outside the v0.1 verification subset.",
     "repeatStmt": "Loops are not yet lowered to verification IR.",
     "simpleStringLiteralExpr": "String semantics are outside the v0.1 verification subset.",
-    "stringLiteralExpr": "String semantics are outside the v0.1 verification subset.",
     "superExpr": "Class inheritance is outside the v0.1 verification subset.",
     "throwStmt": "Throwing control flow is outside the v0.1 verification subset.",
     "tryExpr": "Throwing control flow is outside the v0.1 verification subset.",

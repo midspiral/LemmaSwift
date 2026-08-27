@@ -4,6 +4,26 @@
 // bottom-up. Boolean literals stay inline in ExpressionResolver's switch: their rule is one guard.
 
 extension ExpressionResolver {
+  /// Literal construction starts with the subset on which Swift and Dafny spell exactly the same
+  /// value. The broader ASCII String model remains available to parameters and stored fields.
+  func resolveStringLiteral(
+    _ value: String,
+    span: SourceSpan,
+    expected: SemanticType?
+  ) -> TypedExpression? {
+    guard ASCII.isPlainStringLiteralValue(value) else {
+      sink.diagnostic(
+        code: "semantic.string.literal-outside-model",
+        message:
+          "String literals must be single-line printable ASCII without escapes or interpolation.",
+        span: span
+      )
+      return nil
+    }
+    guard types.requireExpected(.string, expected: expected, span: span) else { return nil }
+    return TypedExpression(kind: .stringLiteral(value), type: .string, span: span)
+  }
+
   /// An integer literal adopts the contextual value type whenever it is an integer, including
   /// beneath optional layers, and falls back to `Int` otherwise. Optional promotion itself is
   /// added by the outer expression resolver.
