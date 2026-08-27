@@ -432,9 +432,10 @@ backend tests.
 
 ## 6. Strings
 
-Dafny's `string` is a sequence of `char` compared by code points. Swift `String` is a sequence of
-grapheme clusters compared by canonical equivalence. Their equality and count agree on the subset
-LemmaSwift currently admits: ASCII with carriage return excluded.
+Dafny 4.11's `string` is a sequence of Unicode-scalar `char` values under the default
+`--unicode-char:true` mode. Swift `String` is a sequence of grapheme clusters compared by canonical
+equivalence. Their equality and count agree on the closed subset LemmaSwift currently admits:
+ASCII with carriage return excluded.
 
 Every `String` value therefore carries a visible obligation that all elements are below 128 and
 are not CR. CR must be excluded because `"\r\n"` is one Swift `Character` but two Dafny characters;
@@ -449,6 +450,9 @@ control characters, and Unicode remain explicit failures.
 In `swiftChecked`, the obligation also bounds `|s|` to `Int64`; mathematical mode omits that length
 bound. The semantic character restriction applies in both. Standalone Swift `Character` remains
 outside the verified source subset.
+
+[DESIGN_SWIFT_STRINGS.md](../DESIGN_SWIFT_STRINGS.md) records why this restriction is necessary,
+the current evidence boundary, and the staged path toward broader text semantics.
 
 ## 7. Sequences
 

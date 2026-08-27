@@ -125,6 +125,7 @@ done about each.
 | [SUBSET.md](Docs/SUBSET.md) | what can be verified today, and what is refused |
 | [ANNOTATIONS.md](Docs/ANNOTATIONS.md) | every `//@` directive and the specification dialect |
 | [DESIGN_GENERIC_FREE_FUNCTIONS.md](DESIGN_GENERIC_FREE_FUNCTIONS.md) | implemented generic declaration support, missing constraints/calls, and staged design |
+| [DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md) | current ASCII string proof boundary and the staged Unicode roadmap |
 | [TALKTIMER_PAIN_POINTS.md](Docs/TALKTIMER_PAIN_POINTS.md) | friction register from the 17-action Talk Timer case study |
 | [GEN.md](GEN.md) | generation roadmap and current implementation status |
 

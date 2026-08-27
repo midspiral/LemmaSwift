@@ -572,7 +572,9 @@ change is supported by a measured case-study improvement rather than output aest
 - Use those ports to drive sets, maps, ghost state, lemmas, and other shared constructs.
   Payload-bearing and payload-free enums plus exhaustive switches landed from the Talk Timer port.
   Integer raw-value enums, their projection, and their failable initializer landed from the
-  Rectangle case-study pass; string and other raw types remain evidence-driven follow-ups.
+  Rectangle case-study pass; String-backed and other noninteger raw-enum types remain
+  evidence-driven follow-ups. Broader text semantics follow the gates in
+  [DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md).
 - Add Swift-only features only with a written semantic rule and paired positive and negative tests.
 
 Exit: new shared features remain close to the shared LemmaScript translation, and new Swift-only

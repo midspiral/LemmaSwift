@@ -4,7 +4,9 @@ How the toolchain is built and why it is built that way. This describes the desi
 implemented on the current tree, with `file` citations you can follow. The forward-looking
 generation roadmap lives in [GEN.md](GEN.md), the checked-integer design audit lives in
 [DESIGN_SWIFT_CHECKED.md](DESIGN_SWIFT_CHECKED.md), and the generic declaration boundary lives in
-[DESIGN_GENERIC_FREE_FUNCTIONS.md](DESIGN_GENERIC_FREE_FUNCTIONS.md). The older
+[DESIGN_GENERIC_FREE_FUNCTIONS.md](DESIGN_GENERIC_FREE_FUNCTIONS.md). The current restricted
+String model and broader Unicode roadmap live in
+[DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md). The older
 [engineering plan](Docs/LEMMA_SWIFT_DAFNY_PLAN.md) is retained as historical context only.
 
 Verified against the working tree on 2026-08-23. Local Swift 6.1.2, Dafny 4.11.0
@@ -310,7 +312,7 @@ Maps Verification IR to Dafny 4 text. The mapping:
 | enum | datatype with one constructor per case |
 | integer raw-enum `.rawValue` | exhaustive constructor `match` returning the resolved integer |
 | integer `Enum(rawValue:)` | finite conditional lookup returning `Option<Enum>` |
-| `String` | `string`, admitted only over ASCII — stated as a per-element `< 128` obligation; literal construction starts with unescaped printable ASCII |
+| `String` | `string`, admitted only over ASCII excluding CR — stated as a per-element obligation; literal construction starts with unescaped printable ASCII ([design](DESIGN_SWIFT_STRINGS.md)) |
 | struct | `datatype Name = Name(field: T, …)` |
 | function body that is one expression | `function` |
 | imperative body without `pure` | `method … returns (res: T)`; `res'` when `res` would collide |
@@ -570,7 +572,8 @@ Two admissions are worth stating explicitly because they look like exceptions:
 
 - **`String` is admitted, `Character` is not.** A Dafny `string` is a sequence of chars; the
   backend states the ASCII restriction as an obligation. A grapheme cluster has no faithful
-  Dafny value, so `Character` stays out.
+  Dafny value, so `Character` stays out. The proof boundary and staged expansion are recorded in
+  [DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md).
 - **`//@ decreases` is optional on a loop.** Dafny infers a measure for many loops; where
   inference fails, Dafny says so itself, which is a better message than a guess.
 

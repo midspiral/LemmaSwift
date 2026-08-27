@@ -113,8 +113,9 @@ checked mode additionally proves the bounded Swift execution cannot divide by ze
 
 ### Strings are ASCII-only, and say so
 
-Dafny's `string` compares code units. Swift's `String` compares canonical equivalence and counts
-grapheme clusters. Those agree **exactly on ASCII with carriage return excluded**, so every
+Under LemmaSwift's current Dafny 4.11 default Unicode-character mode, `string` compares a sequence
+of Unicode-scalar `char` values. Swift's `String` compares canonical equivalence and counts
+grapheme clusters. Those agree on the closed subset **ASCII with carriage return excluded**, so every
 `String` parameter carries an obligation that each character is ASCII and is not CR, which the
 caller must discharge. CR has to go specifically: `"\r\n"` is one Swift `Character` and two Dafny
 `char`s while both scalars are ASCII, so admitting it would make `s.count == |s|` false for a
@@ -125,6 +126,9 @@ non-ASCII text.
 Literal construction begins with a narrower exact spelling: ordinary single-line printable ASCII
 that needs no escaping. Empty literals are included; interpolation, escapes, raw and multiline
 literals, control characters, and Unicode are refused rather than decoded approximately.
+
+See [DESIGN_SWIFT_STRINGS.md](../DESIGN_SWIFT_STRINGS.md) for the proof boundary, evidence gates,
+and staged Unicode roadmap.
 
 ## Statements
 

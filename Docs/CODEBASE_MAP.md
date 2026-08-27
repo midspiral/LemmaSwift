@@ -391,6 +391,7 @@ backend coverage.
 | call/overload behavior | `RawDeclarationNamespace`, `CallableTable`, signature and expression resolvers | reachability, dependency graph, label tests |
 | struct or enum meaning | `SemanticResolverEngine`, `NominalTable`, focused resolver/analyzer | datatype IRs, equality, construction, backend datatype emission |
 | integer semantics | `VerificationIntegerModel`, operator resolvers, lowerer | Dafny prelude/type validity, both profiles, `SEMANTIC_TRANSLATION.md` |
+| String model or literals | `ASCII`, `SemanticTypeResolver`, `LiteralExpressionResolver` | both later IRs, structural equality, `DafnyType` validity, expression printing, both integer profiles, native verifier tests |
 | emitted Dafny spelling | Dafny backend printer | golden/normalization tests, deterministic emission, Dafny verification and audit |
 | proof file layout or preservation | Workspace generation | manifest/freshness, additions-only tests, generation drift |
 | command behavior | CLI command file | usage text, exit status, workspace integration |
@@ -468,6 +469,7 @@ passing gate. It identifies large files and functions that make ownership harder
 | this map | Where does the code live and how does a change propagate? |
 | [DESIGN.md](../DESIGN.md) | Why is the architecture shaped this way, and what invariants protect soundness? |
 | [DESIGN_GENERIC_FREE_FUNCTIONS.md](../DESIGN_GENERIC_FREE_FUNCTIONS.md) | What generic declaration support exists, what remains missing, and what must land before constraints? |
+| [DESIGN_SWIFT_STRINGS.md](../DESIGN_SWIFT_STRINGS.md) | Why is String restricted today, and what evidence gates broader text semantics? |
 | [SUBSET.md](SUBSET.md) | What Swift is accepted or refused today? |
 | [SEMANTIC_TRANSLATION.md](SEMANTIC_TRANSLATION.md) | What mathematical meaning is assigned to admitted Swift? |
 | [ANNOTATIONS.md](ANNOTATIONS.md) | How are contracts and proof directives written? |
