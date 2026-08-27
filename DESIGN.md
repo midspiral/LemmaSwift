@@ -279,7 +279,7 @@ A module is produced only when no error was recorded; warnings are tolerated, on
 ### 3.5 Verification lowering → Verification IR
 
 Turns resolved Swift semantics into backend-neutral IR
-([Lowering/](toolchain/Sources/LemmaSwiftCompiler/Lowering/), module schema version 13). The
+([Lowering/](toolchain/Sources/LemmaSwiftCompiler/Lowering/), module schema version 14). The
 module carries `VerificationIntegerModel`, so a backend cannot accidentally emit a proof without
 knowing whether overflow safety is in scope. `VerificationDeclaration` keeps datatypes and
 callables in the same mixed sequence as Typed IR, so lowering cannot discard their relative source
@@ -304,7 +304,7 @@ Maps Verification IR to Dafny 4 text. The mapping:
 | unconstrained generic free function | `function name<T>`; the type parameter stays opaque, and only backend-generated companion calls infer it |
 | append | native `s := s + [value]`; `swiftChecked` first asserts the new length fits `Int64` |
 | top-level contract or invariant `a && b` | two ordered Dafny clauses; nested conjunctions remain expressions |
-| optional | `datatype Option<T> = None \| Some(value: T)` |
+| optional | `datatype Option<T> = None \| Some(value: T)`; each implicit Swift promotion adds an explicit `Some` |
 | enum | datatype with one constructor per case |
 | integer raw-enum `.rawValue` | exhaustive constructor `match` returning the resolved integer |
 | integer `Enum(rawValue:)` | finite conditional lookup returning `Option<Enum>` |
@@ -514,8 +514,8 @@ Four independently versioned schemas, so one can move without forcing the others
 | Schema | Version | Defined in |
 |---|---|---|
 | Raw IR | 9 | `RawSourceFile.schemaVersion` |
-| Typed IR | 12 | `TypedModule.schemaVersion` |
-| Verification IR | 13 | `VerificationModule.schemaVersion` |
+| Typed IR | 13 | `TypedModule.schemaVersion` |
+| Verification IR | 14 | `VerificationModule.schemaVersion` |
 | Proof manifest | 3 | `ProofManifestConstants.schemaVersion` |
 | Specification language | `lemmaswift-spec-0.2` | `RawSourceFile.specificationLanguageVersion` |
 

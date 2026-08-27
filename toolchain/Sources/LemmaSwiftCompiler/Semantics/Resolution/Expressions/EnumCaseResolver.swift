@@ -7,7 +7,8 @@ extension ExpressionResolver {
     span: SourceSpan,
     expected: SemanticType?
   ) -> TypedExpression? {
-    guard let expected, case .nominal(let symbolID) = expected,
+    guard let type = types.optionalInjectionSourceType(for: expected),
+      case .nominal(let symbolID) = type,
       let nominal = nominals.type(of: symbolID), nominal.isEnumeration
     else {
       sink.diagnostic(
@@ -40,7 +41,7 @@ extension ExpressionResolver {
         constructorQualifiedName: enumCase.qualifiedName,
         arguments: []
       ),
-      type: expected,
+      type: type,
       span: span
     )
   }

@@ -53,6 +53,10 @@ public indirect enum TypedExpressionKind: Codable, Equatable, Sendable {
   case booleanLiteral(Bool)
   case integerLiteral(Int64)
   case nilLiteral
+  /// Swift's implicit promotion from a value to one optional layer around that value.
+  /// Nested optional promotion is represented by nesting this node, so no backend has to
+  /// reconstruct how many `some` constructors Swift inserted.
+  case optionalInjection(TypedExpression)
   case identifier(String)
   case result
   case sequenceLiteral([TypedExpression])

@@ -15,6 +15,23 @@ struct ExpressionResolver {
     expected: SemanticType?,
     context: inout ExpressionContext
   ) -> TypedExpression? {
+    guard
+      let resolved = resolveUncoercedExpression(
+        expression,
+        expected: expected,
+        context: &context
+      )
+    else { return nil }
+    return types.coerceToExpected(resolved, expected: expected)
+  }
+
+  /// Individual expression rules construct the value their syntax denotes. The outer resolver
+  /// then makes any contextual optional promotion explicit in one place.
+  private func resolveUncoercedExpression(
+    _ expression: ParsedExpression,
+    expected: SemanticType?,
+    context: inout ExpressionContext
+  ) -> TypedExpression? {
     switch expression {
     case .boolean(let value, let span):
       guard types.requireExpected(.boolean, expected: expected, span: span) else { return nil }

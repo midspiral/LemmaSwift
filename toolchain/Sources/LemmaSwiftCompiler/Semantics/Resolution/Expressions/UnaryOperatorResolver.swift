@@ -54,7 +54,8 @@ extension ExpressionResolver {
     expected: SemanticType?,
     context: inout ExpressionContext
   ) -> TypedExpression? {
-    let expectedInteger = expected?.isInteger == true ? expected : nil
+    let contextualType = types.optionalInjectionSourceType(for: expected)
+    let expectedInteger = contextualType?.isInteger == true ? contextualType : nil
     guard
       let typedOperand = resolveExpression(
         operand,

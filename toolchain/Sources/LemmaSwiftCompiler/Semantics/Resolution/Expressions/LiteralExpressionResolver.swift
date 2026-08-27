@@ -4,14 +4,16 @@
 // bottom-up. Boolean literals stay inline in ExpressionResolver's switch: their rule is one guard.
 
 extension ExpressionResolver {
-  /// An integer literal adopts the expected type whenever that type is an integer, and falls back
-  /// to `Int` otherwise, so the width of a literal is always decided by where it is written.
+  /// An integer literal adopts the contextual value type whenever it is an integer, including
+  /// beneath optional layers, and falls back to `Int` otherwise. Optional promotion itself is
+  /// added by the outer expression resolver.
   func resolveIntegerLiteral(
     _ value: Int64,
     span: SourceSpan,
     expected: SemanticType?
   ) -> TypedExpression? {
-    let type = expected?.isInteger == true ? expected! : .swiftInt
+    let contextualType = types.optionalInjectionSourceType(for: expected)
+    let type = contextualType?.isInteger == true ? contextualType! : .swiftInt
     guard type.isInteger, types.requireExpected(type, expected: expected, span: span),
       types.integerIsRepresentable(value, in: type)
     else {
@@ -73,7 +75,9 @@ extension ExpressionResolver {
   }
 
   private func expectedElementType(of expected: SemanticType?) -> SemanticType? {
-    guard let expected, case .sequence(let element) = expected else { return nil }
+    guard let expected = types.optionalInjectionSourceType(for: expected),
+      case .sequence(let element) = expected
+    else { return nil }
     return element
   }
 

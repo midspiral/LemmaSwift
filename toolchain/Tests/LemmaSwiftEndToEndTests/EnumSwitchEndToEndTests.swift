@@ -174,6 +174,95 @@ private func verifyEnumSwitchDafny(_ text: String) throws -> DafnyProcessResult 
 }
 
 @Test
+func injectsNonOptionalValuesIntoOptionalContexts() throws {
+  let source = """
+    public enum Mode: Equatable, Sendable {
+      case idle
+      case active
+    }
+
+    //@ contract Promotes an integer literal into the optional result.
+    //@ pure
+    //@ verify
+    //@ ensures \\result == 1
+    public func optionalInteger() -> Int? {
+      return 1
+    }
+
+    //@ contract Promotes through every optional layer in the contextual result type.
+    //@ pure
+    //@ verify
+    //@ ensures \\result == 3
+    public func doublyOptionalInteger() -> Int?? {
+      return 3
+    }
+
+    //@ contract Promotes a context-typed enum case into the optional result.
+    //@ pure
+    //@ verify
+    //@ ensures \\result == Mode.active
+    public func optionalImplicitMode() -> Mode? {
+      return .active
+    }
+
+    //@ contract Promotes a qualified enum case into the optional result.
+    //@ pure
+    //@ verify
+    //@ ensures \\result == Mode.idle
+    public func optionalQualifiedMode() -> Mode? {
+      return Mode.idle
+    }
+
+    //@ contract Leaves an already-optional value unchanged.
+    //@ pure
+    //@ verify
+    //@ ensures \\result == value
+    public func preservedOptional(_ value: Int?) -> Int? {
+      return value
+    }
+
+    //@ contract Keeps nil as the absent optional value.
+    //@ pure
+    //@ verify
+    //@ ensures \\result == nil
+    public func absentInteger() -> Int? {
+      return nil
+    }
+
+    //@ contract Promotes a single-expression body after implicit-return normalization.
+    //@ pure
+    //@ verify
+    //@ ensures \\result == 2
+    public func implicitOptionalInteger() -> Int? {
+      2
+    }
+    """
+
+  let resolution = enumSwitchPipeline(source)
+  let typed = try #require(
+    resolution.module,
+    Comment(rawValue: resolution.diagnostics.map { "\($0.code): \($0.message)" }.joined(separator: "\n"))
+  )
+  let encodedTyped = try JSONEncoder().encode(typed)
+  #expect(try JSONDecoder().decode(TypedModule.self, from: encodedTyped) == typed)
+
+  let lowered = try VerificationLowerer().lowerOrThrow(typed)
+  let encodedVerification = try JSONEncoder().encode(lowered)
+  #expect(try JSONDecoder().decode(VerificationModule.self, from: encodedVerification) == lowered)
+
+  let dafny = try DafnyBackend().emit(lowered)
+  #expect(dafny.contains("Some(1)"))
+  #expect(dafny.contains("Some(Some(3))"))
+  #expect(dafny.contains("Some(Mode_active())"))
+  #expect(dafny.contains("Some(Mode_idle())"))
+  #expect(dafny.contains("Some(2)"))
+  #expect(dafny.contains("function preservedOptional(value: Option<int>): Option<int>"))
+  #expect(dafny.contains("function absentInteger(): Option<int>"))
+  let verification = try verifyEnumSwitchDafny(dafny)
+  #expect(verification.succeeded, Comment(rawValue: verification.stdout + verification.stderr))
+}
+
+@Test
 func emitsPayloadFreeEnumsCasesAndExhaustiveSwitches() throws {
   let dafny = try enumSwitchDafny(
     """

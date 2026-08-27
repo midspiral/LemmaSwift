@@ -84,6 +84,10 @@ struct DafnyExpressionPrinter {
     case .integerLiteral(let value):
       return value < 0 ? "(\(value))" : "\(value)"
 
+    case .optionalInjection(let value):
+      requirements.requireOptional()
+      return "Some(\(try render(value)))"
+
     case .variable(let name):
       return name
 

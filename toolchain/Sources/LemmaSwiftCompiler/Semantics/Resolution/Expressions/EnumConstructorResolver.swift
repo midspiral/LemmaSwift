@@ -13,7 +13,8 @@ extension ExpressionResolver {
     context: inout ExpressionContext
   ) -> TypedExpression?? {
     if case .implicitMember(let member, _) = callee {
-      guard let expected, case .nominal(let symbolID) = expected,
+      guard let type = types.optionalInjectionSourceType(for: expected),
+        case .nominal(let symbolID) = type,
         let nominal = nominals.type(of: symbolID), nominal.isEnumeration
       else {
         sink.diagnostic(
@@ -29,7 +30,7 @@ extension ExpressionResolver {
           nominal: nominal,
           arguments: arguments,
           span: span,
-          expected: expected,
+          expected: type,
           context: &context
         )
       )

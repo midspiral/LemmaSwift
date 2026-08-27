@@ -180,6 +180,10 @@ reads, instance dispatch, integer-enum `.rawValue`, and synthesized failable
 generic specialization remain outside the body subset. Decimal integer literals may use
 Swift-style `_` separators.
 
+When an expression of type `T` appears in a contextual `T?` position, LemmaSwift models Swift's
+implicit optional promotion as `Some(value)`. Promotion through nested optional layers is
+preserved, `nil` is `None`, and an already-optional expression is not wrapped again.
+
 Equality on an unconstrained type parameter is refused. Swift equality may come from a custom
 `Equatable` implementation, while bare Dafny equality would be structural; treating the two as
 the same would prove a different program.

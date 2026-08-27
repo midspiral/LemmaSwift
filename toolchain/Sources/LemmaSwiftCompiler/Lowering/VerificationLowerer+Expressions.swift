@@ -40,6 +40,9 @@ extension VerificationLowerer {
     case .booleanLiteral(let value): return .booleanLiteral(value)
     case .integerLiteral(let value): return .integerLiteral(value)
     case .nilLiteral: return .nilLiteral
+    case .optionalInjection(let value):
+      guard let loweredValue = lower(value, diagnostics: &diagnostics) else { return nil }
+      return .optionalInjection(loweredValue)
     case .identifier(let name): return .variable(name)
     case .result: return .result
     case .sequenceLiteral(let elements):

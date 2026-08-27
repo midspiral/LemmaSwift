@@ -414,6 +414,12 @@ An admitted Swift optional uses the same shared helper declaration as LemmaScrip
 datatype Option<T> = None | Some(value: T)
 ```
 
+Swift's contextual promotion from `T` to `T?` is represented explicitly rather than treated as
+type equality: Typed IR and Verification IR each carry one optional-injection node per promoted
+layer, and Dafny emits each layer as `Some(value)`. An expression already having the expected
+optional type is unchanged, while `nil` remains `None`; this keeps `Some(None)` distinct from
+`None` for nested optionals.
+
 Like `JSTruncDiv` and `JSRem`, this declaration is emitted only when the module uses it. The exact
 optional declaration and the arithmetic helpers' names, contracts, and bodies are pinned by
 backend tests.
