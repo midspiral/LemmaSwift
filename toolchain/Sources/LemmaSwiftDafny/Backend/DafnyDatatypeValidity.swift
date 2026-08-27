@@ -124,7 +124,7 @@ enum DafnyDatatypeValidity {
       hasIntrinsicConstraint(wrapped, integerModel: integerModel)
     case .string, .character:
       true
-    case .void, .boolean, .dictionary, .set, .named:
+    case .void, .boolean, .genericParameter, .dictionary, .set, .named:
       false
     }
   }
@@ -139,14 +139,14 @@ enum DafnyDatatypeValidity {
       referencedDatatypeNames(in: wrapped)
     case .dictionary(let key, let value):
       referencedDatatypeNames(in: key).union(referencedDatatypeNames(in: value))
-    case .void, .boolean, .boundedInteger, .string, .character:
+    case .void, .boolean, .boundedInteger, .genericParameter, .string, .character:
       []
     }
   }
 }
 
-private extension VerificationDatatype {
-  var components: [VerificationParameter] {
+extension VerificationDatatype {
+  fileprivate var components: [VerificationParameter] {
     fields + enumCases.flatMap(\.parameters)
   }
 }

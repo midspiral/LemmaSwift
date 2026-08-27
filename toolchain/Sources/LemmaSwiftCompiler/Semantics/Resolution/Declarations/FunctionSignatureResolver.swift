@@ -11,12 +11,21 @@ struct FunctionSignatureResolver {
   /// Files use a total, content-derived order. Within each file declarations follow their
   /// source positions, with content-derived tie breakers for malformed or synthetic Raw IR.
   func predeclareSelectedFunctions(
-    in rawBundle: RawExtractionBundle
+    in rawBundle: RawExtractionBundle,
+    overloadedQualifiedNames: Set<String>,
+    ownerIssues: [String: CallableOwnerIssue]
   ) -> [ResolvedFunctionSignature] {
     var results: [ResolvedFunctionSignature] = []
     for file in filesInDeterministicOrder(rawBundle) {
       for declaration in selectedDeclarationsInSourceOrder(file) {
-        guard let signature = predeclare(declaration, in: file) else { continue }
+        guard
+          let signature = predeclare(
+            declaration,
+            in: file,
+            overloadedQualifiedNames: overloadedQualifiedNames,
+            ownerIssues: ownerIssues
+          )
+        else { continue }
         results.append(signature)
       }
     }
@@ -51,20 +60,44 @@ struct FunctionSignatureResolver {
   /// already been reported, including the reasons found after the first one.
   private func predeclare(
     _ declaration: RawDeclaration,
-    in file: RawSourceFile
+    in file: RawSourceFile,
+    overloadedQualifiedNames: Set<String>,
+    ownerIssues: [String: CallableOwnerIssue]
   ) -> ResolvedFunctionSignature? {
     guard let signature = verifiableSignature(of: declaration) else { return nil }
-    guard validateDeclaration(declaration, signature: signature) else { return nil }
+    let declarationIsValid = validateDeclaration(declaration, signature: signature)
+    let overloadIsValid = CallableOverloadRules.validate(
+      declaration,
+      overloadedQualifiedNames: overloadedQualifiedNames,
+      sink: sink
+    )
+    let ownerIsValid = CallableOwnerRules.validate(
+      declaration, issues: ownerIssues, sink: sink)
+    guard declarationIsValid, overloadIsValid, ownerIsValid else { return nil }
+    let genericParameters = Set(signature.genericParameters)
     // The parameter list is resolved before the return type so that both report, even when
     // the parameters have already failed.
     let refinements = integerRefinements(in: declaration)
-    let parameters = resolveParameters(signature.parameters, refinements: refinements)
-    guard let returnType = types.resolveType(signature.returnType, span: declaration.span) else { return nil }
+    let parameters = FunctionParameterResolver(sink: sink, types: types).resolve(
+      signature.parameters,
+      refinements: refinements,
+      genericParameters: genericParameters,
+      declarationSymbolID: declaration.symbolID
+    )
+    guard
+      let returnType = types.resolveType(
+        signature.returnType,
+        span: declaration.span,
+        genericParameters: genericParameters,
+        from: declaration.symbolID
+      )
+    else { return nil }
     guard parameters.isComplete else { return nil }
     guard let receiver = receiverParameter(for: declaration) else { return nil }
     return ResolvedFunctionSignature(
       file: file,
       declaration: declaration,
+      genericParameters: signature.genericParameters,
       parameters: receiver + parameters.resolved,
       returnType: returnType,
       returnIntegerType: refinements["\\result"]?.type,
@@ -112,7 +145,8 @@ struct FunctionSignatureResolver {
     guard isSupportedCallableKind(declaration.kind) else {
       sink.diagnostic(
         code: "semantic.declaration.unsupported-kind",
-        message: "Selected declaration kind '\(declaration.kind.rawValue)' is outside the pure scalar/sequence subset.",
+        message:
+          "Selected declaration kind '\(declaration.kind.rawValue)' is outside the pure scalar/sequence subset.",
         span: declaration.span
       )
       return nil
@@ -136,54 +170,6 @@ struct FunctionSignatureResolver {
       || kind == .protocolRequirement
   }
 
-  /// Every parameter is visited even after one fails, so a declaration with several bad
-  /// parameters reports all of them in one run.
-  /// Rejects a parameter whose name the emitter would collide with. Checked here rather than at
-  /// emission because the useful message names the Swift parameter, not the generated one.
-  private func rejectReservedName(_ name: String, span: SourceSpan) -> Bool {
-    guard ReservedNames.isReserved(name) else { return false }
-    sink.diagnostic(
-      code: "semantic.name.reserved", message: ReservedNames.message(for: name), span: span)
-    return true
-  }
-
-  private func resolveParameters(
-    _ parameters: [RawParameter],
-    refinements: [String: RawTypeRefinement]
-  ) -> ResolvedParameterList {
-    var result = ResolvedParameterList()
-    var names: Set<String> = []
-    for parameter in parameters {
-      if rejectReservedName(parameter.localName, span: parameter.span) {
-        result.isComplete = false
-        continue
-      }
-      guard names.insert(parameter.localName).inserted else {
-        sink.diagnostic(
-          code: "semantic.parameter.duplicate-name",
-          message: "Parameter '\(parameter.localName)' appears more than once.",
-          span: parameter.span
-        )
-        result.isComplete = false
-        continue
-      }
-      guard let type = types.resolveType(parameter.type, span: parameter.span) else {
-        result.isComplete = false
-        continue
-      }
-      result.resolved.append(
-        TypedParameter(
-          externalName: parameter.externalName,
-          localName: parameter.localName,
-          type: type,
-          integerType: refinements[parameter.localName]?.type,
-          span: parameter.span
-        )
-      )
-    }
-    return result
-  }
-
   /// Duplicate targets are already frontend errors. Keeping the first here lets resolution
   /// continue far enough to report unrelated semantic problems without allowing a later duplicate
   /// to change the type chosen for the declaration.
@@ -197,22 +183,4 @@ struct FunctionSignatureResolver {
     }
     return refinements
   }
-}
-
-/// A selected declaration that survived predeclaration, paired with the file it came from
-/// so later stages can attribute the typed function to a source path and hash.
-struct ResolvedFunctionSignature: Sendable {
-  let file: RawSourceFile
-  let declaration: RawDeclaration
-  let parameters: [TypedParameter]
-  let returnType: SemanticType
-  let returnIntegerType: IntegerVerificationType?
-  let integerRefinements: [String: RawTypeRefinement]
-}
-
-/// The outcome of typing a parameter list. `resolved` deliberately omits the parameters that
-/// failed, so `isComplete` — not the count — is what says whether a signature can be built.
-struct ResolvedParameterList {
-  var resolved: [TypedParameter] = []
-  var isComplete = true
 }

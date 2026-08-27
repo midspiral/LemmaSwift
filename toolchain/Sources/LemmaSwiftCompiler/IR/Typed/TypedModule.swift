@@ -60,7 +60,7 @@ public enum TypedDeclaration: Codable, Equatable, Sendable {
 /// Every declaration one resolution run produced. Source files are sorted by path so a
 /// multi-file module has a deterministic file order; declarations retain source order within it.
 public struct TypedModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 11
+  public static let schemaVersion = 12
 
   public let schemaVersion: Int
   public let name: String
@@ -102,6 +102,8 @@ public struct TypedModule: Codable, Equatable, Sendable {
 public struct TypedFunction: Codable, Equatable, Sendable {
   public let symbolID: String
   public let qualifiedName: String
+  /// Unconstrained Swift generic parameters, in declaration order.
+  public let genericParameters: [String]
   public let parameters: [TypedParameter]
   public let returnType: SemanticType
   public let returnIntegerType: IntegerVerificationType?
@@ -127,6 +129,7 @@ public struct TypedFunction: Codable, Equatable, Sendable {
   public init(
     symbolID: String,
     qualifiedName: String,
+    genericParameters: [String] = [],
     parameters: [TypedParameter],
     returnType: SemanticType,
     returnIntegerType: IntegerVerificationType? = nil,
@@ -144,6 +147,7 @@ public struct TypedFunction: Codable, Equatable, Sendable {
   ) {
     self.symbolID = symbolID
     self.qualifiedName = qualifiedName
+    self.genericParameters = genericParameters
     self.parameters = parameters
     self.returnType = returnType
     self.returnIntegerType = returnIntegerType
@@ -262,8 +266,16 @@ public indirect enum TypedStatement: Codable, Equatable, Sendable {
   )
   case match(subject: TypedExpression, arms: [TypedMatchArm], span: SourceSpan)
   case throwStatement(span: SourceSpan)
-  case havoc(name: String, type: SemanticType, isDeclaration: Bool, isMutable: Bool, span: SourceSpan)
-  case ghostBinding(name: String, type: SemanticType, isMutable: Bool, value: TypedExpression, span: SourceSpan)
+  case havoc(
+    name: String, type: SemanticType, isDeclaration: Bool, isMutable: Bool, span: SourceSpan
+  )
+  case ghostBinding(
+    name: String,
+    type: SemanticType,
+    isMutable: Bool,
+    value: TypedExpression,
+    span: SourceSpan
+  )
   case ghostAssignment(name: String, value: TypedExpression, span: SourceSpan)
   case reveal(symbolID: String, span: SourceSpan)
   case lemmaCall(TypedCall, span: SourceSpan)

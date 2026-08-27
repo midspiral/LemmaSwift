@@ -60,11 +60,13 @@ extension ExpressionResolver {
       )
       return nil
     }
-    guard let resolved = resolveSequenceElements(
-      elements,
-      expectedElement: expectedElement,
-      context: &context
-    ) else { return nil }
+    guard
+      let resolved = resolveSequenceElements(
+        elements,
+        expectedElement: expectedElement,
+        context: &context
+      )
+    else { return nil }
     let type = SemanticType.sequence(resolved.elementType)
     guard types.requireExpected(type, expected: expected, span: span) else { return nil }
     return TypedExpression(kind: .sequenceLiteral(resolved.elements), type: type, span: span)
@@ -85,11 +87,13 @@ extension ExpressionResolver {
     var typedElements: [TypedExpression] = []
     var elementType = expectedElement
     for element in elements {
-      guard let typedElement = resolveExpression(
-        element,
-        expected: elementType,
-        context: &context
-      ) else { return nil }
+      guard
+        let typedElement = resolveExpression(
+          element,
+          expected: elementType,
+          context: &context
+        )
+      else { return nil }
       if elementType == nil { elementType = typedElement.type }
       guard let elementType,
         types.requireType(typedElement.type, equals: elementType, span: typedElement.span)

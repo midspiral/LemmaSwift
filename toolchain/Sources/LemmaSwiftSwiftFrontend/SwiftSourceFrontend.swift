@@ -54,6 +54,8 @@ public struct SwiftSourceFrontend: SourceFrontend, Sendable {
       moduleName: moduleName,
       sourcePath: sourcePath,
       sourceHash: SourceDigest.sha256(source),
+      hasPotentialDeclarationMacros: DeclarationMacroScanner.hasPotentialDeclarationMacros(
+        in: tree),
       imports: collected.imports,
       declarations: collected.declarations,
       diagnostics: diagnostics

@@ -46,6 +46,7 @@ enum DafnyType {
     switch type {
     case .boolean: "bool"
     case .boundedInteger: "int"
+    case .genericParameter(let name): DafnyIdentifier.mangled(name)
     case .sequence(let element): spelling(of: element, known: known).map { "seq<\($0)>" }
     case .optional(let wrapped): spelling(of: wrapped, known: known).map { "Option<\($0)>" }
     case .string: "string"
@@ -99,6 +100,11 @@ enum DafnyType {
     case .boundedInteger(let bits, let signed):
       guard integerModel == .swiftChecked else { return [] }
       return ["In\(DafnyIntegerType(bits: bits, isSigned: signed).name)(\(subject))"]
+
+    case .genericParameter:
+      // An unconstrained type parameter is opaque. Parametric code may preserve or rearrange its
+      // values, but no concrete integer/text restriction can be invented at this declaration.
+      return []
 
     case .sequence(let element):
       // A Swift array's `count` is an `Int`, so its length is bounded; Dafny's `|s|` is an
@@ -223,6 +229,7 @@ enum DafnyType {
     case .void: "Void"
     case .boolean: "Bool"
     case .boundedInteger(let bits, let signed): "\(signed ? "Int" : "UInt")\(bits)"
+    case .genericParameter(let name): name
     case .optional(let wrapped): "\(description(of: wrapped))?"
     case .sequence(let element): "[\(description(of: element))]"
     case .string: "String"
@@ -257,6 +264,9 @@ extension DafnyType {
     switch type {
     case .boundedInteger(let bits, let signed):
       return [DafnyIntegerType(bits: bits, isSigned: signed)]
+
+    case .genericParameter:
+      return []
     case .sequence(let element):
       // Int64 is always needed for the length bound, whatever the elements are.
       return integerTypes(
@@ -298,7 +308,8 @@ extension DafnyType {
     switch type {
     case .optional: true
     case .sequence(let element): mentionsOptional(element)
-    case .boolean, .boundedInteger, .void, .named, .string, .character, .dictionary, .set:
+    case .boolean, .boundedInteger, .genericParameter, .void, .named, .string, .character,
+      .dictionary, .set:
       false
     }
   }

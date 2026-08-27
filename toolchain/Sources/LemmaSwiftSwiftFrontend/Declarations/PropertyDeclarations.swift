@@ -26,41 +26,43 @@ extension DeclarationScanner {
     }
   }
 
-  /// Bindings whose pattern is not a plain identifier — tuple destructuring, for instance — are
-  /// skipped silently: there is no single name to key a symbol ID on.
+  /// Every identifier introduced by a pattern receives its own Raw name. Tuple destructuring is
+  /// not a verified field shape, but its names still block lexical capture of outer callables.
   private func collectBinding(
     _ binding: PatternBindingSyntax,
     of node: VariableDeclSyntax,
     modifiers: [String],
     annotations: [RawAnnotation]
   ) {
-    guard let identifier = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text
-    else { return }
+    let identifiers = patternBindingNames(in: binding.pattern)
+    guard !identifiers.isEmpty else { return }
 
     let property = propertyBinding(
       from: binding,
       modifiers: modifiers,
       excluding: annotations
     )
-    let qualifiedName = qualify(identifier)
-
-    collectedDeclarations.append(
-      RawDeclaration(
-        symbolID: stableSymbolID(qualifiedName: qualifiedName, suffix: property.symbolIDSuffix),
-        kind: property.kind,
-        name: identifier,
-        qualifiedName: qualifiedName,
-        parentSymbolID: contexts.last?.symbolID,
-        modifiers: modifiers,
-        attributes: attributeNames(node.attributes),
-        callableSignature: property.signature,
-        annotations: annotations,
-        selection: selection(for: annotations),
-        body: property.body,
-        eligibilityIssues: property.eligibilityIssues(annotations: annotations),
-        span: sourceMapper.span(of: binding)
+    for identifier in identifiers {
+      let qualifiedName = qualify(identifier)
+      collectedDeclarations.append(
+        RawDeclaration(
+          symbolID: stableSymbolID(qualifiedName: qualifiedName, suffix: property.symbolIDSuffix),
+          kind: property.kind,
+          name: identifier,
+          qualifiedName: qualifiedName,
+          parentSymbolID: contexts.last?.symbolID,
+          modifiers: modifiers,
+          attributes: attributeNames(node.attributes),
+          callableSignature: property.signature,
+          annotations: annotations,
+          selection: selection(for: annotations),
+          body: property.body,
+          eligibilityIssues: property.eligibilityIssues(annotations: annotations)
+            + conditionalCompilationIssues(span: sourceMapper.span(of: binding)),
+          span: sourceMapper.span(of: binding)
+        )
       )
-    )
+    }
   }
 
   /// An accessor block is what makes a property computed. A computed property is given a getter

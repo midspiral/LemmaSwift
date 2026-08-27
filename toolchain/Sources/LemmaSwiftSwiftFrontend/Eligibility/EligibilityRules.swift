@@ -32,48 +32,6 @@ enum EligibilityRules {
     return deduplicated(issues)
   }
 
-  /// Every rule is evaluated: one declaration can be ineligible for several reasons at once.
-  private static func declarationKindIssues(
-    kind: RawDeclarationKind,
-    span: SourceSpan?
-  ) -> [RawEligibilityIssue] {
-    var issues: [RawEligibilityIssue] = []
-    if isInstanceMember(kind) { issues.append(instanceMemberIssue(span: span)) }
-    if kind == .class { issues.append(referenceTypeIssue(span: span)) }
-    if kind == .initializer { issues.append(initializerIssue(span: span)) }
-    return issues
-  }
-
-  /// Instance members are verifiable: the receiver becomes an ordinary first parameter typed as
-  /// the enclosing struct, for a method and for a computed property alike.
-  private static func isInstanceMember(_ kind: RawDeclarationKind) -> Bool {
-    false
-  }
-
-  private static func instanceMemberIssue(span: SourceSpan?) -> RawEligibilityIssue {
-    RawEligibilityIssue(
-      code: "eligibility.instance-member",
-      message: "Computed properties are outside the verification subset.",
-      span: span
-    )
-  }
-
-  private static func referenceTypeIssue(span: SourceSpan?) -> RawEligibilityIssue {
-    RawEligibilityIssue(
-      code: "eligibility.class",
-      message: "Classes and reference identity are outside the v0.1 verification subset.",
-      span: span
-    )
-  }
-
-  private static func initializerIssue(span: SourceSpan?) -> RawEligibilityIssue {
-    RawEligibilityIssue(
-      code: "eligibility.initializer",
-      message: "Initializer semantics are outside the first verification slice.",
-      span: span
-    )
-  }
-
   private static func effectIssues(
     _ signature: RawCallableSignature,
     span: SourceSpan?
@@ -115,9 +73,14 @@ enum EligibilityRules {
     _ signature: RawCallableSignature,
     span: SourceSpan?
   ) -> [RawEligibilityIssue] {
-    let typeSpellings = signature.parameters.map(\.type.spelling) + [signature.returnType.spelling]
-    var issues = unsupportedTypeIssues(in: typeSpellings, span: span)
-    if typeSpellings.contains(where: isDictionaryLiteralSpelling) {
+    let types = signature.parameters.map(\.type) + [signature.returnType]
+    let genericParameters = Set(signature.genericParameters)
+    var issues = unsupportedTypeIssues(
+      in: types, excludingBareNames: genericParameters, span: span)
+    if types.contains(where: {
+      containsNamedType("Dictionary", in: $0, excludingBareNames: genericParameters)
+        || $0.kind == .dictionary
+    }) {
       issues.append(dictionaryIssue(span: span))
     }
     return issues
@@ -125,7 +88,8 @@ enum EligibilityRules {
 
   /// Reported in this fixed order, at most once per type however many parameters mention it.
   private static func unsupportedTypeIssues(
-    in typeSpellings: [String],
+    in types: [RawTypeReference],
+    excludingBareNames genericParameters: Set<String>,
     span: SourceSpan?
   ) -> [RawEligibilityIssue] {
     // `String` is admitted over ASCII; the backend states that restriction as an
@@ -133,7 +97,10 @@ enum EligibilityRules {
     let unsupportedTypes = ["Character", "UUID", "Dictionary"]
     var issues: [RawEligibilityIssue] = []
     for unsupportedType in unsupportedTypes
-    where typeSpellings.contains(where: { $0.contains(unsupportedType) }) {
+    where types.contains(where: {
+      containsNamedType(
+        unsupportedType, in: $0, excludingBareNames: genericParameters)
+    }) {
       issues.append(
         RawEligibilityIssue(
           code: "eligibility.type.\(unsupportedType.lowercased())",
@@ -145,9 +112,27 @@ enum EligibilityRules {
     return issues
   }
 
-  /// Catches the `[Key: Value]` sugar, which the `Dictionary` spelling above would miss.
-  private static func isDictionaryLiteralSpelling(_ spelling: String) -> Bool {
-    spelling.contains(":") && spelling.contains("[")
+  /// Matches a complete named type component rather than a substring. A bare name declared by
+  /// the signature is its generic parameter, but `Swift.Character` and `Character<...>` still
+  /// name unsupported concrete syntax rather than that opaque parameter.
+  private static func containsNamedType(
+    _ candidate: String,
+    in type: RawTypeReference,
+    excludingBareNames genericParameters: Set<String>
+  ) -> Bool {
+    if type.kind == .named {
+      let spelling = type.name ?? type.spelling
+      let base = spelling.split(separator: "<", maxSplits: 1).first.map(String.init) ?? spelling
+      let isBareGenericParameter = spelling == candidate && genericParameters.contains(candidate)
+      if !isBareGenericParameter,
+        base.split(separator: ".").last.map(String.init) == candidate
+      {
+        return true
+      }
+    }
+    return type.children.contains {
+      containsNamedType(candidate, in: $0, excludingBareNames: genericParameters)
+    }
   }
 
   private static func dictionaryIssue(span: SourceSpan?) -> RawEligibilityIssue {

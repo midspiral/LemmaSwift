@@ -8,8 +8,9 @@ questions:
 3. Which edits are semantic decisions, and which are mechanical plumbing?
 
 For the reasons behind the architecture, read [DESIGN.md](../DESIGN.md). For the exact supported
-language, read [SUBSET.md](SUBSET.md). This map describes the current working tree and was checked
-against it on 2026-08-24.
+language, read [SUBSET.md](SUBSET.md). The generic declaration boundary and its staged roadmap live
+in [DESIGN_GENERIC_FREE_FUNCTIONS.md](../DESIGN_GENERIC_FREE_FUNCTIONS.md). This map describes the
+current working tree and was checked against it on 2026-08-25.
 
 ## The five-minute version
 
@@ -85,7 +86,7 @@ dispatches `extract`, `info`, `proof-paths`, `check`, `regen`, and `freshness`.
 
 A path passed to `check` selects its configured module, not an isolated file. Every source in that
 module is parsed and remains part of proof provenance. Later,
-[`VerificationReachability`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/VerificationReachability.swift)
+[`VerificationReachability`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Reachability/VerificationReachability.swift)
 filters unrelated declarations while retaining the complete file and hash set.
 
 ### 2. Swift frontend
@@ -134,9 +135,12 @@ and source-accurate.
 
 The main types are:
 
-- `RawExtractionBundle` and `RawSourceFile`: module input, provenance, schema, diagnostics.
+- `RawExtractionBundle` and `RawSourceFile`: module input, provenance, schema, diagnostics, and the
+  conservative flag for unexpanded declaration/body macro risk.
 - `RawDeclaration`: a declaration, its selection, annotations, signatures, body, and eligibility
   issues.
+- `RawCallableSignature`: callable parameters, result, effects, and ordered generic parameter
+  names. Constraints and packs are eligibility refusals rather than silently erased semantics.
 - `ParsedExpression` and `ParsedStatement` in `ParsedBody.swift`: structured syntax with no name or
   type resolution.
 - `RawTypeReference`: the structural spelling of a type, including unsupported shapes.
@@ -148,34 +152,50 @@ infers for omitted enum raw values.
 ### 5. Reachability and semantic resolution
 
 [`SemanticResolver`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/SemanticResolver.swift) is the
-public facade. [`SemanticResolverEngine`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/SemanticResolverEngine.swift)
+public facade. [`SemanticResolverEngine`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Engine/SemanticResolverEngine.swift)
 owns the ordered resolution pass:
 
 1. Validate Raw schema versions and adopt frontend diagnostics.
-2. Compute verification reachability from `//@ verify` roots.
-3. Register nominal stubs so recursive type names can resolve.
-4. Complete structs and enums.
-5. Predeclare function signatures and register callable names.
-6. Resolve contracts and bodies.
-7. Return no `TypedModule` if any error exists.
+2. Apply module-wide generic macro and import boundaries.
+3. Compute verification reachability from `//@ verify` roots.
+4. Register nominal stubs so recursive type names can resolve.
+5. Complete structs and enums.
+6. Predeclare function signatures and register callable names.
+7. Resolve contracts and bodies.
+8. Return no `TypedModule` if any error exists.
+
+The engine delegates nominal registration and completion to
+[`NominalDeclarationStubs.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/NominalDeclarationStubs.swift),
+[`StructDeclarationResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/StructDeclarationResolver.swift),
+and [`EnumDeclarationResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/EnumDeclarationResolver.swift).
+Enum associated-value completion is isolated in
+[`EnumCaseDeclarationResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/EnumCaseDeclarationResolver.swift).
+
+The `Resolution/` tree is grouped by responsibility: `Engine/` orchestrates the pass, `Symbols/`
+owns lookup tables, `Types/` owns type and nominal-shape rules, `Reachability/` selects the proof
+closure, and `Support/` holds cross-layer lexical context, diagnostics, and reserved-name policy.
+`Declarations/`, `Expressions/`, and `Statements/` resolve their corresponding syntax.
 
 The semantic policy is split by subject:
 
 | Subject | Primary owner |
 |---|---|
-| supported type spellings and type equality | [`SemanticTypeResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/SemanticTypeResolver.swift) |
-| nominal types, fields, enum cases | [`NominalTable.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/NominalTable.swift) |
-| call lookup and ambiguity | [`CallableTable.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/CallableTable.swift) |
-| function signatures | [`FunctionSignatureResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Declarations/FunctionSignatureResolver.swift) |
+| supported type spellings and validation | [`SemanticTypeResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/SemanticTypeResolver.swift), [`SemanticTypeValidation.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/SemanticTypeValidation.swift) |
+| nominal types, fields, enum cases | [`NominalTable.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Symbols/NominalTable.swift) |
+| lexical declaration and call lookup | [`RawDeclarationNamespace.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Symbols/RawDeclarationNamespace.swift), [`CallableTable.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Symbols/CallableTable.swift) |
+| function signatures and parameters | [`FunctionSignatureResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Declarations/FunctionSignatureResolver.swift), [`FunctionParameterResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Declarations/FunctionParameterResolver.swift), [`ResolvedFunctionSignature.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Declarations/ResolvedFunctionSignature.swift) |
+| generic scope and source-call refusal | [`SemanticTypeResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/SemanticTypeResolver.swift), [`CallableApplicationResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Expressions/CallableApplicationResolver.swift) |
+| import and unexpanded-macro boundaries for generics | [`GenericImportBoundary.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Declarations/GenericImportBoundary.swift), frontend [`DeclarationMacroScanner.swift`](../toolchain/Sources/LemmaSwiftSwiftFrontend/Syntax/DeclarationMacroScanner.swift), semantic [`GenericMacroBoundary.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Declarations/GenericMacroBoundary.swift) |
+| lexical bindings and expression context | [`ExpressionContext.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Support/ExpressionContext.swift) |
 | contracts and functions | [`ContractResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Declarations/ContractResolver.swift), [`FunctionResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Declarations/FunctionResolver.swift) |
 | statements and control flow | [`StatementResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Statements/StatementResolver.swift) |
 | expressions, calls, construction, member access | [`Expressions/`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Expressions) |
-| structural struct construction | [`StructuralConstructionAnalyzer.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/StructuralConstructionAnalyzer.swift) |
-| equality soundness | [`StructuralEquality.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/StructuralEquality.swift) |
-| integer raw-enum rules | [`RawEnumResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/RawEnumResolver.swift) |
-| selected-declaration dependency closure | [`VerificationReachability.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/VerificationReachability.swift), [`VerificationReferenceCollector.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/VerificationReferenceCollector.swift) |
+| structural struct construction | [`StructuralConstructionAnalyzer.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/StructuralConstructionAnalyzer.swift) |
+| equality soundness | [`StructuralEquality.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/StructuralEquality.swift) |
+| integer raw-enum rules | [`RawEnumResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/RawEnumResolver.swift), [`RawEnumValueResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/RawEnumValueResolver.swift) |
+| selected-declaration dependency closure | [`VerificationReachability.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Reachability/VerificationReachability.swift), [`VerificationReferenceCollector.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Reachability/VerificationReferenceCollector.swift) |
 
-[`DiagnosticSink`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/DiagnosticSink.swift)
+[`DiagnosticSink`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Support/DiagnosticSink.swift)
 collects errors across collaborators. A resolver should diagnose and return `nil`; it should not
 invent a fallback meaning merely to keep building a module.
 
@@ -183,7 +203,9 @@ invent a fallback meaning merely to keep building a module.
 
 [`IR/Typed/`](../toolchain/Sources/LemmaSwiftCompiler/IR/Typed) contains resolved Swift semantics:
 every expression has a `SemanticType`, every call has a selected symbol and trust classification,
-and operations that were implicit in Swift are explicit nodes.
+and operations that were implicit in Swift are explicit nodes. An admitted generic free function
+carries its ordered parameter names on `TypedFunction`, while `SemanticType.genericParameter`
+keeps each use scoped and opaque. Source calls to such functions do not enter Typed IR.
 
 [`VerificationLowerer`](../toolchain/Sources/LemmaSwiftCompiler/Lowering/VerificationLowerer.swift)
 translates that module to [`IR/Verification/`](../toolchain/Sources/LemmaSwiftCompiler/IR/Verification).
@@ -198,7 +220,9 @@ The split is:
 
 Verification IR is backend-neutral but proof-oriented. It carries the selected integer model and
 records proof-relevant decisions such as checked arithmetic obligations. It must not contain Dafny
-names or text.
+names or text. `VerificationFunction.genericParameters` and
+`VerificationType.genericParameter` preserve the generic declaration boundary without encoding a
+Dafny-specific type characteristic.
 
 ### 7. Dafny backend
 
@@ -269,9 +293,9 @@ consumer.
 
 | IR | Current schema | Answers | Must not contain |
 |---|---:|---|---|
-| Raw | 7 | What Swift syntax and annotations were present? | resolved names/types, inferred semantics |
-| Typed | 10 | What does the admitted Swift program mean? | backend-specific names or Dafny text |
-| Verification | 11 | What backend-neutral proof problem should be emitted? | SwiftSyntax, unresolved calls, Dafny text |
+| Raw | 9 | What Swift syntax and annotations were present? | resolved names/types, inferred semantics |
+| Typed | 11 | What does the admitted Swift program mean? | backend-specific names or Dafny text |
+| Verification | 12 | What backend-neutral proof problem should be emitted? | SwiftSyntax, unresolved calls, Dafny text |
 
 Schema constants live on `RawSourceFile`, `TypedModule`, and `VerificationModule`. Change a schema
 version whenever its `Codable` shape or encoded meaning changes. Update round-trip tests and every
@@ -363,7 +387,8 @@ backend coverage.
 | executable expression syntax | `BodyLowerer+Expressions.swift` | Raw expression, semantic expression resolver, both later IRs, backend walkers |
 | statement/control-flow syntax | `BodyLowerer+Statements.swift` or `BodyLowerer+Switch.swift` | statement resolver, lowerer, method printer, end-to-end verification |
 | supported type | `TypeReferenceBuilder` and `SemanticTypeResolver` | both type IRs, `DafnyType`, datatype validity, checked bounds |
-| call/overload behavior | `CallableTable`, signature and expression resolvers | reachability, dependency graph, label tests |
+| generic free functions | callable signature extraction and eligibility, then `FunctionSignatureResolver`, `GenericImportBoundary`, `GenericMacroBoundary`, and source-call refusal | scoped type variables, both later IRs, Dafny function/type printers, native verifier tests |
+| call/overload behavior | `RawDeclarationNamespace`, `CallableTable`, signature and expression resolvers | reachability, dependency graph, label tests |
 | struct or enum meaning | `SemanticResolverEngine`, `NominalTable`, focused resolver/analyzer | datatype IRs, equality, construction, backend datatype emission |
 | integer semantics | `VerificationIntegerModel`, operator resolvers, lowerer | Dafny prelude/type validity, both profiles, `SEMANTIC_TRANSLATION.md` |
 | emitted Dafny spelling | Dafny backend printer | golden/normalization tests, deterministic emission, Dafny verification and audit |
@@ -442,6 +467,7 @@ passing gate. It identifies large files and functions that make ownership harder
 | [README.md](../README.md) | What is LemmaSwift and how do I run it? |
 | this map | Where does the code live and how does a change propagate? |
 | [DESIGN.md](../DESIGN.md) | Why is the architecture shaped this way, and what invariants protect soundness? |
+| [DESIGN_GENERIC_FREE_FUNCTIONS.md](../DESIGN_GENERIC_FREE_FUNCTIONS.md) | What generic declaration support exists, what remains missing, and what must land before constraints? |
 | [SUBSET.md](SUBSET.md) | What Swift is accepted or refused today? |
 | [SEMANTIC_TRANSLATION.md](SEMANTIC_TRANSLATION.md) | What mathematical meaning is assigned to admitted Swift? |
 | [ANNOTATIONS.md](ANNOTATIONS.md) | How are contracts and proof directives written? |

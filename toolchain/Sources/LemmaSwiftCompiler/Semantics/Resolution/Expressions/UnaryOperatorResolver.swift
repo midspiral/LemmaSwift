@@ -31,11 +31,12 @@ extension ExpressionResolver {
     expected: SemanticType?,
     context: inout ExpressionContext
   ) -> TypedExpression? {
-    guard let typedOperand = resolveExpression(
-      operand,
-      expected: .boolean,
-      context: &context
-    ), types.requireExpected(.boolean, expected: expected, span: span),
+    guard
+      let typedOperand = resolveExpression(
+        operand,
+        expected: .boolean,
+        context: &context
+      ), types.requireExpected(.boolean, expected: expected, span: span),
       types.requireType(typedOperand.type, equals: .boolean, span: typedOperand.span)
     else { return nil }
     return TypedExpression(
@@ -54,11 +55,12 @@ extension ExpressionResolver {
     context: inout ExpressionContext
   ) -> TypedExpression? {
     let expectedInteger = expected?.isInteger == true ? expected : nil
-    guard let typedOperand = resolveExpression(
-      operand,
-      expected: expectedInteger,
-      context: &context
-    ), typedOperand.type.isInteger,
+    guard
+      let typedOperand = resolveExpression(
+        operand,
+        expected: expectedInteger,
+        context: &context
+      ), typedOperand.type.isInteger,
       types.isSignedInteger(typedOperand.type),
       types.requireExpected(typedOperand.type, expected: expected, span: span)
     else {

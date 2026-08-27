@@ -68,7 +68,8 @@ struct RawSyntaxBuilder {
     "fallThroughStmt": "Switch fallthrough is outside the v0.1 verification subset.",
     "floatLiteralExpr": "Floating-point semantics are outside the v0.1 verification subset.",
     "forceUnwrapExpr": "Forced optional unwrapping is outside the v0.1 verification subset.",
-    "genericSpecializationExpr": "Generics are outside the v0.1 verification subset.",
+    "genericSpecializationExpr":
+      "Explicit generic specialization is outside the current verification subset.",
     "ifConfigDecl": "Conditional compilation cannot be translated deterministically in v0.1.",
     "inOutExpr": "Inout mutation is outside the v0.1 verification subset.",
     "isExpr": "Runtime type checks are outside the v0.1 verification subset.",

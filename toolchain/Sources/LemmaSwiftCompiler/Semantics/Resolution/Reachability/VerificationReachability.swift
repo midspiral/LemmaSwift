@@ -11,9 +11,11 @@ struct VerificationReachability {
 
   private let rawBundle: RawExtractionBundle
   private let declarations: [LocatedDeclaration]
+  private let declarationNamespace: RawDeclarationNamespace
 
   init(rawBundle: RawExtractionBundle) {
     self.rawBundle = rawBundle
+    self.declarationNamespace = RawDeclarationNamespace(in: rawBundle)
     self.declarations = rawBundle.files.enumerated().flatMap { fileIndex, file in
       file.declarations.enumerated().map { declarationIndex, declaration in
         LocatedDeclaration(
@@ -36,6 +38,7 @@ struct VerificationReachability {
         moduleName: file.moduleName,
         sourcePath: file.sourcePath,
         sourceHash: file.sourceHash,
+        hasPotentialDeclarationMacros: file.hasPotentialDeclarationMacros,
         imports: file.imports,
         declarations: file.declarations.enumerated().compactMap { declarationIndex, declaration in
           included.contains(locationKey(fileIndex, declarationIndex)) ? declaration : nil
@@ -55,7 +58,7 @@ struct VerificationReachability {
     }
     let nominalTypes = declarations.filter {
       $0.declaration.kind == .structure || $0.declaration.kind == .enumeration
-    }
+    }.filter { !$0.declaration.isConditionallyCompiled }
 
     var included: Set<Int> = []
     var worklist: [Int] = []
@@ -74,7 +77,7 @@ struct VerificationReachability {
         let declaration = candidate.declaration
         let candidateIndex = locationKey(candidate.fileIndex, candidate.declarationIndex)
         if nominal.kind == .structure, declaration.kind == .storedProperty,
-          declaration.qualifiedName.hasPrefix(nominal.qualifiedName + ".")
+          declaration.parentSymbolID == nominal.symbolID
         {
           include(candidateIndex)
         } else if nominal.kind == .enumeration, declaration.kind == .enumCase,
@@ -113,43 +116,50 @@ struct VerificationReachability {
       }
 
       for name in references.callableNames.sorted() {
-        for match in lookup(name, among: callableCandidates)
-        where match.declaration.selection == .external {
-          include(locationKey(match.fileIndex, match.declarationIndex))
-        }
-        // A call whose callee is a nominal name may be structural struct construction or a raw
-        // enum's synthesized initializer. Include its complete shape before either is resolved.
-        for match in lookup(name, among: nominalTypes) {
-          includeNominal(match)
+        if let target = declarationNamespace.lexicalTarget(
+          for: name,
+          from: declaration.symbolID
+        ) {
+          for match in callableCandidates
+          where match.declaration.qualifiedName == target
+            && match.declaration.selection == .external
+          {
+            include(locationKey(match.fileIndex, match.declarationIndex))
+          }
+          // Calls can also be structural construction or enum-case construction. The complete
+          // Raw namespace settles the lexical type before its shape becomes reachable.
+          for match in nominalTypes where match.declaration.qualifiedName == target {
+            includeNominal(match)
+          }
+          if references.potentialEnumConstructors.contains(where: {
+            $0.callableName == name
+          }),
+            declarations.contains(where: {
+              $0.declaration.kind == .enumCase && $0.declaration.qualifiedName == target
+            })
+          {
+            let owner = ownerName(of: target)
+            for match in nominalTypes
+            where match.declaration.qualifiedName == owner
+              && match.declaration.kind == .enumeration
+            {
+              includeNominal(match)
+            }
+          }
         }
       }
       for name in references.typeNames.sorted() {
-        for match in lookup(name, among: nominalTypes) { includeNominal(match) }
-      }
-      for reference in references.potentialEnumConstructors.sorted(by: {
-        ($0.callableName, $0.typeName) < ($1.callableName, $1.typeName)
-      }) where lookup(reference.callableName, among: callableCandidates).isEmpty {
-        for match in lookup(reference.typeName, among: nominalTypes)
-        where match.declaration.kind == .enumeration {
+        guard
+          let target = declarationNamespace.lexicalTypeTarget(
+            for: name, from: declaration.symbolID)
+        else { continue }
+        for match in nominalTypes where match.declaration.qualifiedName == target {
           includeNominal(match)
         }
       }
     }
 
     return included
-  }
-
-  /// Matches the resolver's lookup rule: an exact qualified spelling wins; otherwise every
-  /// suffix match is retained. Retaining all suffix matches is important because ambiguity must
-  /// remain an error after filtering instead of accidentally becoming a unique lookup.
-  private func lookup(
-    _ name: String,
-    among candidates: [LocatedDeclaration]
-  ) -> [LocatedDeclaration] {
-    let exact = candidates.filter { $0.declaration.qualifiedName == name }
-    if !exact.isEmpty { return exact }
-    let suffix = "." + name
-    return candidates.filter { $0.declaration.qualifiedName.hasSuffix(suffix) }
   }
 
   private func carriesReceiver(_ declaration: RawDeclaration) -> Bool {

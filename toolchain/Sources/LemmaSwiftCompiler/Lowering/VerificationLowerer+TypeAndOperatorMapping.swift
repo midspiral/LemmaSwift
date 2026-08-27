@@ -8,6 +8,7 @@ extension VerificationLowerer {
     case .void: .void
     case .boolean: .boolean
     case .boundedInteger(let bits, let signed): .boundedInteger(bits: bits, signed: signed)
+    case .genericParameter(let name): .genericParameter(name)
     case .optional(let wrapped): .optional(lower(wrapped))
     case .sequence(let element): .sequence(lower(element))
     // A symbol ID is not a name anything can spell — `Core::Point.structure` — so the module's

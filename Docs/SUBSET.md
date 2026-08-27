@@ -8,12 +8,60 @@ rejected with a source location and a reason — the toolchain never approximate
 
 | verified | not yet |
 |---|---|
-| free functions, static methods | authored initializer declarations as proof obligations |
-| instance methods on verified structs and enums | anything on a class (reference identity) |
+| free functions, including the unconstrained generic form described below | authored initializer declarations as proof obligations |
+| static and instance methods on verified structs and enums | generic methods and generic initializers |
 | computed properties (instance) | `mutating`, `async`, `throws` |
-| protocol requirements marked `//@ extern` | generics |
+| protocol requirements marked `//@ extern` | generic `//@ extern` declarations; anything owned by a class or actor (reference identity/isolation) |
 
 A declaration is verified when it carries `//@ verify`. Without it a contract is documentation.
+
+The detailed status and roadmap are in
+[DESIGN_GENERIC_FREE_FUNCTIONS.md](../DESIGN_GENERIC_FREE_FUNCTIONS.md). An admitted generic
+declaration is an unconstrained verified free function such as
+`func setAt<Element>(_ values: [Element], _ index: Int, _ value: Element) -> [Element]`. Every
+type parameter must occur in a value parameter, which lets the generated Dafny companion call infer
+it. The type parameter is otherwise opaque: code may move, store, return, append, or subscript its
+values through already admitted containers, but may not compare them or apply scalar operators to
+them. Generic constraints, parameter packs, generic `where` clauses, generic methods and
+initializers, and generic extern contracts are rejected.
+That rejection includes a method with no generic clause of its own when an enclosing nominal
+supplies generic parameters. Class- and actor-owned callables are refused as well. A selected
+callable in an extension is admitted only when the target is a same-module struct or enum known to
+be non-generic; extensions of classes, actors, protocols, imported types, and otherwise unresolved
+targets are refused because their owner semantics or implicit generic scope cannot be established
+by the current model. The extension target must use the exact unqualified local name; a spelling
+such as `Core.Counter` fails closed because `Core` may itself be a same-named nominal. Direct
+static, concrete protocol requirements marked `//@ extern` remain the explicit supported trust
+boundary.
+
+Swift-source calls to admitted generic declarations are refused with
+`semantic.generics.call-unsupported`. Raw syntax cannot prove that Swift selected the extracted
+generic rather than an imported overload or a static member on an implicitly available Swift type;
+module qualification does not remove that ambiguity. Generic helpers are therefore verified as
+standalone declarations until the frontend carries compiler-resolved declaration identities.
+
+Generic verification is also refused when any source file in the module contains an explicit
+import. Imported types, overloads, and extensions are absent from Raw extraction and can change the
+meaning of a helper's signature or body.
+
+Generic verification is also refused when any source file in the module contains attribute syntax
+or a freestanding declaration macro. SwiftParser preserves but does not expand macros, and syntax
+alone cannot distinguish an ordinary attribute from an attached peer, member, extension,
+accessor, or body macro. Such a macro could replace the generic body or add a same-module overload.
+This module-wide rule is intentionally conservative until extraction runs after compiler macro
+expansion.
+
+Callable overload sets are also rejected whenever any selected or external declaration shares its
+qualified name with another Swift callable, even when the competitor is unannotated. LemmaSwift
+does not approximate Swift's type-directed overload ranking; every admitted call name has one
+possible declaration.
+
+Callable and user-type lookup follows actual Raw declaration parents and then file scope. The
+complete extracted namespace participates, so an unannotated property, alias, type, or callable in
+the scope Swift selects blocks an unrelated verified declaration instead of being pruned into a
+different call. An extension of `Outer.Inner` searches `Outer.Inner` and file scope; it is not
+lexically nested in `Outer`. Protocol requirements marked `//@ extern` must be explicitly qualified;
+bare suffix fallback is refused because imports are not a complete Raw namespace.
 
 ## Types
 
@@ -21,6 +69,7 @@ A declaration is verified when it carries `//@ verify`. Without it a contract is
 |---|---|
 | `Bool` | `Character` |
 | `Int` (64-bit), `UInt8` | other widths, `Float`, `Double` |
+| an opaque function-scoped type parameter in an admitted generic free function | generic nominal types |
 | `[T]` for a verified `T` | `Dictionary`, `Set` |
 | `T?` for a verified `T` | tuples, closures |
 | structs whose stored properties are all verified types, including recursive carriers through admitted containers | classes |
@@ -113,6 +162,11 @@ instead becomes `function ... by method`, so it remains callable in specificatio
 body is an additions-only proof-workspace slot. Author-written pure-function postconditions are
 emitted on a deterministic `<name>_ensures` companion lemma, following LemmaScript.
 
+Generic support does not fill that logical slot. An imperative `setAt<Element>` or
+`removeAt<Element>` can now be represented once instead of being specialized per element type,
+but its `function by method` logical body still has to be authored in the additions-only proof
+file.
+
 In both integer profiles, `append` emits direct Dafny sequence concatenation. Mathematical mode
 has no `Int.max` length obligation. In `swiftChecked`, a generated assertion immediately before
 the assignment requires the new length to fit Swift `Int`.
@@ -122,7 +176,13 @@ the assignment requires the new length to fit Swift `Int`.
 Arithmetic (`+ - * / %`, unary `-`), bitwise AND (`&`), left shift (`<<`), comparison, `&&`,
 `||`, `!`, calls to verified functions, sequence `count`/`length` and subscripting, struct field
 reads, instance dispatch, integer-enum `.rawValue`, and synthesized failable
-`Enum(rawValue:)` construction. Decimal integer literals may use Swift-style `_` separators.
+`Enum(rawValue:)` construction. Calls to generic verified functions and source-level explicit
+generic specialization remain outside the body subset. Decimal integer literals may use
+Swift-style `_` separators.
+
+Equality on an unconstrained type parameter is refused. Swift equality may come from a custom
+`Equatable` implementation, while bare Dafny equality would be structural; treating the two as
+the same would prove a different program.
 
 The static bounds `Int.min`, `Int.max`, `UInt8.min`, and `UInt8.max` are admitted in both
 executable expressions and specifications. Each keeps the type named by its receiver; it is not
@@ -224,6 +284,10 @@ dialect.
 must discharge its preconditions while nothing checks that the implementation honours what it
 promises. Its owning generated artifact lists the trusted declaration in its header, and the
 manifest records dependencies from callers in other source files.
+
+Generic extern declarations are not admitted. An opaque type parameter cannot carry the concrete
+Swift type-validity obligations needed at a trusted boundary, and there is no body to recover
+those facts from.
 
 `//@ assume` is the other place a proof asserts without checking, and is emitted as
 `assume {:axiom}` so the choice is explicit.

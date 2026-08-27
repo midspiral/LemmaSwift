@@ -8,6 +8,10 @@ public indirect enum SemanticType: Codable, Equatable, Sendable {
   case void
   case boolean
   case boundedInteger(bits: Int, signed: Bool)
+  /// An unconstrained generic parameter owned by the current callable. It remains opaque:
+  /// resolution may move values of this type through containers, but it cannot invent scalar
+  /// operations for a type whose Swift semantics are unknown.
+  case genericParameter(String)
   case optional(SemanticType)
   case sequence(SemanticType)
   /// Swift's `String`, admitted only over ASCII — see the backend's obligation for why.
@@ -27,6 +31,7 @@ public indirect enum SemanticType: Codable, Equatable, Sendable {
   public var displayName: String {
     switch self {
     case .void: "Void"
+    case .genericParameter(let name): name
     case .string: "String"
     case .character: "Character"
     case .dictionary(let key, let value): "[\(key.displayName): \(value.displayName)]"
@@ -55,8 +60,10 @@ extension SemanticType {
     case .sequence, .string: true
     // A dictionary and a set have a count in Swift, but neither is admitted yet; they answer
     // false until their feature lands rather than claiming an operation nothing emits.
-    case .void, .boolean, .boundedInteger, .optional, .nominal, .character, .dictionary, .set:
+    case .void, .boolean, .boundedInteger, .genericParameter, .optional, .nominal, .character,
+      .dictionary, .set:
       false
     }
   }
+
 }
