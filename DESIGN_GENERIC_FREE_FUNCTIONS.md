@@ -1,11 +1,13 @@
 # Standalone generic free-function verification design
 
-Status: Stage 0 implemented in [PR #15](https://github.com/midspiral/LemmaSwift/pull/15); constrained generics are not implemented.
+Status: Stage 0 merged in [PR #15](https://github.com/midspiral/LemmaSwift/pull/15); constrained generics are not implemented.
 
-This document is the source of truth for generic verification in LemmaSwift. It records the proof
-claim, the current implementation boundary, and the work required before that boundary can expand.
-For the user-facing language subset, see [SUBSET.md](Docs/SUBSET.md). For the complete
-Swift-to-Dafny translation, see [SEMANTIC_TRANSLATION.md](Docs/SEMANTIC_TRANSLATION.md).
+This document is the source of truth for the implemented Stage 0 generic declaration boundary in
+LemmaSwift. It records the current proof claim and refusal matrix. The broader design for calls,
+constraints, conformance evidence, and generic owners lives in
+[DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md). For the user-facing language subset, see
+[SUBSET.md](Docs/SUBSET.md). For the complete Swift-to-Dafny translation, see
+[SEMANTIC_TRANSLATION.md](Docs/SEMANTIC_TRANSLATION.md).
 
 ## 1. Problem
 
@@ -40,7 +42,7 @@ by imports. Those cases are outside the trust boundary and fail closed.
 |---|---|
 | Declaration shape | Standalone, unconstrained `//@ verify` free functions with preserved bodies |
 | Generic scope | Ordered parameters resolve in signatures, contracts, bodies, and local annotations |
-| IR | Raw v9 preserves names/type syntax; Typed v12 and Verification v13 preserve opaque uses |
+| IR | Raw v9 preserves names/type syntax; Typed v13 and Verification v14 preserve opaque uses |
 | Parametric values | Opaque types compose with admitted arrays and optionals; array construction, indexing, append, loops, and return are verified end to end |
 | Dafny | Emits native `<T>` parameters on functions, function-by-method forms, and companion lemmas |
 | Proofs | Expression bodies verify directly; function-by-method helpers require additions-only logical bodies and invariant edits |
@@ -54,7 +56,7 @@ by imports. Those cases are outside the trust boundary and fail closed.
 | Capability | Current result | Required foundation |
 |---|---|---|
 | `<T: Protocol>` and `where T: Protocol` | `semantic.eligibility.generic-constraints` | Resolved protocol identity and conformance witnesses |
-| Same-type requirements such as `where T == U` | Same constraint diagnostic | Structural generic requirements and type unification |
+| Same-type requirements such as `where C.Element == T` | Same constraint diagnostic | Structural generic requirements and type unification |
 | Superclass bounds and parameter packs | Same constraint diagnostic | Class/reference semantics or pack-shaped IR and Dafny encoding |
 | Unqualified calls to resolved generic functions | `semantic.generics.call-unsupported` | Compiler-resolved callee identity, type arguments, and witnesses |
 | Module-like qualified generic spellings | `semantic.call.unknown` | The same binding evidence; textual module qualification is not proof |
@@ -129,68 +131,17 @@ The following invariants govern every extension:
 - **G5 — no invented validity:** opaque values acquire no concrete range or text predicate;
 - **G6 — fail closed:** ambiguity prevents a successful `TypedModule` and Verification IR.
 
-## 7. Design for constrained generics
+## 7. Expansion boundary
 
-Constraint support requires compiler-bound identities; names alone are not stable across nested
-generic scopes. Constraints should then enter Raw and semantic IR structurally rather than as
-source text. Source names become display data; stable IDs carry meaning. Requirements are
-compile-time type facts, never value-level Dafny `requires` clauses. The target shape is:
+Stage 0 does not define how Swift calls, constraints, conformances, conversions, subtyping, or
+generic owners should map to Dafny. [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md) owns that
+future semantic model and delivery sequence. Until a later stage lands, the refusal matrix above is
+part of the proof claim rather than a temporary approximation.
 
-```text
-GenericSignature
-  parameters: [GenericParameterID(ownerSymbolID, index)]
-  requirements:
-    - sameType(TypeTerm, TypeTerm)
-    - conforms(TypeTerm, resolvedProtocolID)
-    - superclass(TypeTerm, resolvedClassID)
-
-BoundReference
-  targetSymbolID
-  substitutions: [GenericParameterID: TypeTerm]
-  conformanceWitnessIDs
-```
-
-`conforms` alone is not enough. Typed resolution must also record which requirement supplies each
-operator or member, and Verification IR must carry an explicit capability/witness representation.
-Generic calls must use compiler-provided substitutions, not LemmaSwift's own inference, and carry
-the resolved witnesses. The Dafny backend may then emit witness functions or another verified
-dictionary encoding; it must not infer Swift conformance behavior from a type characteristic.
-
-Same-type requirements are the smallest useful next constraint because they can begin as type
-unification without granting new operations. Protocol constraints come later. Superclass bounds
-remain deferred until LemmaSwift has a class/reference model.
-
-## 8. Roadmap
-
-| Stage | Lands | Status |
-|---|---|---|
-| 0 | Standalone unconstrained generic free-function declarations and native Dafny `<T>` | Implemented in PR #15 |
-| 1 | Compiler-resolved declaration/operator identity and expanded-source provenance | Required next foundation |
-| 2 | Structural generic signatures and same-type requirements | Planned |
-| 3 | Generic calls for unconstrained and same-type signatures using compiler substitutions | Planned |
-| 4 | Explicit verification-protocol capabilities and conformance witnesses | Planned |
-| 5 | `Equatable` through the selected witness, never implicit Dafny structural equality | Planned |
-| 6 | Generic methods and value-type nominal declarations | Deferred |
-| 7 | Cross-module proof summaries, class bounds, existentials, associated types, and packs | Deferred |
-
-Each stage must keep all later syntax rejected. A partially represented requirement is not a
-temporary approximation; it is a different proof claim.
-
-## 9. Verification evidence and open questions
+## 8. Verification evidence
 
 Evidence spans extraction, both IRs, negative soundness regressions, additions-only validation,
 and real Dafny verification. Primary end-to-end fixtures are
 [`GenericFunctionDafnyTests.swift`](toolchain/Tests/LemmaSwiftEndToEndTests/GenericFunctionDafnyTests.swift)
 and
 [`GenericSequenceHelperEndToEndTests.swift`](toolchain/Tests/LemmaSwiftEndToEndTests/GenericSequenceHelperEndToEndTests.swift).
-
-Before Stage 2 begins, the project must decide:
-
-1. whether supported protocols are an explicit verification allowlist or derived from verified
-   protocol requirements;
-2. whether `Equatable` uses an explicit witness function or admits only proven structural
-   conformances;
-3. which Swift compiler interface supplies stable declaration, overload, and conformance identity;
-4. how expanded macros and imported modules enter proof provenance; and
-5. how schema migration represents generic requirements without invalidating old artifacts
-   silently.

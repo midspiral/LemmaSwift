@@ -13,7 +13,7 @@ issue visible beside LemmaSwift's subset and roadmap.
 | LS-04 | Fixed 2026-08-23 | A public custom initializer disqualified structural constructor lowering, while Swift's synthesized memberwise initializer is internal across targets. | LemmaSwift admits hand-written memberwise initializers only when complete initializer-set analysis proves that the field-label call has structural semantics; factories are no longer needed for cross-module construction. |
 | LS-05 | Fixed 2026-08-24 | `helper(value, label: value)` failed specification parsing; omitting the label then failed semantic resolution as a missing Swift argument label. | Specification calls are positional: the resolver reads each argument's label from the Swift declaration, so specification-visible helpers keep idiomatic labels. |
 | LS-06 | Fixed 2026-08-24 | Conditional `?:` expressions were rejected in both annotations and verified Swift bodies. | `condition ? a : b` now lowers in bodies and specifications alike, emitting Dafny's `if condition then a else b`. |
-| LS-07 | Fixed 2026-08-24 | Generic `setAt<T>` / `removeAt<T>` helpers from LemmaScript were rejected. | LemmaSwift now admits unconstrained generic verified free functions and emits Dafny `<T>` declarations; imperative pure helpers still need the existing LS-02 logical body. |
+| LS-07 | Fixed 2026-08-26 at the declaration boundary | Generic `setAt<T>` / `removeAt<T>` helpers from LemmaScript were rejected. | LemmaSwift now admits standalone unconstrained generic verified free functions and emits Dafny `<T>` declarations; imperative pure helpers still need the existing LS-02 logical body, while calls and constraints remain deferred. |
 | LS-08 | Medium | Verified `String` is ASCII-only for sound Swift/Dafny equality and count semantics. | Store arbitrary user labels/tags as UTF-8 `[UInt8]`; treat encoding validity as UI-boundary trust. |
 | LS-09 | Medium | No `Set`, `Dictionary`, generic collection algorithms, property-path mutation, or general array mutation in the subset. | Indexed local-append loops; unique display-key discovery remains in unverified UI code. |
 | LS-10 | Medium | Annotation errors sometimes had no Swift file/line; empty logical bodies were reported only at generated Dafny closing braces. | Inspect recent annotations and generated `.dfy` declarations manually. |
@@ -122,8 +122,10 @@ therefore verify one `setAt<T>` and one `removeAt<T>` instead of specializing th
 action payload. Swift-source calls to generic verified helpers remain fail-closed until the
 frontend carries compiler-resolved declaration identities.
 
-The exact implemented/missing status and the design sequence for constraints are maintained in
-[DESIGN_GENERIC_FREE_FUNCTIONS.md](../DESIGN_GENERIC_FREE_FUNCTIONS.md).
+The exact implemented/missing status is maintained in
+[DESIGN_GENERIC_FREE_FUNCTIONS.md](../DESIGN_GENERIC_FREE_FUNCTIONS.md). The broader translation
+design for calls, constraints, conformance evidence, and generic owners is in
+[DESIGN_SWIFT_GENERICS.md](../DESIGN_SWIFT_GENERICS.md).
 
 The admission is deliberately parametric. Every type parameter must occur in a value parameter;
 constraints, parameter packs, `where` requirements, generic methods and initializers, generic

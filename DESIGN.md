@@ -4,10 +4,12 @@ How the toolchain is built and why it is built that way. This describes the desi
 implemented on the current tree, with `file` citations you can follow. The forward-looking
 generation roadmap lives in [GEN.md](GEN.md), the checked-integer design audit lives in
 [DESIGN_SWIFT_CHECKED.md](DESIGN_SWIFT_CHECKED.md), and the generic declaration boundary lives in
-[DESIGN_GENERIC_FREE_FUNCTIONS.md](DESIGN_GENERIC_FREE_FUNCTIONS.md). The older
+[DESIGN_GENERIC_FREE_FUNCTIONS.md](DESIGN_GENERIC_FREE_FUNCTIONS.md). The broader design for
+generic calls, constraints, witnesses, owners, and the Swift/Dafny subtyping boundary lives in
+[DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md). The older
 [engineering plan](Docs/LEMMA_SWIFT_DAFNY_PLAN.md) is retained as historical context only.
 
-Verified against the working tree on 2026-08-23. Local Swift 6.1.2, Dafny 4.11.0
+Verified against the working tree on 2026-08-26. Local Swift 6.3.2, Dafny 4.11.0
 (`/opt/homebrew/bin/dafny`).
 
 ---
@@ -189,16 +191,17 @@ nested expressions, precedence, quantifier binders, and implication all need str
 are parsed independently of the body and resolved later against the same symbol and type
 environment, so a contract can never quietly mean something the body does not.
 
-Precedence, lowest to highest: `<==>` · `==>` · `||` · `&&` · equality · ordering · additive ·
-multiplicative. `==>` and `<==>` associate right — identical contract text has to build the
-identical tree here and in the reference LemmaScript toolchain, or the same words would certify
-different propositions
+Precedence, lowest to highest: `<==>` · `==>` · conditional `?:` · `||` · `&&` · equality ·
+ordering · additive · bitwise `&` · multiplicative · shift `<<`. The conditional, `==>`, and
+`<==>` associate right — identical contract text has to build the identical tree here and in the
+reference LemmaScript toolchain, or the same words would certify different propositions
 ([Annotations/SpecificationParser.swift](toolchain/Sources/LemmaSwiftCompiler/Annotations/SpecificationParser.swift)).
 
 The grammar is versioned as `specificationLanguageVersion` on every Raw source file
-(currently `"lemmaswift-spec-0.2"`), which is the compatibility gate for contract text. Version
+(currently `"lemmaswift-spec-0.3"`), which is the compatibility gate for contract text. Version
 0.2 adds typed `int`/`nat` quantifier binders, equality-alias normalization, and the shared
-conformance corpus under `examples/Comparison`.
+conformance corpus under `examples/Comparison`; 0.3 adds right-associative conditional
+expressions.
 
 ### 3.3 Raw IR
 
@@ -259,8 +262,9 @@ Key semantic commitments:
   computes and validates the complete case/value bijection. `.rawValue` is a total projection and
   `Enum(rawValue:)` is a finite failable lookup; neither operation permits an integer that is not
   one of the enum's constructors to masquerade as an enum value.
-- **A generic type parameter is declaration-scoped and opaque.** The detailed boundary and roadmap
-  are maintained in [DESIGN_GENERIC_FREE_FUNCTIONS.md](DESIGN_GENERIC_FREE_FUNCTIONS.md). An
+- **A generic type parameter is declaration-scoped and opaque.** The implemented boundary is
+  maintained in [DESIGN_GENERIC_FREE_FUNCTIONS.md](DESIGN_GENERIC_FREE_FUNCTIONS.md); broader
+  semantics and sequencing live in [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md). An
   unconstrained generic is
   admitted only on a verified free function, and every type parameter must occur in a value
   parameter so generated Dafny companion calls can infer it. Swift-source calls to generic
@@ -519,7 +523,7 @@ Four independently versioned schemas, so one can move without forcing the others
 | Typed IR | 13 | `TypedModule.schemaVersion` |
 | Verification IR | 14 | `VerificationModule.schemaVersion` |
 | Proof manifest | 3 | `ProofManifestConstants.schemaVersion` |
-| Specification language | `lemmaswift-spec-0.2` | `RawSourceFile.specificationLanguageVersion` |
+| Specification language | `lemmaswift-spec-0.3` | `SwiftSourceFrontend.specificationLanguageVersion` |
 
 Source manifest rows carry five hashes, each answering a different staleness question:
 

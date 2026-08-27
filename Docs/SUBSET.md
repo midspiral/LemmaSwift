@@ -15,7 +15,7 @@ rejected with a source location and a reason — the toolchain never approximate
 
 A declaration is verified when it carries `//@ verify`. Without it a contract is documentation.
 
-The detailed status and roadmap are in
+The detailed implemented/missing boundary is in
 [DESIGN_GENERIC_FREE_FUNCTIONS.md](../DESIGN_GENERIC_FREE_FUNCTIONS.md). An admitted generic
 declaration is an unconstrained verified free function such as
 `func setAt<Element>(_ values: [Element], _ index: Int, _ value: Element) -> [Element]`. Every
@@ -62,6 +62,10 @@ the scope Swift selects blocks an unrelated verified declaration instead of bein
 different call. An extension of `Outer.Inner` searches `Outer.Inner` and file scope; it is not
 lexically nested in `Outer`. Protocol requirements marked `//@ extern` must be explicitly qualified;
 bare suffix fallback is refused because imports are not a complete Raw namespace.
+
+[DESIGN_SWIFT_GENERICS.md](../DESIGN_SWIFT_GENERICS.md) defines the broader semantic target for
+generic calls, constraints, conformance evidence, and generic owners; none of those later
+capabilities is implied by the declaration-only support above.
 
 ## Types
 
