@@ -4,6 +4,8 @@ includes = ["Features/WordGame/Core/Models/WordGameAttemptRules.dfy", "__LemmaSw
 
 [options]
 allow-warnings = false
+unicode-char = true
 
 # LemmaSwift modules (deterministic metadata)
+# text-profile = swiftStringASCIIWithoutCRV1
 # module = Core

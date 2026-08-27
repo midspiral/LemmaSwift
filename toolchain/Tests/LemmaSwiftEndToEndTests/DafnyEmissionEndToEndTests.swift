@@ -52,6 +52,7 @@ private func verifyDafnyText(_ text: String) throws -> DafnyProcessResult {
 
   [options]
   allow-warnings = false
+  unicode-char = true
   """.write(to: configURL, atomically: true, encoding: .utf8)
   return try DafnyRunner().verify(configurationURL: configURL)
 }
@@ -755,6 +756,7 @@ func wholeModuleProjectVerifiesCrossFileMutualRecursionInOneDafnyInvocation() th
 
     [options]
     allow-warnings = false
+    unicode-char = true
     """
   let configURL = root.appendingPathComponent("dfyconfig.toml")
   try config.write(to: configURL, atomically: true, encoding: .utf8)
@@ -831,6 +833,7 @@ func wholeModuleProjectVerifiesCrossFileRecursiveCarrierValidityOnce() throws {
 
   [options]
   allow-warnings = false
+  unicode-char = true
   """.write(to: configurationURL, atomically: true, encoding: .utf8)
 
   let result = try DafnyRunner().verify(configurationURL: configurationURL)
@@ -861,6 +864,7 @@ func dafnyRejectsLoadingADeclarationTwice() throws {
 
   [options]
   allow-warnings = false
+  unicode-char = true
   """.write(to: configURL, atomically: true, encoding: .utf8)
 
   let result = try DafnyRunner().verify(configurationURL: configURL)

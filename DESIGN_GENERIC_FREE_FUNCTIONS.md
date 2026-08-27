@@ -42,7 +42,7 @@ by imports. Those cases are outside the trust boundary and fail closed.
 |---|---|
 | Declaration shape | Standalone, unconstrained `//@ verify` free functions with preserved bodies |
 | Generic scope | Ordered parameters resolve in signatures, contracts, bodies, and local annotations |
-| IR | Raw v9 preserves names/type syntax; Typed v13 and Verification v14 preserve opaque uses |
+| IR | Raw v9 preserves names/type syntax; Typed v13 and Verification v15 preserve opaque uses; Verification v15 also carries the pinned text profile |
 | Parametric values | Opaque types compose with admitted arrays and optionals; array construction, indexing, append, loops, and return are verified end to end |
 | Dafny | Emits native `<T>` parameters on functions, function-by-method forms, and companion lemmas |
 | Proofs | Expression bodies verify directly; function-by-method helpers require additions-only logical bodies and invariant edits |

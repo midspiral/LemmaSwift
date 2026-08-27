@@ -135,6 +135,7 @@ name = "Core"
 sourceRoot = "Sources/Core"
 proofRoot = "Proofs/Core"
 integerModel = "mathematical" # default
+textProfile = "swiftStringASCIIWithoutCRV1" # current default
 ```
 
 The supported values are `mathematical` and `swiftChecked`. Per-declaration overrides are deferred
@@ -364,8 +365,8 @@ outside Phase 3 and fail with a source-located diagnostic rather than copying de
 inventing trust.
 
 The shared support artifact contains only helpers required by its module. It is generated,
-manifested, and never hand-edited. Changing its content or the selected integer model invalidates
-every proof that depends on it.
+manifested, and never hand-edited. Changing its content, selected integer model, versioned text
+profile, or generated Dafny semantic settings invalidates every proof that depends on it.
 
 Cross-file dependency hashes are computed from stable symbol IDs over executable calls,
 specification calls, referenced verification types, and verified/trusted status. Mutually
@@ -398,8 +399,10 @@ The integer-model, native-indexing, native-append, clause-shape, and source-orde
 implemented in this repository:
 
 - `integerModel` is module-wide, defaults to `mathematical`, and accepts `swiftChecked`;
-- the selected model flows through Verification IR, generated headers, CLI reports, manifests,
-  and freshness checks;
+- `textProfile` is module-wide, defaults to the named ASCII-without-CR profile, and pins Dafny's
+  Unicode-character setting;
+- the selected integer and text profiles flow through Verification IR, generated headers, CLI
+  reports, manifests, and freshness checks;
 - mathematical mode omits integer and sequence-length range obligations, emits native ordinary
   arithmetic, and emits array append as sequence concatenation;
 - `swiftChecked` retains checked boundary clauses and executable arithmetic helpers for now;
@@ -423,7 +426,7 @@ implemented in this repository:
   project-local `dfyconfig.toml` and verified in one Dafny invocation;
 - executable method calls nested in expressions are lifted to deterministic left-to-right
   temporaries while short-circuit and loop-condition evaluation order is preserved;
-- SCC-collapsed dependency closures feed manifest schema 3 hashes, while support, config, and
+- SCC-collapsed dependency closures feed manifest schema 4 hashes, while support, config, and
   complete module inputs are freshness-checked separately; and
 - `SeqIndex`, `SeqExtensional`, and `SeqAppend` have been removed from generated output.
 
@@ -509,7 +512,8 @@ Phase 3 is implemented. Executable Dafny 4.11.0 fixtures cover cross-file calls,
 recursion, single-owner shared support, duplicate-declaration rejection, explicit project inputs,
 and independent configured-module namespaces. The CLI compiles complete configured modules,
 writes one generated-only support artifact and one exact-input project per module, and verifies
-each project once. Manifest schema 3 records declaration ownership and SCC-aware transitive
+each project once. Manifest schema 4 records declaration ownership, the versioned String profile,
+and SCC-aware transitive
 dependency identities; freshness recomputes dependency, module-input, support, and config hashes.
 The checked-in example workspace has been migrated from file-local wrappers and verifies as one
 module project while preserving its hand-written proof addition. The app-scale `Core` fixture also
@@ -611,7 +615,7 @@ behavior. Every implementation change updates the affected documents in the same
 
 | Change | Documents to review |
 |---|---|
-| proof claim or integer model | `README.md`, `Docs/SEMANTIC_TRANSLATION.md`, `Docs/SUBSET.md` |
+| proof claim, integer model, or text profile | `README.md`, `Docs/SEMANTIC_TRANSLATION.md`, `Docs/SUBSET.md`, `DESIGN_SWIFT_STRINGS.md` |
 | annotation or specification grammar | `Docs/ANNOTATIONS.md`, `Docs/SUBSET.md` |
 | pipeline, IR, emitter, or artifact layout | `DESIGN.md`, `Docs/SEMANTIC_TRANSLATION.md` |
 | roadmap status or sequencing | `GEN.md` |

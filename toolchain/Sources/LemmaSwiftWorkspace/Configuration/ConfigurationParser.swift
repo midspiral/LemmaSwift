@@ -1,14 +1,12 @@
-// Reads the hand-rolled TOML subset that `lemmaswift.toml` is allowed to use:
-// one `version` key and a sequence of `[[modules]]` tables. Deliberately not a
-// general TOML parser — an unrecognised key must be rejected, not ignored, so a
-// typo fails at load time instead of silently dropping a module from the pipeline.
+// Reads the deliberately small TOML subset accepted by `lemmaswift.toml`. Unknown keys fail
+// before the pipeline runs rather than being silently ignored.
 
 import Foundation
 import LemmaSwiftCompiler
 
 struct ConfigurationParser {
   private static let moduleKeys: Set<String> = [
-    "name", "sourceRoot", "proofRoot", "integerModel",
+    "name", "sourceRoot", "proofRoot", "integerModel", "textProfile",
   ]
 
   private let baseDirectory: URL
@@ -130,12 +128,19 @@ struct ConfigurationParser {
     } else {
       integerModel = .mathematical
     }
+    let textProfile: VerificationTextProfile
+    if let spelling = values["textProfile"] {
+      textProfile = try configuredTextProfile(spelling, moduleName: name)
+    } else {
+      textProfile = .current
+    }
     modules.append(
       ModuleConfiguration(
         name: name,
         sourceRoot: sourceRoot,
         proofRoot: proofRoot,
-        integerModel: integerModel
+        integerModel: integerModel,
+        textProfile: textProfile
       )
     )
     currentModule = nil

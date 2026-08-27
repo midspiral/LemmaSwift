@@ -101,9 +101,13 @@ func checkedDivisionAndRemainderWrapTheSharedSwiftSemantics() {
 
 @Test
 func emitsOnlyProvenanceForAModuleWithNothingToProve() throws {
-  let dafny = try DafnyBackend().emit(VerificationModule(name: "Core", sourceFiles: []))
+  let module = VerificationModule(name: "Core", sourceFiles: [])
+  let dafny = try DafnyBackend().emit(module)
+  let plan = try DafnyBackend().emissionPlan(module)
 
   #expect(dafny.contains("// Module: Core"))
+  #expect(dafny.contains("// Text profile: swiftStringASCIIWithoutCRV1."))
+  #expect(plan.textProfile == .swiftStringASCIIWithoutCRV1)
   // No functions means no obligations, so nothing beyond the header may be emitted —
   // in particular no prelude, which would imply operations nobody performs.
   #expect(!dafny.contains("function "))

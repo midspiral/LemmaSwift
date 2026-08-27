@@ -88,7 +88,11 @@ public struct ProofWorkspaceGenerator: Sendable {
     let workspaceRoot = configuration.baseDirectory.standardizedFileURL
     let layout = ProofTreeLayout(configuration: configuration)
     let manifestURL = layout.manifestURL(override: options.manifestRelativePath)
-    let oldManifest = try? ProofManifest.load(from: manifestURL)
+    let oldManifest = try loadExistingProofManifest(
+      from: manifestURL,
+      isPartial: !options.onlySourcePaths.isEmpty,
+      isRegeneration: regeneration
+    )
     try validatePartialVersion(oldManifest)
 
     let collected = try ProofModuleCollector(configuration: configuration).collect()
@@ -193,6 +197,12 @@ public struct ProofWorkspaceGenerator: Sendable {
           + "'\(record.module.name)'."
       )
     }
+    guard rendered.textProfile == record.module.textProfile else {
+      throw ProofGenerationError.unsupportedConfiguration(
+        "Dafny renderer returned text profile '\(rendered.textProfile.rawValue)' while rendering "
+          + "'\(record.module.textProfile.rawValue)'."
+      )
+    }
 
     var sourcePaths = Set<String>()
     var ownedSymbols = Set<String>()
@@ -247,7 +257,10 @@ public struct ProofWorkspaceGenerator: Sendable {
     _ dependencies: [RenderedDafnyDependency],
     in record: ProofModuleRecord
   ) throws -> String {
-    var lines = ["integerModel=\(record.module.integerModel.rawValue)"]
+    var lines = [
+      "integerModel=\(record.module.integerModel.rawValue)",
+      "textProfile=\(record.module.textProfile.rawValue)",
+    ]
     for dependency in dependencies.sorted(by: dependencyOrder) {
       guard let source = record.sourcesByRelativePath[dependency.relativeSourcePath]?.unit else {
         throw ProofGenerationError.unsupportedConfiguration(
@@ -308,6 +321,7 @@ public struct ProofWorkspaceGenerator: Sendable {
     let configText = try DfyConfigGenerator.render(
       moduleName: record.module.name,
       includes: projectInputs,
+      textProfile: record.module.textProfile,
       dafnyVersion: options.dafnyVersion
     )
 
@@ -322,6 +336,7 @@ public struct ProofWorkspaceGenerator: Sendable {
     let manifestModule = ProofManifestModule(
       moduleName: record.module.name,
       integerModel: record.module.integerModel,
+      textProfile: record.module.textProfile,
       supportPath: proofRelativePath(supportURL, to: workspaceRoot),
       supportHash: ProofHashing.text(supportText),
       configPath: proofRelativePath(configURL, to: workspaceRoot),
@@ -428,12 +443,19 @@ public struct ProofWorkspaceGenerator: Sendable {
 
   private func validatePartialVersion(_ oldManifest: ProofManifest?) throws {
     guard !options.onlySourcePaths.isEmpty, let oldManifest else { return }
+    let configuredProfiles = Dictionary(
+      uniqueKeysWithValues: configuration.modules.map { ($0.name, $0.textProfile) }
+    )
+    let profilesMatch = oldManifest.modules.allSatisfy {
+      configuredProfiles[$0.moduleName] == $0.textProfile
+    }
     guard oldManifest.toolVersion == options.toolVersion,
-      oldManifest.dafnyVersion == options.dafnyVersion
+      oldManifest.dafnyVersion == options.dafnyVersion,
+      profilesMatch
     else {
       throw ProofGenerationError.unsupportedConfiguration(
-        "A path-filtered generation cannot carry unselected modules across a tool or Dafny "
-          + "version change; run the complete workspace once."
+        "A path-filtered generation cannot carry unselected modules across a tool, Dafny, or "
+          + "text-profile change; run the complete workspace once."
       )
     }
   }

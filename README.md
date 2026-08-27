@@ -22,7 +22,7 @@ public static func attemptNumber(completed: Int, maximum: Int) -> Int {
 
 ```
 $ lemmaswift check
-check: rendered example/Proofs/Core/.../WordGameAttemptRules.dfy [integer model: mathematical]
+check: rendered example/Proofs/Core/.../WordGameAttemptRules.dfy [integer model: mathematical; text profile: swiftStringASCIIWithoutCRV1]
 Dafny program verifier finished with 1 verified, 0 errors
 check: verified by Dafny 4.11.0.
 ```
@@ -42,7 +42,8 @@ Set `integerModel = "swiftChecked"` for the stronger runtime claim. In that prof
 Swift integer value is bounded and executable trapping arithmetic adds an overflow obligation; a
 successful check proves those operations do not overflow as well as proving the contract.
 
-The setting is module-wide in `lemmaswift.toml`; omitting it selects `mathematical`:
+Both settings are module-wide in `lemmaswift.toml`. Omitting `integerModel` selects
+`mathematical`; omitting `textProfile` selects the current implemented profile:
 
 ```toml
 [[modules]]
@@ -50,6 +51,7 @@ name = "Core"
 sourceRoot = "Sources/Core"
 proofRoot = "Proofs/Core"
 integerModel = "mathematical" # or "swiftChecked"
+textProfile = "swiftStringASCIIWithoutCRV1"
 ```
 
 Specification arithmetic stays mathematical in both profiles. A postcondition such as
@@ -63,7 +65,8 @@ roots with reachable trusted callables and struct/enum shapes in one symbol tabl
 still contributes module provenance and freshness inputs, but does not have to fit the verification
 subset. Cross-file and mutually recursive declarations are then partitioned back into one
 additions-only proof pair per owning source. Shared helpers live once in
-`proofRoot/__LemmaSwiftSupport.dfy`; `proofRoot/dfyconfig.toml` explicitly
+`proofRoot/__LemmaSwiftSupport.dfy`; `proofRoot/dfyconfig.toml` explicitly pins Dafny's
+Unicode-scalar character mode for the versioned String profile and
 lists that support file and the owned manual `.dfy` files. It never loads `.dfy.gen` baselines,
 stale proofs, or another configured module through a recursive glob. One `check` can verify every
 configured module, but it invokes Dafny separately for each project so their namespaces do not

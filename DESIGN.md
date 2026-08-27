@@ -124,7 +124,7 @@ no XCTest. It ships with the toolchain, so it adds no package dependency.
 |---|---|---|
 | swift-argument-parser | hand-rolled parser ([CLI/CommandOptions.swift](toolchain/Sources/LemmaSwiftCLI/CommandOptions.swift)) | One fewer pinned dependency in a tool whose output is a trust claim; the CLI surface remains small and fixed |
 | CryptoKit / swift-crypto | Hand-rolled SHA-256 ([Hashing/SourceDigest.swift](toolchain/Sources/LemmaSwiftCompiler/Hashing/SourceDigest.swift)) | Keeps `LemmaSwiftCompiler` platform-neutral and dependency-free — but the digest is in the trusted computing base and its coverage is thin, which is why this is listed as a gap in §12, not just a choice |
-| A TOML library | Hand-written parser ([Configuration/ConfigurationParser.swift](toolchain/Sources/LemmaSwiftWorkspace/Configuration/ConfigurationParser.swift)) | `lemmaswift.toml` accepts one top-level `version` key and four module keys (`name`, `sourceRoot`, `proofRoot`, `integerModel`); and `dfyconfig.toml` is *rendered as literal text*, never encoded, so its bytes cannot shift under a library upgrade |
+| A TOML library | Hand-written parser ([Configuration/ConfigurationParser.swift](toolchain/Sources/LemmaSwiftWorkspace/Configuration/ConfigurationParser.swift)) | `lemmaswift.toml` accepts one top-level `version` key and five module keys (`name`, `sourceRoot`, `proofRoot`, `integerModel`, `textProfile`); and `dfyconfig.toml` is *rendered as literal text*, never encoded, so its bytes cannot shift under a library upgrade |
 | A diff/merge library | `ProofAdditionsOnly` | The additions-only rule is a subsequence check, not a general diff, and it must have exactly the semantics I8 states |
 
 **External binaries** the toolchain shells out to, not linked: Dafny 4.11.0 (which brings Boogie
@@ -286,11 +286,11 @@ A module is produced only when no error was recorded; warnings are tolerated, on
 ### 3.5 Verification lowering → Verification IR
 
 Turns resolved Swift semantics into backend-neutral IR
-([Lowering/](toolchain/Sources/LemmaSwiftCompiler/Lowering/), module schema version 14). The
-module carries `VerificationIntegerModel`, so a backend cannot accidentally emit a proof without
-knowing whether overflow safety is in scope. `VerificationDeclaration` keeps datatypes and
-callables in the same mixed sequence as Typed IR, so lowering cannot discard their relative source
-positions.
+([Lowering/](toolchain/Sources/LemmaSwiftCompiler/Lowering/), module schema version 15). The
+module carries `VerificationIntegerModel` and `VerificationTextProfile`, so a backend cannot
+accidentally emit a proof without knowing whether overflow safety or the restricted String domain
+is in scope. `VerificationDeclaration` keeps datatypes and callables in the same mixed sequence as
+Typed IR, so lowering cannot discard their relative source positions.
 
 Lowering deliberately raises no diagnostics of its own today (the resolver has already refused
 anything unrepresentable), but every step threads a `diagnostics` array so a step that later
@@ -379,6 +379,7 @@ name = "Core"
 sourceRoot = "example/Sources/Core"
 proofRoot = "example/Proofs/Core"
 integerModel = "mathematical"
+textProfile = "swiftStringASCIIWithoutCRV1"
 ```
 
 Output mirrors the source tree deterministically. Each source that owns an emitted declaration
@@ -431,13 +432,15 @@ Deleting or reordering generated text fails the build.
 | `genCheck()` | Plan and compare without touching the working tree; report what would change |
 | `regenerate()` | Three-way merge onto new generated text, preserving manual additions; fails loudly if the merge base is missing |
 
-**Freshness** is a separate, prover-free recomputation of every hash in manifest schema 3
+**Freshness** is a separate, prover-free recomputation of every hash in manifest schema 4
 ([Freshness/ProofFreshness.swift](toolchain/Sources/LemmaSwiftWorkspace/Freshness/ProofFreshness.swift)).
 Backend-resolved executable/specification/type edges are collapsed through strongly connected
 components before their transitive closures are recorded. The checker combines those stable
 symbol identities with current source and contract hashes without re-inferring a graph from text.
 Module records separately hash the complete compiler input set, generated support, exact config,
-and integer model. A workspace is fresh only when source artifacts, module artifacts, and the
+integer model, and text profile. Freshness also re-renders the expected current `dfyconfig.toml`,
+so a generator-setting change invalidates evidence even when the old config and manifest still
+agree with each other. A workspace is fresh only when source artifacts, module artifacts, and the
 manifest's configured ownership set all agree.
 
 ### 3.8 Dafny runner — `LemmaSwiftDafny/Runner`
@@ -452,7 +455,9 @@ Executable resolution order: `LEMMASWIFT_DAFNY` → `PATH` → `/opt/homebrew/bi
 
 Dafny 4.11.0 is pinned in three independent places, and `DfyConfigGenerator.render` *throws* on
 any other version — a proof that verified under a different prover version is not evidence about
-this one.
+this one. The runner constructs a fixed argument vector; `check` does not accept arbitrary Dafny
+flags that could override freshness-tracked project semantics. Developers may invoke Dafny
+directly for experiments that do not constitute a LemmaSwift verification claim.
 
 ---
 
@@ -522,8 +527,8 @@ Four independently versioned schemas, so one can move without forcing the others
 |---|---|---|
 | Raw IR | 9 | `RawSourceFile.schemaVersion` |
 | Typed IR | 13 | `TypedModule.schemaVersion` |
-| Verification IR | 14 | `VerificationModule.schemaVersion` |
-| Proof manifest | 3 | `ProofManifestConstants.schemaVersion` |
+| Verification IR | 15 | `VerificationModule.schemaVersion` |
+| Proof manifest | 4 | `ProofManifestConstants.schemaVersion` |
 | Specification language | `lemmaswift-spec-0.3` | `SwiftSourceFrontend.specificationLanguageVersion` |
 
 Source manifest rows carry five hashes, each answering a different staleness question:
@@ -537,8 +542,8 @@ Source manifest rows carry five hashes, each answering a different staleness que
 
 Each row also stores its owned declaration symbol IDs and backend-resolved transitive dependency
 identities. Per-module records store complete source inputs, support/config paths and hashes, the
-integer model, and the exact project input list. `toolVersion` and `dafnyVersion` remain at the
-manifest level.
+integer model, text profile, and exact project input list. `toolVersion` and `dafnyVersion` remain
+at the manifest level.
 
 Generated text is normalised before hashing — CRLF folded to LF, exactly one trailing newline —
 so a renderer's formatting habits cannot make an unchanged proof look stale.

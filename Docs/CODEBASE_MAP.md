@@ -220,8 +220,8 @@ The split is:
 | [`VerificationLowerer+TypeAndOperatorMapping.swift`](../toolchain/Sources/LemmaSwiftCompiler/Lowering/VerificationLowerer+TypeAndOperatorMapping.swift) | leaf types and operators |
 
 Verification IR is backend-neutral but proof-oriented. It carries the selected integer model and
-records proof-relevant decisions such as checked arithmetic obligations. It must not contain Dafny
-names or text. `VerificationFunction.genericParameters` and
+versioned text profile, and records proof-relevant decisions such as checked arithmetic
+obligations. It must not contain Dafny names or text. `VerificationFunction.genericParameters` and
 `VerificationType.genericParameter` preserve the generic declaration boundary without encoding a
 Dafny-specific type characteristic.
 
@@ -270,9 +270,9 @@ The artifact roles are different:
 - `.dfy` is the proof Dafny reads; it may contain additions, but the generated baseline must remain
   an ordered subsequence.
 - the shared support artifact contains helpers required by the whole configured module.
-- `dfyconfig.toml` lists the module's exact Dafny inputs.
-- the manifest ties those files to source, contracts, dependencies, tool version, and Dafny
-  version.
+- `dfyconfig.toml` lists the module's exact Dafny inputs and pins proof-relevant Dafny settings.
+- the manifest ties those files to source, contracts, dependencies, integer/text profiles, tool
+  version, and Dafny version.
 
 `check` calls `regenerate()`, not `generate()`. Regeneration moves new generated text forward while
 preserving valid human additions. Calling `generate()` intentionally leaves an existing manual
@@ -296,7 +296,7 @@ consumer.
 |---|---:|---|---|
 | Raw | 9 | What Swift syntax and annotations were present? | resolved names/types, inferred semantics |
 | Typed | 13 | What does the admitted Swift program mean? | backend-specific names or Dafny text |
-| Verification | 14 | What backend-neutral proof problem should be emitted? | SwiftSyntax, unresolved calls, Dafny text |
+| Verification | 15 | What backend-neutral proof problem should be emitted? | SwiftSyntax, unresolved calls, Dafny text |
 
 Schema constants live on `RawSourceFile`, `TypedModule`, and `VerificationModule`. Change a schema
 version whenever its `Codable` shape or encoded meaning changes. Update round-trip tests and every
@@ -393,7 +393,7 @@ backend coverage.
 | call/overload behavior | `RawDeclarationNamespace`, `CallableTable`, signature and expression resolvers | reachability, dependency graph, label tests |
 | struct or enum meaning | `SemanticResolverEngine`, `NominalTable`, focused resolver/analyzer | datatype IRs, equality, construction, backend datatype emission |
 | integer semantics | `VerificationIntegerModel`, operator resolvers, lowerer | Dafny prelude/type validity, both profiles, `SEMANTIC_TRANSLATION.md` |
-| String model or literals | `ASCII`, `SemanticTypeResolver`, `LiteralExpressionResolver` | both later IRs, structural equality, `DafnyType` validity, expression printing, both integer profiles, native verifier tests |
+| String model, profile, or literals | `VerificationTextProfile`, `ASCII`, `SemanticTypeResolver`, `LiteralExpressionResolver` | both later IRs, structural equality, `DafnyType` validity, `DfyConfig`, manifest/freshness, expression printing, both integer profiles, native verifier tests |
 | emitted Dafny spelling | Dafny backend printer | golden/normalization tests, deterministic emission, Dafny verification and audit |
 | proof file layout or preservation | Workspace generation | manifest/freshness, additions-only tests, generation drift |
 | command behavior | CLI command file | usage text, exit status, workspace integration |

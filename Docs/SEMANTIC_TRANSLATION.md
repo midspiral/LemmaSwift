@@ -1,12 +1,12 @@
 # Semantic translation
 
-How Swift becomes Dafny, which claim each integer model proves, and where the current translation
-deliberately differs from LemmaScript.
+How Swift becomes Dafny, which claims its integer and text profiles prove, and where the current
+translation deliberately differs from LemmaScript.
 
 ## 1. The proof claim
 
-LemmaSwift has two module-wide integer models. The selected model is part of the proof input, not a
-presentation preference.
+LemmaSwift has two module-wide integer models and one implemented, versioned text profile. Both
+selections are proof inputs, not presentation preferences.
 
 | model | successful verification establishes |
 |---|---|
@@ -33,14 +33,14 @@ The rules behind both profiles are:
 4. Every trusted fact and every translation profile is visible in the generated artifact.
 5. Unsupported constructs fail with a source location rather than disappearing during lowering.
 
-## 2. Where the model enters the pipeline
+## 2. Where the profiles enter the pipeline
 
 ```text
 lemmaswift.toml
-  │ selects one integer model per Swift module
+  │ selects integer and text profiles per Swift module
   ▼
 Swift source → Raw IR → Typed IR → Verification IR
-                                      │ carries integerModel
+                                      │ carries integerModel + textProfile
                                       ▼
                                   Dafny emission
                                       │
@@ -50,10 +50,10 @@ Swift source → Raw IR → Typed IR → Verification IR
                        + proof-manifest.json
 ```
 
-The frontend and semantic resolver still type Swift `Int` and `UInt8` as bounded source-language
-types. The selected interpretation is attached during verification lowering, carried by
-`VerificationModule`, and consumed by the Dafny backend. This keeps source typing separate from the
-claim a proof run chooses to establish.
+The frontend and semantic resolver still type Swift `Int`, `UInt8`, and `String` as source-language
+types. The selected proof interpretations are attached during verification lowering, carried by
+`VerificationModule`, and consumed by the Dafny backend. This keeps source typing separate from
+the claims a proof run chooses to establish.
 
 Every configured source is parsed and retained as a path/hash input. Before type resolution,
 LemmaSwift selects every `//@ verify` declaration as a root and follows calls and type references
@@ -198,9 +198,9 @@ ordinary function. An imperative `//@ pure` helper such as indexed-loop `setAt<E
 `function by method` and still has the existing additions-only logical-body slot described in §9;
 generic support does not synthesize that LS-02 proof definition.
 
-The workspace copies the selection into every source unit, generated artifact report, and manifest
-entry. Changing it produces `staleIntegerModel` until the proofs are regenerated. The generated
-header says either:
+The workspace copies both selections into every source unit, generated artifact report, and
+manifest entry. Changing one produces `staleIntegerModel` or `staleTextProfile` until the proofs
+are regenerated. The generated header names both; its integer line says either:
 
 ```text
 Integer model: mathematical; Swift overflow safety not verified.
@@ -212,9 +212,16 @@ or:
 Integer model: swiftChecked; Swift overflow safety is a proof obligation.
 ```
 
-## 3. Selecting an integer model
+and its text line says:
 
-The setting belongs to a `[[modules]]` table. If omitted, it defaults to `mathematical`.
+```text
+Text profile: swiftStringASCIIWithoutCRV1.
+```
+
+## 3. Selecting proof profiles
+
+Both settings belong to a `[[modules]]` table. If omitted, `integerModel` defaults to
+`mathematical` and `textProfile` defaults to the current implemented profile.
 
 ```toml
 version = 1
@@ -224,6 +231,7 @@ name = "Core"
 sourceRoot = "Sources/Core"
 proofRoot = "Proofs/Core"
 integerModel = "mathematical" # or "swiftChecked"
+textProfile = "swiftStringASCIIWithoutCRV1"
 ```
 
 There is currently no per-declaration override. That avoids silently composing calls proved under
@@ -433,10 +441,10 @@ backend tests.
 
 ## 6. Strings
 
-Dafny 4.11's `string` is a sequence of Unicode-scalar `char` values under the default
-`--unicode-char:true` mode. Swift `String` is a sequence of grapheme clusters compared by canonical
-equivalence. Their equality and count agree on the closed subset LemmaSwift currently admits:
-ASCII with carriage return excluded.
+Dafny 4.11's `string` is a sequence of Unicode-scalar `char` values under the explicitly pinned
+`unicode-char = true` project option. Swift `String` is a sequence of grapheme clusters compared
+by canonical equivalence. Their equality and count agree on the closed subset LemmaSwift currently
+admits: ASCII with carriage return excluded.
 
 Every `String` value therefore carries a visible obligation that all elements are below 128 and
 are not CR. CR must be excluded because `"\r\n"` is one Swift `Character` but two Dafny characters;
@@ -573,8 +581,9 @@ verified body to recover them.
 visible and keeps Dafny's warning-as-error run from treating deliberate trust as an accidental
 warning.
 
-The selected integer model is not an axiom. It changes the translated program and the stated proof
-claim, and is recorded independently of trusted declarations.
+The selected integer model and text profile are not axioms. They change the translated program or
+its admitted domain and stated proof claim, and are recorded independently of trusted
+declarations.
 
 ## 11. Worked integer example
 

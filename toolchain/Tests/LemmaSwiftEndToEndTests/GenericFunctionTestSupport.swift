@@ -38,6 +38,7 @@ func verifyGenericDafny(_ text: String) throws -> DafnyProcessResult {
 
   [options]
   allow-warnings = false
+  unicode-char = true
   """.write(to: configurationURL, atomically: true, encoding: .utf8)
   return try DafnyRunner().verify(configurationURL: configurationURL)
 }

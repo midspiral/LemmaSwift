@@ -24,6 +24,7 @@ public protocol DafnyModuleArtifactRenderer: Sendable {
 public struct DafnyProofSourceUnit: Sendable {
   public let moduleName: String
   public let integerModel: VerificationIntegerModel
+  public let textProfile: VerificationTextProfile
   public let sourceURL: URL
   public let relativeSourcePath: String
   public let sourceText: String
@@ -34,6 +35,7 @@ public struct DafnyProofSourceUnit: Sendable {
   public init(
     moduleName: String,
     integerModel: VerificationIntegerModel = .mathematical,
+    textProfile: VerificationTextProfile = .current,
     sourceURL: URL,
     relativeSourcePath: String,
     sourceText: String,
@@ -43,6 +45,7 @@ public struct DafnyProofSourceUnit: Sendable {
   ) {
     self.moduleName = moduleName
     self.integerModel = integerModel
+    self.textProfile = textProfile
     self.sourceURL = sourceURL
     self.relativeSourcePath = relativeSourcePath
     self.sourceText = sourceText
@@ -56,15 +59,18 @@ public struct DafnyProofSourceUnit: Sendable {
 public struct DafnyProofModuleUnit: Sendable {
   public let moduleName: String
   public let integerModel: VerificationIntegerModel
+  public let textProfile: VerificationTextProfile
   public let sources: [DafnyProofSourceUnit]
 
   public init(
     moduleName: String,
     integerModel: VerificationIntegerModel,
+    textProfile: VerificationTextProfile = .current,
     sources: [DafnyProofSourceUnit]
   ) {
     self.moduleName = moduleName
     self.integerModel = integerModel
+    self.textProfile = textProfile
     self.sources = sources.sorted { $0.relativeSourcePath < $1.relativeSourcePath }
   }
 }
@@ -117,11 +123,18 @@ public struct RenderedDafnySource: Equatable, Sendable {
 /// manual proof and is included exactly once by that module's explicit project configuration.
 public struct RenderedDafnyModule: Equatable, Sendable {
   public let moduleName: String
+  public let textProfile: VerificationTextProfile
   public let supportText: String
   public let sources: [RenderedDafnySource]
 
-  public init(moduleName: String, supportText: String, sources: [RenderedDafnySource]) {
+  public init(
+    moduleName: String,
+    textProfile: VerificationTextProfile = .current,
+    supportText: String,
+    sources: [RenderedDafnySource]
+  ) {
     self.moduleName = moduleName
+    self.textProfile = textProfile
     self.supportText = supportText
     self.sources = sources.sorted { $0.relativeSourcePath < $1.relativeSourcePath }
   }
@@ -175,6 +188,7 @@ struct SourceRendererModuleAdapter: DafnyModuleArtifactRenderer {
   func render(_ unit: DafnyProofModuleUnit) throws -> RenderedDafnyModule {
     RenderedDafnyModule(
       moduleName: unit.moduleName,
+      textProfile: unit.textProfile,
       supportText: "// Generated support for \(unit.moduleName).\n",
       sources: try unit.sources.map {
         RenderedDafnySource(

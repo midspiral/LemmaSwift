@@ -63,12 +63,14 @@ public struct DafnyBackend: Sendable {
     return DafnyModuleEmissionPlan(
       moduleName: module.name,
       integerModel: module.integerModel,
+      textProfile: module.textProfile,
       supportText: supportHeader(for: module) + DafnyPrelude.render(rendered.requirements),
       sources: sourceEmissions
     )
   }
 
   private func renderModule(_ module: VerificationModule) throws -> RenderedDafnyModule {
+    module.textProfile.requireImplementedSemantics()
     let callableNames = try callableNameTable(for: module.functions)
     let statementFormCallees = statementFormSymbols(in: module.functions)
     let knownDatatypes = Set(module.datatypes.map(\.qualifiedName))
@@ -410,7 +412,8 @@ public struct DafnyBackend: Sendable {
           )
         }
         let binders = enumCase.parameters.map(\.name)
-        let pattern = binders.isEmpty
+        let pattern =
+          binders.isEmpty
           ? constructor
           : "\(constructor)(\(binders.joined(separator: ", ")))"
         let constraints = enumCase.parameters.flatMap { parameter in
@@ -426,7 +429,8 @@ public struct DafnyBackend: Sendable {
         if constraints.isEmpty {
           output += "      true\n"
         } else {
-          output += constraints.map { "      (\($0))" }
+          output +=
+            constraints.map { "      (\($0))" }
             .joined(separator: "\n      && ") + "\n"
         }
       }
@@ -480,6 +484,7 @@ public struct DafnyBackend: Sendable {
     case .swiftChecked:
       output += "// Integer model: swiftChecked; Swift overflow safety is a proof obligation.\n"
     }
+    output += "// Text profile: \(module.textProfile.rawValue).\n"
     for file in sourceFiles {
       output += "// Source: \(file.sourcePath) (\(file.sourceHash))\n"
     }
@@ -505,6 +510,7 @@ public struct DafnyBackend: Sendable {
     case .swiftChecked:
       output += "// Integer model: swiftChecked; Swift overflow safety is a proof obligation.\n"
     }
+    output += "// Text profile: \(module.textProfile.rawValue).\n"
     for file in module.sourceFiles {
       output += "// Source: \(file.sourcePath) (\(file.sourceHash))\n"
     }

@@ -75,6 +75,10 @@ let package = Package(
       dependencies: ["LemmaSwiftCompiler", "LemmaSwiftDafny"]
     ),
     .testTarget(
+      name: "LemmaSwiftCLITests",
+      dependencies: ["LemmaSwiftCLI"]
+    ),
+    .testTarget(
       name: "LemmaSwiftWorkspaceTests",
       dependencies: ["LemmaSwiftWorkspace"]
     ),

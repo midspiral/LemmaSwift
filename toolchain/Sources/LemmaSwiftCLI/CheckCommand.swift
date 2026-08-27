@@ -70,10 +70,14 @@ enum CheckCommand {
     }
     let typed = try SemanticResolver(defaultModuleName: unit.moduleName)
       .resolveOrThrow(RawExtractionBundle(files: rawFiles))
-    let lowered = try VerificationLowerer(integerModel: unit.integerModel).lowerOrThrow(typed)
+    let lowered = try VerificationLowerer(
+      integerModel: unit.integerModel,
+      textProfile: unit.textProfile
+    ).lowerOrThrow(typed)
     let plan = try DafnyBackend().emissionPlan(lowered)
     return RenderedDafnyModule(
       moduleName: plan.moduleName,
+      textProfile: plan.textProfile,
       supportText: plan.supportText,
       sources: plan.sources.map { source in
         RenderedDafnySource(
@@ -104,7 +108,9 @@ enum CheckCommand {
     for artifact in report.artifacts {
       let note = artifact.seededManualProof ? " (new proof file)" : ""
       LemmaSwiftCommand.writeOutput(
-        "check: rendered \(artifact.proofPath) [integer model: \(artifact.integerModel.rawValue)]\(note)\n"
+        "check: rendered \(artifact.proofPath) [integer model: "
+          + "\(artifact.integerModel.rawValue); text profile: \(artifact.textProfile.rawValue)]"
+          + "\(note)\n"
       )
     }
     LemmaSwiftCommand.writeOutput("check: manifest \(report.manifestURL.path)\n")
@@ -115,8 +121,7 @@ enum CheckCommand {
   private static func verify(_ configURLs: [URL], options: Options) throws -> Int {
     let runner = DafnyRunner(
       configuration: DafnyRunnerConfiguration(
-        timeout: options.timeout ?? 120,
-        extraArguments: options.dafnyArguments
+        timeout: options.timeout ?? 120
       )
     )
     var failed = false

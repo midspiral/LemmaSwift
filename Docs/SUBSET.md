@@ -117,7 +117,8 @@ checked mode additionally proves the bounded Swift execution cannot divide by ze
 
 ### Strings are ASCII-only, and say so
 
-Under LemmaSwift's current Dafny 4.11 default Unicode-character mode, `string` compares a sequence
+Under LemmaSwift's versioned `swiftStringASCIIWithoutCRV1` profile and explicitly pinned Dafny 4.11
+Unicode-character mode, `string` compares a sequence
 of Unicode-scalar `char` values. Swift's `String` compares canonical equivalence and counts
 grapheme clusters. Those agree on the closed subset **ASCII with carriage return excluded**, so every
 `String` parameter carries an obligation that each character is ASCII and is not CR, which the

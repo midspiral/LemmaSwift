@@ -1,7 +1,7 @@
 # Swift `String` verification design
 
-Status: **Stage 0 is implemented; broader text support is proposed.** This document stages LS-08
-without changing the accepted source subset. Current acceptance rules remain normative in
+Status: **Stages 0 and 1 are implemented; broader text support is proposed.** This document stages
+LS-08 without changing the accepted source subset. Current acceptance rules remain normative in
 [SUBSET.md](Docs/SUBSET.md), and current lowering remains normative in
 [SEMANTIC_TRANSLATION.md](Docs/SEMANTIC_TRANSLATION.md).
 
@@ -35,8 +35,9 @@ is a transport workaround, not full Swift text verification.
 
 ## 2. Fundamental Swift-Dafny mismatch
 
-LemmaSwift pins Dafny 4.11. Dafny's `string` is `seq<char>`; with Dafny 4's default
-`--unicode-char:true`, each `char` is one Unicode scalar value and `|s|` counts scalars. Swift's
+LemmaSwift pins Dafny 4.11 and explicitly emits `unicode-char = true` in every generated project.
+Dafny's `string` is therefore `seq<char>`, where each `char` is one Unicode scalar value and `|s|`
+counts scalars. Swift's
 `String` is a collection of `Character` values, where each `Character` is one extended grapheme
 cluster.
 
@@ -98,13 +99,16 @@ scaffolding, not supported semantics.
 
 Current implementation anchors are
 [`ASCII.swift`](toolchain/Sources/LemmaSwiftCompiler/Lexing/ASCII.swift),
+[`VerificationTextProfile.swift`](toolchain/Sources/LemmaSwiftCompiler/IR/Verification/VerificationTextProfile.swift),
 [`LiteralExpressionResolver.swift`](toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Expressions/LiteralExpressionResolver.swift),
 [`StructuralEquality.swift`](toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/StructuralEquality.swift),
-and [`DafnyType.swift`](toolchain/Sources/LemmaSwiftDafny/Backend/DafnyType.swift). Focused evidence
+[`DafnyType.swift`](toolchain/Sources/LemmaSwiftDafny/Backend/DafnyType.swift), and
+[`DfyConfig.swift`](toolchain/Sources/LemmaSwiftWorkspace/Rendering/DfyConfig.swift). Focused evidence
 lives in [`ASCIIStringLiteralTests.swift`](toolchain/Tests/LemmaSwiftCompilerTests/ASCIIStringLiteralTests.swift),
-[`RangeObligationTests.swift`](toolchain/Tests/LemmaSwiftDafnyTests/RangeObligationTests.swift), and
-the real-Dafny string cases in
-[`DafnyEmissionEndToEndTests.swift`](toolchain/Tests/LemmaSwiftEndToEndTests/DafnyEmissionEndToEndTests.swift).
+[`RangeObligationTests.swift`](toolchain/Tests/LemmaSwiftDafnyTests/RangeObligationTests.swift),
+[`RestrictedStringSemanticsTests.swift`](toolchain/Tests/LemmaSwiftEndToEndTests/RestrictedStringSemanticsTests.swift),
+[`StringCarrierObligationTests.swift`](toolchain/Tests/LemmaSwiftEndToEndTests/StringCarrierObligationTests.swift),
+and [`TextProfileWorkspaceTests.swift`](toolchain/Tests/LemmaSwiftWorkspaceTests/TextProfileWorkspaceTests.swift).
 
 ## 4. Translation architecture
 
@@ -125,7 +129,7 @@ flowchart TD
 For broader Unicode support, the frontend must carry the compiler-decoded value and the proof
 model must carry a text-profile identity. That identity binds the Swift compiler/stdlib, Dafny
 Unicode-character setting, Unicode/UAX version, table hashes, and generator version. Missing or
-stale evidence must prevent a successful Typed module; syntax-only reconstruction is not
+stale required evidence must prevent a successful verification; syntax-only reconstruction is not
 authoritative.
 
 ## 5. Staged implementation
@@ -133,7 +137,7 @@ authoritative.
 | Stage | Capability | Exit gate |
 |---|---|---|
 | **0 — restricted strings (implemented)** | ASCII without CR; visible validity; equality/count; plain printable literals | Existing nested-validity and real-Dafny tests remain green |
-| **1 — harden the profile** | Name/version the text profile; explicitly pin `unicode-char = true`; add focused equality, literal, nested-carrier, and caller-boundary tests | Config and proof freshness detect any semantic-setting change |
+| **1 — harden the profile (implemented)** | Named/versioned `swiftStringASCIIWithoutCRV1`; explicit `unicode-char = true`; focused equality, literal, nested-carrier, and caller-boundary tests | Config and proof freshness detect profile or semantic-setting changes |
 | **2 — ASCII ergonomics** | Compiler-faithful decoded escapes/raw/multiline literals; then closure-preserving `isEmpty`, concatenation, prefix/suffix | Every constructor preserves `StringDomain`; checked concatenation proves its new length fits |
 | **3 — explicit boundary type** | Decide between a generated runtime guard and a distinct restricted-string wrapper | Conversion has a visible checked or trusted contract; arbitrary `String` never enters silently |
 | **4 — arbitrary-text transport** | Verify UTF-8 byte validity and encode/decode round trips | Claims remain about bytes and decoding only, not Swift equality/count |
@@ -148,7 +152,7 @@ indicators, Hangul, and boundary-sensitive concatenation remain.
 
 ## 6. Required properties and evidence
 
-Stages 1 and later must satisfy these invariants; Stage 1 closes the current settings-freshness gap:
+Every later stage must preserve these invariants; Stage 1 closed the settings-freshness gap:
 
 1. No text restriction is implicit; generated obligations or a distinct type expose it.
 2. Every constructor and operation is closed over its advertised domain.
@@ -159,10 +163,11 @@ Stages 1 and later must satisfy these invariants; Stage 1 closes the current set
    old proof evidence.
 7. External normalization, segmentation, or decoding is named as trust until verified.
 
-Evidence must combine real Dafny proofs, Unicode's `NormalizationTest.txt` and
-`GraphemeBreakTest.txt`, and differential tests against the pinned Swift toolchain. Adversarial
-fixtures include composed/decomposed accents, Hangul, combining-only text, CR-LF, emoji modifiers
-and ZWJ sequences, flags, variation selectors, astral scalars, and joins such as `"e" + "\u{301}"`.
+Stage 1 evidence combines real Dafny proofs with adversarial accepted/rejected boundary tests.
+Stages 5 and 6 must additionally use Unicode's `NormalizationTest.txt` and
+`GraphemeBreakTest.txt` plus differential tests against the pinned Swift toolchain. Their fixtures
+include composed/decomposed accents, Hangul, combining-only text, CR-LF, emoji modifiers and ZWJ
+sequences, flags, variation selectors, astral scalars, and joins such as `"e" + "\u{301}"`.
 Differential tests support the model; they do not replace its proof.
 
 Shortcuts that remain forbidden include mapping arbitrary Swift `String` or `Character` directly

@@ -2,6 +2,7 @@
 // Module: Core
 // Artifact: shared support; included exactly once by dfyconfig.toml.
 // Integer model: mathematical; Swift overflow safety not verified.
+// Text profile: swiftStringASCIIWithoutCRV1.
 // Source: App/Actions/AppAction.swift (132407f77630a566ffe1455cb8a886fe9fc04f275d7b75b753e803ac86d94460)
 // Source: App/Dependencies/AppDependencies.swift (c12fbc0499b01807e29e6220f834e25e858a6a4b06a4a0fc488856e657d4df26)
 // Source: App/Effects/AppEffect.swift (b11beb9a14631ee6afe4e89b29867893079e73ccc12bee434bcf6d76f7f8c9f3)

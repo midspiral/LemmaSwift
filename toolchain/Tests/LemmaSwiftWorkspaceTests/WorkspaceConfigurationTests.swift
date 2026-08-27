@@ -31,6 +31,7 @@ func parsesConfigurationAndMirrorsProofPaths() throws {
   )
 
   #expect(configuration.modules.first?.integerModel == .mathematical)
+  #expect(configuration.modules.first?.textProfile == .swiftStringASCIIWithoutCRV1)
 
   #expect(
     paths.generatedPath
@@ -53,11 +54,13 @@ func parsesAnExplicitCheckedIntegerModel() throws {
     sourceRoot = "Sources/Core"
     proofRoot = "Proofs/Core"
     integerModel = "swiftChecked"
+    textProfile = "swiftStringASCIIWithoutCRV1"
     """#,
     baseDirectory: URL(fileURLWithPath: "/repo")
   )
 
   #expect(configuration.modules.first?.integerModel == .swiftChecked)
+  #expect(configuration.modules.first?.textProfile == .swiftStringASCIIWithoutCRV1)
 }
 
 @Test
@@ -99,6 +102,20 @@ func rejectsUnknownAndDuplicateConfigurationKeys() {
       sourceRoot = "Sources/Core"
       proofRoot = "Proofs/Core"
       integerModel = "unchecked"
+      """#,
+      baseDirectory: URL(fileURLWithPath: "/repo")
+    )
+  }
+
+  #expect(throws: WorkspaceError.self) {
+    _ = try LemmaSwiftConfiguration.parse(
+      #"""
+      version = 1
+      [[modules]]
+      name = "Core"
+      sourceRoot = "Sources/Core"
+      proofRoot = "Proofs/Core"
+      textProfile = "unversionedUnicode"
       """#,
       baseDirectory: URL(fileURLWithPath: "/repo")
     )

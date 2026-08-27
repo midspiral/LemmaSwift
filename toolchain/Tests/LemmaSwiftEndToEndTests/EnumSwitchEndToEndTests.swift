@@ -169,6 +169,7 @@ private func verifyEnumSwitchDafny(_ text: String) throws -> DafnyProcessResult 
 
   [options]
   allow-warnings = false
+  unicode-char = true
   """.write(to: configuration, atomically: true, encoding: .utf8)
   return try DafnyRunner().verify(configurationURL: configuration)
 }
@@ -241,7 +242,10 @@ func injectsNonOptionalValuesIntoOptionalContexts() throws {
   let resolution = enumSwitchPipeline(source)
   let typed = try #require(
     resolution.module,
-    Comment(rawValue: resolution.diagnostics.map { "\($0.code): \($0.message)" }.joined(separator: "\n"))
+    Comment(
+      rawValue: resolution.diagnostics.map { "\($0.code): \($0.message)" }
+        .joined(separator: "\n")
+    )
   )
   let encodedTyped = try JSONEncoder().encode(typed)
   #expect(try JSONDecoder().decode(TypedModule.self, from: encodedTyped) == typed)

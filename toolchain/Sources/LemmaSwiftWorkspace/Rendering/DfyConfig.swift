@@ -3,6 +3,7 @@
 // the same flags without anyone hand-editing the file.
 
 import Foundation
+import LemmaSwiftCompiler
 
 /// Deterministic Dafny configuration shared by CLI, editor integrations, and
 /// the runner. The generated file intentionally contains only stable options;
@@ -13,15 +14,20 @@ import Foundation
 public struct DfyConfig: Codable, Equatable, Sendable {
   public let dafnyVersion: String
   public let warningsAsErrors: Bool
+  public let textProfile: VerificationTextProfile
   public let includes: [String]
+
+  public var unicodeCharacters: Bool { textProfile.dafnyUnicodeCharacters }
 
   public init(
     dafnyVersion: String = "4.11.0",
     warningsAsErrors: Bool = true,
+    textProfile: VerificationTextProfile = .current,
     includes: [String] = []
   ) {
     self.dafnyVersion = dafnyVersion
     self.warningsAsErrors = warningsAsErrors
+    self.textProfile = textProfile
     self.includes = includes.sorted()
   }
 }
@@ -41,14 +47,21 @@ public enum DfyConfigGenerator {
   public static func render(
     moduleName: String,
     includes: [String],
+    textProfile: VerificationTextProfile = .current,
     dafnyVersion: String = "4.11.0"
   ) throws -> String {
-    try render(moduleNames: [moduleName], includes: includes, dafnyVersion: dafnyVersion)
+    try render(
+      moduleNames: [moduleName],
+      includes: includes,
+      textProfile: textProfile,
+      dafnyVersion: dafnyVersion
+    )
   }
 
   private static func render(
     moduleNames: [String],
     includes: [String],
+    textProfile: VerificationTextProfile,
     dafnyVersion: String
   ) throws -> String {
     try requirePinnedDafnyVersion(dafnyVersion)
@@ -60,7 +73,9 @@ public enum DfyConfigGenerator {
     output += "]\n"
     output += "\n[options]\n"
     output += "allow-warnings = false\n"
+    output += "unicode-char = \(textProfile.dafnyUnicodeCharacters)\n"
     output += "\n# LemmaSwift modules (deterministic metadata)\n"
+    output += "# text-profile = \(textProfile.rawValue)\n"
     for module in moduleNames {
       output += "# module = \(module)\n"
     }
@@ -80,6 +95,7 @@ public enum DfyConfigGenerator {
     to url: URL,
     moduleName: String,
     includes: [String],
+    textProfile: VerificationTextProfile = .current,
     dafnyVersion: String = "4.11.0"
   ) throws {
     try AtomicFileWriter.write(
@@ -87,6 +103,7 @@ public enum DfyConfigGenerator {
         try render(
           moduleName: moduleName,
           includes: includes,
+          textProfile: textProfile,
           dafnyVersion: dafnyVersion
         ).utf8
       ),

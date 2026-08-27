@@ -11,7 +11,7 @@ import LemmaSwiftHashing
 /// shape changes; `defaultToolVersion` moves whenever a release should invalidate
 /// the proofs the previous one generated.
 public enum ProofManifestConstants {
-  public static let schemaVersion = 3
+  public static let schemaVersion = 4
   public static let defaultToolVersion = LemmaSwiftVersion.current
 }
 
@@ -41,6 +41,7 @@ public struct ProofManifestSourceInput: Codable, Equatable, Sendable {
 public struct ProofManifestModule: Codable, Equatable, Sendable {
   public let moduleName: String
   public let integerModel: VerificationIntegerModel
+  public let textProfile: VerificationTextProfile
   public let supportPath: String
   public let supportHash: String
   public let configPath: String
@@ -51,6 +52,7 @@ public struct ProofManifestModule: Codable, Equatable, Sendable {
   public init(
     moduleName: String,
     integerModel: VerificationIntegerModel,
+    textProfile: VerificationTextProfile = .current,
     supportPath: String,
     supportHash: String,
     configPath: String,
@@ -60,6 +62,7 @@ public struct ProofManifestModule: Codable, Equatable, Sendable {
   ) {
     self.moduleName = moduleName
     self.integerModel = integerModel
+    self.textProfile = textProfile
     self.supportPath = supportPath
     self.supportHash = supportHash
     self.configPath = configPath
@@ -75,6 +78,7 @@ public struct ProofManifestModule: Codable, Equatable, Sendable {
 public struct ProofManifestEntry: Codable, Equatable, Sendable {
   public let moduleName: String
   public let integerModel: VerificationIntegerModel
+  public let textProfile: VerificationTextProfile
   public let sourcePath: String
   public let generatedPath: String
   public let proofPath: String
@@ -89,6 +93,7 @@ public struct ProofManifestEntry: Codable, Equatable, Sendable {
   public init(
     moduleName: String,
     integerModel: VerificationIntegerModel = .mathematical,
+    textProfile: VerificationTextProfile = .current,
     sourcePath: String,
     generatedPath: String,
     proofPath: String,
@@ -102,6 +107,7 @@ public struct ProofManifestEntry: Codable, Equatable, Sendable {
   ) {
     self.moduleName = moduleName
     self.integerModel = integerModel
+    self.textProfile = textProfile
     self.sourcePath = sourcePath
     self.generatedPath = generatedPath
     self.proofPath = proofPath
@@ -160,7 +166,14 @@ public struct ProofManifest: Codable, Equatable, Sendable {
   }
 
   public static func load(from url: URL) throws -> ProofManifest {
-    try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+    let manifest = try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+    guard manifest.schemaVersion == ProofManifestConstants.schemaVersion else {
+      throw ProofManifestError.malformed(
+        "Unsupported proof manifest schema v\(manifest.schemaVersion); expected "
+          + "v\(ProofManifestConstants.schemaVersion)."
+      )
+    }
+    return manifest
   }
 
   public func entry(moduleName: String, sourcePath: String) -> ProofManifestEntry? {

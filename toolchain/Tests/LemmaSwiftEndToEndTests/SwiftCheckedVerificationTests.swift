@@ -44,6 +44,7 @@ private func runDafny(
 
   [options]
   allow-warnings = false
+  unicode-char = true
   """.write(to: configurationURL, atomically: true, encoding: .utf8)
 
   return try DafnyRunner().run(operation, configurationURL: configurationURL)

@@ -15,8 +15,6 @@ struct Options {
   /// How long the prover may run before the result is discarded. A partial transcript must never
   /// be mistaken for a completed verification, so a timeout is a failure rather than a verdict.
   var timeout: TimeInterval?
-  /// Extra arguments passed through to Dafny, in the order written.
-  var dafnyArguments: [String] = []
   var paths: [String] = []
 
   static func parse(_ arguments: [String]) throws -> Options {
@@ -49,12 +47,6 @@ struct Options {
           throw CommandError("--timeout requires a positive number of seconds.")
         }
         options.timeout = seconds
-      case "--dafny-arg":
-        index += 1
-        guard index < arguments.count else {
-          throw CommandError("--dafny-arg requires a value.")
-        }
-        options.dafnyArguments.append(arguments[index])
       default:
         if argument.hasPrefix("-") {
           throw CommandError("Unknown option '\(argument)'.")

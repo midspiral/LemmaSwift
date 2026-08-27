@@ -132,7 +132,6 @@ enum LemmaSwiftCommand {
       --compact         Emit compact JSON instead of pretty JSON.
       --emit-only       check: write the Dafny proof but do not run Dafny.
       --timeout <secs>  check: how long Dafny may run before the run fails.
-      --dafny-arg <arg> check: pass an argument through to Dafny; repeatable.
 
     When paths are omitted, configured source roots are used. extract and info
     return a nonzero status for malformed or ambiguous annotations while still
@@ -143,6 +142,9 @@ enum LemmaSwiftCommand {
     zero only when Dafny proved every obligation. Naming a file selects its whole
     configured module: all module sources are compiled together and that module's
     complete explicit-input Dafny project is verified.
+
+    Dafny flags are intentionally not accepted by check: semantic settings live in
+    the generated project and its proof manifest. Invoke Dafny directly for experiments.
 
     regen renders without proving. freshness asks whether the committed proofs
     still match their sources, and is what a build gates on.

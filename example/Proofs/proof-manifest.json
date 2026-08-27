@@ -13,20 +13,21 @@
           "symbolID" : "Core::WordRules.attemptNumber(completed:Int,maximum:Int)"
         }
       ],
-      "dependencyHash" : "f25e9190442c1151689721e97c2a35297309495814272a7e24e0cf8474c5994c",
-      "generatedHash" : "1fab1748fef7be530533c2e85cd7b6cdca46f6f26f7680ac8c191b5d252d5bfc",
+      "dependencyHash" : "57f4227fa4daf7b8b10a724b31a247fbbce3e0febf135fbc2d43d4c4f8ac37b4",
+      "generatedHash" : "773d70530643b62120bd52482f4b93b7b4196d3acdb3dd39b4275ae98894a916",
       "generatedPath" : "example/Proofs/Core/Features/WordGame/Core/Models/WordGameAttemptRules.dfy.gen",
       "integerModel" : "mathematical",
       "moduleName" : "Core",
-      "proofHash" : "1fab1748fef7be530533c2e85cd7b6cdca46f6f26f7680ac8c191b5d252d5bfc",
+      "proofHash" : "773d70530643b62120bd52482f4b93b7b4196d3acdb3dd39b4275ae98894a916",
       "proofPath" : "example/Proofs/Core/Features/WordGame/Core/Models/WordGameAttemptRules.dfy",
       "sourceHash" : "52fdbf7936926b73feec7a197c2efe74d3d3b9755d36001f55707c0cccb389a0",
-      "sourcePath" : "example/Sources/Core/Features/WordGame/Core/Models/WordGameAttemptRules.swift"
+      "sourcePath" : "example/Sources/Core/Features/WordGame/Core/Models/WordGameAttemptRules.swift",
+      "textProfile" : "swiftStringASCIIWithoutCRV1"
     }
   ],
   "modules" : [
     {
-      "configHash" : "862ec2c73784c9a91592917c366e0e407bd76c6273ae54bb8491626533717010",
+      "configHash" : "29227f904c2a17e5aab1ce6b33420ca69601f5a035f5a761669216702e37fdad",
       "configPath" : "example/Proofs/Core/dfyconfig.toml",
       "integerModel" : "mathematical",
       "moduleName" : "Core",
@@ -150,10 +151,11 @@
           "sourcePath" : "example/Sources/Core/Store/Store.swift"
         }
       ],
-      "supportHash" : "e28b92bd1ca949cb77b57b7cc3f3fdf0615940cee03dbe7a3d70addba6106cc7",
-      "supportPath" : "example/Proofs/Core/__LemmaSwiftSupport.dfy"
+      "supportHash" : "ddea1b95b9fae48b7fff9d3135754e39c741652317886af32d6ac5ab7010c181",
+      "supportPath" : "example/Proofs/Core/__LemmaSwiftSupport.dfy",
+      "textProfile" : "swiftStringASCIIWithoutCRV1"
     }
   ],
-  "schemaVersion" : 3,
+  "schemaVersion" : 4,
   "toolVersion" : "0.1.0-dev"
 }

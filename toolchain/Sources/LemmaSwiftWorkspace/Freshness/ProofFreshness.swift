@@ -7,6 +7,7 @@ import LemmaSwiftCompiler
 
 public enum ProofFreshnessIssue: String, Codable, Equatable, Sendable {
   case staleIntegerModel
+  case staleTextProfile
   case staleSourceHash
   case staleContractHash
   case staleDependencyHash
@@ -22,6 +23,7 @@ public enum ProofFreshnessIssue: String, Codable, Equatable, Sendable {
 public enum ProofModuleFreshnessIssue: String, Codable, Equatable, Sendable {
   case missingManifestModule
   case staleIntegerModel
+  case staleTextProfile
   case staleCompilationInputs
   case staleToolVersion
   case staleDafnyVersion
@@ -123,7 +125,7 @@ public struct ProofWorkspaceFreshnessChecker: Sendable {
         relativeMap: relativeMap,
         manifest: manifest
       ),
-      moduleResults: moduleResults(discovered: discovered, manifest: manifest),
+      moduleResults: try moduleResults(discovered: discovered, manifest: manifest),
       staleManifestEntries: manifest.entries.filter {
         sourceMap[sourceKey(module: $0.moduleName, sourcePath: $0.sourcePath)] == nil
       },
@@ -166,12 +168,14 @@ public struct ProofWorkspaceFreshnessChecker: Sendable {
   ) throws -> ProofFreshness {
     var issues = versionIssues(in: manifest)
     if entry.integerModel != source.integerModel { issues.append(.staleIntegerModel) }
+    if entry.textProfile != source.textProfile { issues.append(.staleTextProfile) }
     if entry.sourceHash != source.sourceHash { issues.append(.staleSourceHash) }
     if entry.contractHash != source.contractHash { issues.append(.staleContractHash) }
     let currentDependencyHash = dependencyHash(
       entry.dependencies,
       moduleName: entry.moduleName,
       integerModel: source.integerModel,
+      textProfile: source.textProfile,
       relativeMap: relativeMap
     )
     if entry.dependencyHash != currentDependencyHash { issues.append(.staleDependencyHash) }
@@ -194,9 +198,13 @@ public struct ProofWorkspaceFreshnessChecker: Sendable {
     _ dependencies: [RenderedDafnyDependency],
     moduleName: String,
     integerModel: VerificationIntegerModel,
+    textProfile: VerificationTextProfile,
     relativeMap: [String: FreshnessSourceRecord]
   ) -> String {
-    var lines = ["integerModel=\(integerModel.rawValue)"]
+    var lines = [
+      "integerModel=\(integerModel.rawValue)",
+      "textProfile=\(textProfile.rawValue)",
+    ]
     for dependency in dependencies.sorted(by: dependencyOrder) {
       let source = relativeMap[
         sourceKey(module: moduleName, sourcePath: dependency.relativeSourcePath)
@@ -261,8 +269,8 @@ public struct ProofWorkspaceFreshnessChecker: Sendable {
   private func moduleResults(
     discovered: [FreshnessSourceRecord],
     manifest: ProofManifest
-  ) -> [ProofModuleFreshness] {
-    configuration.modules.map { configured in
+  ) throws -> [ProofModuleFreshness] {
+    try configuration.modules.map { configured in
       guard let stored = manifest.module(named: configured.name) else {
         return ProofModuleFreshness(
           moduleName: configured.name,
@@ -271,6 +279,7 @@ public struct ProofWorkspaceFreshnessChecker: Sendable {
       }
       var issues: [ProofModuleFreshnessIssue] = []
       if stored.integerModel != configured.integerModel { issues.append(.staleIntegerModel) }
+      if stored.textProfile != configured.textProfile { issues.append(.staleTextProfile) }
       if manifest.toolVersion != options.toolVersion { issues.append(.staleToolVersion) }
       if manifest.dafnyVersion != options.dafnyVersion { issues.append(.staleDafnyVersion) }
 
@@ -300,6 +309,16 @@ public struct ProofWorkspaceFreshnessChecker: Sendable {
         missing: .missingConfig,
         stale: .staleConfig
       )
+      let currentConfigHash = try expectedDfyConfigHash(
+        module: configured,
+        projectInputs: stored.projectInputs,
+        dafnyVersion: options.dafnyVersion
+      )
+      if currentConfigHash != stored.configHash,
+        !issues.contains(.missingConfig), !issues.contains(.staleConfig)
+      {
+        issues.append(.staleConfig)
+      }
       return ProofModuleFreshness(moduleName: configured.name, issues: issues)
     }.sorted { $0.moduleName < $1.moduleName }
   }

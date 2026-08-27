@@ -12,11 +12,12 @@ public enum VerificationDeclaration: Codable, Equatable, Sendable {
 /// One lowering run's whole program. Source files use a deterministic path order and
 /// declarations preserve their source order within that file sequence.
 public struct VerificationModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 14
+  public static let schemaVersion = 15
 
   public let schemaVersion: Int
   public let name: String
   public let integerModel: VerificationIntegerModel
+  public let textProfile: VerificationTextProfile
   public let sourceHashes: [String]
   public let sourceFiles: [VerificationSourceFile]
   public let declarations: [VerificationDeclaration]
@@ -40,12 +41,14 @@ public struct VerificationModule: Codable, Equatable, Sendable {
   public init(
     name: String,
     integerModel: VerificationIntegerModel = .mathematical,
+    textProfile: VerificationTextProfile = .current,
     sourceFiles: [VerificationSourceFile],
     declarations: [VerificationDeclaration] = []
   ) {
     schemaVersion = Self.schemaVersion
     self.name = name
     self.integerModel = integerModel
+    self.textProfile = textProfile
     self.sourceFiles = sourceFiles.sorted { left, right in
       left.sourcePath == right.sourcePath
         ? left.sourceHash < right.sourceHash

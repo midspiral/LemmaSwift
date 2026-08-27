@@ -2,6 +2,7 @@
 // Module: LemmaSwiftExamples
 // Artifact: shared support; included exactly once by dfyconfig.toml.
 // Integer model: mathematical; Swift overflow safety not verified.
+// Text profile: swiftStringASCIIWithoutCRV1.
 // Source: AppendOne.swift (3cbb4f215181501a0e90b680590c991174e5a8eb2d7d84442881a55f047271e6)
 // Source: Clamp.swift (b974f7903f77c56c3b208024d235d3e27044c66f68d2ac6d5fb1366d2067cdea)
 // Source: IsSorted.swift (0e82acb41794df8f44d0ae7a13b1f68a77afac75521ed1205d3a5d79e966bf3e)

@@ -44,6 +44,7 @@ func resolvesPureScalarContractsAndLowersOverflowChecks() throws {
   #expect(lowered.succeeded)
   let verification = try #require(lowered.module)
   #expect(verification.integerModel == .mathematical)
+  #expect(verification.textProfile == .swiftStringASCIIWithoutCRV1)
   let verificationFunction = try #require(verification.functions.first)
   guard case .local(_, _, _, _, let initializer, _) = verificationFunction.body[0],
     case .binary(_, _, _, let requiresOverflowCheck, _) = initializer.kind
@@ -55,6 +56,7 @@ func resolvesPureScalarContractsAndLowersOverflowChecks() throws {
 
   let checked = try VerificationLowerer(integerModel: .swiftChecked).lowerOrThrow(module)
   #expect(checked.integerModel == .swiftChecked)
+  #expect(checked.textProfile == .swiftStringASCIIWithoutCRV1)
 }
 
 @Test
@@ -353,7 +355,7 @@ func preservesSourceDeclarationOrderWithinDeterministicFileOrder() throws {
 
   let verification = try VerificationLowerer().lowerOrThrow(typed)
   #expect(verification.sourceFiles.map(\.sourcePath) == ["Alpha.swift", "Zeta.swift"])
-  #expect(verification.schemaVersion == 14)
+  #expect(verification.schemaVersion == 15)
   #expect(
     verification.functions.map(\.symbolID) == [
       "Core::zeta(_:Int)", "Core::alpha(_:Int)", "Core::omega(_:Int)",
