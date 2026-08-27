@@ -17,7 +17,7 @@ public struct SwiftSourceFrontend: SourceFrontend, Sendable {
 
   /// The annotation dialect this frontend accepts. It is recorded in the bundle so a consumer
   /// can refuse Raw IR written against a spec language it does not understand.
-  public static let specificationLanguageVersion = "lemmaswift-spec-0.2"
+  public static let specificationLanguageVersion = "lemmaswift-spec-0.3"
 
   public init() {}
 

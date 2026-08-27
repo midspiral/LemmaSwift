@@ -16,6 +16,8 @@ public struct RawExtractionBundle: Codable, Equatable, Sendable {
 /// One extracted source file, stamped with the versions and content hash a consumer
 /// needs to decide whether downstream artefacts are still current.
 public struct RawSourceFile: Codable, Equatable, Sendable {
+  /// v8 adds the conditional expression `condition ? thenValue : elseValue` to lowered bodies
+  /// and to the specification dialect, and carries explicit enum-case raw-value expressions.
   /// v9 records whether unexpanded syntax could generate declarations or replace a body.
   public static let schemaVersion = 9
 

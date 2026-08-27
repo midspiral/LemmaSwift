@@ -91,6 +91,8 @@ Contract expressions are not Swift. They read close to it, with these difference
 - calls, enum-case payloads, and struct construction are positional; argument labels are read
   from the Swift declaration rather than written (a written label is refused with a diagnostic
   naming this rule)
+- `condition ? thenValue : elseValue` selects one of two values; it binds tighter than `==>` and
+  looser than `||`, and a trailing conditional folds to the right
 - comparisons do not chain
 - `&` and `<<` use the same fixed-width integer semantics as verified Swift expressions
 

@@ -12,7 +12,7 @@ public enum VerificationDeclaration: Codable, Equatable, Sendable {
 /// One lowering run's whole program. Source files use a deterministic path order and
 /// declarations preserve their source order within that file sequence.
 public struct VerificationModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 12
+  public static let schemaVersion = 13
 
   public let schemaVersion: Int
   public let name: String

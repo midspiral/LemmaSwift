@@ -99,6 +99,8 @@ enum ValueRootedReferenceFilter {
       collectBindings(in: value, into: &names)
     case .binary(_, let left, let right, _), .subscriptAccess(let left, let right, _):
       collectBindings(in: [left, right], into: &names)
+    case .conditional(let condition, let thenValue, let elseValue, _):
+      collectBindings(in: [condition, thenValue, elseValue], into: &names)
     case .call(let callee, let arguments, _):
       collectBindings(in: callee, into: &names)
       collectBindings(in: arguments.map(\.value), into: &names)

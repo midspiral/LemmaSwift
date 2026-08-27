@@ -47,6 +47,17 @@ extension BodyLowerer {
     if let subscriptCall = expression.as(SubscriptCallExprSyntax.self) {
       return try lowerSubscript(subscriptCall)
     }
+    if let ternary = expression.as(TernaryExprSyntax.self) {
+      let condition = try lowerExpression(ternary.condition)
+      let thenValue = try lowerExpression(ternary.thenExpression)
+      let elseValue = try lowerExpression(ternary.elseExpression)
+      return .conditional(
+        condition: condition,
+        thenValue: thenValue,
+        elseValue: elseValue,
+        span: span(of: ternary)
+      )
+    }
     if let sequence = expression.as(SequenceExprSyntax.self) {
       throw unfoldedSequence(sequence)
     }

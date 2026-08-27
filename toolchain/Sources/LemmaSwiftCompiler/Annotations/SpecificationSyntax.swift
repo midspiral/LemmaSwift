@@ -50,6 +50,7 @@ public enum SpecificationExpressionKind: String, Codable, Equatable, Sendable {
   case subscriptAccess
   case call
   case lambda
+  case conditional
   case quantifier
 }
 

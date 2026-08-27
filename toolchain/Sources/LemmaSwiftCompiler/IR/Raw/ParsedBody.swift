@@ -106,6 +106,15 @@ public indirect enum ParsedExpression: Codable, Equatable, Sendable {
   /// A closure. The body is one expression: the subset has no statement closures.
   case closure(parameterNames: [String], body: ParsedExpression, span: SourceSpan)
   case dictionaryLiteral([ParsedDictionaryEntry], SourceSpan)
+  /// `condition ? thenValue : elseValue` — one value chosen by a condition. Swift's ternary and
+  /// the specification dialect's conditional both lower here; Dafny has the same construct as
+  /// `if c then a else b`, so selection is a value form, never a trap.
+  case conditional(
+    condition: ParsedExpression,
+    thenValue: ParsedExpression,
+    elseValue: ParsedExpression,
+    span: SourceSpan
+  )
   /// `forall`/`exists` over one mathematical integer binder. Contract-only: body lowering
   /// never builds one. A nil spelling is the shared default, `int`.
   case quantifier(
@@ -124,7 +133,7 @@ public indirect enum ParsedExpression: Codable, Equatable, Sendable {
       .binary(_, _, _, let span), .member(_, _, let span), .subscriptAccess(_, _, let span),
       .call(_, _, let span), .quantifier(_, _, _, _, let span),
       .string(_, let span), .implicitMember(_, let span), .closure(_, _, let span),
-      .dictionaryLiteral(_, let span):
+      .dictionaryLiteral(_, let span), .conditional(_, _, _, let span):
       span
     }
   }
@@ -138,6 +147,8 @@ public indirect enum ParsedExpression: Codable, Equatable, Sendable {
     switch self {
     case .integer, .nilLiteral, .implicitMember: true
     case .call(let callee, _, _): callee.needsExpectedType
+    case .conditional(_, let thenValue, let elseValue, _):
+      thenValue.needsExpectedType && elseValue.needsExpectedType
     default: false
     }
   }
@@ -309,6 +320,16 @@ extension ParsedExpression {
         binder: binder,
         binderType: expression.binderType,
         body: fromSpecification(body, span: span),
+        span: span
+      )
+    case .conditional:
+      guard expression.children.count == 3 else {
+        return .unsupported("Malformed conditional specification expression.", span)
+      }
+      return .conditional(
+        condition: fromSpecification(expression.children[0], span: span),
+        thenValue: fromSpecification(expression.children[1], span: span),
+        elseValue: fromSpecification(expression.children[2], span: span),
         span: span
       )
     case .lambda:

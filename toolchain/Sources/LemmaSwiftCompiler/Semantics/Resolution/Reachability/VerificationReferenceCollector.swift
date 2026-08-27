@@ -163,6 +163,10 @@ enum VerificationReferenceCollector {
       for argument in arguments { collectExpression(argument.value, into: &references) }
     case .closure(_, let body, _), .quantifier(_, _, _, let body, _):
       collectExpression(body, into: &references)
+    case .conditional(let condition, let thenValue, let elseValue, _):
+      collectExpression(condition, into: &references)
+      collectExpression(thenValue, into: &references)
+      collectExpression(elseValue, into: &references)
     case .dictionaryLiteral(let entries, _):
       for entry in entries {
         collectExpression(entry.key, into: &references)

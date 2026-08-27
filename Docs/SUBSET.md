@@ -199,6 +199,10 @@ ranges remain outside this verified subset.
 
 Subscripting is checked: an out-of-range index is a proof obligation, matching Swift's trap.
 
+The conditional `condition ? thenValue : elseValue` is supported in bodies and specifications
+alike and becomes Dafny's `if condition then thenValue else elseValue`; the condition must be
+Bool and both branches must have one type.
+
 Calling a struct's memberwise initializer is structural construction and is verified — whether it
 is the compiler-synthesised one or a hand-written initializer whose body is exactly the memberwise
 assignments: every stored property set once from the parameter labelled after it, and nothing

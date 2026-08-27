@@ -234,6 +234,8 @@ private func canonicalSharedShape(_ expression: SpecificationExpression) -> Stri
     return "subscript(\(children.joined(separator: ",")))"
   case .call:
     return "call(\(children.joined(separator: ",")))"
+  case .conditional:
+    return "conditional(\(children.joined(separator: ",")))"
   case .lambda:
     return "lambda:\(expression.names.joined(separator: ","))(\(children.joined(separator: ",")))"
   case .quantifier:

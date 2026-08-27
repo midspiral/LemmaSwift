@@ -279,7 +279,7 @@ A module is produced only when no error was recorded; warnings are tolerated, on
 ### 3.5 Verification lowering → Verification IR
 
 Turns resolved Swift semantics into backend-neutral IR
-([Lowering/](toolchain/Sources/LemmaSwiftCompiler/Lowering/), module schema version 12). The
+([Lowering/](toolchain/Sources/LemmaSwiftCompiler/Lowering/), module schema version 13). The
 module carries `VerificationIntegerModel`, so a backend cannot accidentally emit a proof without
 knowing whether overflow safety is in scope. `VerificationDeclaration` keeps datatypes and
 callables in the same mixed sequence as Typed IR, so lowering cannot discard their relative source
@@ -514,8 +514,8 @@ Four independently versioned schemas, so one can move without forcing the others
 | Schema | Version | Defined in |
 |---|---|---|
 | Raw IR | 9 | `RawSourceFile.schemaVersion` |
-| Typed IR | 11 | `TypedModule.schemaVersion` |
-| Verification IR | 12 | `VerificationModule.schemaVersion` |
+| Typed IR | 12 | `TypedModule.schemaVersion` |
+| Verification IR | 13 | `VerificationModule.schemaVersion` |
 | Proof manifest | 3 | `ProofManifestConstants.schemaVersion` |
 | Specification language | `lemmaswift-spec-0.2` | `RawSourceFile.specificationLanguageVersion` |
 

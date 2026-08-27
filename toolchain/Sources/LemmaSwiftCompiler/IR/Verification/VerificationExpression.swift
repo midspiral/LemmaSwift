@@ -46,6 +46,12 @@ public indirect enum VerificationExpressionKind: Codable, Equatable, Sendable {
   case sequenceCount(VerificationExpression)
   case subscriptAccess(sequence: VerificationExpression, index: VerificationExpression)
   case call(symbolID: String, kind: VerificationCallKind, arguments: [VerificationExpression])
+  /// One value selected by a condition — Dafny's `if condition then thenValue else elseValue`.
+  case conditional(
+    condition: VerificationExpression,
+    thenValue: VerificationExpression,
+    elseValue: VerificationExpression
+  )
   case quantifier(
     VerificationQuantifier,
     binder: String,
@@ -104,6 +110,8 @@ extension VerificationExpression {
     case .binary(_, let left, let right, _, _), .subscriptAccess(let left, let right),
       .collectionContains(let left, let right):
       [left, right]
+    case .conditional(let condition, let thenValue, let elseValue):
+      [condition, thenValue, elseValue]
     case .call(_, _, let arguments):
       arguments
     case .quantifier(_, _, _, let body):
