@@ -40,6 +40,9 @@ extension VerificationLowerer {
     case .booleanLiteral(let value): return .booleanLiteral(value)
     case .integerLiteral(let value): return .integerLiteral(value)
     case .nilLiteral: return .nilLiteral
+    case .optionalInjection(let value):
+      guard let loweredValue = lower(value, diagnostics: &diagnostics) else { return nil }
+      return .optionalInjection(loweredValue)
     case .identifier(let name): return .variable(name)
     case .result: return .result
     case .sequenceLiteral(let elements):
@@ -90,7 +93,8 @@ extension VerificationLowerer {
           )
         }
       )
-    case .stringLiteral, .characterLiteral, .text, .sequenceQuantifier,
+    case .stringLiteral(let value): return .stringLiteral(value)
+    case .characterLiteral, .text, .sequenceQuantifier,
       .dictionaryLiteral, .setLiteral, .dictionaryLookup, .dictionaryKeys, .collectionContains:
       // Reachable only if a resolver arm lands before its lowering arm does. Reported rather than
       // dropped so a half-applied feature fails loudly.

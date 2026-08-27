@@ -25,6 +25,16 @@ public enum ASCII {
     return text.utf8.dropFirst().allSatisfy(isIdentifierContinue)
   }
 
+  /// Whether a decoded value can be emitted as the deliberately narrow literal form admitted by
+  /// the verifier: printable single-line ASCII with no character that would need escaping.
+  /// Empty strings are valid. This is narrower than the ASCII model for String parameters; it
+  /// keeps literal construction exact until Swift and Dafny escape semantics are modelled.
+  public static func isPlainStringLiteralValue(_ text: String) -> Bool {
+    text.utf8.allSatisfy { byte in
+      byte >= 32 && byte < 127 && byte != 34 && byte != 92
+    }
+  }
+
   /// Returns the digits in a decimal integer literal, removing Swift-style `_`
   /// separators. Separators must sit between digits, so this helper also keeps the
   /// specification lexer and the Swift-body parser in agreement about valid spelling.

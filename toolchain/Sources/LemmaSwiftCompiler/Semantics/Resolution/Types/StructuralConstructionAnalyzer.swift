@@ -63,8 +63,9 @@ struct StructuralConstructionAnalyzer {
   /// and the body assigns each argument unchanged to its corresponding property. Parameter types
   /// are resolved silently: unsupported spellings are not evidence of equivalence and fail closed.
   private func isExactlyMemberwise(_ initializer: RawDeclaration) -> Bool {
-    guard let signature = initializer.callableSignature,
-      signatureIsExactlyMemberwise(signature),
+    guard !initializer.isConditionallyCompiled,
+      let signature = initializer.callableSignature,
+      signatureIsExactlyMemberwise(signature, from: initializer.symbolID),
       let shape = initializer.initializerBodyShape,
       shape.isPlainAssignmentSequence,
       shape.selfAssignments.count == fields.count
@@ -72,7 +73,10 @@ struct StructuralConstructionAnalyzer {
     return assignmentsAreExactlyMemberwise(shape.selfAssignments, parameters: signature.parameters)
   }
 
-  private func signatureIsExactlyMemberwise(_ signature: RawCallableSignature) -> Bool {
+  private func signatureIsExactlyMemberwise(
+    _ signature: RawCallableSignature,
+    from symbolID: String
+  ) -> Bool {
     signature.parameters.count == fields.count
       && signature.genericParameters.isEmpty
       && !signature.effects.isAsync
@@ -80,7 +84,7 @@ struct StructuralConstructionAnalyzer {
       && !signature.effects.isMutating
       && zip(signature.parameters, fields).allSatisfy { parameter, field in
         parameter.externalName == field.name
-          && types.resolveTypeIfSupported(parameter.type) == field.type
+          && types.resolveTypeIfSupported(parameter.type, from: symbolID) == field.type
           && !parameter.isInOut
           && !parameter.isVariadic
       }

@@ -84,6 +84,10 @@ struct DafnyExpressionPrinter {
     case .integerLiteral(let value):
       return value < 0 ? "(\(value))" : "\(value)"
 
+    case .optionalInjection(let value):
+      requirements.requireOptional()
+      return "Some(\(try render(value)))"
+
     case .variable(let name):
       return name
 
@@ -111,6 +115,15 @@ struct DafnyExpressionPrinter {
       // A Swift struct becomes a datatype with one constructor, so its stored properties are
       // that constructor's destructors and are read with the same dot.
       return "\(try render(base)).\(field)"
+
+    case .stringLiteral(let value):
+      guard ASCII.isPlainStringLiteralValue(value) else {
+        throw DafnyBackendError.unsupportedExpression(
+          description: "a string literal outside plain printable ASCII",
+          span: expression.span
+        )
+      }
+      return "\"\(value)\""
 
     case .constructor(let name, let arguments):
       guard let constructor = DafnyIdentifier.mangled(name) else {
@@ -151,7 +164,7 @@ struct DafnyExpressionPrinter {
       }
       return result
 
-    case .stringLiteral, .characterLiteral, .text, .sequenceQuantifier,
+    case .characterLiteral, .text, .sequenceQuantifier,
       .dictionaryLiteral, .setLiteral, .dictionaryLookup, .dictionaryKeys, .collectionContains:
       // Unreachable in a correct pipeline: nothing constructs these until their feature lands.
       // Present so a feature applied halfway fails loudly rather than emitting nothing.

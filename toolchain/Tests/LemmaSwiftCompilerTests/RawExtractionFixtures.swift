@@ -25,6 +25,7 @@ func sourceFile(path: String, declarations: [RawDeclaration]) -> RawSourceFile {
 func makeFunction(
   symbolID: String,
   name: String,
+  genericParameters: [String] = [],
   parameters: [RawParameter],
   returnType: RawTypeReference,
   annotations: [RawAnnotation],
@@ -46,7 +47,8 @@ func makeFunction(
         isAsync: false,
         throwsKind: .none,
         thrownType: nil
-      )
+      ),
+      genericParameters: genericParameters
     ),
     annotations: annotations,
     selection: .selected,

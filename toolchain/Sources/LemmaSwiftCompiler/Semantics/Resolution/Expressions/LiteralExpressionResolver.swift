@@ -4,14 +4,36 @@
 // bottom-up. Boolean literals stay inline in ExpressionResolver's switch: their rule is one guard.
 
 extension ExpressionResolver {
-  /// An integer literal adopts the expected type whenever that type is an integer, and falls back
-  /// to `Int` otherwise, so the width of a literal is always decided by where it is written.
+  /// Literal construction starts with the subset on which Swift and Dafny spell exactly the same
+  /// value. The broader ASCII String model remains available to parameters and stored fields.
+  func resolveStringLiteral(
+    _ value: String,
+    span: SourceSpan,
+    expected: SemanticType?
+  ) -> TypedExpression? {
+    guard ASCII.isPlainStringLiteralValue(value) else {
+      sink.diagnostic(
+        code: "semantic.string.literal-outside-model",
+        message:
+          "String literals must be single-line printable ASCII without escapes or interpolation.",
+        span: span
+      )
+      return nil
+    }
+    guard types.requireExpected(.string, expected: expected, span: span) else { return nil }
+    return TypedExpression(kind: .stringLiteral(value), type: .string, span: span)
+  }
+
+  /// An integer literal adopts the contextual value type whenever it is an integer, including
+  /// beneath optional layers, and falls back to `Int` otherwise. Optional promotion itself is
+  /// added by the outer expression resolver.
   func resolveIntegerLiteral(
     _ value: Int64,
     span: SourceSpan,
     expected: SemanticType?
   ) -> TypedExpression? {
-    let type = expected?.isInteger == true ? expected! : .swiftInt
+    let contextualType = types.optionalInjectionSourceType(for: expected)
+    let type = contextualType?.isInteger == true ? contextualType! : .swiftInt
     guard type.isInteger, types.requireExpected(type, expected: expected, span: span),
       types.integerIsRepresentable(value, in: type)
     else {
@@ -60,18 +82,22 @@ extension ExpressionResolver {
       )
       return nil
     }
-    guard let resolved = resolveSequenceElements(
-      elements,
-      expectedElement: expectedElement,
-      context: &context
-    ) else { return nil }
+    guard
+      let resolved = resolveSequenceElements(
+        elements,
+        expectedElement: expectedElement,
+        context: &context
+      )
+    else { return nil }
     let type = SemanticType.sequence(resolved.elementType)
     guard types.requireExpected(type, expected: expected, span: span) else { return nil }
     return TypedExpression(kind: .sequenceLiteral(resolved.elements), type: type, span: span)
   }
 
   private func expectedElementType(of expected: SemanticType?) -> SemanticType? {
-    guard let expected, case .sequence(let element) = expected else { return nil }
+    guard let expected = types.optionalInjectionSourceType(for: expected),
+      case .sequence(let element) = expected
+    else { return nil }
     return element
   }
 
@@ -85,11 +111,13 @@ extension ExpressionResolver {
     var typedElements: [TypedExpression] = []
     var elementType = expectedElement
     for element in elements {
-      guard let typedElement = resolveExpression(
-        element,
-        expected: elementType,
-        context: &context
-      ) else { return nil }
+      guard
+        let typedElement = resolveExpression(
+          element,
+          expected: elementType,
+          context: &context
+        )
+      else { return nil }
       if elementType == nil { elementType = typedElement.type }
       guard let elementType,
         types.requireType(typedElement.type, equals: elementType, span: typedElement.span)

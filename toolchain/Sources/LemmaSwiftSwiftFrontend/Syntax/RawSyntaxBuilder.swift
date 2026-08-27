@@ -68,7 +68,8 @@ struct RawSyntaxBuilder {
     "fallThroughStmt": "Switch fallthrough is outside the v0.1 verification subset.",
     "floatLiteralExpr": "Floating-point semantics are outside the v0.1 verification subset.",
     "forceUnwrapExpr": "Forced optional unwrapping is outside the v0.1 verification subset.",
-    "genericSpecializationExpr": "Generics are outside the v0.1 verification subset.",
+    "genericSpecializationExpr":
+      "Explicit generic specialization is outside the current verification subset.",
     "ifConfigDecl": "Conditional compilation cannot be translated deterministically in v0.1.",
     "inOutExpr": "Inout mutation is outside the v0.1 verification subset.",
     "isExpr": "Runtime type checks are outside the v0.1 verification subset.",
@@ -83,7 +84,6 @@ struct RawSyntaxBuilder {
     "regexLiteralExpr": "Regex semantics are outside the v0.1 verification subset.",
     "repeatStmt": "Loops are not yet lowered to verification IR.",
     "simpleStringLiteralExpr": "String semantics are outside the v0.1 verification subset.",
-    "stringLiteralExpr": "String semantics are outside the v0.1 verification subset.",
     "superExpr": "Class inheritance is outside the v0.1 verification subset.",
     "throwStmt": "Throwing control flow is outside the v0.1 verification subset.",
     "tryExpr": "Throwing control flow is outside the v0.1 verification subset.",

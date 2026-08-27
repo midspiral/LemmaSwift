@@ -60,6 +60,12 @@ public struct RawDeclaration: Codable, Equatable, Sendable {
     self.eligibilityIssues = eligibilityIssues
     self.span = span
   }
+
+  /// Conditional declarations remain in Raw as conservative name/overload/shape blockers, but
+  /// syntax-only extraction cannot know which branch the Swift build selected.
+  public var isConditionallyCompiled: Bool {
+    eligibilityIssues.contains { $0.code == "eligibility.conditional-compilation" }
+  }
 }
 
 /// The frontend's syntactic record of an initializer body, for the one question the resolver
@@ -97,6 +103,7 @@ public struct RawSelfAssignment: Codable, Equatable, Sendable {
 public enum RawDeclarationKind: String, Codable, Equatable, Sendable {
   case structure
   case `class`
+  case actor
   case enumeration
   case `protocol`
   case `extension`

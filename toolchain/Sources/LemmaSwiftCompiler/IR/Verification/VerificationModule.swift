@@ -12,7 +12,7 @@ public enum VerificationDeclaration: Codable, Equatable, Sendable {
 /// One lowering run's whole program. Source files use a deterministic path order and
 /// declarations preserve their source order within that file sequence.
 public struct VerificationModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 12
+  public static let schemaVersion = 14
 
   public let schemaVersion: Int
   public let name: String
@@ -110,6 +110,7 @@ public struct VerificationEnumCase: Codable, Equatable, Sendable {
 public struct VerificationFunction: Codable, Equatable, Sendable {
   public let symbolID: String
   public let qualifiedName: String
+  public let genericParameters: [String]
   public let parameters: [VerificationParameter]
   public let returnType: VerificationType
   public let returnIntegerType: IntegerVerificationType?
@@ -132,6 +133,7 @@ public struct VerificationFunction: Codable, Equatable, Sendable {
   public init(
     symbolID: String,
     qualifiedName: String,
+    genericParameters: [String] = [],
     parameters: [VerificationParameter],
     returnType: VerificationType,
     returnIntegerType: IntegerVerificationType? = nil,
@@ -149,6 +151,7 @@ public struct VerificationFunction: Codable, Equatable, Sendable {
   ) {
     self.symbolID = symbolID
     self.qualifiedName = qualifiedName
+    self.genericParameters = genericParameters
     self.parameters = parameters
     self.returnType = returnType
     self.returnIntegerType = returnIntegerType

@@ -1956,6 +1956,115 @@ func dispatchesInstanceMethodsAndComputedPropertiesOnTheirReceiver() throws {
 }
 
 @Test
+func resolvesImplicitSelfComputedPropertyReferences() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum WindowAction: Equatable {
+        case maximize
+        case grid
+        case move
+
+        //@ contract Grid actions cycle.
+        //@ pure
+        //@ verify
+        //@ ensures \\result <==> self == WindowAction.grid
+        public var positionCycles: Bool {
+          switch self {
+          case .grid: return true
+          default: return false
+          }
+        }
+
+        //@ contract Cycling actions and maximize receive overlap offsets.
+        //@ pure
+        //@ verify
+        //@ ensures \\result <==> self != WindowAction.move
+        public var overlapOffsetApplies: Bool {
+          return positionCycles || self == .maximize
+        }
+
+        //@ contract A local shadows an instance member with the same name.
+        //@ pure
+        //@ verify
+        //@ ensures !\\result
+        public var locallyShadowed: Bool {
+          let positionCycles = false
+          return positionCycles
+        }
+      }
+
+      public struct Score {
+        public let total: Int
+
+        //@ contract An unqualified stored property still denotes self.total.
+        //@ pure
+        //@ verify
+        //@ ensures \\result == self.total
+        public var copiedTotal: Int {
+          return total
+        }
+      }
+      """,
+    integerModel: .mathematical
+  )
+
+  #expect(dafny.contains("WindowAction_positionCycles(self)"))
+  #expect(
+    dafny.contains(
+      "(WindowAction_positionCycles(self) || (self == WindowAction_maximize()))"
+    ))
+  #expect(dafny.contains("function WindowAction_locallyShadowed(self: WindowAction): bool"))
+  #expect(dafny.contains("var positionCycles := false;"))
+  #expect(dafny.contains("function Score_copiedTotal(self: Score): int"))
+  #expect(dafny.contains("\n    self.total\n"))
+  let verification = try verifyDafnyText(dafny)
+  #expect(verification.succeeded, Comment(rawValue: verification.stdout + verification.stderr))
+}
+
+@Test
+func keepsMethodAndComputedPropertySourceSpellingsDistinct() {
+  #expect(throws: (any Error).self) {
+    try emitDafny(
+      for: """
+        public struct Score {
+          //@ pure
+          //@ verify
+          public func remaining() -> Int { return 1 }
+        }
+
+        public enum Rules {
+          //@ pure
+          //@ verify
+          public static func methodValue(_ score: Score) -> Int {
+            return score.remaining
+          }
+        }
+        """
+    )
+  }
+
+  #expect(throws: (any Error).self) {
+    try emitDafny(
+      for: """
+        public struct Score {
+          //@ pure
+          //@ verify
+          public var remaining: Int { return 1 }
+        }
+
+        public enum Rules {
+          //@ pure
+          //@ verify
+          public static func calledProperty(_ score: Score) -> Int {
+            return score.remaining()
+          }
+        }
+        """
+    )
+  }
+}
+
+@Test
 func emitsAComputedPropertyWithBodyPrefixAnnotations() throws {
   let dafny = try emitDafny(
     for: """
@@ -1999,6 +2108,76 @@ func admitsStringsOnlyOverASCIIAndSaysSo() throws {
   // assumption made quietly — and over ASCII `|s|` really is Swift's `count`.
   #expect(dafny.contains("guess[lemmaIndex0] as int < 128"))
   #expect(dafny.contains("(|guess| == |answer|)"))
+}
+
+@Test
+func emitsAndVerifiesPlainASCIIStringLiterals() throws {
+  let dafny = try emitDafny(
+    for: #"""
+      public enum Label {
+        case primary
+        case fallback
+
+        //@ contract The shipped labels retain their exact spellings.
+        //@ pure
+        //@ verify
+        //@ ensures \result == "primary" <==> self == Label.primary
+        //@ ensures \result == "fallback" <==> self == Label.fallback
+        public var name: String {
+          switch self {
+          case .primary: return "primary"
+          case .fallback: return "fallback"
+          }
+        }
+
+        //@ contract The optional legacy label remains an explicitly injected string.
+        //@ pure
+        //@ verify
+        //@ ensures \result == "main" <==> self == Label.primary
+        //@ ensures \result == nil <==> self == Label.fallback
+        public var alias: String? {
+          switch self {
+          case .primary: return "main"
+          case .fallback: return nil
+          }
+        }
+
+        //@ contract The empty literal is still a represented ASCII string.
+        //@ pure
+        //@ verify
+        //@ ensures \result == ""
+        public static func empty() -> String { return "" }
+      }
+      """#
+  )
+
+  #expect(dafny.contains("function Label_name(self: Label): string"))
+  #expect(dafny.contains("case Label_primary =>\n        \"primary\""))
+  #expect(dafny.contains("case Label_fallback =>\n        \"fallback\""))
+  #expect(dafny.contains("function Label_alias(self: Label): Option<string>"))
+  #expect(dafny.contains("case Label_primary =>\n        Some(\"main\")"))
+  #expect(dafny.contains("function Label_empty(): string"))
+  let verification = try verifyDafnyText(dafny)
+  #expect(verification.succeeded, Comment(rawValue: verification.stdout + verification.stderr))
+}
+
+@Test
+func rejectsStringLiteralsOutsideThePlainASCIIBoundary() {
+  for body in [#""café""#, #""line\nfeed""#, #""value: \(value)""#] {
+    #expect(throws: (any Error).self) {
+      try emitDafny(
+        for: """
+          public enum Label {
+            //@ pure
+            //@ verify
+            public static func text(_ value: Int) -> String {
+              return \(body)
+            }
+          }
+          """
+      )
+    }
+  }
 }
 
 @Test

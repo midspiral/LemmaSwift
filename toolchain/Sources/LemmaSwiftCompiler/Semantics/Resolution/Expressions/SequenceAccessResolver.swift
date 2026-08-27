@@ -15,22 +15,31 @@ extension ExpressionResolver {
     expected: SemanticType?,
     context: inout ExpressionContext
   ) -> TypedExpression? {
-    if let enumCase = resolveQualifiedEnumCase(
-      base: base, member: member, span: span, expected: expected
-    ) {
-      return enumCase
-    }
+    let rootedInValue = Self.dottedRoot(of: base).map { context.bindings[$0] != nil } ?? false
+    // As with calls, a function-scoped generic name wins over a same-named module type. This
+    // check must precede enum-case and integer-bound lookup, both of which otherwise interpret
+    // their base as a concrete metatype without resolving it lexically.
+    if rejectGenericMetatypeReference(base, span: span, context: context) { return nil }
 
-    // Swift's fixed-width integer bounds are static properties, but carrying a separate static
-    // type-expression node through this small IR would add machinery for four constants only.
-    // Recognize the complete admitted table here and lower each bound as a typed literal. The
-    // declared type is fixed by the receiver rather than inferred from context: `UInt8.max`
-    // remains a UInt8 even where an Int is expected, just as it does in Swift.
-    if case .identifier(let typeName, _) = base,
-      let bound = Self.integerBound(typeName: typeName, member: member)
-    {
-      guard types.requireExpected(bound.type, expected: expected, span: span) else { return nil }
-      return TypedExpression(kind: .integerLiteral(bound.value), type: bound.type, span: span)
+    if !rootedInValue {
+      if let enumCase = resolveQualifiedEnumCase(
+        base: base, member: member, span: span, expected: expected, context: context
+      ) {
+        return enumCase
+      }
+
+      // Swift's fixed-width integer bounds are static properties, but carrying a separate static
+      // type-expression node through this small IR would add machinery for four constants only.
+      // Recognize the complete admitted table here and lower each bound as a typed literal. The
+      // declared type is fixed by the receiver rather than inferred from context: `UInt8.max`
+      // remains a UInt8 even where an Int is expected, just as it does in Swift.
+      if case .identifier(let typeName, _) = base,
+        callables.lexicalTarget(for: typeName, from: context.callableSymbolID) == nil,
+        let bound = Self.integerBound(typeName: typeName, member: member)
+      {
+        guard types.requireExpected(bound.type, expected: expected, span: span) else { return nil }
+        return TypedExpression(kind: .integerLiteral(bound.value), type: bound.type, span: span)
+      }
     }
 
     // A user-defined type's stored property is read by the same syntax, so that is tried first:
@@ -73,7 +82,9 @@ extension ExpressionResolver {
       let binding = context.bindings[receiverName],
       case .nominal(let ownerID) = binding.type,
       let owner = nominals.qualifiedName(of: ownerID),
-      case .found(let callable) = callables.lookup("\(owner).\(member)")
+      case .found(let callable) = callables.lookupExact("\(owner).\(member)"),
+      callable.declarationKind == .computedProperty,
+      callable.hasReceiver
     {
       let receiver = TypedExpression(
         kind: .identifier(receiverName), type: binding.type, span: base.span)

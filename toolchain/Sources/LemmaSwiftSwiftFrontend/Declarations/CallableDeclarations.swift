@@ -28,6 +28,11 @@ extension DeclarationScanner {
         annotations: annotations,
         body: rawBody(of: node.body, excluding: annotations),
         initializerBodyShape: nil,
+        additionalEligibilityIssues: genericConstraintIssues(
+          parameters: node.genericParameterClause,
+          whereClause: node.genericWhereClause,
+          span: sourceMapper.span(of: node)
+        ),
         span: sourceMapper.span(of: node)
       )
     )
@@ -61,6 +66,11 @@ extension DeclarationScanner {
         annotations: annotations,
         body: rawBody(of: node.body, excluding: annotations),
         initializerBodyShape: InitializerBodyShapeReader.shape(of: node),
+        additionalEligibilityIssues: genericConstraintIssues(
+          parameters: node.genericParameterClause,
+          whereClause: node.genericWhereClause,
+          span: sourceMapper.span(of: node)
+        ),
         span: sourceMapper.span(of: node)
       )
     )
@@ -105,15 +115,41 @@ extension DeclarationScanner {
         selection: selection(for: parts.annotations),
         body: parts.body,
         initializerBodyShape: parts.initializerBodyShape,
-        eligibilityIssues: EligibilityRules.issues(
-          kind: parts.kind,
-          signature: parts.signature,
-          annotations: parts.annotations,
-          body: parts.body
-        ),
+        eligibilityIssues:
+          EligibilityRules.issues(
+            kind: parts.kind,
+            signature: parts.signature,
+            annotations: parts.annotations,
+            body: parts.body
+          ) + parts.additionalEligibilityIssues
+          + conditionalCompilationIssues(span: parts.span),
         span: parts.span
       )
     )
+  }
+
+  /// Constraints affect overload availability and executable operations on a type parameter.
+  /// Until the semantic IR carries them, accepting one would silently verify a different generic
+  /// signature. Unconstrained parameters remain useful for parametric sequence transformations.
+  private func genericConstraintIssues(
+    parameters: GenericParameterClauseSyntax?,
+    whereClause: GenericWhereClauseSyntax?,
+    span: SourceSpan
+  ) -> [RawEligibilityIssue] {
+    let hasInlineConstraint =
+      parameters?.parameters.contains {
+        $0.inheritedType != nil || $0.specifier != nil
+      } ?? false
+    guard hasInlineConstraint || whereClause != nil else { return [] }
+    return [
+      RawEligibilityIssue(
+        code: "eligibility.generic-constraints",
+        message:
+          "Generic constraints and parameter packs are outside the current verification subset; "
+          + "use unconstrained type parameters.",
+        span: span
+      )
+    ]
   }
 }
 
@@ -129,5 +165,6 @@ private struct CallableDeclarationParts {
   let annotations: [RawAnnotation]
   let body: RawBody
   let initializerBodyShape: RawInitializerBodyShape?
+  let additionalEligibilityIssues: [RawEligibilityIssue]
   let span: SourceSpan
 }

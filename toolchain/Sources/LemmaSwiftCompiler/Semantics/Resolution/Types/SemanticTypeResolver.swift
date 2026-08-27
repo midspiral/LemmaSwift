@@ -1,0 +1,189 @@
+// The type rules of the verification subset: which Swift type references have a semantic
+// counterpart, whether two types agree, and what a bounded integer can hold.
+// Every other resolver defers to this one, so the subset is defined in a single place.
+
+struct SemanticTypeResolver {
+  let sink: DiagnosticSink
+  let nominals: NominalTable
+  let namespace: RawDeclarationNamespace
+
+  /// The same type interpretation as `resolveType`, without diagnostics. Analyses of unselected
+  /// declarations use this to ask whether a type is demonstrably the same as a selected type;
+  /// an unsupported spelling is simply not evidence and therefore fails closed.
+  func resolveTypeIfSupported(
+    _ rawType: RawTypeReference,
+    genericParameters: Set<String> = [],
+    from symbolID: String? = nil
+  ) -> SemanticType? {
+    switch rawType.kind {
+    case .named:
+      return supportedNamedType(
+        rawType, genericParameters: genericParameters, from: symbolID)
+    case .optional:
+      guard rawType.children.count == 1,
+        let wrapped = resolveTypeIfSupported(
+          rawType.children[0], genericParameters: genericParameters, from: symbolID),
+        wrapped != .void
+      else { return nil }
+      return .optional(wrapped)
+    case .array:
+      guard rawType.children.count == 1,
+        let element = resolveTypeIfSupported(
+          rawType.children[0], genericParameters: genericParameters, from: symbolID),
+        element != .void
+      else { return nil }
+      return .sequence(element)
+    case .dictionary, .tuple, .function, .unsupported:
+      return nil
+    }
+  }
+
+  func resolveType(
+    _ rawType: RawTypeReference,
+    span: SourceSpan,
+    genericParameters: Set<String> = [],
+    from symbolID: String? = nil
+  ) -> SemanticType? {
+    switch rawType.kind {
+    case .named:
+      return resolveNamedType(
+        rawType, span: span, genericParameters: genericParameters, from: symbolID)
+    case .optional:
+      return resolveOptionalType(
+        rawType, span: span, genericParameters: genericParameters, from: symbolID)
+    case .array:
+      return resolveArrayType(
+        rawType, span: span, genericParameters: genericParameters, from: symbolID)
+    case .dictionary, .tuple, .function, .unsupported:
+      return reportUnsupportedType(rawType, span: span)
+    }
+  }
+
+  /// The closed table of scalar types the subset admits, spelled both bare and
+  /// module-qualified because the extractor preserves whichever the source wrote.
+  private func resolveNamedType(
+    _ rawType: RawTypeReference,
+    span: SourceSpan,
+    genericParameters: Set<String>,
+    from symbolID: String?
+  ) -> SemanticType? {
+    guard
+      let type = supportedNamedType(
+        rawType, genericParameters: genericParameters, from: symbolID)
+    else {
+      return reportUnsupportedType(rawType, span: span)
+    }
+    return type
+  }
+
+  private func supportedNamedType(
+    _ rawType: RawTypeReference,
+    genericParameters: Set<String>,
+    from symbolID: String?
+  ) -> SemanticType? {
+    let name = rawType.name ?? rawType.spelling
+    if genericParameters.contains(name) { return .genericParameter(name) }
+    // `Element.Nested` is a dependent member type when `Element` is scoped generic syntax. It
+    // must not fall through to an unrelated module nominal that happens to have the same name.
+    if name.contains("."),
+      let root = DottedName.root(of: name),
+      genericParameters.contains(root)
+    {
+      return nil
+    }
+    // A lexical type root wins even when the source spells `Swift.Int`: `Swift` may itself name a
+    // local nominal rather than the standard-library module. Unsupported aliases fail closed here.
+    if let symbolID,
+      let target = namespace.lexicalTypeTarget(for: name, from: symbolID)
+    {
+      guard let nominal = nominals.lookupExact(target) else { return nil }
+      return .nominal(symbolID: nominal.symbolID)
+    }
+    switch name {
+    case "Bool", "Swift.Bool": return .boolean
+    case "Int", "Swift.Int": return .swiftInt
+    case "UInt8", "Swift.UInt8": return .swiftUInt8
+    case "Void", "Swift.Void", "()": return .void
+    case "String", "Swift.String": return .string
+    default: return nil
+    }
+  }
+
+  func resolveNominal(named name: String, from symbolID: String) -> NominalType? {
+    guard let target = namespace.lexicalTypeTarget(for: name, from: symbolID) else { return nil }
+    return nominals.lookupExact(target)
+  }
+
+  /// An unsupported wrapped type reports twice on purpose: once for the inner type from the
+  /// recursive call, then once for the optional that cannot be formed around it.
+  private func resolveOptionalType(
+    _ rawType: RawTypeReference,
+    span: SourceSpan,
+    genericParameters: Set<String>,
+    from symbolID: String?
+  ) -> SemanticType? {
+    guard rawType.children.count == 1,
+      let wrapped = resolveType(
+        rawType.children[0], span: span, genericParameters: genericParameters, from: symbolID)
+    else {
+      sink.diagnostic(
+        code: "semantic.type.invalid-optional",
+        message: "Optional type '\(rawType.spelling)' must have one supported wrapped type.",
+        span: span
+      )
+      return nil
+    }
+    guard wrapped != .void else {
+      sink.diagnostic(
+        code: "semantic.type.optional-void",
+        message: "Void cannot be wrapped in an optional type.",
+        span: span
+      )
+      return nil
+    }
+    return .optional(wrapped)
+  }
+
+  /// As with optionals, an unsupported element reports both the inner failure and this one.
+  private func resolveArrayType(
+    _ rawType: RawTypeReference,
+    span: SourceSpan,
+    genericParameters: Set<String>,
+    from symbolID: String?
+  ) -> SemanticType? {
+    guard rawType.children.count == 1,
+      let element = resolveType(
+        rawType.children[0], span: span, genericParameters: genericParameters, from: symbolID)
+    else {
+      sink.diagnostic(
+        code: "semantic.type.invalid-array",
+        message: "Array type '\(rawType.spelling)' must have one supported element type.",
+        span: span
+      )
+      return nil
+    }
+    guard element != .void else {
+      sink.diagnostic(
+        code: "semantic.type.sequence-void",
+        message: "Void cannot be an array element type.",
+        span: span
+      )
+      return nil
+    }
+    return .sequence(element)
+  }
+
+  /// Named types the table does not list and shapes the subset has no counterpart for share
+  /// one code, so "outside the subset" always reads the same way.
+  private func reportUnsupportedType(
+    _ rawType: RawTypeReference,
+    span: SourceSpan
+  ) -> SemanticType? {
+    sink.diagnostic(
+      code: "semantic.type.unsupported",
+      message: "Type '\(rawType.spelling)' is outside the scalar/sequence subset.",
+      span: span
+    )
+    return nil
+  }
+}

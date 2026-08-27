@@ -2,13 +2,14 @@
 
 How the toolchain is built and why it is built that way. This describes the design as
 implemented on the current tree, with `file` citations you can follow. The forward-looking
-generation roadmap lives in [GEN.md](GEN.md), and the checked-integer design audit lives in
-[DESIGN_SWIFT_CHECKED.md](DESIGN_SWIFT_CHECKED.md). The proposed semantics for generics—including
-the Swift/Dafny subtyping boundary—live in [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md) and
-are not implemented on `main`. The older
+generation roadmap lives in [GEN.md](GEN.md), the checked-integer design audit lives in
+[DESIGN_SWIFT_CHECKED.md](DESIGN_SWIFT_CHECKED.md), and the generic declaration boundary lives in
+[DESIGN_GENERIC_FREE_FUNCTIONS.md](DESIGN_GENERIC_FREE_FUNCTIONS.md). The broader design for
+generic calls, constraints, witnesses, owners, and the Swift/Dafny subtyping boundary lives in
+[DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md). The older
 [engineering plan](Docs/LEMMA_SWIFT_DAFNY_PLAN.md) is retained as historical context only.
 
-Verified against the working tree on 2026-08-25. Local Swift 6.3.2, Dafny 4.11.0
+Verified against the working tree on 2026-08-26. Local Swift 6.3.2, Dafny 4.11.0
 (`/opt/homebrew/bin/dafny`).
 
 ---
@@ -205,7 +206,7 @@ expressions.
 ### 3.3 Raw IR
 
 Swift-shaped, source-accurate, no resolved semantics. `Codable`, versioned
-(`RawSourceFile.schemaVersion == 8`), deterministic under encoding, inspectable via
+(`RawSourceFile.schemaVersion == 9`), deterministic under encoding, inspectable via
 `lemmaswift extract`, and composed of expression nodes rather than opaque strings
 ([IR/Raw/](toolchain/Sources/LemmaSwiftCompiler/IR/Raw/)).
 
@@ -231,7 +232,7 @@ Resolution order in `SemanticResolverEngine` is itself a design decision:
 2. Keep every source path and hash as module provenance, but restrict declarations to every
    `//@ verify` root plus reachable `//@ extern` callables and structs. Unrelated app declarations
    do not enlarge the verification subset
-   ([VerificationReachability.swift](toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/VerificationReachability.swift)).
+   ([VerificationReachability.swift](toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Reachability/VerificationReachability.swift)).
 3. Register those reachable user-defined types **before** signatures, because a signature may
    name one.
 4. Predeclare every selected or reachable external function **before** resolving any body, so a
@@ -248,10 +249,12 @@ Key semantic commitments:
   Verification lowering then attaches the configured module model: mathematical generation may
   abstract overflow while `swiftChecked` consumes the bounded facts as obligations
   ([IR/Typed/TypedExpression.swift](toolchain/Sources/LemmaSwiftCompiler/IR/Typed/TypedExpression.swift)).
-- **An instance method is a function of its receiver.** The receiver becomes an ordinary
-  leading parameter named `self`, typed as the enclosing struct — a prover has no notion of a
-  receiver
-  ([Declarations/FunctionSignatureResolver.swift](toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Declarations/FunctionSignatureResolver.swift)).
+- **An instance member is a function of its receiver.** The receiver becomes an ordinary
+  leading parameter named `self`, typed as the enclosing verified struct or enum — a prover has
+  no notion of a receiver. After ordinary lexical bindings, an unqualified stored or computed
+  property resolves through that same `self`; locals retain Swift's shadowing precedence
+  ([Declarations/FunctionSignatureResolver.swift](toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Declarations/FunctionSignatureResolver.swift),
+  [Expressions/InstanceDispatchResolver.swift](toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Expressions/InstanceDispatchResolver.swift)).
 - **A struct is a datatype.** Structs whose every stored property resolves become
   `TypedDatatype`. A field whose type the subset does not admit drops the whole type rather than
   producing a datatype missing a field a body could still mention.
@@ -259,6 +262,21 @@ Key semantic commitments:
   computes and validates the complete case/value bijection. `.rawValue` is a total projection and
   `Enum(rawValue:)` is a finite failable lookup; neither operation permits an integer that is not
   one of the enum's constructors to masquerade as an enum value.
+- **A generic type parameter is declaration-scoped and opaque.** The implemented boundary is
+  maintained in [DESIGN_GENERIC_FREE_FUNCTIONS.md](DESIGN_GENERIC_FREE_FUNCTIONS.md); broader
+  semantics and sequencing live in [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md). An
+  unconstrained generic is
+  admitted only on a verified free function, and every type parameter must occur in a value
+  parameter so generated Dafny companion calls can infer it. Swift-source calls to generic
+  declarations are refused until the frontend carries compiler-resolved identities; syntax-only
+  lookup cannot exclude imported or implicit-standard-library competitors. A source bundle with
+  explicit imports, attributes, or freestanding declaration macros also refuses generic
+  verification. Constraints, parameter packs, `where` requirements, generic methods, generic
+  externs, and equality on an unconstrained type parameter remain refused.
+- **A callable name has one possible declaration.** If a selected or external callable shares its
+  qualified name with any other extracted callable, the whole overload set is refused before
+  reachability filtering. The verifier never substitutes its own dispatch for Swift's overload
+  ranking.
 - **Calls are classified, never assumed.** `TypedCallClassification` is `verifiedPure` or
   `trustedExternal`. There is no third case and no inference of trust.
 
@@ -267,7 +285,7 @@ A module is produced only when no error was recorded; warnings are tolerated, on
 ### 3.5 Verification lowering → Verification IR
 
 Turns resolved Swift semantics into backend-neutral IR
-([Lowering/](toolchain/Sources/LemmaSwiftCompiler/Lowering/), module schema version 12). The
+([Lowering/](toolchain/Sources/LemmaSwiftCompiler/Lowering/), module schema version 14). The
 module carries `VerificationIntegerModel`, so a backend cannot accidentally emit a proof without
 knowing whether overflow safety is in scope. `VerificationDeclaration` keeps datatypes and
 callables in the same mixed sequence as Typed IR, so lowering cannot discard their relative source
@@ -289,13 +307,14 @@ Maps Verification IR to Dafny 4 text. The mapping:
 | integer in `swiftChecked` | `int` + an `In<Type>` ghost predicate; executable arithmetic uses `AddInt64` / `SubtractInt64` / … helpers |
 | division / remainder | truncation-toward-zero helpers; checked executable variants also carry Swift range and overflow conditions |
 | sequence | `seq<T>`; subscripts use native `s[i]`, whose bounds obligation models Swift's trap |
+| unconstrained generic free function | `function name<T>`; the type parameter stays opaque, and only backend-generated companion calls infer it |
 | append | native `s := s + [value]`; `swiftChecked` first asserts the new length fits `Int64` |
 | top-level contract or invariant `a && b` | two ordered Dafny clauses; nested conjunctions remain expressions |
-| optional | `datatype Option<T> = None \| Some(value: T)` |
+| optional | `datatype Option<T> = None \| Some(value: T)`; each implicit Swift promotion adds an explicit `Some` |
 | enum | datatype with one constructor per case |
 | integer raw-enum `.rawValue` | exhaustive constructor `match` returning the resolved integer |
 | integer `Enum(rawValue:)` | finite conditional lookup returning `Option<Enum>` |
-| `String` | `string`, admitted only over ASCII — stated as a per-element `< 128` obligation |
+| `String` | `string`, admitted only over ASCII — stated as a per-element `< 128` obligation; literal construction starts with unescaped printable ASCII |
 | struct | `datatype Name = Name(field: T, …)` |
 | function body that is one expression | `function` |
 | imperative body without `pure` | `method … returns (res: T)`; `res'` when `res` would collide |
@@ -500,9 +519,9 @@ Four independently versioned schemas, so one can move without forcing the others
 
 | Schema | Version | Defined in |
 |---|---|---|
-| Raw IR | 8 | `RawSourceFile.schemaVersion` |
-| Typed IR | 11 | `TypedModule.schemaVersion` |
-| Verification IR | 12 | `VerificationModule.schemaVersion` |
+| Raw IR | 9 | `RawSourceFile.schemaVersion` |
+| Typed IR | 13 | `TypedModule.schemaVersion` |
+| Verification IR | 14 | `VerificationModule.schemaVersion` |
 | Proof manifest | 3 | `ProofManifestConstants.schemaVersion` |
 | Specification language | `lemmaswift-spec-0.3` | `SwiftSourceFrontend.specificationLanguageVersion` |
 
@@ -528,6 +547,8 @@ so a renderer's formatting habits cannot make an unchanged proof look stale.
 ## 7. Supported Swift subset
 
 **Accepted:** free, static, and instance functions with explicit parameter and return types ·
+standalone unconstrained generic verified free functions whose type parameters occur in value
+parameters (in source bundles without explicit imports) ·
 `Bool`, `Int`, `UInt8` · immutable structs (as datatypes) · optionals · arrays · ASCII `String`
 · local `let` and `var` · arithmetic, comparison, boolean expressions · `if` / `guard` /
 `return` · `while` with `//@ invariant` and optional `//@ decreases` · inline `//@ assert` and
@@ -538,10 +559,12 @@ recursion across files · quantifiers in contracts.
 
 | Category | Examples | Code shape |
 |---|---|---|
-| Declaration kind | classes, initializers | `eligibility.class`, `eligibility.initializer` |
+| Declaration kind | classes, actors, initializers | `eligibility.class`, `eligibility.actor`, `eligibility.initializer` |
 | Effects | `async`, `throws` (incl. typed), `inout` | `eligibility.async`, `eligibility.throws`, `eligibility.inout` |
 | Types | `Character`, `UUID`, `Dictionary`, `[K: V]` | `eligibility.type.*`, `eligibility.dictionary` |
-| Body syntax (38 node kinds) | closures, `for`/`repeat`, `try`/`throw`/`do`, `defer`, casts, force-unwrap, generics, key paths, macros, `#if`, regex, floats, `await`, ownership | `eligibility.syntax.<swiftSyntaxKind>` |
+| Body syntax | closures, `for`/`repeat`, `try`/`throw`/`do`, `defer`, casts, force-unwrap, explicit generic specialization, key paths, macros, `#if`, regex, floats, `await`, ownership | `eligibility.syntax.<swiftSyntaxKind>` |
+| Generics outside the narrow admission | source calls, constraints, parameter packs, `where` requirements, methods, externs, uninferable parameters, equality on `T`, modules with imports or unexpanded attribute/declaration macros | `semantic.eligibility.generic-constraints`, `semantic.generics.*`, `semantic.equality.unfaithful` |
+| Callable overload sets | selected or external callable sharing a qualified name with any extracted competitor | `semantic.callable.overload-unsupported` |
 | Contract members | `.trim`, `.toUpperCase`, `.charCodeAt` | `eligibility.spec-member.*` |
 | Attachment | duplicate, detached, conflicting singleton, `verify` + `extern` | `annotation.*` |
 | Resolution | unknown symbol, arity/label mismatch, duplicate symbol ID, mixed modules | `semantic.*` |
@@ -594,8 +617,8 @@ specifications inside checked modules, exact truncating division/remainder, chec
 sequences, quantified contracts, the early-return shape, `guard`, method form, direct method
 returns, result-name collisions, typed `int`/`nat` binders and refinements, pure functions and
 freshened companion lemmas, both loop-clause placements including nested-loop precedence, proof
-steps, struct datatypes, source order across declaration kinds, instance methods, ASCII strings,
-and cross-file name isolation.
+steps, struct datatypes, source order across declaration kinds, instance methods, ASCII strings and
+literal construction, and cross-file name isolation.
 `emissionIsDeterministic` asserts I5 directly.
 
 `runsTheSharedSpecificationLanguageConformanceCorpus` checks LemmaSwift's parser against the

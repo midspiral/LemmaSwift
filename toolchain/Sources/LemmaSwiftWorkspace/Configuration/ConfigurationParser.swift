@@ -193,9 +193,3 @@ struct ConfigurationParser {
     return line
   }
 }
-
-/// One `key = value` line, split but not yet interpreted.
-private struct ConfigurationAssignment {
-  let key: String
-  let rawValue: String
-}

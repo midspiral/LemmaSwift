@@ -338,7 +338,7 @@ func preservesSourceDeclarationOrderWithinDeterministicFileOrder() throws {
 
   let typed = try SemanticResolver().resolveOrThrow(raw)
   #expect(typed.sourceFiles.map(\.sourcePath) == ["Alpha.swift", "Zeta.swift"])
-  #expect(typed.schemaVersion == 11)
+  #expect(typed.schemaVersion == 13)
   #expect(
     typed.functions.map(\.symbolID) == [
       "Core::zeta(_:Int)", "Core::alpha(_:Int)", "Core::omega(_:Int)",
@@ -353,7 +353,7 @@ func preservesSourceDeclarationOrderWithinDeterministicFileOrder() throws {
 
   let verification = try VerificationLowerer().lowerOrThrow(typed)
   #expect(verification.sourceFiles.map(\.sourcePath) == ["Alpha.swift", "Zeta.swift"])
-  #expect(verification.schemaVersion == 12)
+  #expect(verification.schemaVersion == 14)
   #expect(
     verification.functions.map(\.symbolID) == [
       "Core::zeta(_:Int)", "Core::alpha(_:Int)", "Core::omega(_:Int)",

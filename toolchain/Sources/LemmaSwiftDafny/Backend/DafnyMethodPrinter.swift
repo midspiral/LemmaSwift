@@ -339,6 +339,13 @@ struct DafnyMethodPrinter {
         expression: rebuilt(.unary(operator: operation, operand: normalized.expression))
       )
 
+    case .optionalInjection(let value):
+      let normalized = try normalize(value, indent: indent)
+      return NormalizedExecutableExpression(
+        prefix: normalized.prefix,
+        expression: rebuilt(.optionalInjection(normalized.expression))
+      )
+
     case .binary(
       let operation, let left, let right, let requiresOverflowCheck, let requiresNonZeroCheck
     ):

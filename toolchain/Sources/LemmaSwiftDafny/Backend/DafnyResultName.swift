@@ -132,9 +132,9 @@ extension VerificationExpression {
     let ownsName: Bool
     switch kind {
     case .booleanLiteral, .integerLiteral, .nilLiteral, .result, .stringLiteral, .characterLiteral,
-      .sequenceLiteral, .unary, .binary, .sequenceCount, .subscriptAccess, .fieldAccess, .text,
-      .dictionaryLiteral, .setLiteral, .dictionaryLookup, .dictionaryKeys, .collectionContains,
-      .conditional:
+      .optionalInjection, .sequenceLiteral, .unary, .binary, .sequenceCount, .subscriptAccess,
+      .fieldAccess, .text, .dictionaryLiteral, .setLiteral, .dictionaryLookup, .dictionaryKeys,
+      .collectionContains, .conditional:
       ownsName = false
     case .variable(let variable):
       ownsName = variable == name

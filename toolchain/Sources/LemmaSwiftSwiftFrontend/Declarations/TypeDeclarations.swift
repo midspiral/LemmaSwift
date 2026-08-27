@@ -60,15 +60,17 @@ extension DeclarationScanner {
       let qualifiedName = qualify(element.name.text)
       var eligibilityIssues: [RawEligibilityIssue] = []
       var enumRawValue: ParsedExpression?
-      let parameters = element.parameterClause?.parameters.enumerated().map {
-        enumCaseParameter($0.element, index: $0.offset)
-      } ?? []
+      let parameters =
+        element.parameterClause?.parameters.enumerated().map {
+          enumCaseParameter($0.element, index: $0.offset)
+        } ?? []
       for parameter in element.parameterClause?.parameters ?? [] {
         if !parameter.modifiers.isEmpty {
           eligibilityIssues.append(
             RawEligibilityIssue(
               code: "eligibility.enum.associated-modifier",
-              message: "Ownership modifiers on enum associated values are outside the current verification subset.",
+              message:
+                "Ownership modifiers on enum associated values are outside the current verification subset.",
               span: sourceMapper.span(of: parameter)
             )
           )
@@ -77,7 +79,8 @@ extension DeclarationScanner {
           eligibilityIssues.append(
             RawEligibilityIssue(
               code: "eligibility.enum.associated-default",
-              message: "Defaulted enum associated values are outside the current verification subset.",
+              message:
+                "Defaulted enum associated values are outside the current verification subset.",
               span: sourceMapper.span(of: parameter)
             )
           )
@@ -126,7 +129,8 @@ extension DeclarationScanner {
           attributes: attributeNames(node.attributes),
           callableSignature: enumCaseSignature(parameters: parameters),
           enumRawValue: enumRawValue,
-          eligibilityIssues: eligibilityIssues,
+          eligibilityIssues: eligibilityIssues
+            + conditionalCompilationIssues(span: sourceMapper.span(of: element)),
           span: sourceMapper.span(of: element)
         )
       )
@@ -157,7 +161,8 @@ extension DeclarationScanner {
     let firstName = parameter.firstName?.text
     let secondName = parameter.secondName?.text
     let externalName = firstName.flatMap { $0 == "_" ? nil : $0 }
-    let localName = [secondName, firstName]
+    let localName =
+      [secondName, firstName]
       .compactMap { $0 }
       .first { $0 != "_" } ?? "value\(index)"
     return RawParameter(
@@ -225,7 +230,7 @@ extension DeclarationScanner {
           signature: nil,
           annotations: parts.annotations,
           body: nil
-        ),
+        ) + conditionalCompilationIssues(span: parts.span),
         span: parts.span
       )
     )

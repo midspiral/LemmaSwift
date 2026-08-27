@@ -1,21 +1,21 @@
 # Swift generic verification design
 
-Status (2026-08-25): **proposed; not implemented on `main`**. This document enables no new
-verification capability. It defines the semantic target before generic verification is merged.
-[PR #15](https://github.com/midspiral/LemmaSwift/pull/15) is prototype evidence for one narrow
-stage, not the current product boundary.
+Status (2026-08-26): **proposed expansion beyond the implemented declaration boundary**. This
+document enables no new verification capability. [PR #15](https://github.com/midspiral/LemmaSwift/pull/15)
+merged standalone, source-unconstrained generic free-function verification; the exact current
+boundary is specified in [DESIGN_GENERIC_FREE_FUNCTIONS.md](DESIGN_GENERIC_FREE_FUNCTIONS.md).
 
 ## 1. Problem statement
 
 “Generic support” is not one feature. LemmaSwift must solve three independent proof problems:
 
-| Problem | Swift example | Missing evidence or representation |
+| Problem | Swift example | Required evidence or representation |
 |---|---|---|
 | **P1 — Declaration polymorphism** | `func identity<T>(_ value: T) -> T` | Scope an opaque caller-chosen type through semantic analysis, both IRs, and Dafny; prove the body once for every admitted `T`. |
 | **P2 — Call binding and instantiation** | `identity(1)` | Preserve the exact overload, `T ↦ Int` substitution, implicit conversions, and conformance evidence selected by Swift. |
 | **P3 — Constrained semantics** | `func same<T: Equatable>(_ a: T, _ b: T) -> Bool` | Represent permitted operations, abstract or resolved conformance evidence supplying them, associated types, dependent requirements, and any laws the proof uses. |
 
-Solving P1 does not solve P2 or P3. PR #15 prototypes only P1 for standalone,
+Solving P1 does not solve P2 or P3. PR #15 implements only P1 for standalone,
 source-unconstrained free-function declarations; it deliberately rejects Swift call sites and
 constraints. Its `setAt<T>` / `removeAt<T>` proofs establish parametric declarations, not callable
 generic APIs. Generic owners, opaque/existential types, packs, and cross-module use compose these
@@ -50,9 +50,9 @@ Consequently, source spellings never replace required identities; constraints ne
 value predicates; calls never use a second inference engine; and missing or stale required evidence
 prevents a successful Typed module.
 
-Stage 2 admits only opaque transport and a closed set of modeled sequence operations, while barring
-calls, imports, macros, overloads, ambiguous owners, explicit constraints, and ownership features.
-The target pipeline for binding-dependent support begins in Stage 3:
+The implemented declaration boundary admits only opaque transport and a closed set of modeled
+sequence operations, while barring calls, imports, macros, overloads, ambiguous owners, explicit
+constraints, and ownership features. The target pipeline for binding-dependent support is:
 
 ```mermaid
 flowchart TD
@@ -111,24 +111,23 @@ associated-type bindings, dependent conformances, and proved laws. For example, 
 custom Swift equality that ignores a field—or even returns `false` for equal-looking values—must
 remain possible unless stronger laws were separately proved or trusted.
 
-## 5. Current and prototype status
+## 5. Current implementation and target status
 
-| Capability | `main` today | PR #15 prototype | Target |
-|---|---:|---:|---|
-| Extract generic parameter names into Raw signatures | Yes; requirements are not preserved | Same | Replace names with stable identities and structured requirements. |
-| Verify a selected generic declaration | No; semantic resolution rejects it | Standalone unconstrained verified free functions only | Parametric declaration support with explicit boundaries. |
-| Carry a generic parameter through Typed/Verification IR | No | Yes | Versioned, canonical generic signatures. |
-| Emit native Dafny `<T>` on source declarations and companion lemmas | No | Yes | Keep for faithfully parametric declarations. |
-| Verify `setAt<T>` / `removeAt<T>` fixtures | No | Yes, after additions-only logical bodies and loop proofs | Evidence for declarations, not shipped callable APIs. |
-| Call a verified generic function from Swift source | No | No; deliberately fail-closed | Requires compiler-bound target identity and substitutions. |
-| Constraints, `where`, associated types, or protocol witnesses | No | No | Staged after the binding artifact. |
-| Generic methods, structs, enums, extensions, classes, or actors | No | No | Value-type owners first; reference types later. |
-| Existentials, opaque types, packs, or noncopyable parameters | No | No | Separate semantic designs. |
+| Capability | `main` today | Target |
+|---|---:|---|
+| Extract generic parameter names into Raw signatures | Yes; requirements are detected but not structurally preserved | Replace names with stable identities and structured requirements. |
+| Verify a selected generic declaration | Standalone, source-unconstrained verified free functions only | Retain that explicit parametric boundary as later features land. |
+| Carry a generic parameter through Typed/Verification IR | Yes, as a declaration-scoped opaque type | Versioned, canonical generic signatures. |
+| Emit native Dafny `<T>` on source declarations and companion lemmas | Yes | Keep for faithfully parametric declarations. |
+| Verify `setAt<T>` / `removeAt<T>` fixtures | Yes, after additions-only logical bodies and loop proofs | Evidence for declarations, not shipped callable APIs. |
+| Call a verified generic function from Swift source | No; deliberately fail-closed | Requires compiler-bound target identity and substitutions. |
+| Constraints, `where`, associated types, or protocol evidence | No | Staged after the binding artifact. |
+| Generic methods, structs, enums, extensions, classes, or actors | No | Value-type owners first; reference types later. |
+| Existentials, opaque types, packs, or noncopyable parameters | No | Separate semantic designs. |
 
 PR #15 demonstrates that an opaque parameter can traverse the complete IR and emit as Dafny `<T>`.
 It verifies standalone sequence helpers with real Dafny, but does **not** establish Swift call
-resolution, instantiation, constraints, or call-site use of generic APIs. Until this design is
-approved, that branch remains prototype evidence rather than the specification.
+resolution, instantiation, constraints, or call-site use of generic APIs.
 
 ## 6. LemmaScript precedent and the Swift boundary
 
@@ -144,25 +143,24 @@ does not provide.
 
 ## 7. Delivery stages
 
-1. **Approve this semantic boundary.** Pin counterexamples for custom equality, overload capture,
-   collection conversion, existential erasure, and class dispatch.
-2. **Parametric declarations.** Rework the PR #15 prototype against current schemas; admit only
-   standalone unconstrained free functions, with conservative import/macro/owner/call barriers.
-3. **Compiler-bound source layer.** Produce and hash declaration/reference identities,
+0. **Parametric declarations — implemented.** Admit only standalone unconstrained free functions,
+   with conservative import/macro/owner/call barriers and native Dafny `<T>` emission.
+1. **Compiler-bound source layer.** Produce and hash declaration/reference identities,
    substitutions, conversions, conformances, imports, flags, and macro-expanded source.
-4. **Same-type requirements.** Add canonical `TypeTerm` unification; reject unsupported terms.
-5. **Generic calls.** Use compiler-provided target identity and substitutions, never a second Swift
+2. **Same-type requirements.** Add canonical `TypeTerm` unification; reject unsupported terms.
+3. **Generic calls.** Use compiler-provided target identity and substitutions, never a second Swift
    inference engine. Imported callees need matching verified summaries or explicit trust.
-6. **Protocol evidence.** Start with small pure protocols, then `Equatable`; prove or record every
+4. **Protocol evidence.** Start with small pure protocols, then `Equatable`; prove or record every
    law used by a proof.
-7. **Generic value-type owners.** Parameterize immutable struct and non-indirect enum IR/Dafny
+5. **Generic value-type owners.** Parameterize immutable struct and non-indirect enum IR/Dafny
    datatypes. Re-run construction, validity, equality, and extension analysis under substitution.
-8. **Broader semantics.** Add cross-module summaries before relaxing imports; design existentials,
+6. **Broader semantics.** Add cross-module summaries before relaxing imports; design existentials,
    opaque types, classes, ownership, and packs independently.
 
-Stage 2 requires Raw/IR round trips, adversarial fail-closed cases, and real Dafny verification.
-From Stage 3 onward, every stage additionally requires positive compiler-binding fixtures and a
-test that missing or stale binding evidence fails closed.
+The implemented declaration stage requires Raw/IR round trips, adversarial fail-closed cases, and
+real Dafny verification. From the compiler-bound source layer onward, every stage additionally
+requires positive compiler-binding fixtures and a test that missing or stale binding evidence fails
+closed.
 
 ## 8. Open questions
 

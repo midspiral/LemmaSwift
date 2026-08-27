@@ -19,6 +19,9 @@ extension BodyLowerer {
     if let literal = expression.as(NilLiteralExprSyntax.self) {
       return .nilLiteral(span(of: literal))
     }
+    if let literal = expression.as(StringLiteralExprSyntax.self) {
+      return try string(from: literal)
+    }
     if let reference = expression.as(DeclReferenceExprSyntax.self) {
       guard reference.argumentNames == nil else {
         throw unsupportedExpression(reference.baseName.text, at: span(of: reference))
@@ -73,6 +76,24 @@ extension BodyLowerer {
       throw unsupportedExpression(literal.literal.text, at: span(of: literal))
     }
     return .integer(value, span(of: literal))
+  }
+
+  /// A non-interpolated, non-raw, single-line literal. Segment text is already the represented
+  /// value for the no-escape subset; semantic resolution applies the printable-ASCII boundary.
+  private func string(from literal: StringLiteralExprSyntax) throws -> ParsedExpression {
+    guard !literal.hasError, literal.openingPounds == nil, literal.closingPounds == nil,
+      literal.openingQuote.tokenKind == .stringQuote,
+      literal.closingQuote.tokenKind == .stringQuote
+    else { throw unsupportedExpression(literal.openingQuote.text, at: span(of: literal)) }
+
+    var value = ""
+    for segment in literal.segments {
+      guard case .stringSegment(let text) = segment else {
+        throw unsupportedExpression("string interpolation", at: span(of: segment))
+      }
+      value += text.content.text
+    }
+    return .string(value, span(of: literal))
   }
 
   private func lowerPrefix(_ node: PrefixOperatorExprSyntax) throws -> ParsedExpression {

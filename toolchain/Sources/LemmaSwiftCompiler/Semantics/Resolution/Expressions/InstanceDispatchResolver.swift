@@ -1,0 +1,99 @@
+// Instance dispatch is a narrow probe over lexical nominal values. A failed probe is silent so
+// ordinary qualified-name lookup can report the real error; a matched receiver becomes `self`.
+
+extension ExpressionResolver {
+  /// `receiver.member(...)` where the receiver is a value of a verified nominal. Nil — with no
+  /// diagnostic — when this is not that shape; a genuine failure inside the call is reported and
+  /// returns a resolved-but-nil result.
+  func resolveInstanceCall(
+    receiver: ParsedExpression,
+    member: String,
+    arguments: [ParsedArgument],
+    span: SourceSpan,
+    expected: SemanticType?,
+    context: inout ExpressionContext
+  ) -> TypedExpression?? {
+    var probe = context
+    guard let typedReceiver = expressionIfNominal(receiver, context: &probe),
+      case .nominal(let symbolID) = typedReceiver.type,
+      let owner = nominals.qualifiedName(of: symbolID),
+      case .found(let callable) = callables.lookupExact("\(owner).\(member)"),
+      callable.declarationKind == .instanceMethod,
+      callable.hasReceiver
+    else { return nil }
+
+    context = probe
+    return applyCallable(
+      callable,
+      receiver: typedReceiver,
+      arguments: arguments,
+      span: span,
+      expected: expected,
+      context: &context
+    )
+  }
+
+  /// Resolves a bare value name through Swift's implicit `self` after ordinary lexical bindings
+  /// have had their chance. Stored fields remain field projections; a selected computed property
+  /// becomes a call with `self` as its leading argument.
+  func resolveImplicitSelfValue(
+    _ member: String,
+    span: SourceSpan,
+    expected: SemanticType?,
+    context: inout ExpressionContext
+  ) -> TypedExpression?? {
+    guard let receiver = implicitSelfExpression(at: span, context: context),
+      case .nominal(let symbolID) = receiver.type
+    else { return nil }
+
+    if let field = nominals.field(member, of: symbolID) {
+      guard types.requireExpected(field.type, expected: expected, span: span) else {
+        return .some(nil)
+      }
+      return .some(
+        TypedExpression(
+          kind: .fieldAccess(base: receiver, field: member),
+          type: field.type,
+          span: span
+        )
+      )
+    }
+
+    guard let owner = nominals.qualifiedName(of: symbolID),
+      case .found(let callable) = callables.lookupExact("\(owner).\(member)"),
+      callable.declarationKind == .computedProperty,
+      callable.hasReceiver
+    else { return nil }
+    return .some(
+      applyCallable(
+        callable,
+        receiver: receiver,
+        arguments: [],
+        span: span,
+        expected: expected,
+        context: &context
+      )
+    )
+  }
+
+  private func implicitSelfExpression(
+    at span: SourceSpan,
+    context: ExpressionContext
+  ) -> TypedExpression? {
+    guard let binding = context.bindings["self"], case .nominal = binding.type else { return nil }
+    return TypedExpression(kind: .identifier("self"), type: binding.type, span: span)
+  }
+
+  /// Resolves only the identifier shape that can be an admitted immutable receiver. Failing here
+  /// means this was not an instance call, so no diagnostic is emitted by the probe.
+  private func expressionIfNominal(
+    _ expression: ParsedExpression,
+    context: inout ExpressionContext
+  ) -> TypedExpression? {
+    guard case .identifier(let name, _) = expression,
+      let binding = context.bindings[name],
+      case .nominal = binding.type
+    else { return nil }
+    return TypedExpression(kind: .identifier(name), type: binding.type, span: expression.span)
+  }
+}

@@ -32,6 +32,8 @@ public indirect enum VerificationExpressionKind: Codable, Equatable, Sendable {
   case booleanLiteral(Bool)
   case integerLiteral(Int64)
   case nilLiteral
+  /// One explicit `Some` layer introduced by Swift optional promotion.
+  case optionalInjection(VerificationExpression)
   case variable(String)
   case result
   case sequenceLiteral([VerificationExpression])
@@ -103,7 +105,8 @@ extension VerificationExpression {
     case .sequenceLiteral(let children), .setLiteral(let children),
       .constructor(_, let children), .text(_, let children):
       children
-    case .unary(_, let child), .sequenceCount(let child), .dictionaryKeys(let child),
+    case .optionalInjection(let child), .unary(_, let child), .sequenceCount(let child),
+      .dictionaryKeys(let child),
       .fieldAccess(let child, _), .enumRawValue(let child, _),
       .rawEnumInitialization(let child, _):
       [child]

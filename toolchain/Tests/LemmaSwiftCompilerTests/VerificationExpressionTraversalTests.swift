@@ -28,6 +28,7 @@ private let traversalLeafKinds: [VerificationExpressionKind] = [
 ]
 
 private let traversalCompositeCases: [(VerificationExpressionKind, [String])] = [
+  (.optionalInjection(traversalA), ["a"]),
   (.sequenceLiteral([traversalA, traversalB]), ["a", "b"]),
   (.unary(operator: .negate, operand: traversalA), ["a"]),
   (

@@ -86,6 +86,8 @@ Contract expressions are not Swift. They read close to it, with these difference
   normalize to the same syntax tree
 - `nil` and `undefined` both mean absence
 - decimal integer literals may use Swift-style separators, such as `100_000_000`
+- string literals are limited to ordinary single-line printable ASCII without escapes or
+  interpolation
 - `Int.min`, `Int.max`, `UInt8.min`, and `UInt8.max` are typed constant expressions
 - `.length` and `.count` both mean size
 - calls, enum-case payloads, and struct construction are positional; argument labels are read

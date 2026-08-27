@@ -164,7 +164,7 @@ extension VerificationType {
       wrapped.referencedDatatypeIDs(using: names)
     case .dictionary(let key, let value):
       key.referencedDatatypeIDs(using: names).union(value.referencedDatatypeIDs(using: names))
-    case .void, .boolean, .boundedInteger, .string, .character:
+    case .void, .boolean, .boundedInteger, .genericParameter, .string, .character:
       []
     }
   }

@@ -35,7 +35,7 @@ extension StatementResolver {
     guard returnType != .void, body.count == 1, case .expression(let expression) = body[0] else {
       return nil
     }
-    guard types.requireType(expression.type, equals: returnType, span: expression.span) else {
+    guard let expression = types.coerceToExpected(expression, expected: returnType) else {
       return body
     }
     return [.return(expression, span: expression.span)]

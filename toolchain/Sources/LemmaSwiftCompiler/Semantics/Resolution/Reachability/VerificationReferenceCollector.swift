@@ -38,6 +38,34 @@ enum VerificationReferenceCollector {
     for statement in declaration.body.statements ?? [] {
       collectStatement(statement, into: &result)
     }
+    // A function-scoped generic name is not a module type or callable root. Removing it here keeps
+    // a same-named declaration from being pulled into the proof merely because the generic used
+    // `T` or attempted the unsupported `T.member` metatype spelling.
+    if let signature = declaration.callableSignature {
+      let genericParameters = Set(signature.genericParameters)
+      result.typeNames = Set(
+        result.typeNames.filter {
+          guard let root = DottedName.root(of: $0) else { return true }
+          return !genericParameters.contains(root)
+        }
+      )
+      result.callableNames = Set(
+        result.callableNames.filter {
+          guard let root = DottedName.root(of: $0) else { return true }
+          return !genericParameters.contains(root)
+        }
+      )
+      // `T.case(...)` is syntactically indistinguishable from an enum constructor before name
+      // resolution, but a callable-local `T` shadows a module enum. Do not make that enum
+      // reachable merely to reject the generic metatype use later in semantic resolution.
+      result.potentialEnumConstructors = Set(
+        result.potentialEnumConstructors.filter {
+          guard let root = DottedName.root(of: $0.typeName) else { return true }
+          return !genericParameters.contains(root)
+        }
+      )
+    }
+    ValueRootedReferenceFilter.apply(to: &result, in: declaration)
     return result
   }
 
