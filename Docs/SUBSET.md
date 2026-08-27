@@ -175,10 +175,13 @@ the assignment requires the new length to fit Swift `Int`.
 
 Arithmetic (`+ - * / %`, unary `-`), bitwise AND (`&`), left shift (`<<`), comparison, `&&`,
 `||`, `!`, calls to verified functions, sequence `count`/`length` and subscripting, struct field
-reads, instance dispatch, integer-enum `.rawValue`, and synthesized failable
-`Enum(rawValue:)` construction. Calls to generic verified functions and source-level explicit
-generic specialization remain outside the body subset. Decimal integer literals may use
-Swift-style `_` separators.
+reads, instance dispatch, implicit-`self` stored/computed property reads, integer-enum `.rawValue`,
+and synthesized failable `Enum(rawValue:)` construction. Calls to generic verified functions and
+source-level explicit generic specialization remain outside the body subset. Decimal integer
+literals may use Swift-style `_` separators.
+
+Parameters and locals shadow implicit `self` members. Method and property spellings remain
+distinct: `value.method` and `value.property()` are refused rather than reinterpreted as calls.
 
 When an expression of type `T` appears in a contextual `T?` position, LemmaSwift models Swift's
 implicit optional promotion as `Some(value)`. Promotion through nested optional layers is

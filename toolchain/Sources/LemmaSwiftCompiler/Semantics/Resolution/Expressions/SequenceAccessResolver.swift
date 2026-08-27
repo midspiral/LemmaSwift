@@ -82,7 +82,9 @@ extension ExpressionResolver {
       let binding = context.bindings[receiverName],
       case .nominal(let ownerID) = binding.type,
       let owner = nominals.qualifiedName(of: ownerID),
-      case .found(let callable) = callables.lookupExact("\(owner).\(member)")
+      case .found(let callable) = callables.lookupExact("\(owner).\(member)"),
+      callable.declarationKind == .computedProperty,
+      callable.hasReceiver
     {
       let receiver = TypedExpression(
         kind: .identifier(receiverName), type: binding.type, span: base.span)

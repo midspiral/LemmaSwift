@@ -246,10 +246,12 @@ Key semantic commitments:
   Verification lowering then attaches the configured module model: mathematical generation may
   abstract overflow while `swiftChecked` consumes the bounded facts as obligations
   ([IR/Typed/TypedExpression.swift](toolchain/Sources/LemmaSwiftCompiler/IR/Typed/TypedExpression.swift)).
-- **An instance method is a function of its receiver.** The receiver becomes an ordinary
-  leading parameter named `self`, typed as the enclosing struct — a prover has no notion of a
-  receiver
-  ([Declarations/FunctionSignatureResolver.swift](toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Declarations/FunctionSignatureResolver.swift)).
+- **An instance member is a function of its receiver.** The receiver becomes an ordinary
+  leading parameter named `self`, typed as the enclosing verified struct or enum — a prover has
+  no notion of a receiver. After ordinary lexical bindings, an unqualified stored or computed
+  property resolves through that same `self`; locals retain Swift's shadowing precedence
+  ([Declarations/FunctionSignatureResolver.swift](toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Declarations/FunctionSignatureResolver.swift),
+  [Expressions/InstanceDispatchResolver.swift](toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Expressions/InstanceDispatchResolver.swift)).
 - **A struct is a datatype.** Structs whose every stored property resolves become
   `TypedDatatype`. A field whose type the subset does not admit drops the whole type rather than
   producing a datatype missing a field a body could still mention.

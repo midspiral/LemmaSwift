@@ -1956,6 +1956,115 @@ func dispatchesInstanceMethodsAndComputedPropertiesOnTheirReceiver() throws {
 }
 
 @Test
+func resolvesImplicitSelfComputedPropertyReferences() throws {
+  let dafny = try emitDafny(
+    for: """
+      public enum WindowAction: Equatable {
+        case maximize
+        case grid
+        case move
+
+        //@ contract Grid actions cycle.
+        //@ pure
+        //@ verify
+        //@ ensures \\result <==> self == WindowAction.grid
+        public var positionCycles: Bool {
+          switch self {
+          case .grid: return true
+          default: return false
+          }
+        }
+
+        //@ contract Cycling actions and maximize receive overlap offsets.
+        //@ pure
+        //@ verify
+        //@ ensures \\result <==> self != WindowAction.move
+        public var overlapOffsetApplies: Bool {
+          return positionCycles || self == .maximize
+        }
+
+        //@ contract A local shadows an instance member with the same name.
+        //@ pure
+        //@ verify
+        //@ ensures !\\result
+        public var locallyShadowed: Bool {
+          let positionCycles = false
+          return positionCycles
+        }
+      }
+
+      public struct Score {
+        public let total: Int
+
+        //@ contract An unqualified stored property still denotes self.total.
+        //@ pure
+        //@ verify
+        //@ ensures \\result == self.total
+        public var copiedTotal: Int {
+          return total
+        }
+      }
+      """,
+    integerModel: .mathematical
+  )
+
+  #expect(dafny.contains("WindowAction_positionCycles(self)"))
+  #expect(
+    dafny.contains(
+      "(WindowAction_positionCycles(self) || (self == WindowAction_maximize()))"
+    ))
+  #expect(dafny.contains("function WindowAction_locallyShadowed(self: WindowAction): bool"))
+  #expect(dafny.contains("var positionCycles := false;"))
+  #expect(dafny.contains("function Score_copiedTotal(self: Score): int"))
+  #expect(dafny.contains("\n    self.total\n"))
+  let verification = try verifyDafnyText(dafny)
+  #expect(verification.succeeded, Comment(rawValue: verification.stdout + verification.stderr))
+}
+
+@Test
+func keepsMethodAndComputedPropertySourceSpellingsDistinct() {
+  #expect(throws: (any Error).self) {
+    try emitDafny(
+      for: """
+        public struct Score {
+          //@ pure
+          //@ verify
+          public func remaining() -> Int { return 1 }
+        }
+
+        public enum Rules {
+          //@ pure
+          //@ verify
+          public static func methodValue(_ score: Score) -> Int {
+            return score.remaining
+          }
+        }
+        """
+    )
+  }
+
+  #expect(throws: (any Error).self) {
+    try emitDafny(
+      for: """
+        public struct Score {
+          //@ pure
+          //@ verify
+          public var remaining: Int { return 1 }
+        }
+
+        public enum Rules {
+          //@ pure
+          //@ verify
+          public static func calledProperty(_ score: Score) -> Int {
+            return score.remaining()
+          }
+        }
+        """
+    )
+  }
+}
+
+@Test
 func emitsAComputedPropertyWithBodyPrefixAnnotations() throws {
   let dafny = try emitDafny(
     for: """

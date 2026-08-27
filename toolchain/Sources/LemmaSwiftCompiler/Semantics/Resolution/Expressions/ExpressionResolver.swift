@@ -95,24 +95,33 @@ struct ExpressionResolver {
     }
   }
 
-  /// A name has to already be bound in the enclosing lexical scope; the resolver never invents a
-  /// binding, so an unknown name is a hard failure rather than a fresh type variable.
+  /// A name first resolves in the enclosing lexical scope, then through implicit `self`. The
+  /// resolver never invents a binding, so an unknown name is a hard failure rather than a fresh
+  /// type variable.
   private func resolveIdentifier(
     _ name: String,
     span: SourceSpan,
     expected: SemanticType?,
     context: inout ExpressionContext
   ) -> TypedExpression? {
-    guard let binding = context.bindings[name] else {
-      sink.diagnostic(
-        code: "semantic.name.unresolved",
-        message: "Cannot resolve name '\(name)' in this lexical scope.",
-        span: span
-      )
-      return nil
+    if let binding = context.bindings[name] {
+      guard types.requireExpected(binding.type, expected: expected, span: span) else { return nil }
+      return TypedExpression(kind: .identifier(name), type: binding.type, span: span)
     }
-    guard types.requireExpected(binding.type, expected: expected, span: span) else { return nil }
-    return TypedExpression(kind: .identifier(name), type: binding.type, span: span)
+    if let implicitSelfValue = resolveImplicitSelfValue(
+      name,
+      span: span,
+      expected: expected,
+      context: &context
+    ) {
+      return implicitSelfValue
+    }
+    sink.diagnostic(
+      code: "semantic.name.unresolved",
+      message: "Cannot resolve name '\(name)' in this lexical scope.",
+      span: span
+    )
+    return nil
   }
 
   /// `\result` names the value being returned, so it only exists where there is one: inside an

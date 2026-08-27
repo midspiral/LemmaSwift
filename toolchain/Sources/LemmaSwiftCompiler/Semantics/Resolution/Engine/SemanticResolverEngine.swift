@@ -65,6 +65,7 @@ struct SemanticResolverEngine {
         Callable(
           symbolID: $0.declaration.symbolID,
           qualifiedName: $0.declaration.qualifiedName,
+          declarationKind: $0.declaration.kind,
           genericParameters: $0.genericParameters,
           parameters: $0.parameters,
           returnType: $0.returnType,

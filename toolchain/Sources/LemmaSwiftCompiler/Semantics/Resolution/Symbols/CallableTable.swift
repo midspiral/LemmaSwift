@@ -6,10 +6,17 @@
 struct Callable: Sendable {
   let symbolID: String
   let qualifiedName: String
+  /// Keeps property access distinct from method application. Both are callable after lowering,
+  /// but Swift does not permit their source spellings to be interchanged.
+  let declarationKind: RawDeclarationKind
   let genericParameters: [String]
   let parameters: [TypedParameter]
   let returnType: SemanticType
   let classification: TypedCallClassification
+
+  var hasReceiver: Bool {
+    parameters.first?.localName == "self"
+  }
 }
 
 final class CallableTable: @unchecked Sendable {

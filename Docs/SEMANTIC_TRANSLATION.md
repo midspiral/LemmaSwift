@@ -180,6 +180,12 @@ instance dispatch keep their exact owner. Protocol requirements marked `//@ exte
 explicit qualified reference: a bare-name suffix fallback cannot be sound when imports and the
 implicit standard library are absent from Raw extraction.
 
+Inside an admitted instance member, ordinary parameters and locals are searched before implicit
+`self`, matching Swift shadowing. A remaining bare name may resolve to a stored field projection or
+to a selected computed property on the receiver's exact nominal type. The callable table retains
+the source declaration kind, so property access and method-call syntax cannot be interchanged just
+because both lower to Dafny functions.
+
 In `swiftChecked`, `[Element]` still receives the Swift `Int` length bound, but the compiler does
 not invent an element-range or text-validity predicate for opaque `Element`. Concrete uses retain
 their concrete expression types and must prove the corresponding obligations from the verified

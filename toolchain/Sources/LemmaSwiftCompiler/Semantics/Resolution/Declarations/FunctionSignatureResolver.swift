@@ -105,15 +105,15 @@ struct FunctionSignatureResolver {
     )
   }
 
-  /// An instance method's receiver, as an ordinary leading parameter named `self`. A prover has
-  /// no notion of a receiver, so the method is verified as a function of the value it is called
-  /// on — which is sound precisely because the subset admits only immutable structs.
+  /// An instance member's receiver, as an ordinary leading parameter named `self`. A prover has
+  /// no notion of a receiver, so the member is verified as a function of the immutable struct or
+  /// enum value it is called on.
   ///
   /// Returns an empty list for anything that is not an instance method, and nil when the
   /// enclosing type is not one the module declares, since then `self` could not be typed.
   private func receiverParameter(for declaration: RawDeclaration) -> [TypedParameter]? {
     // A protocol requirement is modelled as an abstract function of its parameters. It has no
-    // verified struct to be a receiver, and its contract is about its arguments and result.
+    // verified nominal to be a receiver, and its contract is about its arguments and result.
     guard declaration.kind != .protocolRequirement else { return [] }
     let carriesReceiver =
       declaration.kind == .instanceMethod
@@ -124,7 +124,7 @@ struct FunctionSignatureResolver {
     guard let nominal = nominals.lookup(owner) else {
       sink.diagnostic(
         code: "semantic.receiver.unsupported-type",
-        message: "'\(owner)' is not a verified struct, so 'self' cannot be typed.",
+        message: "'\(owner)' is not a verified struct or enum, so 'self' cannot be typed.",
         span: declaration.span
       )
       return nil
