@@ -30,7 +30,49 @@ enum CheckCommand {
     describe(report)
     if emitOnly { return 0 }
 
+    let unfilled = try unfilledLogicalSlots(in: report, configuration: configuration)
+    guard unfilled.isEmpty else {
+      describeUnfilled(unfilled)
+      return 1
+    }
+
     return try verify(report.configURLs, options: inputs.options)
+  }
+
+  /// The failure Dafny reports worst: an unfilled `function ... by method` logical body is not
+  /// parseable Dafny, so Dafny names a closing brace (`invalid UnaryExpression`) rather than the
+  /// work. Scanning the proof files first turns the first check of a fresh workspace into a
+  /// worklist that names every owning declaration at once.
+  private static func unfilledLogicalSlots(
+    in report: ProofGenerationReport,
+    configuration: LemmaSwiftConfiguration
+  ) throws -> [(artifact: GeneratedProofArtifact, slot: LogicalSlotScan.UnfilledSlot)] {
+    var findings: [(artifact: GeneratedProofArtifact, slot: LogicalSlotScan.UnfilledSlot)] = []
+    for artifact in report.artifacts {
+      let proofURL = configuration.absoluteURL(for: artifact.proofPath)
+      let text = try String(contentsOf: proofURL, encoding: .utf8)
+      for slot in LogicalSlotScan.unfilledSlots(inProofText: text) {
+        findings.append((artifact, slot))
+      }
+    }
+    return findings
+  }
+
+  private static func describeUnfilled(
+    _ unfilled: [(artifact: GeneratedProofArtifact, slot: LogicalSlotScan.UnfilledSlot)]
+  ) {
+    let plural = unfilled.count == 1 ? "body awaits its" : "bodies await their"
+    LemmaSwiftCommand.writeError(
+      "check: \(unfilled.count) logical \(plural) hand-written definition:\n")
+    for finding in unfilled {
+      LemmaSwiftCommand.writeError(
+        "check:   '\(finding.slot.functionName)' — \(finding.artifact.proofPath):"
+          + "\(finding.slot.line + 1) (from \(finding.artifact.sourcePath))\n")
+    }
+    LemmaSwiftCommand.writeError(
+      "check: a statement-shaped '//@ pure' implementation becomes 'function ... by method'; "
+        + "write each logical body between its empty braces in the additions-only proof file, "
+        + "then rerun check.\n")
   }
 
   /// A path selects its whole configured module. Every source in that module participates in
