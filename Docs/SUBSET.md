@@ -117,6 +117,16 @@ checked mode additionally proves the bounded Swift execution cannot divide by ze
 
 ### Strings are ASCII-only, and say so
 
+String literals decode through swift-syntax's own representation of the parsed program —
+escape sequences (`\n`, `\t`, `\"`, `\\`, `\u{...}`), raw `#"..."#` delimiters, and multiline
+`"""` forms all yield exactly the value Swift's compiler sees — and are admitted when that
+decoded value lies in the domain; `\u{E9}` and `\r` are refused where a bare é or CR would be.
+`isEmpty`, concatenation with `+`, and `hasPrefix`/`hasSuffix` are verified operations: each is
+exact on this domain — concatenation cannot merge grapheme clusters, since the only ASCII merge
+is CR followed by LF and CR is excluded — so `(a + b).count == a.count + b.count` is a theorem,
+and under `swiftChecked` a concatenation carries the obligation that its combined length fits
+Swift's `Int`. String ordering, `Character`, indexing, and interpolation remain outside.
+
 The restriction is a named, configured verification profile, `textProfile = "asciiNoCR"` in
 `lemmaswift.toml` — today's only value, and the default. Its versioned identity
 (`ascii-no-cr-1`) is stamped into every generated proof header, recorded in the manifest, and

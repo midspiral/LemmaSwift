@@ -93,6 +93,21 @@ extension ExpressionResolver {
         expected: expected, context: &context)
     }
 
+    if member == "isEmpty" {
+      guard let typedBase = resolveExpression(base, expected: nil, context: &context),
+        typedBase.type == .string,
+        types.requireExpected(.boolean, expected: expected, span: span)
+      else {
+        sink.diagnostic(
+          code: "semantic.member.invalid-base",
+          message: "'.isEmpty' is available only on strings in the verified subset.",
+          span: span
+        )
+        return nil
+      }
+      return TypedExpression(
+        kind: .text(.isEmpty, operands: [typedBase]), type: .boolean, span: span)
+    }
     guard member == "count" || member == "length" else {
       sink.diagnostic(
         code: "semantic.member.unsupported",

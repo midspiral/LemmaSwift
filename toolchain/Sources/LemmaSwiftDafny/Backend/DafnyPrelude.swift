@@ -12,7 +12,14 @@ struct DafnyPreludeRequirements {
   private(set) var needsTruncatingRemainder = false
   /// Swift's optionals have no Dafny equivalent, so one is defined when a program uses them.
   private(set) var needsOptional = false
+  /// Text concatenation under `swiftChecked` proves the combined length still fits Swift's
+  /// `Int`, mirroring the checked arithmetic helpers.
+  private(set) var needsCheckedTextConcat = false
   mutating func requireOptional() { needsOptional = true }
+  mutating func requireCheckedTextConcat() {
+    needsCheckedTextConcat = true
+    integerTypes.insert(DafnyIntegerType(bits: 64, isSigned: true))
+  }
   mutating func requireTruncatingDivision() { needsTruncatingDivision = true }
   mutating func requireTruncatingRemainder() { needsTruncatingRemainder = true }
 
@@ -28,7 +35,7 @@ struct DafnyPreludeRequirements {
   }
 
   var isEmpty: Bool {
-    integerTypes.isEmpty && checkedOperators.isEmpty && !needsOptional
+    integerTypes.isEmpty && checkedOperators.isEmpty && !needsOptional && !needsCheckedTextConcat
       && !needsTruncatingDivision && !needsTruncatingRemainder
   }
 
@@ -86,6 +93,13 @@ enum DafnyPrelude {
 
     if requirements.needsOptional {
       output += "datatype Option<T> = None | Some(value: T)\n\n"
+    }
+    if requirements.needsCheckedTextConcat {
+      // Swift's `count` is an `Int`, so the concatenated length is bounded; Dafny's `|s|` is an
+      // unbounded nat and would accept what Swift traps on.
+      output += "function ConcatString(left: string, right: string): string\n"
+      output += "  requires InInt64(|left| + |right|)\n"
+      output += "{\n  left + right\n}\n\n"
     }
     if requirements.needsTruncatingDivision {
       // This is the same integer operation LemmaScript names JSTruncDiv. The name stays shared so

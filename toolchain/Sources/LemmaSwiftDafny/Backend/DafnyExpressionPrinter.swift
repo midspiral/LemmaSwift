@@ -116,14 +116,17 @@ struct DafnyExpressionPrinter {
       // that constructor's destructors and are read with the same dot.
       return "\(try render(base)).\(field)"
 
+    case .text(let operation, let operands):
+      return try render(textOperation: operation, operands: operands, at: expression.span)
+
     case .stringLiteral(let value):
-      guard ASCII.isPlainStringLiteralValue(value) else {
+      guard ASCII.isTextDomainValue(value) else {
         throw DafnyBackendError.unsupportedExpression(
-          description: "a string literal outside plain printable ASCII",
+          description: "a string literal outside the asciiNoCR text domain",
           span: expression.span
         )
       }
-      return "\"\(value)\""
+      return DafnyStringEscaping.literal(value)
 
     case .constructor(let name, let arguments):
       guard let constructor = DafnyIdentifier.mangled(name) else {
@@ -354,5 +357,47 @@ extension VerificationExpression {
       operation == .logicalAnd
     else { return [self] }
     return left.topLevelConjuncts + right.topLevelConjuncts
+  }
+}
+
+
+extension DafnyExpressionPrinter {
+  /// The Stage 2 text operations, each exact on the asciiNoCR domain. Concatenation under
+  /// `swiftChecked` routes through the prelude's `ConcatString`, whose precondition is the
+  /// combined-length bound Swift's `Int` count imposes; mathematical mode emits Dafny's own
+  /// sequence `+`. Prefix is Dafny's sequence-prefix `<=`; suffix compares the tail slice.
+  mutating func render(
+    textOperation: VerificationTextOperation,
+    operands: [VerificationExpression],
+    at span: SourceSpan
+  ) throws -> String {
+    func operand(_ index: Int) throws -> String {
+      guard operands.indices.contains(index) else {
+        throw DafnyBackendError.unsupportedExpression(
+          description: "a text operation with missing operands", span: span)
+      }
+      return try render(operands[index])
+    }
+    switch textOperation {
+    case .concat:
+      let left = try operand(0)
+      let right = try operand(1)
+      guard integerModel == .swiftChecked else { return "(\(left) + \(right))" }
+      requirements.requireCheckedTextConcat()
+      return "ConcatString(\(left), \(right))"
+    case .isEmpty:
+      return "(|\(try operand(0))| == 0)"
+    case .hasPrefix:
+      return "(\(try operand(1)) <= \(try operand(0)))"
+    case .hasSuffix:
+      let base = try operand(0)
+      let suffix = try operand(1)
+      return "(|\(suffix)| <= |\(base)| && \(base)[|\(base)| - |\(suffix)|..] == \(suffix))"
+    case .less, .lessOrEqual, .greater, .greaterOrEqual:
+      throw DafnyBackendError.unsupportedExpression(
+        description: "string ordering, which is outside the current text profile's operations",
+        span: span
+      )
+    }
   }
 }

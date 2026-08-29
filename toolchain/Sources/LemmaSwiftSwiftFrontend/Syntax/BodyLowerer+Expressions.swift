@@ -78,20 +78,14 @@ extension BodyLowerer {
     return .integer(value, span(of: literal))
   }
 
-  /// A non-interpolated, non-raw, single-line literal. Segment text is already the represented
-  /// value for the no-escape subset; semantic resolution applies the printable-ASCII boundary.
+  /// Decoded by swift-syntax's own `representedLiteralValue` — escapes resolved, multiline
+  /// combined, raw delimiters honored, exactly as the parsed program would see the value. That
+  /// is what makes the lowering compiler-faithful: the pinned parser is the decoder, never a
+  /// reimplementation of Swift's escape rules. Interpolation (nil) is refused; the text-domain
+  /// boundary on the decoded value belongs to semantic resolution.
   private func string(from literal: StringLiteralExprSyntax) throws -> ParsedExpression {
-    guard !literal.hasError, literal.openingPounds == nil, literal.closingPounds == nil,
-      literal.openingQuote.tokenKind == .stringQuote,
-      literal.closingQuote.tokenKind == .stringQuote
-    else { throw unsupportedExpression(literal.openingQuote.text, at: span(of: literal)) }
-
-    var value = ""
-    for segment in literal.segments {
-      guard case .stringSegment(let text) = segment else {
-        throw unsupportedExpression("string interpolation", at: span(of: segment))
-      }
-      value += text.content.text
+    guard !literal.hasError, let value = literal.representedLiteralValue else {
+      throw unsupportedExpression("string interpolation", at: span(of: literal))
     }
     return .string(value, span(of: literal))
   }

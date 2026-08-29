@@ -29,6 +29,13 @@ public enum ASCII {
   /// the verifier: printable single-line ASCII with no character that would need escaping.
   /// Empty strings are valid. This is narrower than the ASCII model for String parameters; it
   /// keeps literal construction exact until Swift and Dafny escape semantics are modelled.
+  /// Whether every scalar of `text` is inside the verified text domain: ASCII, excluding
+  /// carriage return. This is the value boundary of the `asciiNoCR` profile — on it, Swift's
+  /// equality is sequence equality and every scalar is one grapheme cluster.
+  public static func isTextDomainValue(_ text: String) -> Bool {
+    text.utf8.allSatisfy { $0 < 128 && $0 != 13 }
+  }
+
   public static func isPlainStringLiteralValue(_ text: String) -> Bool {
     text.utf8.allSatisfy { byte in
       byte >= 32 && byte < 127 && byte != 34 && byte != 92
