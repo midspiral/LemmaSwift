@@ -54,6 +54,7 @@ struct ProofModuleCollector: Sendable {
           unit: DafnyProofSourceUnit(
             moduleName: module.name,
             integerModel: module.integerModel,
+            textProfile: module.textProfile,
             sourceURL: sourceURL,
             relativeSourcePath: proofRelativePath(sourceURL, to: sourceRoot),
             sourceText: source,
@@ -70,6 +71,7 @@ struct ProofModuleCollector: Sendable {
       unit: DafnyProofModuleUnit(
         moduleName: module.name,
         integerModel: module.integerModel,
+            textProfile: module.textProfile,
         sources: records.map(\.unit)
       ),
       sourcesByRelativePath: Dictionary(
@@ -121,6 +123,7 @@ struct ProofModuleCollector: Sendable {
 struct FreshnessSourceRecord: Sendable {
   let moduleName: String
   let integerModel: VerificationIntegerModel
+  let textProfile: VerificationTextProfile
   let relativeSourcePath: String
   let sourcePath: String
   let sourceHash: String
@@ -157,6 +160,7 @@ struct FreshnessSourceScanner: Sendable {
           FreshnessSourceRecord(
             moduleName: module.name,
             integerModel: module.integerModel,
+            textProfile: module.textProfile,
             relativeSourcePath: proofRelativePath(sourceURL, to: root),
             sourcePath: proofRelativePath(sourceURL, to: configuration.baseDirectory),
             sourceHash: try ProofHashing.file(sourceURL),

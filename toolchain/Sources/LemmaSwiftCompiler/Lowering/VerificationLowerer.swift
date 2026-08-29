@@ -13,9 +13,14 @@ public struct VerificationLowerer: Sendable {
   /// downstream could print.
   var nominalNames: [String: String] = [:]
   let integerModel: VerificationIntegerModel
+  let textProfile: VerificationTextProfile
 
-  public init(integerModel: VerificationIntegerModel = .mathematical) {
+  public init(
+    integerModel: VerificationIntegerModel = .mathematical,
+    textProfile: VerificationTextProfile = .asciiNoCR
+  ) {
     self.integerModel = integerModel
+    self.textProfile = textProfile
   }
 
   /// Lowers every function in the module, keeping the module only when no error survived.
@@ -86,6 +91,7 @@ public struct VerificationLowerer: Sendable {
       module: VerificationModule(
         name: typedModule.name,
         integerModel: integerModel,
+      textProfile: textProfile,
         sourceFiles: typedModule.sourceFiles.map {
           VerificationSourceFile(sourcePath: $0.sourcePath, sourceHash: $0.sourceHash)
         },

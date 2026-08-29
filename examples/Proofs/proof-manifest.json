@@ -13,15 +13,16 @@
           "symbolID" : "LemmaSwiftExamples::appending(_:Int,to:[Int])"
         }
       ],
-      "dependencyHash" : "b569bc5d6edfb49c06bb947d891e36e9925dba0e4a9af87ab92f01132e3e75a5",
-      "generatedHash" : "305bc8dfe3650a91bb716f2e80bc2d2dc489e8be46e5b417cffd0c525187bd25",
+      "dependencyHash" : "aa54e5345e4933dad85538d9a94bc18d1932b0ebc70ac7e1491b9ee8daea76e4",
+      "generatedHash" : "c40a00edcf6de35766ebf27292fafc1d7cd2c6dc5f62062e1d74e1d76247c9f7",
       "generatedPath" : "Proofs/LemmaSwiftExamples/AppendOne.dfy.gen",
       "integerModel" : "mathematical",
       "moduleName" : "LemmaSwiftExamples",
-      "proofHash" : "5129fd02c314dbf3b5b6cbcbfb6e583d50aee3858dde7ca33ae6794c421fb778",
+      "proofHash" : "ed1798034172a09e710ac6c1bc63e390247a6a469a9da94d96dfdfd9839f891a",
       "proofPath" : "Proofs/LemmaSwiftExamples/AppendOne.dfy",
       "sourceHash" : "3cbb4f215181501a0e90b680590c991174e5a8eb2d7d84442881a55f047271e6",
-      "sourcePath" : "Sources/LemmaSwiftExamples/AppendOne.swift"
+      "sourcePath" : "Sources/LemmaSwiftExamples/AppendOne.swift",
+      "textProfile" : "asciiNoCR"
     },
     {
       "contractHash" : "1fc0a5c3901b4975f34f1a777f179e9647e52311fc41774ed21ec1c797bb8f18",
@@ -35,15 +36,16 @@
           "symbolID" : "LemmaSwiftExamples::clamp(_:Int,lowerBound:Int,upperBound:Int)"
         }
       ],
-      "dependencyHash" : "6f19e5408edd794fa49e950de5e43733ddb1619f6d81d360cce205046aae0a5b",
-      "generatedHash" : "4e052dc1d44fa3a0f5e78bcb627d046cd7a7346e97556689be520f5ce62def26",
+      "dependencyHash" : "f870a4a4f07bd9585e8137eb848d4d9d4f402c68923c590fe02d9fc78f5227b1",
+      "generatedHash" : "d7d308fb53c12537e80614126d278683e676e02112f96958245dc0fbe89f146e",
       "generatedPath" : "Proofs/LemmaSwiftExamples/Clamp.dfy.gen",
       "integerModel" : "mathematical",
       "moduleName" : "LemmaSwiftExamples",
-      "proofHash" : "5a58f84a279aa31d7da282f0ee5bad9ff7ae400c1cc2d1d29991fdc06466e1b5",
+      "proofHash" : "aec753f9330f3525462f35cb7e893777a4f3bc53c7075dcd2bf4f4607146bed0",
       "proofPath" : "Proofs/LemmaSwiftExamples/Clamp.dfy",
       "sourceHash" : "b974f7903f77c56c3b208024d235d3e27044c66f68d2ac6d5fb1366d2067cdea",
-      "sourcePath" : "Sources/LemmaSwiftExamples/Clamp.swift"
+      "sourcePath" : "Sources/LemmaSwiftExamples/Clamp.swift",
+      "textProfile" : "asciiNoCR"
     },
     {
       "contractHash" : "3d7d5f89f3d954e899d36c065f14afe5eaa8b017e0a44f085bbdb9a6006bb3a3",
@@ -57,15 +59,16 @@
           "symbolID" : "LemmaSwiftExamples::isSorted(_:[Int])"
         }
       ],
-      "dependencyHash" : "726dbc40a6a984f91c4f80a70ad38cf9961050235813aaf34ecf6ac1962e01bf",
-      "generatedHash" : "d511e51ccaf533ee62fa88fd7d32ff1bd613597568e6f6d76bb325cd6576a38d",
+      "dependencyHash" : "017557f5104cea244eee0aa04d1b06334717ff0e9c1191baba6a6b4f17a7a9ba",
+      "generatedHash" : "7b56b2df164fb49fc7c8b630d6402ef6cc5403e56f39efbff5ee3a321ffa481e",
       "generatedPath" : "Proofs/LemmaSwiftExamples/IsSorted.dfy.gen",
       "integerModel" : "mathematical",
       "moduleName" : "LemmaSwiftExamples",
-      "proofHash" : "15ebb8cf4f2f8ef7ce487a94b1d56f9fc00ab02269ff38ea631a964ea236961c",
+      "proofHash" : "5a1faf129e987c98b0906ed1e3da8879099c4a3d6bc18638feb6ef4038637737",
       "proofPath" : "Proofs/LemmaSwiftExamples/IsSorted.dfy",
       "sourceHash" : "0e82acb41794df8f44d0ae7a13b1f68a77afac75521ed1205d3a5d79e966bf3e",
-      "sourcePath" : "Sources/LemmaSwiftExamples/IsSorted.swift"
+      "sourcePath" : "Sources/LemmaSwiftExamples/IsSorted.swift",
+      "textProfile" : "asciiNoCR"
     },
     {
       "contractHash" : "40227251b64385e1f97acbc62eb4038bf6f6e7c8bd07020fa9501643a0fdcfa9",
@@ -79,15 +82,16 @@
           "symbolID" : "LemmaSwiftExamples::linearSearch(_:[Int],target:Int)"
         }
       ],
-      "dependencyHash" : "ec8151e93640f9a90961406c72543004eb572222d642dd3e405780b4844934f4",
-      "generatedHash" : "257b2e36f9c3c9c53e331f5c26741addbb45724b3b818a64579349527869cf24",
+      "dependencyHash" : "3d2848ff52d83b39ac25f8e506f5c979216be9b46871d843fd37a890ae879617",
+      "generatedHash" : "616530ac37546791baa989fcff8cd67f0889ab39e5b8a836735a934199a289fb",
       "generatedPath" : "Proofs/LemmaSwiftExamples/LinearSearch.dfy.gen",
       "integerModel" : "mathematical",
       "moduleName" : "LemmaSwiftExamples",
-      "proofHash" : "932bd67f398230fefbc8fc4e148fd9fe2f90c93a6ac51ffed0c6b4b629729bad",
+      "proofHash" : "df38c0ff83a3491d276ec431e2ee739c49c2d06b83860ddebea00712d25f9115",
       "proofPath" : "Proofs/LemmaSwiftExamples/LinearSearch.dfy",
       "sourceHash" : "c21524e99c105dd13685771b75b69e612ceff541d2f5234a353b18b2d7dc46fd",
-      "sourcePath" : "Sources/LemmaSwiftExamples/LinearSearch.swift"
+      "sourcePath" : "Sources/LemmaSwiftExamples/LinearSearch.swift",
+      "textProfile" : "asciiNoCR"
     },
     {
       "contractHash" : "71cfd9556c63553a1f70a940f7b2dc25e6402367f5af00712c64fd806a911f1f",
@@ -101,15 +105,16 @@
           "symbolID" : "LemmaSwiftExamples::maximum(_:[Int])"
         }
       ],
-      "dependencyHash" : "a3b51fb71449bc494a5f570479b4c34d1349351132fffc198ca79c8864d727a6",
-      "generatedHash" : "70e345ee8f705dfdb89e77f3b1dfcc5947c76c5b1b9728163cf982741d2a8d11",
+      "dependencyHash" : "a05ac20c59a8cd9658e46d97cedaa2ebfed247eecf74b33558d0a8cc6471776f",
+      "generatedHash" : "10646db8c073146b9295547bfc8c190d1faf1f713b616336a9140a0e5130a08f",
       "generatedPath" : "Proofs/LemmaSwiftExamples/Maximum.dfy.gen",
       "integerModel" : "mathematical",
       "moduleName" : "LemmaSwiftExamples",
-      "proofHash" : "39202c6bc7e87576fda524774a3d4583525e49e1605c2446ba12f1857999a23d",
+      "proofHash" : "43e40be504cda4781c2bd4e21a7c6bf73368a8c47c53be311a76211f9724e5f3",
       "proofPath" : "Proofs/LemmaSwiftExamples/Maximum.dfy",
       "sourceHash" : "f71da1b5340ad171325fb2825c7663d417919e255f1498f64f787fb271411d51",
-      "sourcePath" : "Sources/LemmaSwiftExamples/Maximum.swift"
+      "sourcePath" : "Sources/LemmaSwiftExamples/Maximum.swift",
+      "textProfile" : "asciiNoCR"
     },
     {
       "contractHash" : "d683e22617221a63441235c0e158da89eb7fbea76abc1daab2b7d142be46146f",
@@ -129,20 +134,21 @@
           "symbolID" : "LemmaSwiftExamples::isEven(_:Int)"
         }
       ],
-      "dependencyHash" : "71c2a064a53b7463e4b4ceed42d7eb7591cf9cbfcdc37d9124ff0ea99cc72355",
-      "generatedHash" : "a8faff559df28cfbffa400786509548eb409c5030866cd79bdcfd11c4ba3673f",
+      "dependencyHash" : "5425cabdf834afdd719083a595b60dd984539389fcf66918db46316fc03d9cb9",
+      "generatedHash" : "73ba1663f6fe7a553b0314d76b2105c6755dc90a60746d8ef5b438437603ce92",
       "generatedPath" : "Proofs/LemmaSwiftExamples/Parity.dfy.gen",
       "integerModel" : "mathematical",
       "moduleName" : "LemmaSwiftExamples",
-      "proofHash" : "a8faff559df28cfbffa400786509548eb409c5030866cd79bdcfd11c4ba3673f",
+      "proofHash" : "73ba1663f6fe7a553b0314d76b2105c6755dc90a60746d8ef5b438437603ce92",
       "proofPath" : "Proofs/LemmaSwiftExamples/Parity.dfy",
       "sourceHash" : "76e4870ee667daf80a4bf2d563c2235d2bbe278532bb3a3433613ed347af0cb2",
-      "sourcePath" : "Sources/LemmaSwiftExamples/Parity.swift"
+      "sourcePath" : "Sources/LemmaSwiftExamples/Parity.swift",
+      "textProfile" : "asciiNoCR"
     }
   ],
   "modules" : [
     {
-      "configHash" : "a5314a483b5cf951ca28cfe021738762a349ec0c2d0084cb4f0cb0af65486ea7",
+      "configHash" : "7bb8885354e67145cca9bc1bb01596fe8535010ad87b966414cf82acd214baca",
       "configPath" : "Proofs/LemmaSwiftExamples/dfyconfig.toml",
       "integerModel" : "mathematical",
       "moduleName" : "LemmaSwiftExamples",
@@ -193,10 +199,11 @@
           "sourcePath" : "Sources/LemmaSwiftExamples/Parity.swift"
         }
       ],
-      "supportHash" : "aa53f6f3b0122565763aad8652c7088808b07eaae09198929206152a9cb09b97",
-      "supportPath" : "Proofs/LemmaSwiftExamples/__LemmaSwiftSupport.dfy"
+      "supportHash" : "3e60fce26fb85e42935e83a6b15d0da840ff3b1edd4b4445b7100f1a9611e062",
+      "supportPath" : "Proofs/LemmaSwiftExamples/__LemmaSwiftSupport.dfy",
+      "textProfile" : "asciiNoCR"
     }
   ],
-  "schemaVersion" : 3,
+  "schemaVersion" : 4,
   "toolVersion" : "0.1.0-dev"
 }

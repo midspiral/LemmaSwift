@@ -4,6 +4,7 @@ includes = ["AppendOne.dfy", "Clamp.dfy", "IsSorted.dfy", "LinearSearch.dfy", "M
 
 [options]
 allow-warnings = false
+unicode-char = true
 
 # LemmaSwift modules (deterministic metadata)
 # module = LemmaSwiftExamples

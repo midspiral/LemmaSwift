@@ -60,6 +60,10 @@ public enum DfyConfigGenerator {
     output += "]\n"
     output += "\n[options]\n"
     output += "allow-warnings = false\n"
+    // The text profile's Dafny-side meaning depends on what one `char` is. Dafny 4 defaults to
+    // Unicode characters, but a default is not a pin: verifying under a changed setting would
+    // silently reinterpret every string obligation, so the assumption is written down.
+    output += "unicode-char = true\n"
     output += "\n# LemmaSwift modules (deterministic metadata)\n"
     for module in moduleNames {
       output += "# module = \(module)\n"

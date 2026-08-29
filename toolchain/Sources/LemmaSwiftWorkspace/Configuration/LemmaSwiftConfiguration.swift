@@ -13,17 +13,20 @@ public struct ModuleConfiguration: Equatable, Sendable {
   public let sourceRoot: String
   public let proofRoot: String
   public let integerModel: VerificationIntegerModel
+  public let textProfile: VerificationTextProfile
 
   public init(
     name: String,
     sourceRoot: String,
     proofRoot: String,
-    integerModel: VerificationIntegerModel = .mathematical
+    integerModel: VerificationIntegerModel = .mathematical,
+    textProfile: VerificationTextProfile = .asciiNoCR
   ) {
     self.name = name
     self.sourceRoot = sourceRoot
     self.proofRoot = proofRoot
     self.integerModel = integerModel
+    self.textProfile = textProfile
   }
 }
 

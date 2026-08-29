@@ -24,6 +24,7 @@ public protocol DafnyModuleArtifactRenderer: Sendable {
 public struct DafnyProofSourceUnit: Sendable {
   public let moduleName: String
   public let integerModel: VerificationIntegerModel
+  public let textProfile: VerificationTextProfile
   public let sourceURL: URL
   public let relativeSourcePath: String
   public let sourceText: String
@@ -34,6 +35,7 @@ public struct DafnyProofSourceUnit: Sendable {
   public init(
     moduleName: String,
     integerModel: VerificationIntegerModel = .mathematical,
+    textProfile: VerificationTextProfile = .asciiNoCR,
     sourceURL: URL,
     relativeSourcePath: String,
     sourceText: String,
@@ -43,6 +45,7 @@ public struct DafnyProofSourceUnit: Sendable {
   ) {
     self.moduleName = moduleName
     self.integerModel = integerModel
+    self.textProfile = textProfile
     self.sourceURL = sourceURL
     self.relativeSourcePath = relativeSourcePath
     self.sourceText = sourceText
@@ -56,15 +59,18 @@ public struct DafnyProofSourceUnit: Sendable {
 public struct DafnyProofModuleUnit: Sendable {
   public let moduleName: String
   public let integerModel: VerificationIntegerModel
+  public let textProfile: VerificationTextProfile
   public let sources: [DafnyProofSourceUnit]
 
   public init(
     moduleName: String,
     integerModel: VerificationIntegerModel,
+    textProfile: VerificationTextProfile = .asciiNoCR,
     sources: [DafnyProofSourceUnit]
   ) {
     self.moduleName = moduleName
     self.integerModel = integerModel
+    self.textProfile = textProfile
     self.sources = sources.sorted { $0.relativeSourcePath < $1.relativeSourcePath }
   }
 }
