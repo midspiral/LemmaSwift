@@ -176,7 +176,8 @@ becomes a `method`; a value-returning method can be called as a whole local init
 assignment, or return, and its callers become methods as needed. A nested method call is rejected
 rather than reordered. If the declaration carries `//@ pure`, a statement-shaped implementation
 instead becomes `function ... by method`, so it remains callable in specifications. Its logical
-body is an additions-only proof-workspace slot. Author-written pure-function postconditions are
+body is an additions-only proof-workspace slot; `check` reports every slot still unfilled as one
+worklist — function, proof line, owning Swift source — before invoking Dafny. Author-written pure-function postconditions are
 emitted on a deterministic `<name>_ensures` companion lemma, following LemmaScript.
 
 Generic support does not fill that logical slot. An imperative `setAt<Element>` or
