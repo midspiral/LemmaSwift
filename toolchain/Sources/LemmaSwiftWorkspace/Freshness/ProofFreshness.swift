@@ -7,6 +7,7 @@ import LemmaSwiftCompiler
 
 public enum ProofFreshnessIssue: String, Codable, Equatable, Sendable {
   case staleIntegerModel
+  case staleTextProfile
   case staleSourceHash
   case staleContractHash
   case staleDependencyHash
@@ -22,6 +23,7 @@ public enum ProofFreshnessIssue: String, Codable, Equatable, Sendable {
 public enum ProofModuleFreshnessIssue: String, Codable, Equatable, Sendable {
   case missingManifestModule
   case staleIntegerModel
+  case staleTextProfile
   case staleCompilationInputs
   case staleToolVersion
   case staleDafnyVersion
@@ -166,12 +168,14 @@ public struct ProofWorkspaceFreshnessChecker: Sendable {
   ) throws -> ProofFreshness {
     var issues = versionIssues(in: manifest)
     if entry.integerModel != source.integerModel { issues.append(.staleIntegerModel) }
+    if entry.textProfile != source.textProfile { issues.append(.staleTextProfile) }
     if entry.sourceHash != source.sourceHash { issues.append(.staleSourceHash) }
     if entry.contractHash != source.contractHash { issues.append(.staleContractHash) }
     let currentDependencyHash = dependencyHash(
       entry.dependencies,
       moduleName: entry.moduleName,
       integerModel: source.integerModel,
+      textProfile: source.textProfile,
       relativeMap: relativeMap
     )
     if entry.dependencyHash != currentDependencyHash { issues.append(.staleDependencyHash) }
@@ -194,9 +198,13 @@ public struct ProofWorkspaceFreshnessChecker: Sendable {
     _ dependencies: [RenderedDafnyDependency],
     moduleName: String,
     integerModel: VerificationIntegerModel,
+    textProfile: VerificationTextProfile,
     relativeMap: [String: FreshnessSourceRecord]
   ) -> String {
-    var lines = ["integerModel=\(integerModel.rawValue)"]
+    var lines = [
+      "integerModel=\(integerModel.rawValue)",
+      "textProfile=\(textProfile.profileIdentity)",
+    ]
     for dependency in dependencies.sorted(by: dependencyOrder) {
       let source = relativeMap[
         sourceKey(module: moduleName, sourcePath: dependency.relativeSourcePath)
@@ -271,6 +279,7 @@ public struct ProofWorkspaceFreshnessChecker: Sendable {
       }
       var issues: [ProofModuleFreshnessIssue] = []
       if stored.integerModel != configured.integerModel { issues.append(.staleIntegerModel) }
+      if stored.textProfile != configured.textProfile { issues.append(.staleTextProfile) }
       if manifest.toolVersion != options.toolVersion { issues.append(.staleToolVersion) }
       if manifest.dafnyVersion != options.dafnyVersion { issues.append(.staleDafnyVersion) }
 

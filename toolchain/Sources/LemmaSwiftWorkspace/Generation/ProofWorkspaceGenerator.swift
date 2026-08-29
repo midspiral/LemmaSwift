@@ -247,7 +247,10 @@ public struct ProofWorkspaceGenerator: Sendable {
     _ dependencies: [RenderedDafnyDependency],
     in record: ProofModuleRecord
   ) throws -> String {
-    var lines = ["integerModel=\(record.module.integerModel.rawValue)"]
+    var lines = [
+      "integerModel=\(record.module.integerModel.rawValue)",
+      "textProfile=\(record.module.textProfile.profileIdentity)",
+    ]
     for dependency in dependencies.sorted(by: dependencyOrder) {
       guard let source = record.sourcesByRelativePath[dependency.relativeSourcePath]?.unit else {
         throw ProofGenerationError.unsupportedConfiguration(
@@ -322,6 +325,7 @@ public struct ProofWorkspaceGenerator: Sendable {
     let manifestModule = ProofManifestModule(
       moduleName: record.module.name,
       integerModel: record.module.integerModel,
+      textProfile: record.module.textProfile,
       supportPath: proofRelativePath(supportURL, to: workspaceRoot),
       supportHash: ProofHashing.text(supportText),
       configPath: proofRelativePath(configURL, to: workspaceRoot),

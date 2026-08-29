@@ -117,6 +117,14 @@ checked mode additionally proves the bounded Swift execution cannot divide by ze
 
 ### Strings are ASCII-only, and say so
 
+The restriction is a named, configured verification profile, `textProfile = "asciiNoCR"` in
+`lemmaswift.toml` — today's only value, and the default. Its versioned identity
+(`ascii-no-cr-1`) is stamped into every generated proof header, recorded in the manifest, and
+part of the freshness hash, and the generated `dfyconfig.toml` pins Dafny's `unicode-char = true`
+so the Dafny-side meaning of one character is an explicit input rather than a default. Asking for
+a wider profile (`textProfile = "unicode"`) is refused with the staging answer: wider text
+profiles are designed but not implemented, and every proof today is made under `asciiNoCR`.
+
 Dafny's `string` compares code units. Swift's `String` compares canonical equivalence and counts
 grapheme clusters. Those agree **exactly on ASCII with carriage return excluded**, so every
 `String` parameter carries an obligation that each character is ASCII and is not CR, which the

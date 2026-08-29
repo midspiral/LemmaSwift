@@ -8,7 +8,7 @@ import LemmaSwiftCompiler
 
 struct ConfigurationParser {
   private static let moduleKeys: Set<String> = [
-    "name", "sourceRoot", "proofRoot", "integerModel",
+    "name", "sourceRoot", "proofRoot", "integerModel", "textProfile",
   ]
 
   private let baseDirectory: URL
@@ -130,12 +130,32 @@ struct ConfigurationParser {
     } else {
       integerModel = .mathematical
     }
+    let textProfile: VerificationTextProfile
+    if let spelling = values["textProfile"] {
+      guard let parsed = VerificationTextProfile(rawValue: spelling) else {
+        // Wider Unicode profiles are a designed destination, not a hidden default: asking for
+        // one by name deserves the staging answer rather than a bare unknown-value error.
+        let staging =
+          ["unicode", "utf8", "unicodeNFC", "grapheme"].contains(spelling)
+          ? " Wider text profiles are staged in the string-verification design and are not"
+            + " implemented; every proof today is made under 'asciiNoCR'."
+          : ""
+        throw WorkspaceError.invalidConfiguration(
+          "Module '\(name)' has invalid textProfile '\(spelling)'; expected 'asciiNoCR'."
+            + staging
+        )
+      }
+      textProfile = parsed
+    } else {
+      textProfile = .asciiNoCR
+    }
     modules.append(
       ModuleConfiguration(
         name: name,
         sourceRoot: sourceRoot,
         proofRoot: proofRoot,
-        integerModel: integerModel
+        integerModel: integerModel,
+        textProfile: textProfile
       )
     )
     currentModule = nil

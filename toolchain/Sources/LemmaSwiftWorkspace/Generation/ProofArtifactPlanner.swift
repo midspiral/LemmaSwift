@@ -108,6 +108,7 @@ struct ProofArtifactPlanner: Sendable {
     return ProofManifestEntry(
       moduleName: unit.moduleName,
       integerModel: unit.integerModel,
+      textProfile: unit.textProfile,
       sourcePath: proofRelativePath(sourceURL, to: workspaceRoot),
       generatedPath: proofRelativePath(slot.generatedURL, to: workspaceRoot),
       proofPath: proofRelativePath(slot.proofURL, to: workspaceRoot),
@@ -127,6 +128,7 @@ struct ProofArtifactPlanner: Sendable {
     GeneratedProofArtifact(
       moduleName: entry.moduleName,
       integerModel: entry.integerModel,
+      textProfile: entry.textProfile,
       sourcePath: entry.sourcePath,
       generatedPath: entry.generatedPath,
       proofPath: entry.proofPath,

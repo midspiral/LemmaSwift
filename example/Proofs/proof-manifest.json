@@ -13,20 +13,21 @@
           "symbolID" : "Core::WordRules.attemptNumber(completed:Int,maximum:Int)"
         }
       ],
-      "dependencyHash" : "f25e9190442c1151689721e97c2a35297309495814272a7e24e0cf8474c5994c",
-      "generatedHash" : "1fab1748fef7be530533c2e85cd7b6cdca46f6f26f7680ac8c191b5d252d5bfc",
+      "dependencyHash" : "182dae1a946b6162e4858a2a06b236ba54cbf52b57c3309120cc66f988fd3ef0",
+      "generatedHash" : "4e912da5ee7e7c754a7f18262aa06fe19ae3773a153d82a7e4f62cece2bbab4b",
       "generatedPath" : "example/Proofs/Core/Features/WordGame/Core/Models/WordGameAttemptRules.dfy.gen",
       "integerModel" : "mathematical",
       "moduleName" : "Core",
-      "proofHash" : "1fab1748fef7be530533c2e85cd7b6cdca46f6f26f7680ac8c191b5d252d5bfc",
+      "proofHash" : "4e912da5ee7e7c754a7f18262aa06fe19ae3773a153d82a7e4f62cece2bbab4b",
       "proofPath" : "example/Proofs/Core/Features/WordGame/Core/Models/WordGameAttemptRules.dfy",
       "sourceHash" : "52fdbf7936926b73feec7a197c2efe74d3d3b9755d36001f55707c0cccb389a0",
-      "sourcePath" : "example/Sources/Core/Features/WordGame/Core/Models/WordGameAttemptRules.swift"
+      "sourcePath" : "example/Sources/Core/Features/WordGame/Core/Models/WordGameAttemptRules.swift",
+      "textProfile" : "asciiNoCR"
     }
   ],
   "modules" : [
     {
-      "configHash" : "862ec2c73784c9a91592917c366e0e407bd76c6273ae54bb8491626533717010",
+      "configHash" : "0334b71c0853617764fff988061b1064b003efa7244456add3bf9b626fafdad8",
       "configPath" : "example/Proofs/Core/dfyconfig.toml",
       "integerModel" : "mathematical",
       "moduleName" : "Core",
@@ -150,10 +151,11 @@
           "sourcePath" : "example/Sources/Core/Store/Store.swift"
         }
       ],
-      "supportHash" : "e28b92bd1ca949cb77b57b7cc3f3fdf0615940cee03dbe7a3d70addba6106cc7",
-      "supportPath" : "example/Proofs/Core/__LemmaSwiftSupport.dfy"
+      "supportHash" : "6476563346629919194346518f39ccb00223e8a9b70a52ff388c29f13d4f81a3",
+      "supportPath" : "example/Proofs/Core/__LemmaSwiftSupport.dfy",
+      "textProfile" : "asciiNoCR"
     }
   ],
-  "schemaVersion" : 3,
+  "schemaVersion" : 4,
   "toolVersion" : "0.1.0-dev"
 }

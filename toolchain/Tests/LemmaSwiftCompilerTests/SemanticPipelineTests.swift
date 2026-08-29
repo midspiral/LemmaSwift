@@ -353,7 +353,7 @@ func preservesSourceDeclarationOrderWithinDeterministicFileOrder() throws {
 
   let verification = try VerificationLowerer().lowerOrThrow(typed)
   #expect(verification.sourceFiles.map(\.sourcePath) == ["Alpha.swift", "Zeta.swift"])
-  #expect(verification.schemaVersion == 14)
+  #expect(verification.schemaVersion == 15)
   #expect(
     verification.functions.map(\.symbolID) == [
       "Core::zeta(_:Int)", "Core::alpha(_:Int)", "Core::omega(_:Int)",

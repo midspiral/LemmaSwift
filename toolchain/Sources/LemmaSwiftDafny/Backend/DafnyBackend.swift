@@ -480,6 +480,8 @@ public struct DafnyBackend: Sendable {
     case .swiftChecked:
       output += "// Integer model: swiftChecked; Swift overflow safety is a proof obligation.\n"
     }
+    output +=
+      "// Text profile: \(module.textProfile.profileIdentity); \(module.textProfile.headerDescription).\n"
     for file in sourceFiles {
       output += "// Source: \(file.sourcePath) (\(file.sourceHash))\n"
     }
@@ -505,6 +507,8 @@ public struct DafnyBackend: Sendable {
     case .swiftChecked:
       output += "// Integer model: swiftChecked; Swift overflow safety is a proof obligation.\n"
     }
+    output +=
+      "// Text profile: \(module.textProfile.profileIdentity); \(module.textProfile.headerDescription).\n"
     for file in module.sourceFiles {
       output += "// Source: \(file.sourcePath) (\(file.sourceHash))\n"
     }

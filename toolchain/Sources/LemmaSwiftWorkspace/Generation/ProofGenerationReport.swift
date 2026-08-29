@@ -34,6 +34,7 @@ public struct ProofGenerationReport: Codable, Equatable, Sendable {
 public struct GeneratedProofArtifact: Codable, Equatable, Sendable {
   public let moduleName: String
   public let integerModel: VerificationIntegerModel
+  public let textProfile: VerificationTextProfile
   public let sourcePath: String
   public let generatedPath: String
   public let proofPath: String
@@ -44,6 +45,7 @@ public struct GeneratedProofArtifact: Codable, Equatable, Sendable {
   public init(
     moduleName: String,
     integerModel: VerificationIntegerModel = .mathematical,
+    textProfile: VerificationTextProfile = .asciiNoCR,
     sourcePath: String,
     generatedPath: String,
     proofPath: String,
@@ -53,6 +55,7 @@ public struct GeneratedProofArtifact: Codable, Equatable, Sendable {
   ) {
     self.moduleName = moduleName
     self.integerModel = integerModel
+    self.textProfile = textProfile
     self.sourcePath = sourcePath
     self.generatedPath = generatedPath
     self.proofPath = proofPath
