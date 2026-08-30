@@ -69,8 +69,13 @@ struct CommandInputs {
   ) throws -> [String] {
     if !paths.isEmpty { return paths }
     if let configuration {
-      return configuration.modules.map {
-        configuration.absoluteURL(for: $0.sourceRoot).path
+      // A module with explicit `sources` contributes what its entries name, so the
+      // default read set matches what generation reads: never a neighbour under the
+      // same root that the selection leaves out.
+      return configuration.modules.flatMap { module -> [String] in
+        let root = configuration.absoluteURL(for: module.sourceRoot)
+        guard let entries = module.sources else { return [root.path] }
+        return entries.map { root.appendingPathComponent($0).standardizedFileURL.path }
       }
     }
     throw CommandError("Provide at least one Swift file or directory.")

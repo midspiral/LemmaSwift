@@ -8,7 +8,7 @@ import LemmaSwiftCompiler
 
 struct ConfigurationParser {
   private static let moduleKeys: Set<String> = [
-    "name", "sourceRoot", "proofRoot", "integerModel", "textProfile",
+    "name", "sourceRoot", "proofRoot", "integerModel", "textProfile", "sources",
   ]
 
   private let baseDirectory: URL
@@ -85,6 +85,16 @@ struct ConfigurationParser {
         "Duplicate module configuration key '\(key)'."
       )
     }
+    if key == "sources" {
+      // The array is parsed when the module closes; here it is only recognised, so the
+      // one-line requirement fails with its own message rather than the string one.
+      guard rawValue.hasPrefix("["), rawValue.hasSuffix("]") else {
+        throw WorkspaceError.invalidConfiguration(
+          "Module value 'sources' must be a single-line array of quoted strings.")
+      }
+      currentModule?[key] = rawValue
+      return
+    }
     guard rawValue.hasPrefix("\""), rawValue.hasSuffix("\"") else {
       throw WorkspaceError.invalidConfiguration(
         "Module value '\(key)' must be a quoted string.")
@@ -155,10 +165,75 @@ struct ConfigurationParser {
         sourceRoot: sourceRoot,
         proofRoot: proofRoot,
         integerModel: integerModel,
-        textProfile: textProfile
+        textProfile: textProfile,
+        sources: try selection(named: values["sources"], moduleName: name)
       )
     )
     currentModule = nil
+  }
+
+  /// The `sources` entries, validated as selection: each must be a relative path that stays
+  /// inside `sourceRoot`, because the proof tree mirrors root-relative source paths and an
+  /// entry escaping the root would have no proof location. An empty list is refused rather
+  /// than read as "select nothing" — a module that proves nothing should say so by omission.
+  private func selection(named rawValue: String?, moduleName: String) throws -> [String]? {
+    guard let rawValue else { return nil }
+    let entries = try Self.quotedStrings(in: rawValue, moduleName: moduleName)
+    guard !entries.isEmpty else {
+      throw WorkspaceError.invalidConfiguration(
+        "Module '\(moduleName)' has an empty sources list; "
+          + "omit 'sources' to select the whole sourceRoot."
+      )
+    }
+    for entry in entries {
+      // Split textually: URL(fileURLWithPath:) would resolve `..` against the working
+      // directory and hide exactly the component this guard exists to see.
+      let components = entry.split(separator: "/")
+      guard !entry.isEmpty, !entry.hasPrefix("/"), !components.contains("..") else {
+        throw WorkspaceError.invalidConfiguration(
+          "Module '\(moduleName)' sources entry '\(entry)' must be a relative path "
+            + "inside sourceRoot."
+        )
+      }
+    }
+    return entries
+  }
+
+  /// Reads `["a", "b"]`: quoted strings separated by commas, all on one line. Anything
+  /// else between the brackets — bare words, nested arrays, a trailing comma's ghost —
+  /// is a configuration error, not something to guess about.
+  private static func quotedStrings(in rawValue: String, moduleName: String) throws -> [String] {
+    let inner = String(rawValue.dropFirst().dropLast())
+    var entries: [String] = []
+    var current: String?
+    var expectsSeparator = false
+    for character in inner {
+      switch (current, character) {
+      case (nil, "\""):
+        guard !expectsSeparator else { throw invalidSources(moduleName) }
+        current = ""
+      case (nil, ","):
+        guard expectsSeparator else { throw invalidSources(moduleName) }
+        expectsSeparator = false
+      case (nil, let character) where character.isWhitespace:
+        break
+      case (nil, _):
+        throw invalidSources(moduleName)
+      case (let value?, "\""):
+        entries.append(value)
+        current = nil
+        expectsSeparator = true
+      case (let value?, _):
+        current = value + String(character)
+      }
+    }
+    guard current == nil else { throw invalidSources(moduleName) }
+    return entries
+  }
+
+  private static func invalidSources(_ moduleName: String) -> WorkspaceError {
+    .invalidConfiguration(
+      "Module '\(moduleName)' value 'sources' must be a single-line array of quoted strings.")
   }
 
   /// The checks run in this order because the earlier ones produce the message a

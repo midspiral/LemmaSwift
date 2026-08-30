@@ -69,6 +69,26 @@ stale proofs, or another configured module through a recursive glob. One `check`
 configured module, but it invokes Dafny separately for each project so their namespaces do not
 collide. Naming a source path selects its complete owning module, not an isolated file.
 
+By default a module reads every Swift file under its `sourceRoot`. In a repository where that
+root also holds code outside the verified subset — or Swift the parser cannot read at all — the
+module may instead name its exact source set:
+
+```toml
+[[modules]]
+name = "Core"
+sourceRoot = "."
+proofRoot = "Proofs/Core"
+sources = ["Util/Base64.swift", "Verified"] # root-relative files or subdirectories
+```
+
+With `sources` present, the module reads what the entries name and nothing else: a neighbouring
+file under the same root is never opened, by generation or by freshness. Entries are relative
+paths inside `sourceRoot` — the proof tree keeps mirroring root-relative source paths — and an
+entry that does not exist fails the run naming what was written, because quietly proving less
+than the configuration selects would look identical to success. A file under the root but
+outside the selection belongs to no module, so verifying it requires adding it to the list
+rather than being adjacent to it.
+
 Annotations may be written immediately above a declaration or at the uninterrupted beginning of
 its body; the two placements compose. Loop invariants work both before the loop and at the start of
 its body. Typed binders (`forall(index: nat, ...)`) and `//@ type index nat` use the same `int`/`nat`
