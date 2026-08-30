@@ -14,19 +14,26 @@ public struct ModuleConfiguration: Equatable, Sendable {
   public let proofRoot: String
   public let integerModel: VerificationIntegerModel
   public let textProfile: VerificationTextProfile
+  /// Explicit selection inside `sourceRoot`: each entry is a root-relative Swift file or
+  /// subdirectory, and the module's source set is exactly what the entries name. `nil` selects
+  /// the whole root. Entries stay inside the root so the proof tree keeps mirroring
+  /// root-relative source paths.
+  public let sources: [String]?
 
   public init(
     name: String,
     sourceRoot: String,
     proofRoot: String,
     integerModel: VerificationIntegerModel = .mathematical,
-    textProfile: VerificationTextProfile = .asciiNoCR
+    textProfile: VerificationTextProfile = .asciiNoCR,
+    sources: [String]? = nil
   ) {
     self.name = name
     self.sourceRoot = sourceRoot
     self.proofRoot = proofRoot
     self.integerModel = integerModel
     self.textProfile = textProfile
+    self.sources = sources
   }
 }
 
@@ -62,17 +69,32 @@ public struct LemmaSwiftConfiguration: Equatable, Sendable {
 
   /// The module owning `sourceURL`. When roots nest, the longest matching root
   /// wins, so an inner module is never shadowed by the outer one containing it.
+  /// A module with explicit `sources` owns only what its entries name: a file under
+  /// the root but outside the selection belongs to no module rather than silently
+  /// joining this one.
   public func module(containing sourceURL: URL) -> ModuleConfiguration? {
     modules
       .filter { module in
         let root = absoluteURL(for: module.sourceRoot).standardizedFileURL.path
         let source = sourceURL.standardizedFileURL.path
-        return source == root || source.hasPrefix(root + "/")
+        guard source == root || source.hasPrefix(root + "/") else { return false }
+        return selection(of: module, contains: source)
       }
       .max {
         absoluteURL(for: $0.sourceRoot).standardizedFileURL.path.count
           < absoluteURL(for: $1.sourceRoot).standardizedFileURL.path.count
       }
+  }
+
+  /// Whether `sourcePath` is named by the module's selection. An entry claims the path
+  /// it names and, when it names a directory, everything beneath it.
+  private func selection(of module: ModuleConfiguration, contains sourcePath: String) -> Bool {
+    guard let entries = module.sources else { return true }
+    let root = absoluteURL(for: module.sourceRoot)
+    return entries.contains { entry in
+      let selected = root.appendingPathComponent(entry).standardizedFileURL.path
+      return sourcePath == selected || sourcePath.hasPrefix(selected + "/")
+    }
   }
 
   /// Resolves a configured path: absolute paths are taken as written, relative

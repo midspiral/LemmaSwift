@@ -134,7 +134,7 @@ enum LemmaSwiftCommand {
       --timeout <secs>  check: how long Dafny may run before the run fails.
       --dafny-arg <arg> check: pass an argument through to Dafny; repeatable.
 
-    When paths are omitted, configured source roots are used. extract and info
+    When paths are omitted, configured module sources are used. extract and info
     return a nonzero status for malformed or ambiguous annotations while still
     printing inspectable diagnostics in JSON.
 

@@ -38,10 +38,12 @@ struct ProofModuleCollector: Sendable {
     for module: ModuleConfiguration,
     claiming claimedSourcePaths: inout Set<String>
   ) throws -> ProofModuleRecord {
-    let sourceRoot = try sourceRoot(for: module)
+    let sourceRoot = configuration.absoluteURL(for: module.sourceRoot).standardizedFileURL
     var records: [ProofSourceRecord] = []
 
-    for sourceURL in try swiftFiles(in: sourceRoot) {
+    for sourceURL in try ModuleSourceEnumerator(configuration: configuration)
+      .swiftFiles(for: module)
+    {
       let source = try String(contentsOf: sourceURL, encoding: .utf8)
       let paths = try ProofPathMapper().paths(
         for: sourceURL,
@@ -81,32 +83,6 @@ struct ProofModuleCollector: Sendable {
     )
   }
 
-  private func sourceRoot(for module: ModuleConfiguration) throws -> URL {
-    let root = configuration.absoluteURL(for: module.sourceRoot).standardizedFileURL
-    var isDirectory: ObjCBool = false
-    guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDirectory),
-      isDirectory.boolValue
-    else {
-      throw WorkspaceError.pathDoesNotExist(root.path)
-    }
-    return root
-  }
-
-  private func swiftFiles(in root: URL) throws -> [URL] {
-    guard
-      let enumerator = FileManager.default.enumerator(
-        at: root,
-        includingPropertiesForKeys: [.isRegularFileKey],
-        options: [.skipsHiddenFiles, .skipsPackageDescendants]
-      )
-    else { throw WorkspaceError.unreadableSource(root.path) }
-
-    return enumerator.compactMap { item in
-      guard let url = item as? URL, url.pathExtension == "swift" else { return nil }
-      return url.standardizedFileURL
-    }.sorted { $0.path < $1.path }
-  }
-
   /// Overlapping roots would compile the same source into two configured modules. That is an
   /// ownership error even if only one module currently selects a declaration in it.
   private func claim(_ sourceURL: URL, in claimed: inout Set<String>) throws {
@@ -137,19 +113,9 @@ struct FreshnessSourceScanner: Sendable {
     var records: [FreshnessSourceRecord] = []
     for module in configuration.modules.sorted(by: { $0.name < $1.name }) {
       let root = configuration.absoluteURL(for: module.sourceRoot).standardizedFileURL
-      var isDirectory: ObjCBool = false
-      guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDirectory),
-        isDirectory.boolValue
-      else { throw WorkspaceError.pathDoesNotExist(root.path) }
-      guard
-        let enumerator = FileManager.default.enumerator(
-          at: root,
-          includingPropertiesForKeys: [.isRegularFileKey],
-          options: [.skipsHiddenFiles, .skipsPackageDescendants]
-        )
-      else { throw WorkspaceError.unreadableSource(root.path) }
-
-      for case let sourceURL as URL in enumerator where sourceURL.pathExtension == "swift" {
+      for sourceURL in try ModuleSourceEnumerator(configuration: configuration)
+        .swiftFiles(for: module)
+      {
         let source = try String(contentsOf: sourceURL, encoding: .utf8)
         _ = try ProofPathMapper().paths(
           for: sourceURL,
