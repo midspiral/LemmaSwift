@@ -48,6 +48,37 @@ extension ExpressionResolver {
       }
     }
 
+    // String text queries are stdlib semantics, not module callables: `s.hasPrefix(p)` and
+    // `s.hasSuffix(p)` resolve here when the receiver is a String, and fall through to ordinary
+    // instance dispatch otherwise, so a user type may still declare methods with these names.
+    if case .member(let base, let member, _) = callee,
+      member == "hasPrefix" || member == "hasSuffix",
+      let receiver = resolveExpression(base, expected: nil, context: &context)
+    {
+      if receiver.type == .string {
+        guard arguments.count == 1, let argument = arguments.first, argument.label == nil,
+          let operand = resolveExpression(argument.value, expected: .string, context: &context),
+          types.requireType(operand.type, equals: .string, span: operand.span),
+          types.requireExpected(.boolean, expected: expected, span: span)
+        else {
+          sink.diagnostic(
+            code: "semantic.call.text-operation",
+            message: "'.\(member)' takes one unlabeled String argument and returns Bool.",
+            span: span
+          )
+          return nil
+        }
+        return TypedExpression(
+          kind: .text(
+            member == "hasPrefix" ? .hasPrefix : .hasSuffix,
+            operands: [receiver, operand]
+          ),
+          type: .boolean,
+          span: span
+        )
+      }
+    }
+
     // An instance method is dispatched on its receiver, and the receiver becomes the leading
     // argument. This precedes dotted-name lookup so a value call cannot become a static call.
     if case .member(let base, let member, _) = callee,

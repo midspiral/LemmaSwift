@@ -4,18 +4,20 @@
 // bottom-up. Boolean literals stay inline in ExpressionResolver's switch: their rule is one guard.
 
 extension ExpressionResolver {
-  /// Literal construction starts with the subset on which Swift and Dafny spell exactly the same
-  /// value. The broader ASCII String model remains available to parameters and stored fields.
+  /// A literal is admitted when its decoded value lies in the text domain: ASCII without
+  /// carriage return. The decoding itself is the frontend's, via swift-syntax, so escapes,
+  /// raw delimiters, and multiline forms arrive here as the value Swift's compiler would see.
   func resolveStringLiteral(
     _ value: String,
     span: SourceSpan,
     expected: SemanticType?
   ) -> TypedExpression? {
-    guard ASCII.isPlainStringLiteralValue(value) else {
+    guard ASCII.isTextDomainValue(value) else {
       sink.diagnostic(
         code: "semantic.string.literal-outside-model",
         message:
-          "String literals must be single-line printable ASCII without escapes or interpolation.",
+          "String literal values must be ASCII without carriage return; non-ASCII scalars and "
+          + "\\r are outside the asciiNoCR text profile.",
         span: span
       )
       return nil

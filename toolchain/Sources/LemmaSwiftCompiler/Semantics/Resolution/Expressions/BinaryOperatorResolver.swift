@@ -20,7 +20,9 @@ extension ExpressionResolver {
       return resolveEquality(node, expected: expected, context: &context)
     case "<", "<=", ">", ">=":
       return resolveOrderedComparison(node, expected: expected, context: &context)
-    case "+", "-", "*", "/", "%":
+    case "+":
+      return resolveAddition(node, expected: expected, context: &context)
+    case "-", "*", "/", "%":
       return resolveArithmetic(node, expected: expected, context: &context)
     case "&", "<<":
       return resolveBitwise(node, expected: expected, context: &context)

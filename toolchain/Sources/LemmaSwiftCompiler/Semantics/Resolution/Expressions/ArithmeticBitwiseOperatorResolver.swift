@@ -79,3 +79,34 @@ extension ExpressionResolver {
     )
   }
 }
+
+extension ExpressionResolver {
+  /// `+` is integer addition or text concatenation, decided by the operands. The left operand is
+  /// resolved once: a `String` selects concatenation and requires a `String` right operand, and
+  /// anything else re-enters the integer rule unchanged. Concatenation is exact on the asciiNoCR
+  /// domain — the only ASCII cluster merge is CR followed by LF, and CR is excluded — so
+  /// `(s1 + s2).count == s1.count + s2.count` holds and Dafny's sequence `+` is the true model.
+  func resolveAddition(
+    _ node: ParsedBinaryExpression,
+    expected: SemanticType?,
+    context: inout ExpressionContext
+  ) -> TypedExpression? {
+    let expectedLeft: SemanticType? =
+      expected == .string ? .string : (expected?.isInteger == true ? expected : nil)
+    guard let left = resolveExpression(node.left, expected: expectedLeft, context: &context)
+    else { return nil }
+    guard left.type == .string else {
+      return resolveArithmetic(node, expected: expected, context: &context)
+    }
+    guard
+      let right = resolveExpression(node.right, expected: .string, context: &context),
+      types.requireType(right.type, equals: .string, span: right.span),
+      types.requireExpected(.string, expected: expected, span: node.span)
+    else { return nil }
+    return TypedExpression(
+      kind: .text(.concat, operands: [left, right]),
+      type: .string,
+      span: node.span
+    )
+  }
+}
