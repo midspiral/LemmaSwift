@@ -8,58 +8,37 @@
 // are exactly the bodyless non-axiom functions of its `.dfy.gen`, and a slot is pending
 // while the checked file still leaves that declaration bodyless. A bodyless helper a human
 // adds is therefore never reported — it is not in the generated text — and generated
-// `{:axiom}` trusted declarations are excluded by their attribute. The older emission
-// spelled an empty slot as the consecutive lines `{`, `}`, `by method {` — unparseable
-// Dafny — and files generated before the slot emission may still carry it, so that shape is
-// still reported from the checked text, marked unparseable.
+// `{:axiom}` trusted declarations are excluded by their attribute.
 
 public enum LogicalSlotScan {
   /// One pending logical slot in a proof file.
   public struct UnfilledSlot: Equatable, Sendable {
-    /// The Dafny name to define: the slot function for the current emission, the owning
-    /// function for the legacy empty-braces shape.
+    /// The Dafny name of the slot function to define.
     public let functionName: String
-    /// Zero-based line of the slot's declaration in the checked proof text (or of the
-    /// legacy empty `{`).
+    /// Zero-based line of the slot's declaration in the checked proof text.
     public let line: Int
-    /// False for the legacy empty-braces shape, which Dafny cannot even parse; true for a
-    /// bodyless slot, which parses and fails only its own obligations.
-    public let parseable: Bool
 
-    public init(functionName: String, line: Int, parseable: Bool = true) {
+    public init(functionName: String, line: Int) {
       self.functionName = functionName
       self.line = line
-      self.parseable = parseable
     }
   }
 
   /// Every pending slot in one proof file, in source order. `generatedText` is the proof's
-  /// `.dfy.gen`; without it only the legacy unparseable shape can be detected.
+  /// `.dfy.gen`, whose bodyless declarations define what a slot is.
   public static func unfilledSlots(
     inProofText text: String,
-    generatedText: String? = nil
+    generatedText: String
   ) -> [UnfilledSlot] {
     let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    let generatedLines = generatedText.split(
+      separator: "\n", omittingEmptySubsequences: false
+    ).map(String.init)
     var slots: [UnfilledSlot] = []
-    if let generatedText {
-      let generatedLines = generatedText.split(
-        separator: "\n", omittingEmptySubsequences: false
-      ).map(String.init)
-      for slotName in bodylessFunctionNames(in: generatedLines) {
-        if let pending = pendingDeclaration(of: slotName, in: lines) {
-          slots.append(pending)
-        }
+    for slotName in bodylessFunctionNames(in: generatedLines) {
+      if let pending = pendingDeclaration(of: slotName, in: lines) {
+        slots.append(pending)
       }
-    }
-    for index in lines.indices
-    where index + 2 < lines.count && lines[index] == "{" && lines[index + 1] == "}"
-      && lines[index + 2] == "by method {"
-    {
-      slots.append(
-        UnfilledSlot(
-          functionName: functionName(above: index, in: lines), line: index, parseable: false
-        )
-      )
     }
     return slots.sorted { $0.line < $1.line }
   }
@@ -86,9 +65,9 @@ public enum LogicalSlotScan {
     for index in lines.indices where lines[index].hasPrefix("function ") {
       guard name(ofHeader: lines[index]) == slotName else { continue }
       guard isBodyless(atHeader: index, in: lines) else { return nil }
-      return UnfilledSlot(functionName: slotName, line: index, parseable: true)
+      return UnfilledSlot(functionName: slotName, line: index)
     }
-    return UnfilledSlot(functionName: slotName, line: 0, parseable: true)
+    return UnfilledSlot(functionName: slotName, line: 0)
   }
 
   /// Clause lines are indented, so the first column-zero line after the header decides: a
@@ -114,13 +93,4 @@ public enum LogicalSlotScan {
     return name.isEmpty ? "<unnamed>" : String(name)
   }
 
-  /// The name in the nearest `function` header above a legacy empty slot.
-  private static func functionName(above index: Int, in lines: [String]) -> String {
-    for candidate in stride(from: index - 1, through: 0, by: -1) {
-      let line = lines[candidate]
-      guard line.hasPrefix("function ") else { continue }
-      return name(ofHeader: line)
-    }
-    return "<unnamed>"
-  }
 }

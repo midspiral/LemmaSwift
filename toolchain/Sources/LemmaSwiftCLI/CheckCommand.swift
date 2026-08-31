@@ -31,13 +31,6 @@ enum CheckCommand {
     if emitOnly { return 0 }
 
     let unfilled = try unfilledLogicalSlots(in: report, configuration: configuration)
-    // The legacy empty-braces shape is not parseable Dafny: running the verifier would name
-    // a closing brace instead of the work, so those still stop the run at the worklist.
-    let unparseable = unfilled.filter { !$0.slot.parseable }
-    guard unparseable.isEmpty else {
-      describeUnfilled(unparseable)
-      return 1
-    }
     // Bodyless slots parse: the worklist prints above Dafny's own located errors, everything
     // already defined still verifies, and the run cannot succeed while a slot is pending —
     // the definition is required, not optional.
@@ -61,8 +54,8 @@ enum CheckCommand {
       let generatedURL = configuration.absoluteURL(for: artifact.generatedPath)
       let text = try String(contentsOf: proofURL, encoding: .utf8)
       // What counts as a slot is the generator's testimony: the bodyless declarations of the
-      // .dfy.gen. The checked text alone still reveals the legacy unparseable shape.
-      let generatedText = try? String(contentsOf: generatedURL, encoding: .utf8)
+      // .dfy.gen the run just wrote.
+      let generatedText = try String(contentsOf: generatedURL, encoding: .utf8)
       for slot in LogicalSlotScan.unfilledSlots(inProofText: text, generatedText: generatedText) {
         findings.append((artifact, slot))
       }
