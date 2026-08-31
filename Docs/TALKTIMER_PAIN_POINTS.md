@@ -16,7 +16,7 @@ issue visible beside LemmaSwift's subset and roadmap.
 | LS-07 | Fixed 2026-08-26 at the declaration boundary | Generic `setAt<T>` / `removeAt<T>` helpers from LemmaScript were rejected. | LemmaSwift now admits standalone unconstrained generic verified free functions and emits Dafny `<T>` declarations; imperative pure helpers still need the existing LS-02 logical body, while calls and constraints remain deferred. |
 | LS-08 | Medium | Verified `String` is ASCII-only for sound Swift/Dafny equality and count semantics. | Store arbitrary user labels/tags as UTF-8 `[UInt8]`; treat encoding validity as UI-boundary trust. The profile is now named (`ascii-no-cr-1`), configurable (`textProfile`), header-stamped, freshness-tracked, and Dafny's `unicode-char` is pinned. Stage 2 admits compiler-decoded escaped/raw/multiline literals and `isEmpty`/`+`/`hasPrefix`/`hasSuffix`, each proved exact on the domain. |
 | LS-09 | Medium | No `Set`, `Dictionary`, generic collection algorithms, property-path mutation, or general array mutation in the subset. | Indexed local-append loops; unique display-key discovery remains in unverified UI code. |
-| LS-10 | Medium | Annotation errors sometimes had no Swift file/line; empty logical bodies were reported only at generated Dafny closing braces. | Inspect recent annotations and generated `.dfy` declarations manually. |
+| LS-10 | Fixed 2026-08-31 | Annotation errors sometimes had no Swift file/line; empty logical bodies were reported only at generated Dafny closing braces. | Every located diagnostic renders as `file:line:column: code: message` through one formatter, annotation-expression errors are pinpointed at the failing column inside the `//@` line, and pending logical bodies are a named worklist (LS-02). |
 | LS-11 | Low | Expression lowering rejected a valid Swift `if` with partial returns followed by a shared fallback return. | Duplicate the fallback return so every branch returns explicitly. |
 | LS-12 | Low | Dafny verified every obligation but one inferred-trigger warning still made `check` exit unsuccessfully under the default warning policy. | Add an explicit sequence-index trigger to the authored `forall`. |
 | LS-13 | Medium | The mathematical integer profile does not establish Swift overflow freedom for timer and aggregate arithmetic. | Reporting-overflow checks at the wall-clock/parser boundary and an explicit remaining trust statement. |
@@ -30,7 +30,8 @@ issue visible beside LemmaSwift's subset and roadmap.
    Resolved: LS-05.
 3. ~~Permit structural public initializers, or generate a verified/public constructor
    boundary.~~ Done — see Resolved: LS-04.
-4. Attach every annotation and proof-slot diagnostic to the owning Swift source span.
+4. ~~Attach every annotation and proof-slot diagnostic to the owning Swift source span.~~
+   Done — see Resolved: LS-10.
 5. ~~Add conditional expressions~~ (done — see Resolved: LS-06); standalone unconstrained generic
    sequence-helper declarations are supported, while generic calls and constraints remain
    deferred — see Resolved: LS-07 and
@@ -43,6 +44,19 @@ Despite these issues, the case study verifies the complete reducer, practice-mod
 import clamping, aggregations, replay preservation, and both replay round trips. Its final run
 reports 5,045 verified obligations, zero errors, and no project assumptions, axioms, or trusted
 declarations.
+
+## Resolved: LS-10
+
+LS-10 was fixed in two halves. The proof-slot half was LS-02's worklist and slot emission.
+The location half was fixed on 2026-08-31: diagnostics carried full source spans through the
+whole pipeline and lost them at rendering, where errors were joined as `code: message`. One
+formatter, `CompilerDiagnostic.consoleDescription`, now renders every located diagnostic as
+`file:line:column: code: message` — the compiler-standard prefix editors hyperlink — and a
+diagnostic with no position renders without inventing one. Annotation-expression errors are
+additionally pinpointed: the specification parser's byte offset within the argument, plus the
+argument's offset within the line, re-anchor the comment's span at the exact failing column.
+The format is a written contract shared with LemmaScript
+([DIAGNOSTICS.md](DIAGNOSTICS.md)), whose extractor already records per-node lines.
 
 ## Resolved: LS-02
 
