@@ -117,6 +117,9 @@ checked mode additionally proves the bounded Swift execution cannot divide by ze
 
 ### Strings are ASCII-only, and say so
 
+The overall text roadmap — the profile family and the ladder to wider kinds — is
+[DESIGN_SWIFT_STRINGS.md](../DESIGN_SWIFT_STRINGS.md).
+
 String literals decode through swift-syntax's own representation of the parsed program —
 escape sequences (`\n`, `\t`, `\"`, `\\`, `\u{...}`), raw `#"..."#` delimiters, and multiline
 `"""` forms all yield exactly the value Swift's compiler sees — and are admitted when that
