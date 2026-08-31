@@ -19,7 +19,7 @@ function maxPrefix(values: seq<int>, end: nat): int
 function maximum(values: seq<int>): int
   requires (|values| > 0)
 {
-  maxPrefix(values, |values|)
+  maximum_pure(values)
 }
 by method {
   var result: int := values[0];
@@ -38,6 +38,13 @@ by method {
     index := (index + 1);
   }
   return result;
+}
+
+// lemmaswift: logical slot for maximum; define it by adding its body below.
+function maximum_pure(values: seq<int>): int
+  requires (|values| > 0)
+{
+  maxPrefix(values, |values|)
 }
 
 lemma maximum_ensures(values: seq<int>)

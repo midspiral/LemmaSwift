@@ -83,17 +83,25 @@ public struct DafnyBackend: Sendable {
       integerModel: module.integerModel,
       additionalTaken: Set(callableNames.values)
     )
-    let provisionalCompanions = companionLemmaNames(
+    let provisionalSlots = pureSlotNames(
       functions: module.functions,
       callableNames: callableNames,
       datatypes: module.datatypes,
       statementFormCallees: statementFormCallees,
       additionalTaken: Set(provisionalValidityPredicates.values)
     )
+    let provisionalCompanions = companionLemmaNames(
+      functions: module.functions,
+      callableNames: callableNames,
+      datatypes: module.datatypes,
+      statementFormCallees: statementFormCallees,
+      additionalTaken: Set(provisionalValidityPredicates.values).union(provisionalSlots.values)
+    )
     let provisional = try renderDeclarations(
       module,
       callableNames: callableNames,
       companionNames: provisionalCompanions,
+      pureSlotNames: provisionalSlots,
       datatypeValidityPredicates: provisionalValidityPredicates,
       statementFormCallees: statementFormCallees,
       knownDatatypes: knownDatatypes
@@ -110,21 +118,31 @@ public struct DafnyBackend: Sendable {
       integerModel: module.integerModel,
       additionalTaken: supportNames.union(callableNames.values)
     )
-    let finalCompanions = companionLemmaNames(
+    let finalSlots = pureSlotNames(
       functions: module.functions,
       callableNames: callableNames,
       datatypes: module.datatypes,
       statementFormCallees: statementFormCallees,
       additionalTaken: supportNames.union(finalValidityPredicates.values)
     )
+    let finalCompanions = companionLemmaNames(
+      functions: module.functions,
+      callableNames: callableNames,
+      datatypes: module.datatypes,
+      statementFormCallees: statementFormCallees,
+      additionalTaken: supportNames.union(finalValidityPredicates.values)
+        .union(finalSlots.values)
+    )
     guard
       finalCompanions != provisionalCompanions
+        || finalSlots != provisionalSlots
         || finalValidityPredicates != provisionalValidityPredicates
     else { return provisional }
     return try renderDeclarations(
       module,
       callableNames: callableNames,
       companionNames: finalCompanions,
+      pureSlotNames: finalSlots,
       datatypeValidityPredicates: finalValidityPredicates,
       statementFormCallees: statementFormCallees,
       knownDatatypes: knownDatatypes
@@ -135,6 +153,7 @@ public struct DafnyBackend: Sendable {
     _ module: VerificationModule,
     callableNames: [String: String],
     companionNames: [String: String],
+    pureSlotNames: [String: String],
     datatypeValidityPredicates: [String: String],
     statementFormCallees: Set<String>,
     knownDatatypes: Set<String>
@@ -150,6 +169,7 @@ public struct DafnyBackend: Sendable {
     var printer = DafnyFunctionPrinter(
       callableNames: callableNames,
       companionNames: companionNames,
+      pureSlotNames: pureSlotNames,
       knownDatatypes: knownDatatypes,
       datatypeFields: datatypeFields,
       datatypeValidityPredicates: datatypeValidityPredicates,
@@ -234,6 +254,39 @@ public struct DafnyBackend: Sendable {
       }
     }
     return symbols
+  }
+
+  /// A statement-shaped pure implementation delegates its logical body to a named slot
+  /// function, `<name>_pure`. The slot is generated bodyless — the definition is the author's
+  /// to supply as additions — so the file parses while the definition is pending and every
+  /// open obligation is a located verification error instead of a parse failure. Names are
+  /// freshened exactly like companion lemmas.
+  private func pureSlotNames(
+    functions: [VerificationFunction],
+    callableNames: [String: String],
+    datatypes: [VerificationDatatype],
+    statementFormCallees: Set<String>,
+    additionalTaken: Set<String>
+  ) -> [String: String] {
+    var taken = Set(callableNames.values)
+    taken.formUnion(
+      datatypes.flatMap {
+        [$0.qualifiedName] + $0.enumCases.map(\.qualifiedName)
+      }.compactMap(DafnyIdentifier.mangled)
+    )
+    taken.formUnion(additionalTaken)
+    var result: [String: String] = [:]
+    for function in functions {
+      let shape = function.dafnyDeclarationShape(statementFormCallees: statementFormCallees)
+      guard shape == .functionByMethod,
+        let callableName = callableNames[function.symbolID]
+      else { continue }
+      var candidate = "\(callableName)_pure"
+      while taken.contains(candidate) { candidate += "'" }
+      taken.insert(candidate)
+      result[function.symbolID] = candidate
+    }
+    return result
   }
 
   /// Companion lemmas are generated names, so they are freshened away from every user callable

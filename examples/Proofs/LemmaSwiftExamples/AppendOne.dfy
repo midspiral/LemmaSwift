@@ -6,12 +6,18 @@
 
 function appending(value: int, values: seq<int>): seq<int>
 {
-  values + [value]
+  appending_pure(value, values)
 }
 by method {
   var result: seq<int> := values;
   result := result + [value];
   return result;
+}
+
+// lemmaswift: logical slot for appending; define it by adding its body below.
+function appending_pure(value: int, values: seq<int>): seq<int>
+{
+  values + [value]
 }
 
 lemma appending_ensures(value: int, values: seq<int>)

@@ -7,6 +7,7 @@
 function maximum(values: seq<int>): int
   requires (|values| > 0)
 {
+  maximum_pure(values)
 }
 by method {
   var result: int := values[0];
@@ -25,6 +26,10 @@ by method {
   }
   return result;
 }
+
+// lemmaswift: logical slot for maximum; define it by adding its body below.
+function maximum_pure(values: seq<int>): int
+  requires (|values| > 0)
 
 lemma maximum_ensures(values: seq<int>)
   requires (|values| > 0)

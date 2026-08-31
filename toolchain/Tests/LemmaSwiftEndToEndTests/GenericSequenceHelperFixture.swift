@@ -49,19 +49,14 @@ let genericSequenceHelperSource = """
   """
 
 func fillGenericSequenceHelperProofSlots(_ generated: String) -> String {
+  // The logical definitions are added as the bodies of the generated `_pure` slot functions,
+  // anchored on the companion lemma each slot precedes; the equivalence invariants are added
+  // inside the by-method loops. All four edits are pure additions.
   generated
     .replacingOccurrences(
-      of: """
-            ensures (InInt64(|setAt(values, target, replacement)|))
-          {
-          }
-        """,
-      with: """
-            ensures (InInt64(|setAt(values, target, replacement)|))
-          {
-            values[..target] + [replacement] + values[target + 1..]
-          }
-        """
+      of: "\n\n  lemma setAt_ensures",
+      with: "\n  {\n    values[..target] + [replacement] + values[target + 1..]\n  }"
+        + "\n\n  lemma setAt_ensures"
     )
     .replacingOccurrences(
       of: """
@@ -76,17 +71,9 @@ func fillGenericSequenceHelperProofSlots(_ generated: String) -> String {
         """
     )
     .replacingOccurrences(
-      of: """
-            ensures (InInt64(|removeAt(values, target)|))
-          {
-          }
-        """,
-      with: """
-            ensures (InInt64(|removeAt(values, target)|))
-          {
-            values[..target] + values[target + 1..]
-          }
-        """
+      of: "\n\n  lemma removeAt_ensures",
+      with: "\n  {\n    values[..target] + values[target + 1..]\n  }"
+        + "\n\n  lemma removeAt_ensures"
     )
     .replacingOccurrences(
       of: """

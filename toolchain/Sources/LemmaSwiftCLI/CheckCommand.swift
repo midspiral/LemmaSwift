@@ -31,12 +31,20 @@ enum CheckCommand {
     if emitOnly { return 0 }
 
     let unfilled = try unfilledLogicalSlots(in: report, configuration: configuration)
-    guard unfilled.isEmpty else {
-      describeUnfilled(unfilled)
+    // The legacy empty-braces shape is not parseable Dafny: running the verifier would name
+    // a closing brace instead of the work, so those still stop the run at the worklist.
+    let unparseable = unfilled.filter { !$0.slot.parseable }
+    guard unparseable.isEmpty else {
+      describeUnfilled(unparseable)
       return 1
     }
-
-    return try verify(report.configURLs, options: inputs.options)
+    // Bodyless slots parse: the worklist prints above Dafny's own located errors, everything
+    // already defined still verifies, and the run cannot succeed while a slot is pending —
+    // the definition is required, not optional.
+    if !unfilled.isEmpty { describeUnfilled(unfilled) }
+    let verdict = try verify(report.configURLs, options: inputs.options)
+    guard unfilled.isEmpty else { return verdict == 0 ? 1 : verdict }
+    return verdict
   }
 
   /// The failure Dafny reports worst: an unfilled `function ... by method` logical body is not
@@ -70,9 +78,9 @@ enum CheckCommand {
           + "\(finding.slot.line + 1) (from \(finding.artifact.sourcePath))\n")
     }
     LemmaSwiftCommand.writeError(
-      "check: a statement-shaped '//@ pure' implementation becomes 'function ... by method'; "
-        + "write each logical body between its empty braces in the additions-only proof file, "
-        + "then rerun check.\n")
+      "check: a statement-shaped '//@ pure' implementation delegates its logical body to a "
+        + "generated slot function; add each definition below its declaration in the "
+        + "additions-only proof file, then rerun check.\n")
   }
 
   /// A path selects its whole configured module. Every source in that module participates in

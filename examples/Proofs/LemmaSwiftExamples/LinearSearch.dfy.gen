@@ -6,6 +6,7 @@
 
 function linearSearch(values: seq<int>, target: int): int
 {
+  linearSearch_pure(values, target)
 }
 by method {
   var index: nat := 0;
@@ -21,6 +22,9 @@ by method {
   }
   return (-1);
 }
+
+// lemmaswift: logical slot for linearSearch; define it by adding its body below.
+function linearSearch_pure(values: seq<int>, target: int): int
 
 lemma linearSearch_ensures(values: seq<int>, target: int)
   ensures ((-1) <= linearSearch(values, target))

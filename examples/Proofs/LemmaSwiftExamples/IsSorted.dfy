@@ -12,7 +12,7 @@ predicate sorted(values: seq<int>) {
 function isSorted(values: seq<int>): bool
   requires (|values| > 0)
 {
-  sorted(values)
+  isSorted_pure(values)
 }
 by method {
   var index: nat := 0;
@@ -27,6 +27,13 @@ by method {
     index := (index + 1);
   }
   return true;
+}
+
+// lemmaswift: logical slot for isSorted; define it by adding its body below.
+function isSorted_pure(values: seq<int>): bool
+  requires (|values| > 0)
+{
+  sorted(values)
 }
 
 lemma isSorted_ensures(values: seq<int>)

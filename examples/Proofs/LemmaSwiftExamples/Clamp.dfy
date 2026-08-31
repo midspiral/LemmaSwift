@@ -7,9 +7,7 @@
 function clamp(value: int, lowerBound: int, upperBound: int): int
   requires (lowerBound <= upperBound)
 {
-  if value < lowerBound then lowerBound
-  else if value > upperBound then upperBound
-  else value
+  clamp_pure(value, lowerBound, upperBound)
 }
 by method {
   var result: int := value;
@@ -20,6 +18,15 @@ by method {
     result := upperBound;
   }
   return result;
+}
+
+// lemmaswift: logical slot for clamp; define it by adding its body below.
+function clamp_pure(value: int, lowerBound: int, upperBound: int): int
+  requires (lowerBound <= upperBound)
+{
+  if value < lowerBound then lowerBound
+  else if value > upperBound then upperBound
+  else value
 }
 
 lemma clamp_ensures(value: int, lowerBound: int, upperBound: int)

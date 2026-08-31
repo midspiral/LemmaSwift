@@ -8,7 +8,7 @@ issue visible beside LemmaSwift's subset and roadmap.
 | ID | Status / severity | Observed friction | Workaround or resolution in the case study |
 |---|---:|---|---|
 | LS-01 | Fixed 2026-08-23 | Verified enums, associated values, and exhaustive `switch` were unsupported, forcing an integer discriminant and one carrier containing every payload. | LemmaSwift now lowers payload-bearing cases to Dafny constructors and immutable switch bindings to match patterns; Talk Timer uses one 17-case associated-value `TalkTimerAction`. |
-| LS-02 | Fixed 2026-08-28 | Every imperative `//@ pure` declaration initially emitted an empty logical function body and failed Dafny parsing with `invalid UnaryExpression`. | `check` now scans before invoking Dafny and reports every unfilled slot as a worklist naming the function, proof line, and owning Swift source; authoring the bodies remains the intended workflow. |
+| LS-02 | Fixed 2026-08-30 | Every imperative `//@ pure` declaration initially emitted an empty logical function body and failed Dafny parsing with `invalid UnaryExpression`. | The logical body is now a generated delegation to a bodyless `<name>_pure` slot function: the file parses while the definition is pending, the rest of the module verifies, the open obligations are located errors, and `check`'s worklist names every pending slot. The definition is added below the slot's declaration in the additions-only proof file. |
 | LS-03 | Intentional design | A contract that still needs proving lives on a companion lemma, so a function call does not automatically gain that unproved fact. | Prove and invoke the companion lemma explicitly; the case study does so for two tag helpers. |
 | LS-04 | Fixed 2026-08-23 | A public custom initializer disqualified structural constructor lowering, while Swift's synthesized memberwise initializer is internal across targets. | LemmaSwift admits hand-written memberwise initializers only when complete initializer-set analysis proves that the field-label call has structural semantics; factories are no longer needed for cross-module construction. |
 | LS-05 | Fixed 2026-08-24 | `helper(value, label: value)` failed specification parsing; omitting the label then failed semantic resolution as a missing Swift argument label. | Specification calls are positional: the resolver reads each argument's label from the Swift declaration, so specification-visible helpers keep idiomatic labels. |
@@ -24,8 +24,8 @@ issue visible beside LemmaSwift's subset and roadmap.
 
 ## Highest-value tool improvements
 
-1. Generate parseable, declaration-named placeholders for intentional `function by method`
-   logical slots.
+1. ~~Generate parseable, declaration-named placeholders for intentional `function by method`
+   logical slots.~~ Done — see Resolved: LS-02.
 2. ~~Reconcile Swift argument labels with the specification call grammar.~~ Done — see
    Resolved: LS-05.
 3. ~~Permit structural public initializers, or generate a verified/public constructor
@@ -43,6 +43,24 @@ Despite these issues, the case study verifies the complete reducer, practice-mod
 import clamping, aggregations, replay preservation, and both replay round trips. Its final run
 reports 5,045 verified obligations, zero errors, and no project assumptions, axioms, or trusted
 declarations.
+
+## Resolved: LS-02
+
+LS-02 was fixed in two halves. On 2026-08-28, `check` gained a pre-Dafny scan that reports
+every unfilled slot as a worklist naming the function, proof line, and owning Swift source.
+On 2026-08-30, the emission itself changed: a statement-shaped `//@ pure` implementation no
+longer emits an empty logical body — its `function` body is a generated delegation to a
+`<name>_pure` slot function, emitted bodyless under a marker comment.
+
+The pending state is now ordinary Dafny: the file parses, every other declaration in the
+module verifies, and the open obligations — the by-method agreement and the `_ensures`
+companion — are located errors at the slot's own declarations. Nothing is assumed anywhere:
+an uninterpreted slot contributes no facts to other proofs, `dafny audit` stays clean, and
+`check` cannot succeed while a slot is pending. The definition is supplied as pure addition —
+the slot's body below its declaration, equivalence invariants inside the by-method loop — so
+nothing generated is ever deleted, and the additions-only discipline is untouched. The five
+`examples/` proofs are the migrated regression corpus; the same emission change can be
+backported to LemmaScript, whose generated shape this follows.
 
 ## Resolved: LS-01
 

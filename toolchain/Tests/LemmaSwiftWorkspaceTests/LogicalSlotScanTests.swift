@@ -92,3 +92,76 @@ func missingFunctionHeaderDegradesToAPlaceholderName() {
   #expect(
     LogicalSlotScan.unfilledSlots(inProofText: proof).map(\.functionName) == ["<unnamed>"])
 }
+
+// MARK: - The slot-function emission (LS-02 resolution)
+
+@Test
+func findsAPendingBodylessSlotUnderItsMarker() {
+  let proof = """
+    function sumTo(n: int): int
+      requires (n >= 0)
+    {
+      sumTo_pure(n)
+    }
+    by method {
+      return 0;
+    }
+
+    // lemmaswift: logical slot for sumTo; define it by adding its body below.
+    function sumTo_pure(n: int): int
+      requires (n >= 0)
+
+    lemma sumTo_ensures(n: int)
+      requires (n >= 0)
+    {
+    }
+    """
+  let slots = LogicalSlotScan.unfilledSlots(inProofText: proof)
+  #expect(slots.count == 1)
+  #expect(slots.first?.functionName == "sumTo_pure")
+  #expect(slots.first?.parseable == true)
+}
+
+@Test
+func aDefinedSlotNoLongerMatches() {
+  let proof = """
+    // lemmaswift: logical slot for sumTo; define it by adding its body below.
+    function sumTo_pure(n: int): int
+      requires (n >= 0)
+      decreases n
+    {
+      if n == 0 then 0 else sumTo_pure(n - 1) + (n - 1)
+    }
+    """
+  #expect(LogicalSlotScan.unfilledSlots(inProofText: proof).isEmpty)
+}
+
+@Test
+func aDefinedSlotWithABlankLineBeforeItsBodyStaysDefined() {
+  let proof = """
+    // lemmaswift: logical slot for sumTo; define it by adding its body below.
+    function sumTo_pure(n: int): int
+      requires (n >= 0)
+
+    {
+      0
+    }
+    """
+  #expect(LogicalSlotScan.unfilledSlots(inProofText: proof).isEmpty)
+}
+
+@Test
+func theLegacyEmptyBracesShapeIsReportedAsUnparseable() {
+  let proof = """
+    function walked(bound: int): int
+    {
+    }
+    by method {
+      return 0;
+    }
+    """
+  let slots = LogicalSlotScan.unfilledSlots(inProofText: proof)
+  #expect(slots.count == 1)
+  #expect(slots.first?.parseable == false)
+  #expect(slots.first?.functionName == "walked")
+}
