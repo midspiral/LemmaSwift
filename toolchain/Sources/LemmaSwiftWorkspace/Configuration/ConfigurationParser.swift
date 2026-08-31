@@ -147,7 +147,7 @@ struct ConfigurationParser {
         // one by name deserves the staging answer rather than a bare unknown-value error.
         let staging =
           ["unicode", "utf8", "unicodeNFC", "grapheme"].contains(spelling)
-          ? " Wider text profiles are staged in the string-verification design and are not"
+          ? " Wider text profiles are staged in DESIGN_SWIFT_STRINGS.md and are not"
             + " implemented; every proof today is made under 'asciiNoCR'."
           : ""
         throw WorkspaceError.invalidConfiguration(
