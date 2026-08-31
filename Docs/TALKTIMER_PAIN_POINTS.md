@@ -50,7 +50,8 @@ LS-02 was fixed in two halves. On 2026-08-28, `check` gained a pre-Dafny scan th
 every unfilled slot as a worklist naming the function, proof line, and owning Swift source.
 On 2026-08-30, the emission itself changed: a statement-shaped `//@ pure` implementation no
 longer emits an empty logical body — its `function` body is a generated delegation to a
-`<name>_pure` slot function, emitted bodyless under a marker comment.
+`<name>_pure` slot function, emitted bodyless — the generated text carries no comments, and
+the worklist identifies slots as the generated file's bodyless declarations.
 
 The pending state is now ordinary Dafny: the file parses, every other declaration in the
 module verifies, and the open obligations — the by-method agreement and the `_ensures`

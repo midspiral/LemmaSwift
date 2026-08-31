@@ -20,7 +20,6 @@ by method {
   return result;
 }
 
-// lemmaswift: logical slot for clamp; define it by adding its body below.
 function clamp_pure(value: int, lowerBound: int, upperBound: int): int
   requires (lowerBound <= upperBound)
 

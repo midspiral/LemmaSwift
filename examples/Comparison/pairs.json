@@ -55,10 +55,10 @@
         "LemmaSwift's explicit pure annotation keeps the imperative implementation in function-by-method form."
       ],
       "normalizedComparison": {
-        "sha256": "2f82e411fcb43e010296ee3f60c4a8baf7a6299a6ff832678e5bed95e80b3ff6",
-        "swiftTokenCount": 173,
+        "sha256": "f86b8bffc4531390fc1351e08b189f7ac692c9421f43d62d0dcaeb7afbd50b24",
+        "swiftTokenCount": 156,
         "lemmaScriptTokenCount": 93,
-        "editDistance": 126
+        "editDistance": 109
       }
     },
     {
@@ -88,10 +88,10 @@
         "LemmaSwift's explicit pure annotation keeps the imperative implementation in function-by-method form."
       ],
       "normalizedComparison": {
-        "sha256": "046f50a0c5873f5b323e9c7726ca51df3a1429133b13fb55842e65ee8df22fa1",
-        "swiftTokenCount": 160,
+        "sha256": "1fabde35154d9fbaac9500106c18347dd6db5e1c2d87df98de9adfe5c1769a9d",
+        "swiftTokenCount": 143,
         "lemmaScriptTokenCount": 73,
-        "editDistance": 107
+        "editDistance": 90
       }
     },
     {
@@ -121,10 +121,10 @@
         "LemmaSwift's explicit pure annotation keeps the imperative implementation in function-by-method form."
       ],
       "normalizedComparison": {
-        "sha256": "7bde83f77b742ee0037ad49c7cea58551c059f631125c158cb1dc9254d33c626",
-        "swiftTokenCount": 278,
+        "sha256": "5f655ff16ea5063b8b3cdc91e31dfd51a946fc0055c3115631fda034aa5358b2",
+        "swiftTokenCount": 261,
         "lemmaScriptTokenCount": 267,
-        "editDistance": 191
+        "editDistance": 181
       }
     },
     {
@@ -154,10 +154,10 @@
         "LemmaSwift's explicit pure annotation keeps the imperative implementation in function-by-method form."
       ],
       "normalizedComparison": {
-        "sha256": "b1e41ea5e869343073e25aa59e80f5b93e0d3cb416b06dcf4607816fb46ef8d2",
-        "swiftTokenCount": 258,
+        "sha256": "78c841e41bb0414da0599f05107aa4d3f6c658b1d298d3d240ba6b03509c3e51",
+        "swiftTokenCount": 241,
         "lemmaScriptTokenCount": 216,
-        "editDistance": 187
+        "editDistance": 173
       }
     },
     {
@@ -194,10 +194,10 @@
         "LemmaSwift's explicit pure annotation keeps the imperative implementation in function-by-method form."
       ],
       "normalizedComparison": {
-        "sha256": "7d24ff52c2121b471710c083d9dc113bae546370206383068a72ef52b1432781",
-        "swiftTokenCount": 271,
+        "sha256": "6c19143a8033485d52b9f419f83d8a4463ae43fa3783b3ddf88fd65923ef873a",
+        "swiftTokenCount": 254,
         "lemmaScriptTokenCount": 192,
-        "editDistance": 173
+        "editDistance": 156
       }
     },
     {

@@ -24,7 +24,6 @@ by method {
   return true;
 }
 
-// lemmaswift: logical slot for isSorted; define it by adding its body below.
 function isSorted_pure(values: seq<int>): bool
   requires (|values| > 0)
 

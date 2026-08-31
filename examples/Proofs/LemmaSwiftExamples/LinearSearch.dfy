@@ -39,7 +39,6 @@ by method {
   return (-1);
 }
 
-// lemmaswift: logical slot for linearSearch; define it by adding its body below.
 function linearSearch_pure(values: seq<int>, target: int): int
 {
   firstIndexFrom(values, target, 0)

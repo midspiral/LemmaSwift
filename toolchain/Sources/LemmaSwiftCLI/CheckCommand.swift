@@ -58,8 +58,12 @@ enum CheckCommand {
     var findings: [(artifact: GeneratedProofArtifact, slot: LogicalSlotScan.UnfilledSlot)] = []
     for artifact in report.artifacts {
       let proofURL = configuration.absoluteURL(for: artifact.proofPath)
+      let generatedURL = configuration.absoluteURL(for: artifact.generatedPath)
       let text = try String(contentsOf: proofURL, encoding: .utf8)
-      for slot in LogicalSlotScan.unfilledSlots(inProofText: text) {
+      // What counts as a slot is the generator's testimony: the bodyless declarations of the
+      // .dfy.gen. The checked text alone still reveals the legacy unparseable shape.
+      let generatedText = try? String(contentsOf: generatedURL, encoding: .utf8)
+      for slot in LogicalSlotScan.unfilledSlots(inProofText: text, generatedText: generatedText) {
         findings.append((artifact, slot))
       }
     }

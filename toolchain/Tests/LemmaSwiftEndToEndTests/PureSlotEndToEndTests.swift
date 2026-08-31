@@ -69,7 +69,9 @@ private func runDafny(_ text: String) throws -> DafnyProcessResult {
 func statementShapedPureEmitsADelegatingBodyAndABodylessSlot() throws {
   let dafny = try emitDafny(sumToSource)
   #expect(dafny.contains("sumTo_pure(n)"))
-  #expect(dafny.contains("// lemmaswift: logical slot for sumTo"))
+  // The slot follows its by-method block directly: declarations carry no generated comments.
+  #expect(dafny.contains("}\n\n  function sumTo_pure"))
+  #expect(!dafny.contains("// lemmaswift"))
   #expect(dafny.contains("function sumTo_pure(n: int): int"))
   // The expression-shaped pure function keeps its direct body: no slot, no delegation.
   #expect(!dafny.contains("doubled_pure"))

@@ -40,7 +40,6 @@ by method {
   return result;
 }
 
-// lemmaswift: logical slot for maximum; define it by adding its body below.
 function maximum_pure(values: seq<int>): int
   requires (|values| > 0)
 {

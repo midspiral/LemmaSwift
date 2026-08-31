@@ -299,7 +299,7 @@ Generation follows this ladder:
    preserves evaluation order.
 3. An imperative pure body that cannot be converted becomes `function ... by method`, following
    LemmaScript's generated proof shape. The function's body is a generated delegation to a named
-   `<name>_pure` slot function, emitted bodyless under a marker comment: the file parses while
+   `<name>_pure` slot function, emitted bodyless: the file parses while
    the definition is pending, everything else in the module verifies, and the by-method
    agreement and companion lemma are the located open obligations. The definition and its
    equivalence proof accumulate as additions in the hand-written `.dfy` — the slot's body below

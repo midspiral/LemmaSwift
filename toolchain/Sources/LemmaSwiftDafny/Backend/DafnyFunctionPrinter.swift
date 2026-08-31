@@ -116,8 +116,7 @@ struct DafnyFunctionPrinter {
       }
       let application = "\(slotName)(\(function.parameters.map(\.name).joined(separator: ", ")))"
       var output = "\(signature)\n\(clauses){\n  \(application)\n}\nby method {\n\(body)}\n"
-      output += "\n// lemmaswift: logical slot for \(name); "
-      output += "define it by adding its body below.\n"
+      output += "\n"
       output += "function \(slotName)\(genericParameters)(\(parameters)): \(returnSpelling)\n"
       output += try renderRequirements(function, includeDecreases: false, printer: &printer)
       if let companionName = companionNames[function.symbolID] {
