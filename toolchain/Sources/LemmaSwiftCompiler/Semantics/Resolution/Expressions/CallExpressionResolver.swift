@@ -79,6 +79,40 @@ extension ExpressionResolver {
       }
     }
 
+    // Membership is likewise stdlib semantics: `c.contains(x)` resolves here when the receiver
+    // is a set or an array whose elements compare faithfully, and falls through to instance
+    // dispatch otherwise. Dafny's `in` is the model for both.
+    if case .member(let base, "contains", _) = callee,
+      let receiver = resolveExpression(base, expected: nil, context: &context)
+    {
+      let elementType: SemanticType? =
+        switch receiver.type {
+        case .set(let element): element
+        case .sequence(let element):
+          StructuralEquality.verdict(for: element, nominals: nominals).isFaithful ? element : nil
+        default: nil
+        }
+      if let elementType {
+        guard arguments.count == 1, let argument = arguments.first, argument.label == nil,
+          let operand = resolveExpression(argument.value, expected: elementType, context: &context),
+          types.requireType(operand.type, equals: elementType, span: operand.span),
+          types.requireExpected(.boolean, expected: expected, span: span)
+        else {
+          sink.diagnostic(
+            code: "semantic.call.collection-operation",
+            message: "'.contains' takes one unlabeled element argument and returns Bool.",
+            span: span
+          )
+          return nil
+        }
+        return TypedExpression(
+          kind: .collectionContains(collection: receiver, element: operand),
+          type: .boolean,
+          span: span
+        )
+      }
+    }
+
     // An instance method is dispatched on its receiver, and the receiver becomes the leading
     // argument. This precedes dotted-name lookup so a value call cannot become a static call.
     if case .member(let base, let member, _) = callee,

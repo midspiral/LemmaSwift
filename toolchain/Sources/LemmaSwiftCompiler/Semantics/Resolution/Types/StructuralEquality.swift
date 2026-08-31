@@ -38,14 +38,17 @@ enum StructuralEquality {
       // An admitted character is a single ASCII scalar, and comparing scalars is comparing values.
       return .faithful
 
-    case .dictionary, .set:
-      // Swift keys these on `Hashable`, which an author may define inconsistently with `==`, while
-      // Dafny keys them structurally. Answered here rather than left for the Dictionary feature,
-      // because a wrong answer would be silent.
-      return .unfaithful(
-        reason: "Swift hashes these with a conformance the author may define, which need not agree "
-          + "with structural equality"
-      )
+    case .set(let element):
+      // Admission already restricts elements to standard-library scalars, whose synthesised
+      // `Hashable` is structural and cannot be redefined — so faithfulness reduces to the
+      // element's own verdict, exactly as for sequences.
+      return verdict(for: element, nominals: nominals)
+
+    case .dictionary(let key, let value):
+      if case .unfaithful(let reason) = verdict(for: key, nominals: nominals) {
+        return .unfaithful(reason: reason)
+      }
+      return verdict(for: value, nominals: nominals)
 
     case .string:
       // Swift compares strings by canonical equivalence and Dafny by code units. The subset

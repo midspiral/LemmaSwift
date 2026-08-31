@@ -90,6 +90,43 @@ struct DafnyMethodPrinter {
       output += "\(indent)\(name) := \(name) + [\(renderedValue)];\n"
       return output
 
+    case .setInsert(let name, let value, _):
+      let normalized = try normalize(value, indent: indent)
+      let renderedValue = try printer.render(normalized.expression)
+      var output = normalized.prefix
+      if printer.integerModel == .swiftChecked {
+        // Inserting grows the set by at most one, so the same conservative bound `append`
+        // asserts keeps `Set.count` representable as a Swift Int.
+        let int64 = DafnyIntegerType(bits: 64, isSigned: true)
+        printer.requirements.require(int64)
+        output += "\(indent)assert InInt64(|\(name)| + 1);\n"
+      }
+      output += "\(indent)\(name) := \(name) + {\(renderedValue)};\n"
+      return output
+
+    case .setRemove(let name, let value, _):
+      let normalized = try normalize(value, indent: indent)
+      let renderedValue = try printer.render(normalized.expression)
+      return normalized.prefix + "\(indent)\(name) := \(name) - {\(renderedValue)};\n"
+
+    case .dictionaryAssignment(let name, let key, let value, _):
+      let normalizedKey = try normalize(key, indent: indent)
+      let renderedKey = try printer.render(normalizedKey.expression)
+      guard let value else {
+        // Swift defines `dictionary[key] = nil` as removal.
+        return normalizedKey.prefix + "\(indent)\(name) := \(name) - {\(renderedKey)};\n"
+      }
+      let normalizedValue = try normalize(value, indent: indent)
+      let renderedValue = try printer.render(normalizedValue.expression)
+      var output = normalizedKey.prefix + normalizedValue.prefix
+      if printer.integerModel == .swiftChecked {
+        let int64 = DafnyIntegerType(bits: 64, isSigned: true)
+        printer.requirements.require(int64)
+        output += "\(indent)assert InInt64(|\(name)| + 1);\n"
+      }
+      output += "\(indent)\(name) := \(name)[\(renderedKey) := \(renderedValue)];\n"
+      return output
+
     case .ifElse(let condition, let thenBody, let elseBody, _):
       let normalized = try normalize(condition, indent: indent)
       var output =
@@ -698,7 +735,8 @@ extension Array where Element == VerificationStatement {
       switch statement {
       // Anything that assigns, or loops, needs statements. `havoc` assigns an arbitrary value and
       // `ghostAssignment` assigns to an existing binding, so both do too.
-      case .assignment, .sequenceAppend, .whileLoop, .countedLoop, .repeatLoop, .havoc,
+      case .assignment, .sequenceAppend, .setInsert, .setRemove, .dictionaryAssignment,
+        .whileLoop, .countedLoop, .repeatLoop, .havoc,
         .ghostAssignment:
         true
 

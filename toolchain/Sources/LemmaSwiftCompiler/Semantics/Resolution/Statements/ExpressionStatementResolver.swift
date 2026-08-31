@@ -11,6 +11,19 @@ extension StatementResolver {
       return resolveSequenceAppend(
         receiver: receiver, arguments: arguments, span: span, context: &context)
     }
+    // `insert`/`remove` are set mutations only when the receiver is a local set binding;
+    // any other receiver falls through to expression resolution, so a user type may still
+    // declare methods with these names.
+    if case .call(let callee, let arguments, let span) = expression,
+      case .member(let receiver, let member, _) = callee,
+      member == "insert" || member == "remove",
+      case .identifier(let name, _) = receiver,
+      case .set = context.bindings[name]?.type
+    {
+      return resolveSetMutation(
+        operation: member, receiver: receiver, arguments: arguments, span: span,
+        context: &context)
+    }
     guard
       let typedExpression = expressions.resolveExpression(
         expression,

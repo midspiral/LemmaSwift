@@ -64,8 +64,14 @@ extension VerificationStatement {
         || initializer.usesDafnyName(name, callableNames: callableNames)
     case .assignment(let target, let value, _),
       .sequenceAppend(let target, let value, _),
+      .setInsert(let target, let value, _),
+      .setRemove(let target, let value, _),
       .ghostAssignment(let target, let value, _):
       return target == name || value.usesDafnyName(name, callableNames: callableNames)
+    case .dictionaryAssignment(let target, let key, let value, _):
+      return target == name
+        || key.usesDafnyName(name, callableNames: callableNames)
+        || value?.usesDafnyName(name, callableNames: callableNames) == true
     case .proofStep(_, let claim, _):
       return claim.usesDafnyName(name, callableNames: callableNames)
     case .countedLoop(

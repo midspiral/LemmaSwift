@@ -74,8 +74,9 @@ capabilities is implied by the declaration-only support above.
 | `Bool` | `Character` |
 | `Int` (64-bit), `UInt8` | other widths, `Float`, `Double` |
 | an opaque function-scoped type parameter in an admitted generic free function | generic nominal types |
-| `[T]` for a verified `T` | `Dictionary`, `Set` |
-| `T?` for a verified `T` | tuples, closures |
+| `[T]` for a verified `T` | tuples, closures |
+| `Set<E>` and `[K: V]`/`Dictionary<K, V>` for scalar `E`/`K` (`Bool`, `Int`, `UInt8`, `String`) and verified `V` — see below | |
+| `T?` for a verified `T` | |
 | structs whose stored properties are all verified types, including recursive carriers through admitted containers | classes |
 | enums with marker conformances whose associated values are verified types; payload-free `Int`- and `UInt8`-backed raw enums | `String` and other raw types; generic, indirect, and defaulted-payload enums |
 | `String`, **over ASCII only** — see below | |
@@ -87,6 +88,27 @@ every descendant integer and array length. Mathematical mode adds no predicate t
 recursive value, but recursively retains restrictions unrelated to overflow, such as ASCII text.
 Self-recursive and mutually recursive structs may be split across Swift files in one configured
 module.
+
+### Sets and dictionaries ride Dafny's native collections
+
+Swift's `Set` and `Dictionary` are value types, and so are Dafny's `set` and `map` — so the
+model is direct: mutation is value reassignment (`insert` is `s := s + {x}`, `remove` is
+`s := s - {x}`, `d[k] = v` is `m := m[k := v]`, and `d[k] = nil` is Swift's key removal,
+`m := m - {k}`), all restricted to a mutable plain local like `append`. `d[k]` is total and
+returns the value's optional — Dafny reads it as a membership-guarded `Option`. `contains`,
+`count`, `isEmpty`, and `.keys` are the admitted queries, in bodies and contracts alike, and
+`contains` also works on arrays of faithfully comparable elements.
+
+Three boundaries keep the model honest. Elements and keys must be standard-library scalars
+(`Bool`, `Int`, `UInt8`, `String`), whose synthesised `Hashable` is structural and cannot be
+redefined — Swift keys collections on `Hashable`, so admitting a type is asserting its hashing
+agrees with structural equality. Dictionary literals need their type from context and take only
+distinct literal keys, because Swift traps at runtime on a duplicated key and distinctness must
+be decidable where the literal stands. And iteration (`for x in set`) is not yet admitted —
+its sound model is nondeterministic choice, staged separately. A set is written through
+Swift's array-literal conversion (`var s: Set<Int> = [1, 2]`; duplicates are harmless — both
+languages keep one). Under `swiftChecked`, counts carry the same `Int` bounds sequence lengths
+do, and growth asserts the count stays representable.
 
 ### Integer verification is profile-based
 

@@ -384,6 +384,12 @@ struct DafnyFunctionPrinter {
         description: "an array append", span: appendSpan
       )
 
+    case .setInsert(_, _, let mutationSpan), .setRemove(_, _, let mutationSpan),
+      .dictionaryAssignment(_, _, _, let mutationSpan):
+      throw DafnyBackendError.unsupportedStatement(
+        description: "a collection mutation", span: mutationSpan
+      )
+
     case .expression(let expression):
       throw DafnyBackendError.unsupportedStatement(
         description: "a discarded expression", span: expression.span

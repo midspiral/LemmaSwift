@@ -62,7 +62,6 @@ struct RawSyntaxBuilder {
     "continueStmt": "Loop continues are deferred until loop lowering is implemented.",
     "copyExpr": "Explicit ownership copies are outside the v0.1 verification subset.",
     "deferStmt": "Deferred execution is outside the v0.1 verification subset.",
-    "dictionaryExpr": "Dictionary semantics are outside the v0.1 verification subset.",
     "doExpr": "Do expressions are outside the v0.1 verification subset.",
     "doStmt": "Error-handling blocks are outside the v0.1 verification subset.",
     "fallThroughStmt": "Switch fallthrough is outside the v0.1 verification subset.",

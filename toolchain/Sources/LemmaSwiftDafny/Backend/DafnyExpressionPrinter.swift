@@ -167,8 +167,34 @@ struct DafnyExpressionPrinter {
       }
       return result
 
-    case .characterLiteral, .text, .sequenceQuantifier,
-      .dictionaryLiteral, .setLiteral, .dictionaryLookup, .dictionaryKeys, .collectionContains:
+    case .setLiteral(let elements):
+      return "{\(try elements.map { try render($0) }.joined(separator: ", "))}"
+
+    case .dictionaryLiteral(let entries):
+      let rendered = try entries.map { entry in
+        "\(try render(entry.key)) := \(try render(entry.value))"
+      }
+      return "map[\(rendered.joined(separator: ", "))]"
+
+    case .dictionaryLookup(let dictionary, let key, let fallback):
+      // Swift's `d[k]` is total: absent keys answer nil. Dafny's `m[k]` demands presence, so
+      // the emission carries the membership test and the Option the type already promises.
+      let renderedDictionary = try render(dictionary)
+      let renderedKey = try render(key)
+      requirements.requireOptional()
+      let absent = try fallback.map { try render($0) } ?? "None"
+      let present = fallback == nil
+        ? "Some(\(renderedDictionary)[\(renderedKey)])"
+        : "\(renderedDictionary)[\(renderedKey)]"
+      return "(if \(renderedKey) in \(renderedDictionary) then \(present) else \(absent))"
+
+    case .dictionaryKeys(let dictionary):
+      return "\(try render(dictionary)).Keys"
+
+    case .collectionContains(let collection, let element):
+      return "(\(try render(element)) in \(try render(collection)))"
+
+    case .characterLiteral, .sequenceQuantifier:
       // Unreachable in a correct pipeline: nothing constructs these until their feature lands.
       // Present so a feature applied halfway fails loudly rather than emitting nothing.
       throw DafnyBackendError.unsupportedExpression(

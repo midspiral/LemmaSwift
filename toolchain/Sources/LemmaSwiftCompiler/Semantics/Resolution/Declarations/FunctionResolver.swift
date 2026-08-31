@@ -173,7 +173,8 @@ struct FunctionResolver {
         collectLocalBindings(in: body, into: &bindings)
       case .match(_, let arms, _):
         for arm in arms { collectLocalBindings(in: arm.body, into: &bindings) }
-      case .assignment, .sequenceAppend, .proofStep, .throwStatement, .havoc,
+      case .assignment, .sequenceAppend, .setInsert, .setRemove, .dictionaryAssignment,
+        .proofStep, .throwStatement, .havoc,
         .ghostBinding, .ghostAssignment, .reveal, .lemmaCall, .return, .expression:
         continue
       }

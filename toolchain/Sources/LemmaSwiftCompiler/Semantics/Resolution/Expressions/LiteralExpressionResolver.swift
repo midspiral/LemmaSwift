@@ -75,6 +75,18 @@ extension ExpressionResolver {
     expected: SemanticType?,
     context: inout ExpressionContext
   ) -> TypedExpression? {
+    // A set literal is Swift's array-literal conversion: `let s: Set<Int> = [1, 2]`. Duplicate
+    // elements are harmless — Swift's Set keeps one, and so does Dafny's `{1, 1}` — so unlike a
+    // dictionary literal nothing here needs distinctness.
+    if let expected = types.optionalInjectionSourceType(for: expected),
+      case .set(let expectedElement) = expected
+    {
+      guard
+        let resolved = resolveSetLiteral(
+          elements, expectedElement: expectedElement, span: span, context: &context)
+      else { return nil }
+      return resolved
+    }
     let expectedElement = expectedElementType(of: expected)
     if elements.isEmpty, expectedElement == nil {
       sink.diagnostic(
@@ -135,4 +147,90 @@ extension ExpressionResolver {
 private struct TypedSequenceElements {
   let elements: [TypedExpression]
   let elementType: SemanticType
+}
+
+extension ExpressionResolver {
+  fileprivate func resolveSetLiteral(
+    _ elements: [ParsedExpression],
+    expectedElement: SemanticType,
+    span: SourceSpan,
+    context: inout ExpressionContext
+  ) -> TypedExpression? {
+    var typedElements: [TypedExpression] = []
+    for element in elements {
+      guard
+        let typedElement = resolveExpression(element, expected: expectedElement, context: &context),
+        types.requireType(typedElement.type, equals: expectedElement, span: typedElement.span)
+      else { return nil }
+      typedElements.append(typedElement)
+    }
+    return TypedExpression(
+      kind: .setLiteral(typedElements), type: .set(element: expectedElement), span: span)
+  }
+
+  /// A dictionary literal needs its type from context, and its keys must be literal scalars,
+  /// pairwise distinct: Swift traps at runtime on a duplicated literal key, so a literal whose
+  /// distinctness cannot be decided here would smuggle a trap past the prover.
+  func resolveDictionaryLiteral(
+    _ entries: [ParsedDictionaryEntry],
+    span: SourceSpan,
+    expected: SemanticType?,
+    context: inout ExpressionContext
+  ) -> TypedExpression? {
+    guard let expected = types.optionalInjectionSourceType(for: expected),
+      case .dictionary(let keyType, let valueType) = expected
+    else {
+      sink.diagnostic(
+        code: "semantic.dictionary.ambiguous",
+        message: "A dictionary literal requires an explicit dictionary type context.",
+        span: span
+      )
+      return nil
+    }
+    var typedEntries: [TypedDictionaryEntry] = []
+    var seenKeys: [ParsedExpression] = []
+    for entry in entries {
+      guard literalKeySpelling(entry.key) != nil else {
+        sink.diagnostic(
+          code: "semantic.dictionary.non-literal-key",
+          message:
+            "Dictionary literal keys must be integer, string, or Bool literals, so their "
+            + "distinctness is checkable; Swift traps on a duplicated key at runtime.",
+          span: entry.key.span
+        )
+        return nil
+      }
+      if seenKeys.contains(where: { literalKeySpelling($0) == literalKeySpelling(entry.key) }) {
+        sink.diagnostic(
+          code: "semantic.dictionary.duplicate-key",
+          message: "Dictionary literal keys must be distinct; Swift traps on a duplicate.",
+          span: entry.key.span
+        )
+        return nil
+      }
+      seenKeys.append(entry.key)
+      guard
+        let typedKey = resolveExpression(entry.key, expected: keyType, context: &context),
+        types.requireType(typedKey.type, equals: keyType, span: typedKey.span),
+        let typedValue = resolveExpression(entry.value, expected: valueType, context: &context),
+        types.requireType(typedValue.type, equals: valueType, span: typedValue.span)
+      else { return nil }
+      typedEntries.append(TypedDictionaryEntry(key: typedKey, value: typedValue))
+    }
+    return TypedExpression(
+      kind: .dictionaryLiteral(typedEntries),
+      type: .dictionary(key: keyType, value: valueType),
+      span: span
+    )
+  }
+
+  /// The canonical spelling of a literal key, or nil when the key is not a decidable literal.
+  private func literalKeySpelling(_ expression: ParsedExpression) -> String? {
+    switch expression {
+    case .integer(let value, _): "i\(value)"
+    case .string(let value, _): "s\(value)"
+    case .boolean(let value, _): "b\(value)"
+    default: nil
+    }
+  }
 }

@@ -103,8 +103,42 @@ extension VerificationLowerer {
       guard let verificationOperation = VerificationTextOperation(rawValue: operation.rawValue)
       else { return nil }
       return .text(verificationOperation, operands: lowered)
-    case .characterLiteral, .sequenceQuantifier,
-      .dictionaryLiteral, .setLiteral, .dictionaryLookup, .dictionaryKeys, .collectionContains:
+    case .setLiteral(let elements):
+      var lowered: [VerificationExpression] = []
+      for element in elements {
+        guard let expression = lower(element, diagnostics: &diagnostics) else { return nil }
+        lowered.append(expression)
+      }
+      return .setLiteral(lowered)
+    case .dictionaryLiteral(let entries):
+      var lowered: [VerificationDictionaryEntry] = []
+      for entry in entries {
+        guard let key = lower(entry.key, diagnostics: &diagnostics),
+          let value = lower(entry.value, diagnostics: &diagnostics)
+        else { return nil }
+        lowered.append(VerificationDictionaryEntry(key: key, value: value))
+      }
+      return .dictionaryLiteral(lowered)
+    case .dictionaryLookup(let dictionary, let key, let fallback):
+      guard let loweredDictionary = lower(dictionary, diagnostics: &diagnostics),
+        let loweredKey = lower(key, diagnostics: &diagnostics)
+      else { return nil }
+      guard let fallback else {
+        return .dictionaryLookup(dictionary: loweredDictionary, key: loweredKey, default: nil)
+      }
+      guard let loweredFallback = lower(fallback, diagnostics: &diagnostics) else { return nil }
+      return .dictionaryLookup(
+        dictionary: loweredDictionary, key: loweredKey, default: loweredFallback)
+    case .dictionaryKeys(let dictionary):
+      guard let lowered = lower(dictionary, diagnostics: &diagnostics) else { return nil }
+      return .dictionaryKeys(lowered)
+    case .collectionContains(let collection, let element):
+      guard let loweredCollection = lower(collection, diagnostics: &diagnostics),
+        let loweredElement = lower(element, diagnostics: &diagnostics)
+      else { return nil }
+      return .collectionContains(collection: loweredCollection, element: loweredElement)
+
+    case .characterLiteral, .sequenceQuantifier:
       // Reachable only if a resolver arm lands before its lowering arm does. Reported rather than
       // dropped so a half-applied feature fails loudly.
       diagnostics.append(

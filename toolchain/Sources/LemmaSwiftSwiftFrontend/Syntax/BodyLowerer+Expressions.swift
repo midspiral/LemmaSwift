@@ -41,6 +41,20 @@ extension BodyLowerer {
       let elements = try array.elements.map { try lowerExpression($0.expression) }
       return .sequence(elements, span(of: array))
     }
+    if let dictionary = expression.as(DictionaryExprSyntax.self) {
+      switch dictionary.content {
+      case .colon:
+        return .dictionaryLiteral([], span(of: dictionary))
+      case .elements(let elements):
+        let entries = try elements.map { element in
+          ParsedDictionaryEntry(
+            key: try lowerExpression(element.key),
+            value: try lowerExpression(element.value)
+          )
+        }
+        return .dictionaryLiteral(entries, span(of: dictionary))
+      }
+    }
     if let member = expression.as(MemberAccessExprSyntax.self) {
       return try lowerMemberAccess(member)
     }

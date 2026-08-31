@@ -163,6 +163,11 @@ public indirect enum ParsedStatement: Codable, Equatable, Sendable {
     span: SourceSpan
   )
   case assignment(name: String, value: ParsedExpression, span: SourceSpan)
+  /// `base[index] = value` on a local binding. The subset's one keyed-write statement: the
+  /// resolver decides which base types admit it (a dictionary today), and `value` may be the
+  /// nil literal, which Swift defines as key removal.
+  case subscriptAssignment(
+    name: String, index: ParsedExpression, value: ParsedExpression, span: SourceSpan)
   /// An `assert` or `assume` written above a statement. Both are proof steps rather than program
   /// steps: Swift runs neither. `assert` is a claim the prover must discharge; `assume` is an
   /// unproved assumption the author is taking on deliberately.
@@ -230,6 +235,7 @@ public indirect enum ParsedStatement: Codable, Equatable, Sendable {
   public var span: SourceSpan {
     switch self {
     case .local(_, _, _, _, let span), .assignment(_, _, let span),
+      .subscriptAssignment(_, _, _, let span),
       .ifElse(_, _, _, let span), .return(_, let span),
       .whileLoop(_, _, _, _, let span), .proofStep(_, _, let span),
       .forLoop(_, _, _, _, _, let span), .repeatLoop(_, _, _, _, let span),

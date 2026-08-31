@@ -69,6 +69,25 @@ extension BodyLowerer {
     if let infix = expression.as(InfixOperatorExprSyntax.self),
       infix.operator.is(AssignmentExprSyntax.self)
     {
+      // `base[index] = value` on a plain local name: the subset's keyed write. Which base types
+      // admit it is the resolver's decision; this layer only records the shape.
+      if let subscriptCall = infix.leftOperand.as(SubscriptCallExprSyntax.self),
+        subscriptCall.trailingClosure == nil,
+        subscriptCall.arguments.count == 1,
+        let indexArgument = subscriptCall.arguments.first,
+        indexArgument.label == nil,
+        let base = subscriptCall.calledExpression.as(DeclReferenceExprSyntax.self),
+        base.argumentNames == nil
+      {
+        let index = try lowerExpression(indexArgument.expression)
+        let value = try lowerExpression(infix.rightOperand)
+        return .subscriptAssignment(
+          name: base.baseName.text,
+          index: index,
+          value: value,
+          span: joined(span(of: base), value.span)
+        )
+      }
       guard let target = infix.leftOperand.as(DeclReferenceExprSyntax.self),
         target.argumentNames == nil
       else {

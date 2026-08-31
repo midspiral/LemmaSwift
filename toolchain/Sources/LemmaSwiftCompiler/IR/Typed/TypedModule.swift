@@ -60,7 +60,7 @@ public enum TypedDeclaration: Codable, Equatable, Sendable {
 /// Every declaration one resolution run produced. Source files are sorted by path so a
 /// multi-file module has a deterministic file order; declarations retain source order within it.
 public struct TypedModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 13
+  public static let schemaVersion = 14
 
   public let schemaVersion: Int
   public let name: String
@@ -241,6 +241,15 @@ public indirect enum TypedStatement: Codable, Equatable, Sendable {
   /// Swift's value-semantic `Array.append(_:)`, restricted to a mutable local sequence. Keeping
   /// it as a statement prevents a mutating operation from being mistaken for a pure call.
   case sequenceAppend(name: String, value: TypedExpression, span: SourceSpan)
+  /// `Set.insert(_:)` on a mutable local set. Value-semantic like `append`; the discarded
+  /// `(inserted, memberAfterInsert)` result is not modeled.
+  case setInsert(name: String, value: TypedExpression, span: SourceSpan)
+  /// `Set.remove(_:)` on a mutable local set, result discarded.
+  case setRemove(name: String, value: TypedExpression, span: SourceSpan)
+  /// `dictionary[key] = value` on a mutable local dictionary. A nil `value` is Swift's key
+  /// removal, carried as nil rather than as a typed nil literal so backends need no guessing.
+  case dictionaryAssignment(
+    name: String, key: TypedExpression, value: TypedExpression?, span: SourceSpan)
   /// An `assert` or `assume` written above a statement. Both are proof steps rather than program
   /// steps: Swift runs neither. `assert` is a claim the prover must discharge; `assume` is an
   /// unproved assumption the author is taking on deliberately.
@@ -304,6 +313,8 @@ extension TypedStatement {
     switch self {
     case .local(let local): local.span
     case .assignment(_, _, let span), .sequenceAppend(_, _, let span),
+      .setInsert(_, _, let span), .setRemove(_, _, let span),
+      .dictionaryAssignment(_, _, _, let span),
       .ifElse(_, _, _, let span), .return(_, let span),
       .whileLoop(_, _, _, _, let span), .proofStep(_, _, let span),
       .forLoop(_, _, _, _, _, let span), .repeatLoop(_, _, _, _, let span),

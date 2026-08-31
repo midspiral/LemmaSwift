@@ -75,15 +75,8 @@ enum EligibilityRules {
   ) -> [RawEligibilityIssue] {
     let types = signature.parameters.map(\.type) + [signature.returnType]
     let genericParameters = Set(signature.genericParameters)
-    var issues = unsupportedTypeIssues(
+    return unsupportedTypeIssues(
       in: types, excludingBareNames: genericParameters, span: span)
-    if types.contains(where: {
-      containsNamedType("Dictionary", in: $0, excludingBareNames: genericParameters)
-        || $0.kind == .dictionary
-    }) {
-      issues.append(dictionaryIssue(span: span))
-    }
-    return issues
   }
 
   /// Reported in this fixed order, at most once per type however many parameters mention it.
@@ -94,7 +87,7 @@ enum EligibilityRules {
   ) -> [RawEligibilityIssue] {
     // `String` is admitted over ASCII; the backend states that restriction as an
     // obligation. `Character` still is not: a grapheme cluster has no faithful Dafny value.
-    let unsupportedTypes = ["Character", "UUID", "Dictionary"]
+    let unsupportedTypes = ["Character", "UUID"]
     var issues: [RawEligibilityIssue] = []
     for unsupportedType in unsupportedTypes
     where types.contains(where: {
@@ -133,14 +126,6 @@ enum EligibilityRules {
     return type.children.contains {
       containsNamedType(candidate, in: $0, excludingBareNames: genericParameters)
     }
-  }
-
-  private static func dictionaryIssue(span: SourceSpan?) -> RawEligibilityIssue {
-    RawEligibilityIssue(
-      code: "eligibility.dictionary",
-      message: "Dictionary types are outside the v0.1 verification subset.",
-      span: span
-    )
   }
 
   /// These carry the span of the offending syntax, not of the annotation, because the author has

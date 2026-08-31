@@ -141,11 +141,10 @@ func actualAndQualifiedUnsupportedTypesRemainIneligible() throws {
   let expectedCodes: [String: Set<String>] = [
     "actualCharacter": ["eligibility.type.character"],
     "actualUUID": ["eligibility.type.uuid"],
-    "actualDictionary": ["eligibility.type.dictionary", "eligibility.dictionary"],
-    "qualified": [
-      "eligibility.type.character", "eligibility.type.uuid", "eligibility.type.dictionary",
-      "eligibility.dictionary",
-    ],
+    // Dictionaries are admitted since collections Stage 1: no eligibility issue, and an
+    // unsupported spelling now fails at type resolution instead.
+    "actualDictionary": [],
+    "qualified": ["eligibility.type.character", "eligibility.type.uuid"],
   ]
   for (name, codes) in expectedCodes {
     let declaration = try #require(file.declarations.first { $0.name == name })
