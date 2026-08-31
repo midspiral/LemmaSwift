@@ -298,8 +298,13 @@ Generation follows this ladder:
 2. Straight-line local bindings and returning branches are converted to an expression where that
    preserves evaluation order.
 3. An imperative pure body that cannot be converted becomes `function ... by method`, following
-   LemmaScript's generated proof shape. Its logical body and equivalence proof can accumulate as
-   additions in the hand-written `.dfy`.
+   LemmaScript's generated proof shape. The function's body is a generated delegation to a named
+   `<name>_pure` slot function, emitted bodyless: the file parses while
+   the definition is pending, everything else in the module verifies, and the by-method
+   agreement and companion lemma are the located open obligations. The definition and its
+   equivalence proof accumulate as additions in the hand-written `.dfy` — the slot's body below
+   its declaration, invariants inside the by-method loop — and nothing generated is ever
+   deleted.
 4. A declaration not marked pure becomes a Dafny `method` when it uses statement form.
 
 Pure-function postconditions follow LemmaScript's `<name>_ensures` companion-lemma convention so

@@ -6,6 +6,8 @@ import LemmaSwiftCompiler
 struct DafnyFunctionPrinter {
   let callableNames: [String: String]
   let companionNames: [String: String]
+  /// The `<name>_pure` logical-slot function backing each `function by method`.
+  let pureSlotNames: [String: String]
   let knownDatatypes: Set<String>
   /// A datatype's fields, so a value of that type carries its fields' range obligations.
   let datatypeFields: [String: [VerificationParameter]]
@@ -102,7 +104,21 @@ struct DafnyFunctionPrinter {
     let body = try methodPrinter.render(function.body, indent: "  ")
     printer = methodPrinter.printer
     if shape == .functionByMethod {
-      var output = "\(signature)\n\(clauses){\n}\nby method {\n\(body)}\n"
+      // The logical body is a delegation to a named slot function, generated bodyless below.
+      // The file parses whether or not the author has defined the slot yet: while it is
+      // pending, the by-method agreement and the companion lemma are the located open
+      // obligations, and everything else in the module still verifies.
+      guard let slotName = pureSlotNames[function.symbolID] else {
+        throw DafnyBackendError.unrepresentableName(
+          qualifiedName: function.qualifiedName,
+          span: function.span
+        )
+      }
+      let application = "\(slotName)(\(function.parameters.map(\.name).joined(separator: ", ")))"
+      var output = "\(signature)\n\(clauses){\n  \(application)\n}\nby method {\n\(body)}\n"
+      output += "\n"
+      output += "function \(slotName)\(genericParameters)(\(parameters)): \(returnSpelling)\n"
+      output += try renderRequirements(function, includeDecreases: false, printer: &printer)
       if let companionName = companionNames[function.symbolID] {
         output += "\n"
         output += try renderCompanionLemma(

@@ -36,9 +36,18 @@
       "lemmaScriptGenerated": "Comparison/LemmaScript/nestedPush.dfy.gen",
       "lemmaScriptGeneratedSHA256": "01137962e5b3654d738b1aeb1bb32d34eba07ab0bb28790a0264055d66d117ad",
       "identifierMap": [
-        { "swift": "appending", "lemmaScript": "pushItem" },
-        { "swift": "appending.value", "lemmaScript": "pushItem.v" },
-        { "swift": "appending.values", "lemmaScript": "pushItem.items" }
+        {
+          "swift": "appending",
+          "lemmaScript": "pushItem"
+        },
+        {
+          "swift": "appending.value",
+          "lemmaScript": "pushItem.v"
+        },
+        {
+          "swift": "appending.values",
+          "lemmaScript": "pushItem.items"
+        }
       ],
       "knownDifferences": [
         "LemmaScript exercises append through a Bag field.",
@@ -46,10 +55,10 @@
         "LemmaSwift's explicit pure annotation keeps the imperative implementation in function-by-method form."
       ],
       "normalizedComparison": {
-        "sha256": "752137e7ddec42272f83d815dfea09c846080a4c7e5050a6567e3c2e21a0e3f6",
-        "swiftTokenCount": 131,
+        "sha256": "f86b8bffc4531390fc1351e08b189f7ac692c9421f43d62d0dcaeb7afbd50b24",
+        "swiftTokenCount": 156,
         "lemmaScriptTokenCount": 93,
-        "editDistance": 88
+        "editDistance": 109
       }
     },
     {
@@ -61,19 +70,28 @@
       "lemmaScriptGenerated": "Comparison/LemmaScript/clamp.dfy.gen",
       "lemmaScriptGeneratedSHA256": "ba2abba7c45921aa601a2a4758e6bef860288e1c4bc4a046a2572a544f659533",
       "identifierMap": [
-        { "swift": "clamp.value", "lemmaScript": "clamp.x" },
-        { "swift": "clamp.lowerBound", "lemmaScript": "clamp.lo" },
-        { "swift": "clamp.upperBound", "lemmaScript": "clamp.hi" }
+        {
+          "swift": "clamp.value",
+          "lemmaScript": "clamp.x"
+        },
+        {
+          "swift": "clamp.lowerBound",
+          "lemmaScript": "clamp.lo"
+        },
+        {
+          "swift": "clamp.upperBound",
+          "lemmaScript": "clamp.hi"
+        }
       ],
       "knownDifferences": [
         "The first postcondition writes the same comparison in the opposite direction.",
         "LemmaSwift's explicit pure annotation keeps the imperative implementation in function-by-method form."
       ],
       "normalizedComparison": {
-        "sha256": "f0a1ac62bbc598a5d5021425fb310cc463040f913145e437909c3ff8280274c4",
-        "swiftTokenCount": 112,
+        "sha256": "1fabde35154d9fbaac9500106c18347dd6db5e1c2d87df98de9adfe5c1769a9d",
+        "swiftTokenCount": 143,
         "lemmaScriptTokenCount": 73,
-        "editDistance": 68
+        "editDistance": 90
       }
     },
     {
@@ -85,19 +103,28 @@
       "lemmaScriptGenerated": "Comparison/LemmaScript/isSorted.dfy.gen",
       "lemmaScriptGeneratedSHA256": "1fa155a61f4ed403cd47a10811d0392385d0d46351280c291885a292646a296a",
       "identifierMap": [
-        { "swift": "isSorted.values", "lemmaScript": "isSorted.arr" },
-        { "swift": "isSorted.index", "lemmaScript": "isSorted.i" },
-        { "swift": "isSorted.visited", "lemmaScript": "isSorted.k" }
+        {
+          "swift": "isSorted.values",
+          "lemmaScript": "isSorted.arr"
+        },
+        {
+          "swift": "isSorted.index",
+          "lemmaScript": "isSorted.i"
+        },
+        {
+          "swift": "isSorted.visited",
+          "lemmaScript": "isSorted.k"
+        }
       ],
       "knownDifferences": [
         "Swift uses an early return where LemmaScript uses a result flag and break.",
         "LemmaSwift's explicit pure annotation keeps the imperative implementation in function-by-method form."
       ],
       "normalizedComparison": {
-        "sha256": "82dfffe7eb4cd83f8cece371ea5076f30f4b7a306797ff9cd5888d75a08a3945",
-        "swiftTokenCount": 237,
+        "sha256": "5f655ff16ea5063b8b3cdc91e31dfd51a946fc0055c3115631fda034aa5358b2",
+        "swiftTokenCount": 261,
         "lemmaScriptTokenCount": 267,
-        "editDistance": 171
+        "editDistance": 181
       }
     },
     {
@@ -109,19 +136,28 @@
       "lemmaScriptGenerated": "Comparison/LemmaScript/linearSearch.dfy.gen",
       "lemmaScriptGeneratedSHA256": "908126b5bfa100bf36dfd04158a74524187bd52d69644c777eff1dc27d3068ef",
       "identifierMap": [
-        { "swift": "linearSearch.values", "lemmaScript": "linearSearch.arr" },
-        { "swift": "linearSearch.index", "lemmaScript": "linearSearch.i" },
-        { "swift": "linearSearch.visited", "lemmaScript": "linearSearch.k" }
+        {
+          "swift": "linearSearch.values",
+          "lemmaScript": "linearSearch.arr"
+        },
+        {
+          "swift": "linearSearch.index",
+          "lemmaScript": "linearSearch.i"
+        },
+        {
+          "swift": "linearSearch.visited",
+          "lemmaScript": "linearSearch.k"
+        }
       ],
       "knownDifferences": [
         "Swift returns a match directly where LemmaScript assigns a result and breaks.",
         "LemmaSwift's explicit pure annotation keeps the imperative implementation in function-by-method form."
       ],
       "normalizedComparison": {
-        "sha256": "66a055326195f4f744c8d581f2478832f4c29f031ac58bd3fc405d3b4cedccd2",
-        "swiftTokenCount": 219,
+        "sha256": "78c841e41bb0414da0599f05107aa4d3f6c658b1d298d3d240ba6b03509c3e51",
+        "swiftTokenCount": 241,
         "lemmaScriptTokenCount": 216,
-        "editDistance": 162
+        "editDistance": 173
       }
     },
     {
@@ -133,20 +169,35 @@
       "lemmaScriptGenerated": "Comparison/LemmaScript/maxElement.dfy.gen",
       "lemmaScriptGeneratedSHA256": "1a0f22e5c2cf73413e5442ee60b259c1d11f8b12e035554d4ee9c55b3ccdf9de",
       "identifierMap": [
-        { "swift": "maximum", "lemmaScript": "maxElement" },
-        { "swift": "maximum.values", "lemmaScript": "maxElement.arr" },
-        { "swift": "maximum.result", "lemmaScript": "maxElement.max" },
-        { "swift": "maximum.index", "lemmaScript": "maxElement.i" },
-        { "swift": "maximum.visited", "lemmaScript": "maxElement.k" }
+        {
+          "swift": "maximum",
+          "lemmaScript": "maxElement"
+        },
+        {
+          "swift": "maximum.values",
+          "lemmaScript": "maxElement.arr"
+        },
+        {
+          "swift": "maximum.result",
+          "lemmaScript": "maxElement.max"
+        },
+        {
+          "swift": "maximum.index",
+          "lemmaScript": "maxElement.i"
+        },
+        {
+          "swift": "maximum.visited",
+          "lemmaScript": "maxElement.k"
+        }
       ],
       "knownDifferences": [
         "LemmaSwift's explicit pure annotation keeps the imperative implementation in function-by-method form."
       ],
       "normalizedComparison": {
-        "sha256": "97eeefcaf39b65c4fd66da912f419cc2003ffb6fa574bc88dabd05a9b97c1969",
-        "swiftTokenCount": 230,
+        "sha256": "6c19143a8033485d52b9f419f83d8a4463ae43fa3783b3ddf88fd65923ef873a",
+        "swiftTokenCount": 254,
         "lemmaScriptTokenCount": 192,
-        "editDistance": 139
+        "editDistance": 156
       }
     },
     {
@@ -158,10 +209,22 @@
       "lemmaScriptGenerated": "Comparison/LemmaScript/iff.dfy.gen",
       "lemmaScriptGeneratedSHA256": "ead475f623bf5072d27fc8d19518120ef6156b6b59e484c3f046b669218c24e3",
       "identifierMap": [
-        { "swift": "isEven.value", "lemmaScript": "isEven.x" },
-        { "swift": "haveSameParity", "lemmaScript": "sameParity" },
-        { "swift": "haveSameParity.left", "lemmaScript": "sameParity.x" },
-        { "swift": "haveSameParity.right", "lemmaScript": "sameParity.y" }
+        {
+          "swift": "isEven.value",
+          "lemmaScript": "isEven.x"
+        },
+        {
+          "swift": "haveSameParity",
+          "lemmaScript": "sameParity"
+        },
+        {
+          "swift": "haveSameParity.left",
+          "lemmaScript": "sameParity.x"
+        },
+        {
+          "swift": "haveSameParity.right",
+          "lemmaScript": "sameParity.y"
+        }
       ],
       "knownDifferences": [
         "LemmaSwift owns the shared JSRem helper in the module support artifact rather than this source-owned fragment."

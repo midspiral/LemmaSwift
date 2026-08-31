@@ -31,12 +31,13 @@ enum CheckCommand {
     if emitOnly { return 0 }
 
     let unfilled = try unfilledLogicalSlots(in: report, configuration: configuration)
-    guard unfilled.isEmpty else {
-      describeUnfilled(unfilled)
-      return 1
-    }
-
-    return try verify(report.configURLs, options: inputs.options)
+    // Bodyless slots parse: the worklist prints above Dafny's own located errors, everything
+    // already defined still verifies, and the run cannot succeed while a slot is pending —
+    // the definition is required, not optional.
+    if !unfilled.isEmpty { describeUnfilled(unfilled) }
+    let verdict = try verify(report.configURLs, options: inputs.options)
+    guard unfilled.isEmpty else { return verdict == 0 ? 1 : verdict }
+    return verdict
   }
 
   /// The failure Dafny reports worst: an unfilled `function ... by method` logical body is not
@@ -50,8 +51,12 @@ enum CheckCommand {
     var findings: [(artifact: GeneratedProofArtifact, slot: LogicalSlotScan.UnfilledSlot)] = []
     for artifact in report.artifacts {
       let proofURL = configuration.absoluteURL(for: artifact.proofPath)
+      let generatedURL = configuration.absoluteURL(for: artifact.generatedPath)
       let text = try String(contentsOf: proofURL, encoding: .utf8)
-      for slot in LogicalSlotScan.unfilledSlots(inProofText: text) {
+      // What counts as a slot is the generator's testimony: the bodyless declarations of the
+      // .dfy.gen the run just wrote.
+      let generatedText = try String(contentsOf: generatedURL, encoding: .utf8)
+      for slot in LogicalSlotScan.unfilledSlots(inProofText: text, generatedText: generatedText) {
         findings.append((artifact, slot))
       }
     }
@@ -70,9 +75,9 @@ enum CheckCommand {
           + "\(finding.slot.line + 1) (from \(finding.artifact.sourcePath))\n")
     }
     LemmaSwiftCommand.writeError(
-      "check: a statement-shaped '//@ pure' implementation becomes 'function ... by method'; "
-        + "write each logical body between its empty braces in the additions-only proof file, "
-        + "then rerun check.\n")
+      "check: a statement-shaped '//@ pure' implementation delegates its logical body to a "
+        + "generated slot function; add each definition below its declaration in the "
+        + "additions-only proof file, then rerun check.\n")
   }
 
   /// A path selects its whole configured module. Every source in that module participates in

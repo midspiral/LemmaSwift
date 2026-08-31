@@ -21,7 +21,7 @@ function firstIndexFrom(values: seq<int>, target: int, start: nat): int
 
 function linearSearch(values: seq<int>, target: int): int
 {
-  firstIndexFrom(values, target, 0)
+  linearSearch_pure(values, target)
 }
 by method {
   var index: nat := 0;
@@ -37,6 +37,11 @@ by method {
     index := (index + 1);
   }
   return (-1);
+}
+
+function linearSearch_pure(values: seq<int>, target: int): int
+{
+  firstIndexFrom(values, target, 0)
 }
 
 lemma linearSearch_ensures(values: seq<int>, target: int)
