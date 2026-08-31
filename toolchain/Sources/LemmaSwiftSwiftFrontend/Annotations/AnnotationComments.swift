@@ -36,7 +36,7 @@ struct AnnotationAttachment {
       do {
         return try parser.parse(line: comment.text, placement: placement, span: comment.span)
       } catch {
-        diagnostics.append(Self.parseFailure(error, at: comment.span))
+        diagnostics.append(Self.parseFailure(error, in: comment))
         return nil
       }
     }
@@ -84,20 +84,43 @@ struct AnnotationAttachment {
   /// An `AnnotationParseError` already carries the code and message the author should see.
   /// Anything else is a defect in the parser, and is reported under a generic code so it is
   /// still surfaced rather than swallowed.
-  private static func parseFailure(_ error: Error, at span: SourceSpan) -> CompilerDiagnostic {
+  private static func parseFailure(_ error: Error, in comment: AnnotationComment) -> CompilerDiagnostic {
     guard let parseError = error as? AnnotationParseError else {
       return CompilerDiagnostic(
         severity: .error,
         code: "annotation.invalid",
         message: String(describing: error),
-        span: span
+        span: comment.span
       )
     }
     return CompilerDiagnostic(
       severity: .error,
       code: parseError.code,
       message: parseError.message,
-      span: span
+      span: refinedSpan(of: comment, byOffsetInLine: parseError.utf8OffsetInLine)
+    )
+  }
+
+  /// Advances the comment's span to the exact error byte when the parser pinpointed one.
+  /// The parser's offset is within the *trimmed* line, so the comment text's own leading
+  /// whitespace is added back; a line comment cannot contain a newline, so the line is
+  /// unchanged and the column advances by the same UTF-8 distance swift-syntax columns use.
+  private static func refinedSpan(
+    of comment: AnnotationComment,
+    byOffsetInLine offset: Int?
+  ) -> SourceSpan {
+    guard let offset else { return comment.span }
+    let leading = comment.text.prefix(while: \.isWhitespace).utf8.count
+    let delta = leading + offset
+    let start = comment.span.start
+    return SourceSpan(
+      file: comment.span.file,
+      start: SourcePosition(
+        utf8Offset: start.utf8Offset + delta,
+        line: start.line,
+        column: start.column + delta
+      ),
+      end: comment.span.end
     )
   }
 }

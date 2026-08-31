@@ -58,6 +58,6 @@ public struct SemanticResolutionError: Error, Equatable, Sendable, CustomStringC
   public var description: String {
     let errors = diagnostics.filter { $0.severity == .error }
     if errors.isEmpty { return "Semantic resolution did not produce a typed module." }
-    return errors.map { "\($0.code): \($0.message)" }.joined(separator: "\n")
+    return errors.map(\.consoleDescription).joined(separator: "\n")
   }
 }

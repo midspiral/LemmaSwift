@@ -32,6 +32,6 @@ public struct VerificationLoweringError: Error, Equatable, Sendable, CustomStrin
   }
 
   public var description: String {
-    diagnostics.map { "\($0.code): \($0.message)" }.joined(separator: "\n")
+    diagnostics.map(\.consoleDescription).joined(separator: "\n")
   }
 }
