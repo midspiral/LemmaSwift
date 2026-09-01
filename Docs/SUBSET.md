@@ -80,6 +80,10 @@ capabilities is implied by the declaration-only support above.
 | enums with marker conformances whose associated values are verified types; payload-free `Int`- and `UInt8`-backed raw enums | `String` and other raw types; generic, indirect, and defaulted-payload enums |
 | `String`, **over ASCII only** — see below | |
 
+The staged design for expanding `Set` and `Dictionary` from fixed modeled scalar keys to concrete
+and generic Swift `Hashable` evidence is [DESIGN_SWIFT_HASHABLE.md](../DESIGN_SWIFT_HASHABLE.md).
+It is a proposal and does not change the acceptance boundary in this table.
+
 Recursive value carriers are supported through admitted containers, including `[Node]` and nested
 forms such as `[[Node?]]`. LemmaSwift emits cycle-safe least predicates for every recursive
 component that can reach a generated type restriction. In `swiftChecked`, those predicates bound

@@ -583,6 +583,9 @@ change is supported by a measured case-study improvement rather than output aest
   [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md) for expansion: preserve compiler-selected
   identities, witnesses, and conversions rather than equating Swift constraints or subtyping with
   similarly spelled Dafny features.
+- Follow [DESIGN_SWIFT_HASHABLE.md](DESIGN_SWIFT_HASHABLE.md) when expanding sets and maps beyond
+  fixed modeled scalar keys: prove native Dafny equality matches Swift, or carry a verified custom
+  equality witness instead of accepting the `Hashable` spelling alone.
 - Add Swift-only features only with a written semantic rule and paired positive and negative tests.
 
 Exit: new shared features remain close to the shared LemmaScript translation, and new Swift-only
