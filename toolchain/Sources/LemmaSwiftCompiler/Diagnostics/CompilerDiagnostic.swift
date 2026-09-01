@@ -21,6 +21,15 @@ public struct CompilerDiagnostic: Codable, Equatable, Sendable {
     self.message = message
     self.span = span
   }
+
+  /// The one console spelling of a diagnostic: `file:line:column: code: message`, the
+  /// compiler-standard prefix editors and CI hyperlink. Every renderer prints through this,
+  /// so a diagnostic that carries a location is never displayed without it. The format is a
+  /// contract shared with LemmaScript's toolchain, not a local convenience.
+  public var consoleDescription: String {
+    guard let span else { return "\(code): \(message)" }
+    return "\(span.file):\(span.start.line):\(span.start.column): \(code): \(message)"
+  }
 }
 
 // MARK: - Deterministic ordering

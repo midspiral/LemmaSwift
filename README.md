@@ -145,9 +145,11 @@ done about each.
 | [SEMANTIC_TRANSLATION.md](Docs/SEMANTIC_TRANSLATION.md) | first principles, and how Swift becomes Dafny |
 | [SUBSET.md](Docs/SUBSET.md) | what can be verified today, and what is refused |
 | [ANNOTATIONS.md](Docs/ANNOTATIONS.md) | every `//@` directive and the specification dialect |
+| [DIAGNOSTICS.md](Docs/DIAGNOSTICS.md) | the `file:line:column:` diagnostic format, shared with LemmaScript |
 | [DESIGN_GENERIC_FREE_FUNCTIONS.md](DESIGN_GENERIC_FREE_FUNCTIONS.md) | implemented Stage 0 generic declaration support and current refusals |
 | [TALKTIMER_PAIN_POINTS.md](Docs/TALKTIMER_PAIN_POINTS.md) | friction register from the 17-action Talk Timer case study |
 | [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md) | proposed Swift generic semantics, Swift–Dafny mismatches, and future stages |
+| [DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md) | the text-profile family: what is proved about strings today, and the ladder to wider kinds |
 | [GEN.md](GEN.md) | generation roadmap and current implementation status |
 
 ## Commands

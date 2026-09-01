@@ -50,7 +50,9 @@ public struct AnnotationParser: Sendable {
   /// A `nil` argument means the keyword stood alone; an empty one means it was followed
   /// by whitespace only, and the two are distinguished by later validation.
   private func scanDirective(in trimmed: String) throws -> ScannedDirective {
-    let directive = trimmed.dropFirst(3).trimmingCharacters(in: .whitespaces)
+    let afterMarker = trimmed.dropFirst(3)
+    let markerPadding = afterMarker.prefix(while: \.isWhitespace).utf8.count
+    let directive = String(afterMarker.trimmingCharacters(in: .whitespaces))
     guard !directive.isEmpty else {
       throw AnnotationParseError(
         code: "annotation.missing-keyword", message: "Missing annotation keyword")
@@ -65,8 +67,19 @@ public struct AnnotationParser: Sendable {
       )
     }
 
-    let argument = parts.count == 2 ? String(parts[1]).trimmingCharacters(in: .whitespaces) : nil
-    return ScannedDirective(kind: kind, argument: argument)
+    guard parts.count == 2 else {
+      return ScannedDirective(kind: kind, argument: nil, argumentUTF8Offset: nil)
+    }
+    let remainder = parts[1]
+    let remainderPadding = remainder.prefix(while: \.isWhitespace).utf8.count
+    let argument = String(remainder).trimmingCharacters(in: .whitespaces)
+    // Offset of the argument's first byte within the trimmed line: past "//@", its padding,
+    // the split-off remainder's position, and the remainder's own leading whitespace.
+    let offset =
+      3 + markerPadding
+      + directive.utf8.distance(from: directive.utf8.startIndex, to: remainder.startIndex)
+      + remainderPadding
+    return ScannedDirective(kind: kind, argument: argument, argumentUTF8Offset: offset)
   }
 
   /// Rejects an argument on a flag directive and a missing one on `contract`, before the
@@ -144,7 +157,7 @@ public struct AnnotationParser: Sendable {
       throw AnnotationParseError(
         code: "annotation.invalid-expression",
         message: error.message,
-        specificationOffset: error.utf8Offset
+        utf8OffsetInLine: directive.argumentUTF8Offset.map { $0 + error.utf8Offset }
       )
     }
   }
@@ -166,6 +179,8 @@ public struct AnnotationParser: Sendable {
   private struct ScannedDirective {
     let kind: AnnotationKind
     let argument: String?
+    /// UTF-8 offset of `argument` within the trimmed annotation line, when one exists.
+    let argumentUTF8Offset: Int?
 
     var hasNonEmptyArgument: Bool { argument?.isEmpty == false }
   }
@@ -173,15 +188,18 @@ public struct AnnotationParser: Sendable {
 
 /// A malformed directive. `code` is the stable identifier the frontend reports; the
 /// message is user-facing text and is compared byte-for-byte by the tests.
+/// `utf8OffsetInLine`, when present, pinpoints the error within the trimmed annotation
+/// line — the argument's own offset plus the specification parser's — so the frontend can
+/// report the exact column instead of the start of the comment.
 public struct AnnotationParseError: Error, Equatable, Sendable, CustomStringConvertible {
   public let code: String
   public let message: String
-  public let specificationOffset: Int?
+  public let utf8OffsetInLine: Int?
 
-  public init(code: String, message: String, specificationOffset: Int? = nil) {
+  public init(code: String, message: String, utf8OffsetInLine: Int? = nil) {
     self.code = code
     self.message = message
-    self.specificationOffset = specificationOffset
+    self.utf8OffsetInLine = utf8OffsetInLine
   }
 
   public var description: String { message }
