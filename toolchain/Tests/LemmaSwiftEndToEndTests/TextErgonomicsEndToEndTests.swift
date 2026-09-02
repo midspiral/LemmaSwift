@@ -107,7 +107,9 @@ func literalsOutsideTheDomainAreRefused() {
 }
 
 @Test
-func interpolationStaysRefused() {
+func interpolationFoldsIntoConcatenation() {
+  // Admitted with the higher text APIs: the integer renders through a defined function and
+  // the pieces concatenate under the profile's own rule.
   let result = resolve(
     """
     //@ pure
@@ -115,7 +117,7 @@ func interpolationStaysRefused() {
     public func f(_ x: Int) -> String { return "value \\(x)" }
     """
   )
-  #expect(!result.succeeded)
+  #expect(result.succeeded, "\(result.diagnostics.map(\.code))")
 }
 
 @Test

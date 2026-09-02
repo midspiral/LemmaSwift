@@ -1,4 +1,6 @@
-// Assigns the explicit and synthesized integer values for an already-classified raw enum.
+// Assigns the explicit and synthesized raw values for an already-classified raw enum: integers,
+// with Swift's increment for omitted literals, or String literals, with the case name for
+// omitted ones — the latter checked against the module's text domain.
 // Inheritance classification stays in RawEnumResolver; this collaborator owns only value rules.
 
 extension RawEnumResolver {
@@ -7,7 +9,7 @@ extension RawEnumResolver {
     inheritance: ResolvedRawEnumInheritance
   ) -> ResolvedRawEnum? {
     guard
-      let values = RawEnumValueResolver(sink: sink).resolve(
+      let values = RawEnumValueResolver(sink: sink, textProfile: textProfile).resolve(
         cases,
         rawType: inheritance.type
       )
@@ -19,11 +21,19 @@ extension RawEnumResolver {
 /// File-private so raw-value mechanics remain an implementation detail of `RawEnumResolver`.
 private struct RawEnumValueResolver {
   let sink: DiagnosticSink
+  let textProfile: VerificationTextProfile
+
+  /// Duplicates are judged by scalar sequence, as Swift's compiler judges raw-value literals —
+  /// never by Swift `String` equality, which would merge canonically equivalent spellings.
+  private enum RawValueKey: Hashable {
+    case integer(Int64)
+    case text([UInt32])
+  }
 
   func resolve(
     _ cases: [RawDeclaration],
     rawType: SemanticType?
-  ) -> [String: Int64]? {
+  ) -> [String: TypedRawValue]? {
     guard let rawType else {
       guard let explicit = cases.first(where: { $0.enumRawValue != nil }) else { return [:] }
       diagnose(
@@ -42,9 +52,10 @@ private struct RawEnumValueResolver {
       return nil
     }
 
+    if rawType == .string { return resolveTextValues(cases) }
     var previous: Int64?
     var owners: [Int64: RawDeclaration] = [:]
-    var values: [String: Int64] = [:]
+    var values: [String: TypedRawValue] = [:]
     for enumCase in cases {
       guard let value = resolveValue(for: enumCase, after: previous) else { return nil }
       guard valueFits(value, rawType) else {
@@ -65,7 +76,46 @@ private struct RawEnumValueResolver {
       }
       previous = value
       owners[value] = enumCase
-      values[enumCase.symbolID] = value
+      values[enumCase.symbolID] = .integer(value)
+    }
+    return values
+  }
+
+  /// A String enum's raw value is its literal, or its case name when none is written; each must
+  /// lie in the text domain, and no two may spell the same scalar sequence.
+  private func resolveTextValues(_ cases: [RawDeclaration]) -> [String: TypedRawValue]? {
+    var owners: [RawValueKey: RawDeclaration] = [:]
+    var values: [String: TypedRawValue] = [:]
+    for enumCase in cases {
+      let value: String
+      switch enumCase.enumRawValue {
+      case .none: value = enumCase.name
+      case .string(let literal, _): value = literal
+      case .some(let expression):
+        diagnose(
+          "semantic.enum.raw-value-expression",
+          "A String enum raw value must be a string literal.",
+          at: expression.span
+        )
+        return nil
+      }
+      if let refusal = textProfile.literalRefusal(value) {
+        diagnose(
+          refusal.code, "Raw value '\(value)': \(refusal.message)",
+          at: enumCase.enumRawValue?.span ?? enumCase.span)
+        return nil
+      }
+      let key = RawValueKey.text(value.unicodeScalars.map(\.value))
+      if let owner = owners[key] {
+        diagnose(
+          "semantic.enum.duplicate-raw-value",
+          "Raw value '\(value)' is already used by case '\(owner.qualifiedName)'.",
+          at: enumCase.enumRawValue?.span ?? enumCase.span
+        )
+        return nil
+      }
+      owners[key] = enumCase
+      values[enumCase.symbolID] = .text(value)
     }
     return values
   }

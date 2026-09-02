@@ -174,7 +174,7 @@ struct DafnyExpressionPrinter {
             span: expression.span
           )
         }
-        return "case \(constructor) => \(renderedInteger(mapping.rawValue))"
+        return "case \(constructor) => \(renderedRawValue(mapping.rawValue))"
       }
       return "(match \(subject) { \(arms.joined(separator: " ")) })"
 
@@ -190,7 +190,7 @@ struct DafnyExpressionPrinter {
           )
         }
         result =
-          "(if (\(candidate) == \(renderedInteger(mapping.rawValue))) "
+          "(if \(try rawValueMatch(candidate, mapping.rawValue, at: expression.span)) "
           + "then Some(\(constructor)) else \(result))"
       }
       return result
@@ -253,6 +253,41 @@ struct DafnyExpressionPrinter {
 
   private func renderedInteger(_ value: Int64) -> String {
     value < 0 ? "(\(value))" : "\(value)"
+  }
+
+  /// A raw value as Dafny spells it; a text value is a literal like any other, so a normalizing
+  /// profile records its normal form.
+  private mutating func renderedRawValue(_ value: VerificationRawValue) -> String {
+    switch value {
+    case .integer(let integer): return renderedInteger(integer)
+    case .text(let text):
+      let spelling = DafnyStringEscaping.literal(text)
+      if textProfile.stringEquality == .canonicalNormalization {
+        requirements.requireNormalizedLiteral(
+          spelling: spelling,
+          normalFormSpelling: DafnyStringEscaping.literal(CanonicalNormalization.nfc(text)))
+      }
+      return spelling
+    }
+  }
+
+  /// The synthesized initializer's test against one case: integer equality, or Swift's string
+  /// equality as the profile models it.
+  private mutating func rawValueMatch(
+    _ candidate: String, _ value: VerificationRawValue, at span: SourceSpan
+  ) throws -> String {
+    let spelling = renderedRawValue(value)
+    guard case .text = value else { return "(\(candidate) == \(spelling))" }
+    switch textProfile.stringEquality {
+    case .sequence: return "(\(candidate) == \(spelling))"
+    case .canonicalNormalization:
+      requirements.requireCanonicalNormalization()
+      return "(NFC(\(candidate)) == NFC(\(spelling)))"
+    case .unavailable:
+      throw DafnyBackendError.unsupportedExpression(
+        description: "a String raw value, which the \(textProfile.rawValue) profile cannot compare",
+        span: span)
+    }
   }
 
   /// A value-returning Dafny method can be invoked only as a statement. Nil means this expression

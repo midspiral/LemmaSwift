@@ -39,6 +39,20 @@ public enum TypedTextOperation: String, Codable, Equatable, Sendable {
   case canonicalNotEqual
   /// `s.count` under a segmenting profile: the number of extended grapheme clusters.
   case graphemeCount
+  /// Interpolation segments: the decimal rendering of an integer, `true`/`false`, and a
+  /// Character read as the String it is.
+  case integerDescription
+  case booleanDescription
+  case characterToString
+  /// The cluster APIs of a segmenting profile: `Array(s)`, `s.first`, `s.last`, `s.prefix(n)`,
+  /// `s.dropFirst(n)`, `s.dropLast(n)`, and `s.contains(c)` for a Character `c`.
+  case clusters
+  case firstCluster
+  case lastCluster
+  case prefixClusters
+  case dropFirstClusters
+  case dropLastClusters
+  case containsCluster
 }
 
 /// Which way a quantifier ranges. Case names are the on-disk spelling.
@@ -51,9 +65,9 @@ public enum TypedQuantifier: String, Codable, Equatable, Sendable {
 /// copied onto raw-value expressions so their meaning remains self-contained in serialized IR.
 public struct TypedRawEnumCase: Codable, Equatable, Sendable {
   public let constructorQualifiedName: String
-  public let rawValue: Int64
+  public let rawValue: TypedRawValue
 
-  public init(constructorQualifiedName: String, rawValue: Int64) {
+  public init(constructorQualifiedName: String, rawValue: TypedRawValue) {
     self.constructorQualifiedName = constructorQualifiedName
     self.rawValue = rawValue
   }

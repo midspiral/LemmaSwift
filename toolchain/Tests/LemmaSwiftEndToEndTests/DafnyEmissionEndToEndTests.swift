@@ -2163,9 +2163,10 @@ func emitsAndVerifiesPlainASCIIStringLiterals() throws {
 
 @Test
 func rejectsStringLiteralsOutsideThePlainASCIIBoundary() {
-  // `\n` left this list when Stage 2 admitted decoded escapes; the boundary is now the value
-  // domain itself — non-ASCII scalars, carriage return, and interpolation stay outside.
-  for body in [#""café""#, #""line\rfeed""#, #""value: \(value)""#] {
+  // `\n` left this list when Stage 2 admitted decoded escapes, and interpolation left it with
+  // the higher text APIs; the boundary is the value domain itself — non-ASCII scalars and
+  // carriage return stay outside under the default profile.
+  for body in [#""café""#, #""line\rfeed""#] {
     #expect(throws: (any Error).self) {
       try emitDafny(
         for: """

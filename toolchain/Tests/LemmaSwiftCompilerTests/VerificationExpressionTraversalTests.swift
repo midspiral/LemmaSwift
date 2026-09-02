@@ -19,7 +19,7 @@ private let traversalA = traversalMarker("a")
 private let traversalB = traversalMarker("b")
 private let traversalC = traversalMarker("c")
 private let traversalRawCases = [
-  VerificationRawEnumCase(constructorName: "Code.zero", rawValue: 0)
+  VerificationRawEnumCase(constructorName: "Code.zero", rawValue: .integer(0))
 ]
 
 private let traversalLeafKinds: [VerificationExpressionKind] = [

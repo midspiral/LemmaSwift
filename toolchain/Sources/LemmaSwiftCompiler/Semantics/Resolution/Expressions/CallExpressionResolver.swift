@@ -48,14 +48,30 @@ extension ExpressionResolver {
       }
     }
 
-    // String text queries are stdlib semantics, not module callables: `s.hasPrefix(p)` and
-    // `s.hasSuffix(p)` resolve here when the receiver is a String, and fall through to ordinary
-    // instance dispatch otherwise, so a user type may still declare methods with these names.
+    // `Array(s)` and `String(x)` are conversions the subset defines, unless a verified function
+    // of that name is in scope, in which case Swift would call it and so does this.
+    if !rootedInValue, resolvedTarget == nil, case .identifier(let name, _) = callee,
+      case .resolved(let conversion) = resolveTextConversion(
+        name, arguments: arguments, span: span, expected: expected, context: &context)
+    {
+      return conversion
+    }
+
+    // String text queries are stdlib semantics, not module callables: `s.hasPrefix(p)`,
+    // `s.hasSuffix(p)`, and the cluster calls resolve here when the receiver is a String, and
+    // fall through to ordinary instance dispatch otherwise, so a user type may still declare
+    // methods with these names.
     if case .member(let base, let member, _) = callee,
-      member == "hasPrefix" || member == "hasSuffix",
+      ["hasPrefix", "hasSuffix", "prefix", "dropFirst", "dropLast", "contains"].contains(member),
       let receiver = resolveExpression(base, expected: nil, context: &context)
     {
-      if receiver.type == .string {
+      if case .resolved(let clusterCall) = resolveClusterCall(
+        receiver: receiver, member: member, arguments: arguments, span: span,
+        expected: expected, context: &context)
+      {
+        return clusterCall
+      }
+      if receiver.type == .string, member == "hasPrefix" || member == "hasSuffix" {
         guard requireAffixQueriesAdmitted(member, span: span) else { return nil }
         guard arguments.count == 1, let argument = arguments.first, argument.label == nil,
           let operand = resolveExpression(argument.value, expected: .string, context: &context),

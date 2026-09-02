@@ -365,7 +365,7 @@ func resolvesIntegerRawValuesAndVerifiesSynthesizedOperations() throws {
   let typed = try #require(resolution.module)
   let status = try #require(typed.datatypes.first { $0.qualifiedName == "Status" })
   #expect(status.rawType == .swiftInt)
-  #expect(status.enumCases.map(\.rawValue) == [-1, 0, 4, 5])
+  #expect(status.enumCases.map(\.rawValue) == [.integer(-1), .integer(0), .integer(4), .integer(5)])
   let encodedTyped = try JSONEncoder().encode(typed)
   #expect(try JSONDecoder().decode(TypedModule.self, from: encodedTyped) == typed)
 
@@ -374,7 +374,8 @@ func resolvesIntegerRawValuesAndVerifiesSynthesizedOperations() throws {
     lowered.datatypes.first { $0.qualifiedName == "Status" }
   )
   #expect(loweredStatus.rawType == .boundedInteger(bits: 64, signed: true))
-  #expect(loweredStatus.enumCases.map(\.rawValue) == [-1, 0, 4, 5])
+  #expect(
+    loweredStatus.enumCases.map(\.rawValue) == [.integer(-1), .integer(0), .integer(4), .integer(5)])
   let encodedVerification = try JSONEncoder().encode(lowered)
   #expect(
     try JSONDecoder().decode(VerificationModule.self, from: encodedVerification) == lowered
@@ -589,7 +590,7 @@ func rejectsNonExhaustiveAndDuplicateEnumSwitchCases() {
 func rejectsUnsupportedEnumFormsButIgnoresUnreachableOnes() {
   let unsupportedRawType = enumSwitchPipeline(
     """
-    enum Code: String { case ok = "ok" }
+    enum Code: Character { case ok = "o" }
     //@ verify
     func identity(_ code: Code) -> Code { code }
     """

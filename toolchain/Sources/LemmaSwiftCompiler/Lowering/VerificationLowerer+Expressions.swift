@@ -78,7 +78,7 @@ extension VerificationLowerer {
         cases: cases.map {
           VerificationRawEnumCase(
             constructorName: $0.constructorQualifiedName,
-            rawValue: $0.rawValue
+            rawValue: lower($0.rawValue)
           )
         }
       )
@@ -89,7 +89,7 @@ extension VerificationLowerer {
         cases: cases.map {
           VerificationRawEnumCase(
             constructorName: $0.constructorQualifiedName,
-            rawValue: $0.rawValue
+            rawValue: lower($0.rawValue)
           )
         }
       )

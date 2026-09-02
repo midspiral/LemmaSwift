@@ -33,6 +33,11 @@ struct DafnyPreludeRequirements {
   /// forms. Segmentation implies normalization: the affix predicates compare clusters by NFC.
   private(set) var needsSegmentation = false
   private(set) var clusteredLiterals: [String: [String]] = [:]
+  /// Interpolation renderings, defined in Dafny: decimal integers and `true`/`false`.
+  private(set) var needsIntegerDescription = false
+  private(set) var needsBooleanDescription = false
+  /// The cluster slicing and lookup functions of the grapheme profile.
+  private(set) var needsClusterOperations = false
   mutating func requireOptional() { needsOptional = true }
   mutating func requireCheckedTextConcat() {
     needsCheckedTextConcat = true
@@ -51,6 +56,13 @@ struct DafnyPreludeRequirements {
   mutating func requireClusteredLiteral(spelling: String, clusterSpellings: [String]) {
     requireSegmentation()
     clusteredLiterals[spelling] = clusterSpellings
+  }
+  mutating func requireIntegerDescription() { needsIntegerDescription = true }
+  mutating func requireBooleanDescription() { needsBooleanDescription = true }
+  mutating func requireClusterOperations() {
+    requireSegmentation()
+    needsOptional = true
+    needsClusterOperations = true
   }
   mutating func requireScalarTextConcat(checked: Bool) {
     needsUTF8Length = true
@@ -76,7 +88,7 @@ struct DafnyPreludeRequirements {
   var isEmpty: Bool {
     integerTypes.isEmpty && checkedOperators.isEmpty && !needsOptional && !needsCheckedTextConcat
       && !needsUTF8Length && !needsScalarTextConcat && !needsCanonicalNormalization
-      && !needsSegmentation
+      && !needsSegmentation && !needsIntegerDescription && !needsBooleanDescription
       && !needsTruncatingDivision && !needsTruncatingRemainder
   }
 
@@ -94,9 +106,22 @@ struct DafnyPreludeRequirements {
     if needsCanonicalNormalization { names.formUnion(["NFC", "IsNFC", "NFCConcatCongruence"]) }
     if needsSegmentation {
       names.formUnion([
-        "Clusters", "Flatten", "FlattenLengthBound", "GraphemeCount", "HasPrefix", "HasSuffix",
+        "Clusters", "IsCluster", "Flatten", "FlattenLengthBound", "GraphemeCount", "HasPrefix",
+        "HasSuffix",
       ])
     }
+    if needsClusterOperations {
+      names.formUnion([
+        "ClustersOfPrefix", "ClustersOfSuffix", "MinInt", "PrefixClusters", "DropFirstClusters",
+        "DropLastClusters", "FirstCluster", "LastCluster", "ContainsIn", "ContainsInIff",
+        "ContainsCluster",
+      ])
+    }
+    if needsIntegerDescription {
+      names.formUnion(["DigitChar", "NatToString", "IntToString", "IsDecimalText"])
+    }
+    if needsBooleanDescription { names.insert("BoolToString") }
+    if needsIntegerDescription || needsCanonicalNormalization { names.insert("IsASCII") }
     for type in integerTypes {
       names.formUnion(["\(type.name)Min", "\(type.name)Max", "In\(type.name)"])
     }

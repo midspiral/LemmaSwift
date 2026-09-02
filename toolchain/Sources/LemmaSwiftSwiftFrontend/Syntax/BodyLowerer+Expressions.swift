@@ -95,13 +95,37 @@ extension BodyLowerer {
   /// Decoded by swift-syntax's own `representedLiteralValue` — escapes resolved, multiline
   /// combined, raw delimiters honored, exactly as the parsed program would see the value. That
   /// is what makes the lowering compiler-faithful: the pinned parser is the decoder, never a
-  /// reimplementation of Swift's escape rules. Interpolation (nil) is refused; the text-domain
-  /// boundary on the decoded value belongs to semantic resolution.
+  /// reimplementation of Swift's escape rules. An interpolated literal has no single value, so
+  /// each text segment is decoded on its own by the same decoder — wrapped in a synthetic literal
+  /// that keeps the original delimiters — and each expression segment is lowered like any other
+  /// expression. The text-domain boundary on decoded values belongs to semantic resolution.
   private func string(from literal: StringLiteralExprSyntax) throws -> ParsedExpression {
-    guard !literal.hasError, let value = literal.representedLiteralValue else {
-      throw unsupportedExpression("string interpolation", at: span(of: literal))
+    guard !literal.hasError else {
+      throw unsupportedExpression("string literal", at: span(of: literal))
     }
-    return .string(value, span(of: literal))
+    if let value = literal.representedLiteralValue { return .string(value, span(of: literal)) }
+    var segments: [ParsedInterpolationSegment] = []
+    for segment in literal.segments {
+      switch segment {
+      case .stringSegment(let text):
+        let wrapped = StringLiteralExprSyntax(
+          openingPounds: literal.openingPounds, openingQuote: literal.openingQuote,
+          segments: [.stringSegment(text)], closingQuote: literal.closingQuote,
+          closingPounds: literal.closingPounds)
+        guard let value = wrapped.representedLiteralValue else {
+          throw unsupportedExpression("string literal segment", at: span(of: text))
+        }
+        if !value.isEmpty { segments.append(.text(value)) }
+      case .expressionSegment(let expression):
+        guard expression.expressions.count == 1, let inner = expression.expressions.first,
+          inner.label == nil
+        else {
+          throw unsupportedExpression("formatted interpolation", at: span(of: expression))
+        }
+        segments.append(.expression(try lowerExpression(inner.expression)))
+      }
+    }
+    return .interpolation(segments, span(of: literal))
   }
 
   private func lowerPrefix(_ node: PrefixOperatorExprSyntax) throws -> ParsedExpression {

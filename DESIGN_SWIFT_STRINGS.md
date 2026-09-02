@@ -1,8 +1,8 @@
 # Swift `String` verification design
 
 Status: **authoritative map for text support.** Stages 0–2 (#19, #21), the second rung
-`utf8-bytes-1`, the third rung `unicode-nfc-1`, and the fourth rung `grapheme-1` are
-implemented; this document records what is proved today, the profile family
+`utf8-bytes-1`, the third rung `unicode-nfc-1`, the fourth rung `grapheme-1`, and the first
+cut of the higher APIs are implemented; this document records what is proved today, the profile family
 that "strings of various kinds" lands as, and the decisions taken and open. Acceptance rules remain normative in
 [SUBSET.md](Docs/SUBSET.md); lowering remains normative in
 [SEMANTIC_TRANSLATION.md](Docs/SEMANTIC_TRANSLATION.md).
@@ -17,7 +17,7 @@ that each operation observed by verified Swift has the same mathematical meaning
 | Value representation | Opaque native text with UTF-8, UTF-16, scalar, and `Character` views | ASCII scalar sequences without CR |
 | Equality | Canonical equivalence | Sequence equality — proved to coincide on the domain |
 | `.count` | Number of extended grapheme clusters | Sequence length — proved to coincide on the domain |
-| Construction | Compiler-decoded literals, escapes, interpolation, mutation | Escaped/raw/multiline literals, decoded by swift-syntax itself; interpolation refused |
+| Construction | Compiler-decoded literals, escapes, interpolation, mutation | Escaped/raw/multiline literals, decoded by swift-syntax itself; interpolation of Int/Bool/String/Character defined in Dafny |
 | Operations | The standard-library API surface | `isEmpty`, `+`, `hasPrefix`, `hasSuffix` — each proved exact; ordering, casing, indexing refused |
 
 These capabilities are independent. A UTF-8-valid byte sequence does not by itself give Swift
@@ -144,13 +144,13 @@ determine the Swift answer?
 | `hasPrefix`, `hasSuffix` | — | **refused**: Swift decides them by canonical equivalence |
 | `Character`, ordering, indexing, interpolation | — | refused, as before |
 
-Two of the forbidden shortcuts in section 10 are exactly what this rung does *not* do: byte
+Two of the forbidden shortcuts in section 11 are exactly what this rung does *not* do: byte
 equality is never offered as Swift equality, and no count is offered as `.count`. Each refusal
 names the view counts as the admitted alternative. The view counts are admitted under
 `ascii-no-cr-1` too, where both are `|s|`.
 
 Evidence: the length function, its additivity lemma, and the checked concatenation are proved by
-real Dafny in the suite; a differential test spells the adversarial fixtures of section 10 —
+real Dafny in the suite; a differential test spells the adversarial fixtures of section 11 —
 composed and decomposed accents, Hangul, combining-only text, CR-LF, a ZWJ family, a flag, a
 variation selector, an astral scalar, the four encoding-width boundaries — takes the expected
 byte and scalar counts from the pinned Swift toolchain at test time, and has Dafny prove the
@@ -286,7 +286,57 @@ Evidence:
 [`GraphemeBreakConformanceTests.swift`](toolchain/Tests/LemmaSwiftUnicodeTests/GraphemeBreakConformanceTests.swift),
 [`TextProfileGraphemeEndToEndTests.swift`](toolchain/Tests/LemmaSwiftEndToEndTests/TextProfileGraphemeEndToEndTests.swift).
 
-## 8. The ladder: profiles to come
+## 8. The higher APIs, first cut
+
+Not a profile: a set of operations, each **defined** on a model an earlier rung established,
+each landing with a preservation argument and a Swift differential where one applies.
+
+| API | Definition | Where |
+|---|---|---|
+| `"\(n)"` for `Int`/`UInt8` | `IntToString`, a Dafny function — minus sign, no leading zeros, `"0"` — proved to yield ASCII decimal text; a differential test pins it to Swift's `"\(n)"` on fixtures | every profile |
+| `"\(b)"` for `Bool` | `BoolToString`: `"true"`/`"false"` | every profile |
+| `"\(s)"`, `"\(c)"` | the String itself; a Character as the one-cluster string it is | every profile / `grapheme` |
+| segments | the frontend decodes each text segment through swift-syntax's own decoder, one synthetic literal per segment, so escapes in interpolated literals are the compiler's; the pieces fold into the profile's concatenation | every profile |
+| `enum E: String` | raw values are String literals (or the case name); `rawValue` projects the literal; `E(rawValue:)` is a first-match chain compared by **the profile's equality** — sequence under `ascii-no-cr-1`, normal form under the normalizing profiles; duplicates are judged by scalar sequence, as Swift's compiler judges literals | profiles that model `==` |
+| `s.first`, `s.last` | `FirstCluster`/`LastCluster`: an `Option` of the cluster | `grapheme` |
+| `Array(s)` | `Clusters(s)` as `[Character]` | `grapheme` |
+| `String(c)`, `String(s)` | identity | `grapheme` / every profile |
+| `s.prefix(n)`, `s.dropFirst(n)`, `s.dropLast(n)` | whole clusters, flattened; a negative `n` is a precondition — Swift traps — and a larger one clamps, as Swift clamps; the result is typed `String`, since a `Substring` counts and compares as its text | `grapheme` |
+| `s.contains(c)` | some cluster of `s` is normal-form-equal to `c` | `grapheme` |
+| `for c in s` | the loop over `Clusters(s)`, each `c` a Character | `grapheme` |
+
+Two stability axioms join the segmentation summary for the slices: the clusters of a prefix
+of clusters are those clusters, and likewise a suffix. Both hold of UAX #29 because every rule
+looks only behind — GB9c, GB11, GB12–13 carry state from earlier scalars, none looks ahead
+past the next — so cutting at a cluster boundary changes no other boundary. They are the
+trust the slicing APIs add; `ContainsCluster`, the counts of slices, and the loop need nothing
+else. Normalization gains one axiom too: ASCII text is its own normal form (no ASCII scalar
+decomposes or composes), which is what lets a rendered integer compare under `==`.
+
+Evidence: real Dafny proves interpolation claims under both the sequence and the normalizing
+equality, the decimal renderings of a fixture set against Swift's own `"\(n)"`, String raw
+enums reconstructing a decomposed spelling, slice counts, first/last emptiness, Character-wise
+`contains` (true and false), and a loop over Characters; a negative slice is refuted as the
+trap it is. Refused, and tested so: interpolating a type with no defined rendering, String raw
+enums under `utf8-bytes-1`, and the cluster APIs under any profile without segmentation.
+
+**Deferred, deliberately**: casing (`lowercased`/`uppercased` need a third summary — the full
+case mappings — and are not length-preserving), trimming (Foundation, not the standard library),
+`String.Index` itself (the count-based slices above cover the verified use), and hashing —
+`Set<String>`/`[String: V]` under a normalizing profile could be modelled as sets and maps of
+normal forms, exact for membership, count, and equality, but *not* for iteration: Swift yields
+the stored spelling, whose byte count the normal form does not preserve. That restriction needs
+its own design before the collections are admitted.
+
+Implementation anchors:
+[`InterpolationResolver.swift`](toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Expressions/InterpolationResolver.swift),
+[`TextClusterRules.swift`](toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Expressions/TextClusterRules.swift),
+[`RawEnumValueResolver.swift`](toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/RawEnumValueResolver.swift),
+[`DafnyDescriptionPrelude.swift`](toolchain/Sources/LemmaSwiftDafny/Backend/DafnyDescriptionPrelude.swift).
+Evidence:
+[`TextHigherAPIsEndToEndTests.swift`](toolchain/Tests/LemmaSwiftEndToEndTests/TextHigherAPIsEndToEndTests.swift).
+
+## 9. The ladder: profiles to come
 
 | Rung | Domain and semantics | Evidence gate |
 |---|---|---|
@@ -295,14 +345,14 @@ Evidence:
 | `utf8-bytes-1` — **shipped** | every String as its scalar sequence; claims are scalar and UTF-8 byte counts — never Swift equality or count | done: proved length model and additivity, Swift-differential fixtures, refutation test (section 5) |
 | `unicode-nfc-1` — **shipped** | scalar sequences; equality = canonical equivalence through a trusted, versioned NFC summary | done: UAX #15 `NormalizationTest.txt` conformance, Swift-`==` differential on the corpus, real-Dafny proofs and refutations (section 6) |
 | `grapheme-1` — **shipped** | adds `Character`, `.count`, and the affix queries via a trusted, versioned segmentation summary | done: UAX #29 `GraphemeBreakTest.txt` conformance, partition check, Swift-segmentation differential, real-Dafny proofs and refutations per supported Unicode version, cross-version literal admission (section 7) |
-| indexing and higher APIs | `String.Index`, views, slicing/mutation, casing, trimming, interpolation, hashing, String-backed raw enums | per-API preservation proof and Swift differential corpus |
+| higher APIs — **first cut shipped** | interpolation, String-backed raw enums, `first`/`last`, `Array(s)`, `String(c)`, count-based slices, `contains(Character)`, iteration (section 8); casing, trimming, `String.Index`, and hashing deferred with reasons | done for the shipped set: per-API definition, real-Dafny proofs, Swift differential for renderings |
 
 A smaller grapheme-stable repertoire may be admitted before full Unicode, but only as a distinct
 versioned profile whose language is closed under every admitted constructor and operation —
 excluding combining marks alone is insufficient because CR-LF, ZWJ sequences, regional
 indicators, Hangul, and boundary-sensitive concatenation remain.
 
-## 9. Demand evidence from the case studies
+## 10. Demand evidence from the case studies
 
 Which rung pays is an empirical question the case studies already answer:
 
@@ -318,7 +368,7 @@ Which rung pays is an empirical question the case studies already answer:
 - **LemmaScript parity**: the profile machinery and each rung's model are language-agnostic from
   the Typed IR down; the design should stay backportable, as with the `_pure` slot emission.
 
-## 10. Required properties
+## 11. Required properties
 
 Every profile, present and future, must satisfy:
 
@@ -343,7 +393,7 @@ values; UTF-8 byte equality as Swift equality; `.count` as byte or scalar length
 input stays normalized after concatenation; silently trusting Foundation, ICU, Swift, or current
 Unicode tables.
 
-## 11. Decision log
+## 12. Decision log
 
 **Decided — no generated runtime guards** (namin, 2026-08-30, #23). A generated admission check
 would be the toolchain's first executable artifact: the tool is verification-only, and a runtime
@@ -398,6 +448,14 @@ specific boundary. Adding a release is generating its tables, vendoring its corp
 listing it in `SegmentationTables.supported`. Normalization stays single-version: Unicode's
 stability policy fixes NFC for assigned characters.
 
+**Decided — the higher APIs are defined, not summarized** (2026-09-02). Interpolation's
+renderings are Dafny functions with proofs, not axioms; slices and lookups are definitions on
+`Clusters`; a String raw enum's initializer is the profile's own equality. The only new trust
+is the two stability axioms of section 8 and normalization's ASCII fixed point, each argued
+from the standard's rules. `Substring` is typed as `String`: for counting and comparing, which
+is all the subset does with one, the two are the same text. Deferred APIs are listed with the
+reason each needs a design of its own.
+
 **Decided — `Character` is a one-cluster string** (2026-09-02). Dafny's `char` is a scalar and a
 Swift `Character` is a cluster of any length, so `Character` lowers to `string` carrying
 `|Clusters(c)| == 1`, admitted only under `grapheme`; a literal in Character position is checked
@@ -413,9 +471,9 @@ later), decided once for those, unchanged by this rung.
 **Open:**
 
 - Wrapper type or stamped trust (above).
-- Which rung next: indexing and the higher APIs — `String.Index`, `first`/`last`, iteration,
-  slicing, casing, interpolation, String-backed raw enums — each with its own preservation proof
-  and Swift differential, on the cluster model this rung established.
+- Which next: casing as a third summary (full case mappings, with the non-length-preserving
+  cases named), or String-keyed collections under normalization with the iteration restriction
+  designed in.
 
 Primary references: [Swift Strings and Characters](https://docs.swift.org/swift-book/documentation/the-swift-programming-language/stringsandcharacters/),
 [Dafny 4.11 strings and characters](https://dafny.org/v4.11.0/Compilation/StringsAndChars),

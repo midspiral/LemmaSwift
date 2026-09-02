@@ -21,6 +21,13 @@ extension VerificationLowerer {
     }
   }
 
+  func lower(_ rawValue: TypedRawValue) -> VerificationRawValue {
+    switch rawValue {
+    case .integer(let value): .integer(value)
+    case .text(let value): .text(value)
+    }
+  }
+
   func lower(_ operation: TypedUnaryOperator) -> VerificationUnaryOperator {
     switch operation {
     case .logicalNot: .logicalNot

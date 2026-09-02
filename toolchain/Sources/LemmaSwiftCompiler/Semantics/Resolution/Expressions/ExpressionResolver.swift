@@ -66,6 +66,8 @@ struct ExpressionResolver {
         sequence: sequence, index: index, span: span, expected: expected, context: &context)
     case .string(let value, let span):
       return resolveStringLiteral(value, span: span, expected: expected)
+    case .interpolation(let segments, let span):
+      return resolveInterpolation(segments, span: span, expected: expected, context: &context)
     case .implicitMember(let member, let span):
       return resolveImplicitEnumCase(member, span: span, expected: expected)
     case .closure(_, _, let span):

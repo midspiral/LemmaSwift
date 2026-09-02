@@ -114,6 +114,10 @@ enum ValueRootedReferenceFilter {
     case .quantifier(_, let binder, _, let body, _):
       names.insert(binder)
       collectBindings(in: body, into: &names)
+    case .interpolation(let segments, _):
+      for case .expression(let expression) in segments {
+        collectBindings(in: expression, into: &names)
+      }
     case .boolean, .integer, .nilLiteral, .identifier, .result, .unsupported, .string,
       .implicitMember:
       break

@@ -4,6 +4,14 @@
 // Integer model: mathematical; Swift overflow safety not verified.
 // Text profile: unicode-nfc-1+ucd16.0.0-6ea72b165653; text modelled as its Unicode scalar sequence; equality is canonical equivalence through a TRUSTED normalization summary (Unicode 16.0.0 tables 6ea72b165653, UAX #15 conformance-tested); grapheme count and affix queries are refused; no caller premise.
 // Source: CanonicalNames.swift (7662ea6be53ad15b941923312fa3827e581e452fc095af28d09ca3ea60b7460d)
+// Source: Suit.swift (4735fe1edd25008b392e9d4c0964cd3ee189baa74616efe477b5fa055a972f5c)
+
+datatype Option<T> = None | Some(value: T)
+
+predicate IsASCII(s: string)
+{
+  forall i :: 0 <= i < |s| ==> s[i] as int < 128
+}
 
 function UTF8ScalarLength(c: char): int
   ensures 1 <= UTF8ScalarLength(c) <= 4
@@ -37,8 +45,10 @@ function {:axiom} NFC(s: string): string
   ensures IsNFC(NFC(s))
   ensures IsNFC(s) ==> NFC(s) == s
   ensures (|NFC(s)| == 0) <==> (|s| == 0)
+  ensures IsASCII(s) ==> NFC(s) == s
   ensures s == "caf\U{E9}" ==> NFC(s) == "caf\U{E9}"
   ensures s == "cafe\U{301}" ==> NFC(s) == "caf\U{E9}"
+  ensures s == "na\U{EF}ve" ==> NFC(s) == "na\U{EF}ve"
 
 lemma {:axiom} NFCConcatCongruence(left: string, right: string)
   ensures NFC(left + right) == NFC(NFC(left) + NFC(right))

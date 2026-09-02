@@ -164,6 +164,10 @@ enum VerificationReferenceCollector {
         collectExpression(callee, into: &references)
       }
       for argument in arguments { collectExpression(argument.value, into: &references) }
+    case .interpolation(let segments, _):
+      for case .expression(let expression) in segments {
+        collectExpression(expression, into: &references)
+      }
     case .closure(_, let body, _), .quantifier(_, _, _, let body, _):
       collectExpression(body, into: &references)
     case .conditional(let condition, let thenValue, let elseValue, _):

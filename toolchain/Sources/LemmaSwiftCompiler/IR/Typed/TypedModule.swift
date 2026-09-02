@@ -29,18 +29,25 @@ public struct TypedDatatype: Codable, Equatable, Sendable {
   }
 }
 
+/// A raw-value enum's backing value: the integer Swift assigned, or the String literal — for a
+/// String enum, the case name when no literal is written.
+public enum TypedRawValue: Codable, Equatable, Sendable {
+  case integer(Int64)
+  case text(String)
+}
+
 /// One Swift enum case after its associated values have been resolved positionally.
 public struct TypedEnumCase: Codable, Equatable, Sendable {
   public let qualifiedName: String
   public let parameters: [TypedParameter]
   /// The fully resolved raw value, including values Swift synthesizes for omitted literals.
-  public let rawValue: Int64?
+  public let rawValue: TypedRawValue?
   public let span: SourceSpan
 
   public init(
     qualifiedName: String,
     parameters: [TypedParameter],
-    rawValue: Int64? = nil,
+    rawValue: TypedRawValue? = nil,
     span: SourceSpan
   ) {
     self.qualifiedName = qualifiedName

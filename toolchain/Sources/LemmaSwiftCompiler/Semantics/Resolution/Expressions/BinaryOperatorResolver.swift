@@ -96,9 +96,21 @@ extension ExpressionResolver {
       return canonicalTextEquality(
         pair.left, pair.right, negated: isNegatedEquality(node.operation), span: node.span)
     }
-    guard isFaithfullyComparable(pair.left.type, span: node.span) else { return nil }
+    // A comparison against `nil` tests the case alone, so the wrapped type's own equality —
+    // faithful or not — is never applied.
+    guard comparesToNil(pair.left, pair.right)
+      || isFaithfullyComparable(pair.left.type, span: node.span)
+    else {
+      return nil
+    }
     let typedOperator: TypedBinaryOperator = isNegatedEquality(node.operation) ? .notEqual : .equal
     return booleanResult(typedOperator, pair: pair, span: node.span)
+  }
+
+  private func comparesToNil(_ left: TypedExpression, _ right: TypedExpression) -> Bool {
+    if case .nilLiteral = left.kind { return true }
+    if case .nilLiteral = right.kind { return true }
+    return false
   }
 
   private func isIdentityOperator(_ operation: String) -> Bool {
