@@ -6,6 +6,9 @@ struct SemanticTypeResolver {
   let sink: DiagnosticSink
   let nominals: NominalTable
   let namespace: RawDeclarationNamespace
+  /// Whether `String` keys hash the way Dafny compares them is a profile question — Swift
+  /// hashes by canonical equivalence, which only an ASCII domain makes scalar equality.
+  let textProfile: VerificationTextProfile
 
   /// The same type interpretation as `resolveType`, without diagnostics. Analyses of unselected
   /// declarations use this to ask whether a type is demonstrably the same as a selected type;
@@ -37,14 +40,14 @@ struct SemanticTypeResolver {
       guard rawType.children.count == 1,
         let element = resolveTypeIfSupported(
           rawType.children[0], genericParameters: genericParameters, from: symbolID),
-        Self.isHashableModeled(element)
+        isHashableModeled(element)
       else { return nil }
       return .set(element: element)
     case .dictionary:
       guard rawType.children.count == 2,
         let key = resolveTypeIfSupported(
           rawType.children[0], genericParameters: genericParameters, from: symbolID),
-        Self.isHashableModeled(key),
+        isHashableModeled(key),
         let value = resolveTypeIfSupported(
           rawType.children[1], genericParameters: genericParameters, from: symbolID),
         value != .void
@@ -58,10 +61,12 @@ struct SemanticTypeResolver {
   /// The element/key types a Dafny `set`/`map` can faithfully carry: standard-library scalars,
   /// whose synthesised `Hashable` is structural and cannot be redefined by the author. Swift
   /// keys collections on `Hashable`, so admitting a type here is asserting that its hashing
-  /// agrees with structural equality — outside this list, that cannot be known.
-  static func isHashableModeled(_ type: SemanticType) -> Bool {
+  /// agrees with structural equality — outside this list, that cannot be known. `String` hashes
+  /// by canonical equivalence, so it qualifies only under a profile where that is `==`.
+  func isHashableModeled(_ type: SemanticType) -> Bool {
     switch type {
-    case .boolean, .boundedInteger, .string: true
+    case .boolean, .boundedInteger: true
+    case .string: textProfile.admitsEquality
     default: false
     }
   }
@@ -98,12 +103,17 @@ struct SemanticTypeResolver {
   private func requireHashableModeled(
     _ type: SemanticType, role: String, in rawType: RawTypeReference, span: SourceSpan
   ) -> Bool {
-    guard !Self.isHashableModeled(type) else { return true }
+    guard !isHashableModeled(type) else { return true }
+    let reason =
+      type == .string
+      ? "hashes by canonical equivalence, which the \(textProfile.rawValue) text profile does "
+        + "not model"
+      : "hashes with a conformance the model cannot check"
     sink.diagnostic(
       code: "semantic.type.unsupported-hashable",
       message:
         "'\(rawType.spelling)' needs a standard-library scalar \(role) (Bool, Int, UInt8, or "
-        + "String); '\(type.displayName)' hashes with a conformance the model cannot check.",
+        + "String); '\(type.displayName)' \(reason).",
       span: span
     )
     return false

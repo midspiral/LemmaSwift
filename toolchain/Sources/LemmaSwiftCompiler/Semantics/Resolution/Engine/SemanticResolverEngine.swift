@@ -13,14 +13,20 @@ struct SemanticResolverEngine {
   private let structDeclarations: StructDeclarationResolver
   private let enumDeclarations: EnumDeclarationResolver
 
-  init(rawBundle: RawExtractionBundle, defaultModuleName: String?) {
+  init(
+    rawBundle: RawExtractionBundle,
+    defaultModuleName: String?,
+    textProfile: VerificationTextProfile
+  ) {
     let sink = DiagnosticSink()
     let nominals = NominalTable()
     let namespace = RawDeclarationNamespace(in: rawBundle)
-    let types = SemanticTypeResolver(sink: sink, nominals: nominals, namespace: namespace)
+    let types = SemanticTypeResolver(
+      sink: sink, nominals: nominals, namespace: namespace, textProfile: textProfile)
     let callables = CallableTable(namespace: namespace)
     let expressions = ExpressionResolver(
-      sink: sink, types: types, callables: callables, nominals: nominals)
+      sink: sink, types: types, callables: callables, nominals: nominals,
+      textProfile: textProfile)
     self.rawBundle = rawBundle
     self.defaultModuleName = defaultModuleName
     self.sink = sink

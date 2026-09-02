@@ -4,9 +4,16 @@
 
 public struct SemanticResolver: Sendable {
   public let defaultModuleName: String?
+  /// The module's text profile. Resolution admits literals and text operations by it, so the
+  /// same source can be accepted under one profile and refused under another.
+  public let textProfile: VerificationTextProfile
 
-  public init(defaultModuleName: String? = nil) {
+  public init(
+    defaultModuleName: String? = nil,
+    textProfile: VerificationTextProfile = .asciiNoCR
+  ) {
     self.defaultModuleName = defaultModuleName
+    self.textProfile = textProfile
   }
 
   /// Resolves a bundle and always hands back its diagnostics; a nil module means at least
@@ -14,7 +21,8 @@ public struct SemanticResolver: Sendable {
   public func resolve(_ rawBundle: RawExtractionBundle) -> SemanticResolutionResult {
     SemanticResolverEngine(
       rawBundle: rawBundle,
-      defaultModuleName: defaultModuleName
+      defaultModuleName: defaultModuleName,
+      textProfile: textProfile
     ).resolve()
   }
 

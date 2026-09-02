@@ -66,3 +66,27 @@ func profileIdentityIsVersioned() {
   // profile's meaning does.
   #expect(VerificationTextProfile.asciiNoCR.profileIdentity == "ascii-no-cr-1")
 }
+
+@Test
+func utf8BytesParsesExplicitly() throws {
+  let configuration = try parseConfiguration(
+    moduleHeader + "\ntextProfile = \"utf8Bytes\"\n")
+  #expect(configuration.modules.first?.textProfile == .utf8Bytes)
+  #expect(VerificationTextProfile.utf8Bytes.profileIdentity == "utf8-bytes-1")
+}
+
+@Test
+func theRefusalNamesEveryImplementedProfile() {
+  // "utf8" is no longer a staging answer: the rung exists, under its configured spelling.
+  do {
+    _ = try parseConfiguration(moduleHeader + "\ntextProfile = \"utf8\"\n")
+    Issue.record("A misspelled profile must be refused.")
+  } catch let error as WorkspaceError {
+    let message = "\(error)"
+    #expect(message.contains("'asciiNoCR'"))
+    #expect(message.contains("'utf8Bytes'"))
+    #expect(!message.contains("staged"))
+  } catch {
+    Issue.record("Unexpected error type: \(error)")
+  }
+}

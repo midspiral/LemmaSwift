@@ -56,6 +56,7 @@ extension ExpressionResolver {
       let receiver = resolveExpression(base, expected: nil, context: &context)
     {
       if receiver.type == .string {
+        guard requireAffixQueriesAdmitted(member, span: span) else { return nil }
         guard arguments.count == 1, let argument = arguments.first, argument.label == nil,
           let operand = resolveExpression(argument.value, expected: .string, context: &context),
           types.requireType(operand.type, equals: .string, span: operand.span),
@@ -89,7 +90,8 @@ extension ExpressionResolver {
         switch receiver.type {
         case .set(let element): element
         case .sequence(let element):
-          StructuralEquality.verdict(for: element, nominals: nominals).isFaithful ? element : nil
+          StructuralEquality.verdict(for: element, nominals: nominals, textProfile: textProfile)
+            .isFaithful ? element : nil
         default: nil
         }
       if let elementType {

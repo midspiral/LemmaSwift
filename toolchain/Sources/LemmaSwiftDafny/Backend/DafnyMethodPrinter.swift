@@ -704,7 +704,8 @@ struct DafnyMethodPrinter {
         about: name,
         datatypes: datatypeFields,
         datatypeValidityPredicates: datatypeValidityPredicates,
-        integerModel: printer.integerModel
+        integerModel: printer.integerModel,
+        textProfile: printer.textProfile
       ) {
         output += "\(indent)invariant \(obligation)\n"
       }
@@ -713,12 +714,9 @@ struct DafnyMethodPrinter {
   }
 
   private mutating func register(_ type: VerificationType) {
-    if printer.integerModel == .swiftChecked {
-      for integer in DafnyType.integerTypes(in: type, datatypes: datatypeFields) {
-        printer.requirements.require(integer)
-      }
-    }
-    if DafnyType.mentionsOptional(type) { printer.requirements.requireOptional() }
+    printer.requirements.register(
+      type, datatypes: datatypeFields, integerModel: printer.integerModel,
+      textProfile: printer.textProfile)
   }
 }
 

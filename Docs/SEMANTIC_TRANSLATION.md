@@ -385,7 +385,7 @@ inside it. One exhaustive traversal derives every checked-mode obligation:
 | `[T]` | `InInt64(|s|)` and every element's obligation under a quantifier |
 | `T?` | the wrapped obligation guarded by `x.Some?` |
 | struct | every stored field's obligation |
-| `String` | an `Int64` length bound plus the string-model restriction below |
+| `String` | by text profile: `asciiNoCR` — an `Int64` length bound plus the ASCII-without-CR restriction below; `utf8Bytes` — an `Int64` bound on the UTF-8 byte count, and no domain restriction |
 
 Nesting composes. A sequence of structs containing integers receives both its length bound and a
 quantified field bound. Quantifier binders are numbered by depth so nested sequences do not shadow
@@ -433,23 +433,33 @@ backend tests.
 
 ## 6. Strings
 
-Dafny's `string` is a sequence of `char` compared by code points. Swift `String` is a sequence of
-grapheme clusters compared by canonical equivalence. Their equality and count agree on the subset
-LemmaSwift currently admits: ASCII with carriage return excluded.
+Dafny's `string` is a sequence of `char`, one Unicode scalar each under the pinned
+`unicode-char = true`, compared as a sequence. Swift `String` is a sequence of grapheme clusters
+compared by canonical equivalence. Which operations keep their meaning is decided by the module's
+text profile, a named and versioned input to every proof
+([DESIGN_SWIFT_STRINGS.md](../DESIGN_SWIFT_STRINGS.md)).
 
-Every `String` value therefore carries a visible obligation that all elements are below 128 and
-are not CR. CR must be excluded because `"\r\n"` is one Swift `Character` but two Dafny characters;
-admitting it would make `.count` and `|s|` disagree even though both scalars are ASCII.
+Under `asciiNoCR`, equality and count agree with Swift on ASCII with carriage return excluded, so
+every `String` value carries a visible obligation that all elements are below 128 and are not CR.
+CR must be excluded because `"\r\n"` is one Swift `Character` but two Dafny characters; admitting
+it would make `.count` and `|s|` disagree even though both scalars are ASCII. `==` is sequence
+equality, `.count` is `|s|`, and `isEmpty`, `+`, `hasPrefix`, and `hasSuffix` are exact.
 
-String literal construction is deliberately narrower than the value model: bodies and contracts
-admit only ordinary single-line printable ASCII whose Dafny spelling needs no escaping. The
-frontend preserves that exact value, Typed and Verification IR retain a `stringLiteral` node, and
-the backend emits the identical quoted text. Interpolation, escapes, raw or multiline strings,
-control characters, and Unicode remain explicit failures.
+Under `utf8Bytes`, every Swift `String` is admitted and no obligation restricts the domain: a
+Dafny `char` ranges over exactly the scalars a Swift `String` can hold. The profile answers only
+what a scalar sequence determines — `s.unicodeScalars.count` is `|s|`, `s.utf8.count` is a
+prelude `UTF8Length` summing RFC 3629 byte widths per scalar, `isEmpty` is `|s| == 0`, and `+`
+routes through a `ConcatString` that carries the proved additivity lemma for the byte count.
+Swift's `==`, `.count`, `hasPrefix`/`hasSuffix`, and String-keyed sets and dictionaries are
+refused, because canonical equivalence and grapheme segmentation are not determined by the scalar
+sequence. Literals decode through swift-syntax and are spelled back one `\U{...}` escape per
+scalar.
 
-In `swiftChecked`, the obligation also bounds `|s|` to `Int64`; mathematical mode omits that length
-bound. The semantic character restriction applies in both. Standalone Swift `Character` remains
-outside the verified source subset.
+In `swiftChecked`, the obligation also bounds the length to `Int64` — `|s|` under `asciiNoCR`,
+`UTF8Length(s)` under `utf8Bytes`, which bounds `|s|` as well — and concatenation's precondition
+is the combined length's bound, Swift's own trap condition. Mathematical mode omits those bounds;
+the profile's semantic restrictions apply in both. Standalone Swift `Character` remains outside
+the verified source subset.
 
 ## 7. Sequences
 

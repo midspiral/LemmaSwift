@@ -7,6 +7,9 @@ struct ExpressionResolver {
   let types: SemanticTypeResolver
   let callables: CallableTable
   let nominals: NominalTable
+  /// The text model every string rule answers to: which literals are admitted, and whether
+  /// `==`, `.count`, and the affix queries mean in Dafny what they mean in Swift.
+  let textProfile: VerificationTextProfile
 
   /// `expected` is the type context flowing down from the caller. It is what lets an integer
   /// literal adopt a UInt8 parameter's type, and what makes a bare `nil` an error.

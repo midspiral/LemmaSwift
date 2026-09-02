@@ -20,6 +20,13 @@ extension ExpressionResolver {
     // check must precede enum-case and integer-bound lookup, both of which otherwise interpret
     // their base as a concrete metatype without resolving it lexically.
     if rejectGenericMetatypeReference(base, span: span, context: context) { return nil }
+    // `s.utf8.count` and `s.unicodeScalars.count` are text view counts, decided before the
+    // general member walk would try to read `utf8` as a stored property of the receiver.
+    if case .resolved(let viewCount) = resolveTextViewCount(
+      base: base, member: member, span: span, expected: expected, context: &context)
+    {
+      return viewCount
+    }
 
     if !rootedInValue {
       if let enumCase = resolveQualifiedEnumCase(
@@ -152,6 +159,9 @@ extension ExpressionResolver {
         message: "'.\(member)' is available only on sequences, strings, sets, and dictionaries.",
         span: span
       )
+      return nil
+    }
+    guard requireGraphemeCountAdmitted(of: typedBase, member: member, span: span) else {
       return nil
     }
     return TypedExpression(kind: .sequenceCount(typedBase), type: .swiftInt, span: span)

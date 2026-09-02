@@ -78,7 +78,8 @@ enum DafnyType {
     about subject: String,
     datatypes: [String: [VerificationParameter]] = [:],
     datatypeValidityPredicates: [String: String] = [:],
-    integerModel: VerificationIntegerModel
+    integerModel: VerificationIntegerModel,
+    textProfile: VerificationTextProfile
   ) -> [String] {
     integerPositions(
       of: type,
@@ -86,6 +87,7 @@ enum DafnyType {
       datatypes: datatypes,
       datatypeValidityPredicates: datatypeValidityPredicates,
       integerModel: integerModel,
+      textProfile: textProfile,
       depth: 0,
       expandingDatatypes: []
     )
@@ -97,6 +99,7 @@ enum DafnyType {
     datatypes: [String: [VerificationParameter]],
     datatypeValidityPredicates: [String: String],
     integerModel: VerificationIntegerModel,
+    textProfile: VerificationTextProfile,
     depth: Int,
     expandingDatatypes: Set<String>
   ) -> [String] {
@@ -124,6 +127,7 @@ enum DafnyType {
         datatypes: datatypes,
         datatypeValidityPredicates: datatypeValidityPredicates,
         integerModel: integerModel,
+        textProfile: textProfile,
         depth: depth + 1,
         expandingDatatypes: expandingDatatypes
       )
@@ -140,6 +144,7 @@ enum DafnyType {
         datatypes: datatypes,
         datatypeValidityPredicates: datatypeValidityPredicates,
         integerModel: integerModel,
+        textProfile: textProfile,
         depth: depth,
         expandingDatatypes: expandingDatatypes
       ).map { "\(subject).Some? ==> \($0)" }
@@ -165,27 +170,36 @@ enum DafnyType {
           datatypes: datatypes,
           datatypeValidityPredicates: datatypeValidityPredicates,
           integerModel: integerModel,
+          textProfile: textProfile,
           depth: depth,
           expandingDatatypes: nestedExpansion
         )
       }
 
     case .string:
-      // Dafny's `string` is a sequence of characters; Swift's `String` is a sequence of grapheme
-      // clusters compared by canonical equivalence. Those agree exactly on ASCII, so the model is
-      // faithful there and nowhere else — and that restriction is stated as an obligation the
-      // caller must discharge rather than assumed silently. Over ASCII, `count`, scalar count and
-      // code-unit count all coincide, which is what makes `|s|` the right meaning for `.count`.
-      //
-      // Carriage return is excluded, not merely non-ASCII characters. CR-LF is ONE Swift
-      // Character and TWO Dafny chars while both scalars are ASCII, so admitting it would make
-      // `s.count == |s|` false for a string the obligation accepted.
-      let binder = "lemmaIndex\(depth)"
-      let lengthBound = integerModel == .swiftChecked ? ["InInt64(|\(subject)|)"] : []
-      return lengthBound + [
-        "forall \(binder) :: 0 <= \(binder) < |\(subject)| ==> "
-          + "\(subject)[\(binder)] as int < 128 && \(subject)[\(binder)] as int != 13"
-      ]
+      // Dafny's `string` is a sequence of scalars; Swift's `String` is a sequence of grapheme
+      // clusters compared by canonical equivalence. The text profile says which restriction, if
+      // any, makes the model faithful, and it is stated as an obligation the caller must
+      // discharge rather than assumed silently.
+      switch textProfile {
+      case .asciiNoCR:
+        // Over ASCII, `count`, scalar count and code-unit count all coincide, which is what
+        // makes `|s|` the right meaning for `.count`. Carriage return is excluded, not merely
+        // non-ASCII characters: CR-LF is ONE Swift Character and TWO Dafny chars while both
+        // scalars are ASCII, so admitting it would make `s.count == |s|` false for a string the
+        // obligation accepted.
+        let binder = "lemmaIndex\(depth)"
+        let lengthBound = integerModel == .swiftChecked ? ["InInt64(|\(subject)|)"] : []
+        return lengthBound + [
+          "forall \(binder) :: 0 <= \(binder) < |\(subject)| ==> "
+            + "\(subject)[\(binder)] as int < 128 && \(subject)[\(binder)] as int != 13"
+        ]
+      case .utf8Bytes:
+        // Every Swift String is a scalar sequence, so the domain needs no obligation. What
+        // remains is the bound Swift's `Int` puts on `utf8.count` — which, being at least the
+        // scalar count, bounds `|s|` as well.
+        return integerModel == .swiftChecked ? ["InInt64(UTF8Length(\(subject)))"] : []
+      }
 
     case .character:
       // The same ASCII-and-not-CR restriction a string's elements carry, stated about the value.
@@ -201,6 +215,7 @@ enum DafnyType {
         datatypes: datatypes,
         datatypeValidityPredicates: datatypeValidityPredicates,
         integerModel: integerModel,
+        textProfile: textProfile,
         depth: depth + 1,
         expandingDatatypes: expandingDatatypes
       )
@@ -218,6 +233,7 @@ enum DafnyType {
         datatypes: datatypes,
         datatypeValidityPredicates: datatypeValidityPredicates,
         integerModel: integerModel,
+        textProfile: textProfile,
         depth: depth + 1,
         expandingDatatypes: expandingDatatypes
       )
@@ -227,6 +243,7 @@ enum DafnyType {
         datatypes: datatypes,
         datatypeValidityPredicates: datatypeValidityPredicates,
         integerModel: integerModel,
+        textProfile: textProfile,
         depth: depth + 1,
         expandingDatatypes: expandingDatatypes
       )
@@ -249,14 +266,16 @@ enum DafnyType {
     about subject: String,
     datatypes: [String: [VerificationParameter]] = [:],
     datatypeValidityPredicates: [String: String] = [:],
-    integerModel: VerificationIntegerModel
+    integerModel: VerificationIntegerModel,
+    textProfile: VerificationTextProfile
   ) -> [String] {
     let positions = integerPositions(
       of: type,
       about: subject,
       datatypes: datatypes,
       datatypeValidityPredicates: datatypeValidityPredicates,
-      integerModel: integerModel
+      integerModel: integerModel,
+      textProfile: textProfile
     )
     return positions.map { "(\($0))" }
   }
@@ -355,6 +374,17 @@ extension DafnyType {
       }
     case .boolean, .void:
       return []
+    }
+  }
+
+  /// Whether a value of this type carries a string anywhere a bound could be stated about it.
+  static func mentionsString(_ type: VerificationType) -> Bool {
+    switch type {
+    case .string: true
+    case .optional(let wrapped): mentionsString(wrapped)
+    case .sequence(let element), .set(let element): mentionsString(element)
+    case .dictionary(let key, let value): mentionsString(key) || mentionsString(value)
+    case .boolean, .boundedInteger, .genericParameter, .void, .named, .character: false
     }
   }
 

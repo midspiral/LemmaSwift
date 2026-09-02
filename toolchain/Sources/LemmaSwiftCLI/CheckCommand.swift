@@ -115,8 +115,9 @@ enum CheckCommand {
         moduleName: unit.moduleName
       )
     }
-    let typed = try SemanticResolver(defaultModuleName: unit.moduleName)
-      .resolveOrThrow(RawExtractionBundle(files: rawFiles))
+    let typed = try SemanticResolver(
+      defaultModuleName: unit.moduleName, textProfile: unit.textProfile
+    ).resolveOrThrow(RawExtractionBundle(files: rawFiles))
     let lowered = try VerificationLowerer(
       integerModel: unit.integerModel, textProfile: unit.textProfile
     ).lowerOrThrow(typed)

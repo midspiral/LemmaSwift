@@ -144,6 +144,35 @@
       "sourceHash" : "76e4870ee667daf80a4bf2d563c2235d2bbe278532bb3a3433613ed347af0cb2",
       "sourcePath" : "Sources/LemmaSwiftExamples/Parity.swift",
       "textProfile" : "asciiNoCR"
+    },
+    {
+      "contractHash" : "abe8a8f0753aa0740e2e498f1a26a01a683c430c52fffa9cb587367a4567f69c",
+      "declarationSymbolIDs" : [
+        "LemmaSwiftTextExamples::fitsLabelBudget(_:String)",
+        "LemmaSwiftTextExamples::tagged(_:String,_:String)"
+      ],
+      "dependencies" : [
+        {
+          "kind" : "verifiedCallable",
+          "relativeSourcePath" : "LabelBudget.swift",
+          "symbolID" : "LemmaSwiftTextExamples::fitsLabelBudget(_:String)"
+        },
+        {
+          "kind" : "verifiedCallable",
+          "relativeSourcePath" : "LabelBudget.swift",
+          "symbolID" : "LemmaSwiftTextExamples::tagged(_:String,_:String)"
+        }
+      ],
+      "dependencyHash" : "0984e00371dfbff832bedbaf5adf44ee97b3f1d6f0143cb419939a11fe3429a4",
+      "generatedHash" : "214ed9ecb0f4cdd02c1a8664edf425ce3854cf348fab0def6a68ea394c06c2f5",
+      "generatedPath" : "Proofs/LemmaSwiftTextExamples/LabelBudget.dfy.gen",
+      "integerModel" : "mathematical",
+      "moduleName" : "LemmaSwiftTextExamples",
+      "proofHash" : "214ed9ecb0f4cdd02c1a8664edf425ce3854cf348fab0def6a68ea394c06c2f5",
+      "proofPath" : "Proofs/LemmaSwiftTextExamples/LabelBudget.dfy",
+      "sourceHash" : "d5fda19ad1cdf709e1b954c6e0097e483a47c662ab289ccff976aab7d30ed515",
+      "sourcePath" : "Sources/LemmaSwiftTextExamples/LabelBudget.swift",
+      "textProfile" : "utf8Bytes"
     }
   ],
   "modules" : [
@@ -202,6 +231,27 @@
       "supportHash" : "3e60fce26fb85e42935e83a6b15d0da840ff3b1edd4b4445b7100f1a9611e062",
       "supportPath" : "Proofs/LemmaSwiftExamples/__LemmaSwiftSupport.dfy",
       "textProfile" : "asciiNoCR"
+    },
+    {
+      "configHash" : "d69ca9e1c2bc3e3aadd2e435c58e2752e58cde316279e6e1ef3e3a104624fc28",
+      "configPath" : "Proofs/LemmaSwiftTextExamples/dfyconfig.toml",
+      "integerModel" : "mathematical",
+      "moduleName" : "LemmaSwiftTextExamples",
+      "projectInputs" : [
+        "LabelBudget.dfy",
+        "__LemmaSwiftSupport.dfy"
+      ],
+      "sourceInputs" : [
+        {
+          "contractHash" : "abe8a8f0753aa0740e2e498f1a26a01a683c430c52fffa9cb587367a4567f69c",
+          "relativeSourcePath" : "LabelBudget.swift",
+          "sourceHash" : "d5fda19ad1cdf709e1b954c6e0097e483a47c662ab289ccff976aab7d30ed515",
+          "sourcePath" : "Sources/LemmaSwiftTextExamples/LabelBudget.swift"
+        }
+      ],
+      "supportHash" : "92d11bff4913aa46003270e8ef837a59e7d6e8563cd5550c82a3ac92bd3cde16",
+      "supportPath" : "Proofs/LemmaSwiftTextExamples/__LemmaSwiftSupport.dfy",
+      "textProfile" : "utf8Bytes"
     }
   ],
   "schemaVersion" : 4,
