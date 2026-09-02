@@ -146,7 +146,7 @@ struct ConfigurationParser {
         // Wider Unicode profiles are a designed destination, not a hidden default: asking for
         // one by name deserves the staging answer rather than a bare unknown-value error.
         let staging =
-          ["unicode", "grapheme"].contains(spelling)
+          spelling == "unicode"
           ? " Wider text profiles are staged in DESIGN_SWIFT_STRINGS.md and are not"
             + " implemented; today's profiles are \(Self.textProfileSpellings)."
           : ""

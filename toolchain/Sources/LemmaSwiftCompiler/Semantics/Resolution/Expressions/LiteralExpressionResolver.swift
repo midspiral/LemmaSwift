@@ -22,6 +22,7 @@ extension ExpressionResolver {
       )
       return nil
     }
+    if expected == .character { return resolveCharacterLiteral(value, span: span) }
     guard types.requireExpected(.string, expected: expected, span: span) else { return nil }
     return TypedExpression(kind: .stringLiteral(value), type: .string, span: span)
   }

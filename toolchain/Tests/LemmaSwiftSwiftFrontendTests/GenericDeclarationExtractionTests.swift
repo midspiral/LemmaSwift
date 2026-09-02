@@ -139,12 +139,14 @@ func actualAndQualifiedUnsupportedTypesRemainIneligible() throws {
   )
 
   let expectedCodes: [String: Set<String>] = [
-    "actualCharacter": ["eligibility.type.character"],
+    // `Character` is admitted since the grapheme text profile: whether it has verified semantics
+    // is the profile's decision, made at type resolution where the diagnostic names the profile.
+    "actualCharacter": [],
     "actualUUID": ["eligibility.type.uuid"],
     // Dictionaries are admitted since collections Stage 1: no eligibility issue, and an
     // unsupported spelling now fails at type resolution instead.
     "actualDictionary": [],
-    "qualified": ["eligibility.type.character", "eligibility.type.uuid"],
+    "qualified": ["eligibility.type.uuid"],
   ]
   for (name, codes) in expectedCodes {
     let declaration = try #require(file.declarations.first { $0.name == name })

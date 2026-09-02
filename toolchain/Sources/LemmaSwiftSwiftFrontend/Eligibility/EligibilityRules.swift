@@ -87,7 +87,9 @@ enum EligibilityRules {
   ) -> [RawEligibilityIssue] {
     // `String` is admitted over ASCII; the backend states that restriction as an
     // obligation. `Character` still is not: a grapheme cluster has no faithful Dafny value.
-    let unsupportedTypes = ["Character", "UUID"]
+    // `Character` is not refused here: whether it has verified semantics is the text profile's
+    // decision, made in the resolver, where the diagnostic can name the profile.
+    let unsupportedTypes = ["UUID"]
     var issues: [RawEligibilityIssue] = []
     for unsupportedType in unsupportedTypes
     where types.contains(where: {

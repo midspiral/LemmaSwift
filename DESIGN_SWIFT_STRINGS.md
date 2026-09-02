@@ -1,7 +1,8 @@
 # Swift `String` verification design
 
 Status: **authoritative map for text support.** Stages 0–2 (#19, #21), the second rung
-`utf8-bytes-1`, and the third rung `unicode-nfc-1` are implemented; this document records what is proved today, the profile family
+`utf8-bytes-1`, the third rung `unicode-nfc-1`, and the fourth rung `grapheme-1` are
+implemented; this document records what is proved today, the profile family
 that "strings of various kinds" lands as, and the decisions taken and open. Acceptance rules remain normative in
 [SUBSET.md](Docs/SUBSET.md); lowering remains normative in
 [SEMANTIC_TRANSLATION.md](Docs/SEMANTIC_TRANSLATION.md).
@@ -143,13 +144,13 @@ determine the Swift answer?
 | `hasPrefix`, `hasSuffix` | — | **refused**: Swift decides them by canonical equivalence |
 | `Character`, ordering, indexing, interpolation | — | refused, as before |
 
-Two of the forbidden shortcuts in section 9 are exactly what this rung does *not* do: byte
+Two of the forbidden shortcuts in section 10 are exactly what this rung does *not* do: byte
 equality is never offered as Swift equality, and no count is offered as `.count`. Each refusal
 names the view counts as the admitted alternative. The view counts are admitted under
 `ascii-no-cr-1` too, where both are `|s|`.
 
 Evidence: the length function, its additivity lemma, and the checked concatenation are proved by
-real Dafny in the suite; a differential test spells the adversarial fixtures of section 9 —
+real Dafny in the suite; a differential test spells the adversarial fixtures of section 10 —
 composed and decomposed accents, Hangul, combining-only text, CR-LF, a ZWJ family, a flag, a
 variation selector, an astral scalar, the four encoding-width boundaries — takes the expected
 byte and scalar counts from the pinned Swift toolchain at test time, and has Dafny prove the
@@ -224,7 +225,60 @@ Evidence:
 [`NormalizationConformanceTests.swift`](toolchain/Tests/LemmaSwiftUnicodeTests/NormalizationConformanceTests.swift),
 [`TextProfileUnicodeNFCEndToEndTests.swift`](toolchain/Tests/LemmaSwiftEndToEndTests/TextProfileUnicodeNFCEndToEndTests.swift).
 
-## 7. The ladder: profiles to come
+## 7. The fourth profile: `grapheme-1`
+
+```text
+StringDomain(s) := true
+a == b          := NFC(a) == NFC(b)
+s.count         := |Clusters(s)|
+Character       := a string s with |Clusters(s)| == 1
+```
+
+`unicode-nfc-1` plus segmentation. Swift's `.count` counts extended grapheme clusters, a
+`Character` is one, and `hasPrefix`/`hasSuffix` compare Characters — so all three rest on a second
+trusted summary, built exactly like the first:
+
+- `LemmaSwiftUnicode` gains a UAX #29 implementation (rules GB1–GB13 and GB999 of Unicode 16.0,
+  including GB9c Indic conjuncts and GB11 emoji ZWJ sequences) over tables generated from
+  `GraphemeBreakProperty.txt`, `emoji-data.txt`, and `DerivedCoreProperties.txt`, with digests
+  and a fingerprint compiled in.
+- Evidence: every line of `GraphemeBreakTest.txt` is checked, clusters are checked to partition
+  the text, and the pinned Swift is the second oracle — `Array(String)` must segment the whole
+  corpus identically, and it does (Swift 6.1.2 implements GB9c; probed and confirmed on the
+  corpus).
+- Dafny never segments. `Clusters` is a `function {:axiom}` whose postconditions are the shape
+  of any segmentation — every cluster non-empty, `Flatten(Clusters(s)) == s`, empty iff empty —
+  plus the clusters of every literal the module spells, one axiom each. Everything else is
+  **defined, not assumed**: `GraphemeCount(s) == |Clusters(s)|`, bounded by `|s|` through a proved
+  lemma; `HasPrefix`/`HasSuffix` compare clusters pairwise by `NFC`, which is how Swift compares
+  Characters; `Character` is a Dafny `string` carrying `|Clusters(c)| == 1`.
+- The header names both trusts and both fingerprints; the identity carries them.
+
+| Operation | Dafny meaning | Status |
+|---|---|---|
+| `s.count` | `GraphemeCount(s)` | exact, relative to the trusted summary |
+| `Character` (type, literal, `==`) | `string` with `\|Clusters(c)\| == 1`; literal admitted when it is one cluster; `==` by normal form | exact |
+| `hasPrefix`, `hasSuffix` | cluster-wise normal-form comparison | exact — `"x\u{300}\u{301}".hasPrefix("x\u{300}")` is proved **false**, as Swift says |
+| `==`, counts, `isEmpty`, `+`, literals | as `unicode-nfc-1` | exact |
+| `(a + b).count == a.count + b.count` | — | **refuted** by Dafny, never assumed: a join may merge clusters |
+| `Set<String>`, `[String: V]`, `contains` on `[String]` | — | refused, as before |
+| `String.Index`, `first`, iteration, slicing | — | the next rung |
+
+Evidence: real Dafny proves the counts Swift's runtime reports on the adversarial fixtures
+(CR-LF, ZWJ family, two flags and a lone third indicator, a Devanagari conjunct, Hangul jamo,
+Thai spacing mark, a ZWJ between letters, heart with variation selector), the affix cases above,
+Character equality, and the checked bound on `.count`; and refutes count additivity and an
+unrelated prefix. The `examples/` workspace carries a `grapheme` module (`DisplayBudget.swift`).
+
+Implementation anchors:
+[`GraphemeSegmentation.swift`](toolchain/Sources/LemmaSwiftUnicode/GraphemeSegmentation.swift),
+[`SegmentationTables.swift`](toolchain/Sources/LemmaSwiftUnicode/SegmentationTables.swift),
+[`DafnySegmentationPrelude.swift`](toolchain/Sources/LemmaSwiftDafny/Backend/DafnySegmentationPrelude.swift).
+Evidence:
+[`GraphemeBreakConformanceTests.swift`](toolchain/Tests/LemmaSwiftUnicodeTests/GraphemeBreakConformanceTests.swift),
+[`TextProfileGraphemeEndToEndTests.swift`](toolchain/Tests/LemmaSwiftEndToEndTests/TextProfileGraphemeEndToEndTests.swift).
+
+## 8. The ladder: profiles to come
 
 | Rung | Domain and semantics | Evidence gate |
 |---|---|---|
@@ -232,7 +286,7 @@ Evidence:
 | **Stage 3 — the boundary** (cross-cutting, not a profile) | how unverified `String` enters a verified kernel | see the decision log below |
 | `utf8-bytes-1` — **shipped** | every String as its scalar sequence; claims are scalar and UTF-8 byte counts — never Swift equality or count | done: proved length model and additivity, Swift-differential fixtures, refutation test (section 5) |
 | `unicode-nfc-1` — **shipped** | scalar sequences; equality = canonical equivalence through a trusted, versioned NFC summary | done: UAX #15 `NormalizationTest.txt` conformance, Swift-`==` differential on the corpus, real-Dafny proofs and refutations (section 6) |
-| `grapheme` | adds `Character` and `.count` via pinned extended-grapheme segmentation | UAX #29 `GraphemeBreakTest.txt` conformance; clusters partition text and flatten back to canonically equivalent text |
+| `grapheme-1` — **shipped** | adds `Character`, `.count`, and the affix queries via a trusted, versioned segmentation summary | done: UAX #29 `GraphemeBreakTest.txt` conformance, partition check, Swift-segmentation differential, real-Dafny proofs and refutations (section 7) |
 | indexing and higher APIs | `String.Index`, views, slicing/mutation, casing, trimming, interpolation, hashing, String-backed raw enums | per-API preservation proof and Swift differential corpus |
 
 A smaller grapheme-stable repertoire may be admitted before full Unicode, but only as a distinct
@@ -240,7 +294,7 @@ versioned profile whose language is closed under every admitted constructor and 
 excluding combining marks alone is insufficient because CR-LF, ZWJ sequences, regional
 indicators, Hangul, and boundary-sensitive concatenation remain.
 
-## 8. Demand evidence from the case studies
+## 9. Demand evidence from the case studies
 
 Which rung pays is an empirical question the case studies already answer:
 
@@ -256,7 +310,7 @@ Which rung pays is an empirical question the case studies already answer:
 - **LemmaScript parity**: the profile machinery and each rung's model are language-agnostic from
   the Typed IR down; the design should stay backportable, as with the `_pure` slot emission.
 
-## 9. Required properties
+## 10. Required properties
 
 Every profile, present and future, must satisfy:
 
@@ -281,7 +335,7 @@ values; UTF-8 byte equality as Swift equality; `.count` as byte or scalar length
 input stays normalized after concatenation; silently trusting Foundation, ICU, Swift, or current
 Unicode tables.
 
-## 10. Decision log
+## 11. Decision log
 
 **Decided — no generated runtime guards** (namin, 2026-08-30, #23). A generated admission check
 would be the toolchain's first executable artifact: the tool is verification-only, and a runtime
@@ -328,6 +382,13 @@ so the tables are generated from UCD 16.0.0 and the Swift-`==` differential on t
 corpus is what shows the two agree. A toolchain bump that changes Unicode version must
 regenerate the tables, and the differential is the test that would catch a mismatch.
 
+**Decided — `Character` is a one-cluster string** (2026-09-02). Dafny's `char` is a scalar and a
+Swift `Character` is a cluster of any length, so `Character` lowers to `string` carrying
+`|Clusters(c)| == 1`, admitted only under `grapheme`; a literal in Character position is checked
+to be one cluster by the same segmentation summary that later spells it. `hasPrefix` and
+`hasSuffix` were confirmed to be Character-wise, not normal-form-prefix — the two differ on
+`"x\u{300}\u{301}"` — which is why they arrive with this rung and not the previous one.
+
 **Decided — the boundary question does not arise for `utf8-bytes`** (2026-09-02). Stage 3 asks
 how a caller's premise is discharged; this rung has none. The wrapper-or-trust choice therefore
 stays a choice for the profiles that carry a premise (`ascii-no-cr-1` today, `unicode-nfc`
@@ -336,8 +397,9 @@ later), decided once for those, unchanged by this rung.
 **Open:**
 
 - Wrapper type or stamped trust (above).
-- Which rung next: `grapheme` is what finally returns `.count`, `Character`, and the affix
-  queries, on the same trusted-summary pattern with UAX #29.
+- Which rung next: indexing and the higher APIs — `String.Index`, `first`/`last`, iteration,
+  slicing, casing, interpolation, String-backed raw enums — each with its own preservation proof
+  and Swift differential, on the cluster model this rung established.
 
 Primary references: [Swift Strings and Characters](https://docs.swift.org/swift-book/documentation/the-swift-programming-language/stringsandcharacters/),
 [Dafny 4.11 strings and characters](https://dafny.org/v4.11.0/Compilation/StringsAndChars),

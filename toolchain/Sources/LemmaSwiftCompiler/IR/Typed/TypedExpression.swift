@@ -37,6 +37,8 @@ public enum TypedTextOperation: String, Codable, Equatable, Sendable {
   /// Swift's `==`/`!=` on strings under a normalizing profile: equality of NFC normal forms.
   case canonicalEqual
   case canonicalNotEqual
+  /// `s.count` under a segmenting profile: the number of extended grapheme clusters.
+  case graphemeCount
 }
 
 /// Which way a quantifier ranges. Case names are the on-disk spelling.

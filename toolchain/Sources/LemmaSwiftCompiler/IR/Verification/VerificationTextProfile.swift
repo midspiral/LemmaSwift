@@ -28,6 +28,13 @@ public enum VerificationTextProfile: String, Codable, CaseIterable, Equatable, S
   /// segmentation, which this rung does not model.
   case unicodeNFC
 
+  /// `unicodeNFC` plus segmentation: `.count`, `Character`, and the affix queries are extended
+  /// grapheme clusters, through a second trusted summary — the toolchain's UAX #29
+  /// implementation over the same pinned tables, conformance-tested and checked against the
+  /// pinned Swift's own segmentation — whose per-literal clusters reach Dafny as axioms of an
+  /// opaque `Clusters` function. String keys stay refused.
+  case grapheme
+
   /// The versioned identity stamped into headers, manifests, and freshness hashes. The suffix
   /// moves when the profile's admitted domain or operations change meaning; the NFC identity
   /// also carries the Unicode tables it trusted, so a table change invalidates old proofs.
@@ -37,6 +44,9 @@ public enum VerificationTextProfile: String, Codable, CaseIterable, Equatable, S
     case .utf8Bytes: "utf8-bytes-1"
     case .unicodeNFC:
       "unicode-nfc-1+ucd\(UnicodeTables.version)-\(UnicodeTables.fingerprint.prefix(12))"
+    case .grapheme:
+      "grapheme-1+ucd\(UnicodeTables.version)-\(UnicodeTables.fingerprint.prefix(8))"
+        + "-\(UnicodeTables.segmentationFingerprint.prefix(8))"
     }
   }
 
@@ -53,8 +63,33 @@ public enum VerificationTextProfile: String, Codable, CaseIterable, Equatable, S
         + "a TRUSTED normalization summary (Unicode \(UnicodeTables.version) tables "
         + "\(UnicodeTables.fingerprint.prefix(12)), UAX #15 conformance-tested); grapheme count "
         + "and affix queries are refused; no caller premise"
+    case .grapheme:
+      "text modelled as its Unicode scalar sequence; equality is canonical equivalence and "
+        + "count, Character, and affix queries are extended grapheme clusters, both through "
+        + "TRUSTED summaries (Unicode \(UnicodeTables.version) tables "
+        + "\(UnicodeTables.fingerprint.prefix(8))/\(UnicodeTables.segmentationFingerprint.prefix(8)), "
+        + "UAX #15 and UAX #29 conformance-tested); no caller premise"
     }
   }
+}
+
+/// How `.count` on a string is modelled under a profile.
+public enum TextCountModel: Equatable, Sendable {
+  /// `|s|`: every admitted scalar is its own grapheme cluster.
+  case scalarSequence
+  /// `GraphemeCount(s)`, through the opaque, trusted `Clusters` summary.
+  case segmentation
+  /// The profile cannot decide Swift's `.count`, so it is refused.
+  case unavailable
+}
+
+/// How `hasPrefix`/`hasSuffix` are modelled under a profile. Swift decides them Character by
+/// Character under canonical equivalence — `"x\u{300}\u{301}"` does not have the prefix
+/// `"x\u{300}"` — so they need segmentation wherever a scalar is not its own cluster.
+public enum TextAffixModel: Equatable, Sendable {
+  case sequence
+  case segmentation
+  case unavailable
 }
 
 /// How Swift's `==` on strings is modelled under a profile.
@@ -74,7 +109,7 @@ extension VerificationTextProfile {
   public func admitsLiteral(_ value: String) -> Bool {
     switch self {
     case .asciiNoCR: ASCII.isTextDomainValue(value)
-    case .utf8Bytes, .unicodeNFC: true
+    case .utf8Bytes, .unicodeNFC, .grapheme: true
     }
   }
 
@@ -84,26 +119,34 @@ extension VerificationTextProfile {
     switch self {
     case .asciiNoCR: .sequence
     case .utf8Bytes: .unavailable
-    case .unicodeNFC: .canonicalNormalization
+    case .unicodeNFC, .grapheme: .canonicalNormalization
     }
   }
 
-  /// Whether `|s|` is Swift's `.count`, which counts grapheme clusters. Only a domain where every
-  /// scalar is its own cluster makes that exact.
-  public var admitsGraphemeCount: Bool {
+  /// What `.count` on a string means here: Swift counts grapheme clusters.
+  public var textCount: TextCountModel {
     switch self {
-    case .asciiNoCR: true
-    case .utf8Bytes, .unicodeNFC: false
+    case .asciiNoCR: .scalarSequence
+    case .utf8Bytes, .unicodeNFC: .unavailable
+    case .grapheme: .segmentation
     }
   }
 
-  /// Whether `hasPrefix`/`hasSuffix` may be modelled as sequence affix tests. Swift decides them
-  /// Character by Character under canonical equivalence — `"x\u{300}\u{301}"` does not have the
-  /// prefix `"x\u{300}"` — so they need segmentation, not only equality.
-  public var admitsAffixQueries: Bool {
+  /// What `hasPrefix`/`hasSuffix` mean here.
+  public var affixQueries: TextAffixModel {
     switch self {
-    case .asciiNoCR: true
-    case .utf8Bytes, .unicodeNFC: false
+    case .asciiNoCR: .sequence
+    case .utf8Bytes, .unicodeNFC: .unavailable
+    case .grapheme: .segmentation
+    }
+  }
+
+  /// Whether `Character` is a type here: one extended grapheme cluster, which only a profile
+  /// that models segmentation can describe.
+  public var admitsCharacter: Bool {
+    switch self {
+    case .asciiNoCR, .utf8Bytes, .unicodeNFC: false
+    case .grapheme: true
     }
   }
 
@@ -112,7 +155,7 @@ extension VerificationTextProfile {
   public var isScalarModel: Bool {
     switch self {
     case .asciiNoCR: false
-    case .utf8Bytes, .unicodeNFC: true
+    case .utf8Bytes, .unicodeNFC, .grapheme: true
     }
   }
 }

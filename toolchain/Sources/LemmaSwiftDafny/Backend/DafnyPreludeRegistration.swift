@@ -21,6 +21,7 @@ extension DafnyPreludeRequirements {
         requireUTF8Length()
       }
     }
+    if textProfile == .grapheme, DafnyType.mentionsCharacter(type) { requireSegmentation() }
     if DafnyType.mentionsOptional(type) { requireOptional() }
   }
 }

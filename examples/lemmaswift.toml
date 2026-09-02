@@ -19,3 +19,10 @@ sourceRoot = "Sources/LemmaSwiftNFCExamples"
 proofRoot = "Proofs/LemmaSwiftNFCExamples"
 integerModel = "mathematical"
 textProfile = "unicodeNFC"
+
+[[modules]]
+name = "LemmaSwiftGraphemeExamples"
+sourceRoot = "Sources/LemmaSwiftGraphemeExamples"
+proofRoot = "Proofs/LemmaSwiftGraphemeExamples"
+integerModel = "mathematical"
+textProfile = "grapheme"

@@ -11,6 +11,9 @@ enum DafnyTextPrelude {
     if requirements.needsCanonicalNormalization {
       output += DafnyNormalizationPrelude.render(literals: requirements.normalizedLiterals)
     }
+    if requirements.needsSegmentation {
+      output += DafnySegmentationPrelude.render(literals: requirements.clusteredLiterals)
+    }
     if requirements.needsScalarTextConcat {
       output += concatString(
         checked: requirements.scalarTextConcatIsChecked,

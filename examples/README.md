@@ -30,7 +30,7 @@ toolchain/.build/debug/lemmaswift check --config examples/lemmaswift.toml
 
 `Sources/LemmaSwiftExamples` is the program source; `Sources/LemmaSwiftTextExamples` is a
 second module selecting the `utf8Bytes` text profile, and `Sources/LemmaSwiftNFCExamples` a
-third selecting `unicodeNFC`, so the workspace exercises every profile through the same
-regeneration gate. Files below `Proofs` are generated as
+third selecting `unicodeNFC`, and `Sources/LemmaSwiftGraphemeExamples` a fourth selecting
+`grapheme`, so the workspace exercises every profile through the same regeneration gate. Files below `Proofs` are generated as
 additions-only proof workspaces: do not edit `.dfy.gen`; place any necessary proof additions in the
 matching `.dfy` file.

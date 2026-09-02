@@ -144,6 +144,7 @@ public enum VerificationTextOperation: String, Codable, Equatable, Sendable {
   case unicodeScalarCount
   case canonicalEqual
   case canonicalNotEqual
+  case graphemeCount
 }
 
 public struct VerificationDictionaryEntry: Codable, Equatable, Sendable {

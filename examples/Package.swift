@@ -7,11 +7,13 @@ let package = Package(
     .library(name: "LemmaSwiftExamples", targets: ["LemmaSwiftExamples"]),
     .library(name: "LemmaSwiftTextExamples", targets: ["LemmaSwiftTextExamples"]),
     .library(name: "LemmaSwiftNFCExamples", targets: ["LemmaSwiftNFCExamples"]),
+    .library(name: "LemmaSwiftGraphemeExamples", targets: ["LemmaSwiftGraphemeExamples"]),
   ],
   targets: [
     .target(name: "LemmaSwiftExamples"),
     .target(name: "LemmaSwiftTextExamples"),
     .target(name: "LemmaSwiftNFCExamples"),
+    .target(name: "LemmaSwiftGraphemeExamples"),
   ],
   swiftLanguageModes: [.v6]
 )
