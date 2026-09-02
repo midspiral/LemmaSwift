@@ -8,6 +8,7 @@ let package = Package(
   products: [
     .library(name: "LemmaSwiftCompiler", targets: ["LemmaSwiftCompiler"]),
     .library(name: "LemmaSwiftHashing", targets: ["LemmaSwiftHashing"]),
+    .library(name: "LemmaSwiftUnicode", targets: ["LemmaSwiftUnicode"]),
     .library(name: "LemmaSwiftSwiftFrontend", targets: ["LemmaSwiftSwiftFrontend"]),
     .library(name: "LemmaSwiftDafny", targets: ["LemmaSwiftDafny"]),
     .library(name: "LemmaSwiftWorkspace", targets: ["LemmaSwiftWorkspace"]),
@@ -24,7 +25,8 @@ let package = Package(
     ),
   ],
   targets: [
-    .target(name: "LemmaSwiftCompiler"),
+    .target(name: "LemmaSwiftUnicode"),
+    .target(name: "LemmaSwiftCompiler", dependencies: ["LemmaSwiftUnicode"]),
     .target(
       name: "LemmaSwiftHashing",
       dependencies: [.product(name: "Crypto", package: "swift-crypto")]
@@ -43,7 +45,7 @@ let package = Package(
     ),
     .target(
       name: "LemmaSwiftDafny",
-      dependencies: ["LemmaSwiftCompiler"]
+      dependencies: ["LemmaSwiftCompiler", "LemmaSwiftUnicode"]
     ),
     .target(
       name: "LemmaSwiftWorkspace",
@@ -67,6 +69,11 @@ let package = Package(
       dependencies: ["LemmaSwiftHashing"]
     ),
     .testTarget(
+      name: "LemmaSwiftUnicodeTests",
+      dependencies: ["LemmaSwiftUnicode"],
+      resources: [.copy("Fixtures")]
+    ),
+    .testTarget(
       name: "LemmaSwiftSwiftFrontendTests",
       dependencies: ["LemmaSwiftCompiler", "LemmaSwiftSwiftFrontend"]
     ),
@@ -85,6 +92,7 @@ let package = Package(
         "LemmaSwiftCompiler",
         "LemmaSwiftDafny",
         "LemmaSwiftSwiftFrontend",
+        "LemmaSwiftUnicode",
         "LemmaSwiftWorkspace",
       ]
     ),

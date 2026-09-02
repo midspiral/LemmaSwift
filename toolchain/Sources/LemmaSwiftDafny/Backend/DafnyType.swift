@@ -194,7 +194,7 @@ enum DafnyType {
           "forall \(binder) :: 0 <= \(binder) < |\(subject)| ==> "
             + "\(subject)[\(binder)] as int < 128 && \(subject)[\(binder)] as int != 13"
         ]
-      case .utf8Bytes:
+      case .utf8Bytes, .unicodeNFC:
         // Every Swift String is a scalar sequence, so the domain needs no obligation. What
         // remains is the bound Swift's `Int` puts on `utf8.count` — which, being at least the
         // scalar count, bounds `|s|` as well.

@@ -34,6 +34,9 @@ public enum TypedTextOperation: String, Codable, Equatable, Sendable {
   case utf8Count
   /// `s.unicodeScalars.count`: `|s|` in every profile, since a Dafny `char` is one scalar.
   case unicodeScalarCount
+  /// Swift's `==`/`!=` on strings under a normalizing profile: equality of NFC normal forms.
+  case canonicalEqual
+  case canonicalNotEqual
 }
 
 /// Which way a quantifier ranges. Case names are the on-disk spelling.

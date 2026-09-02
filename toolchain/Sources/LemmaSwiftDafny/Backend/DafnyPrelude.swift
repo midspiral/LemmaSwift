@@ -21,12 +21,24 @@ struct DafnyPreludeRequirements {
   private(set) var needsUTF8Length = false
   private(set) var needsScalarTextConcat = false
   private(set) var scalarTextConcatIsChecked = false
+  /// The unicodeNFC profile's trusted normalization summary: the opaque `NFC` function, and the
+  /// normal form of every literal the module spells, each an axiom of that function. Keyed by
+  /// the literal's Dafny spelling, never by its Swift value: Swift's own `String` equality is
+  /// canonical equivalence, so a value-keyed table would merge exactly the two spellings whose
+  /// difference this profile exists to model.
+  private(set) var needsCanonicalNormalization = false
+  private(set) var normalizedLiterals: [String: String] = [:]
   mutating func requireOptional() { needsOptional = true }
   mutating func requireCheckedTextConcat() {
     needsCheckedTextConcat = true
     integerTypes.insert(DafnyIntegerType(bits: 64, isSigned: true))
   }
   mutating func requireUTF8Length() { needsUTF8Length = true }
+  mutating func requireCanonicalNormalization() { needsCanonicalNormalization = true }
+  mutating func requireNormalizedLiteral(spelling: String, normalFormSpelling: String) {
+    needsCanonicalNormalization = true
+    normalizedLiterals[spelling] = normalFormSpelling
+  }
   mutating func requireScalarTextConcat(checked: Bool) {
     needsUTF8Length = true
     needsScalarTextConcat = true
@@ -50,7 +62,7 @@ struct DafnyPreludeRequirements {
 
   var isEmpty: Bool {
     integerTypes.isEmpty && checkedOperators.isEmpty && !needsOptional && !needsCheckedTextConcat
-      && !needsUTF8Length && !needsScalarTextConcat
+      && !needsUTF8Length && !needsScalarTextConcat && !needsCanonicalNormalization
       && !needsTruncatingDivision && !needsTruncatingRemainder
   }
 
@@ -65,6 +77,7 @@ struct DafnyPreludeRequirements {
     if needsUTF8Length {
       names.formUnion(["UTF8ScalarLength", "UTF8Length", "UTF8LengthAdditive"])
     }
+    if needsCanonicalNormalization { names.formUnion(["NFC", "IsNFC", "NFCConcatCongruence"]) }
     for type in integerTypes {
       names.formUnion(["\(type.name)Min", "\(type.name)Max", "In\(type.name)"])
     }

@@ -146,8 +146,7 @@ struct SpecificationLexer {
       }
 
       if byte == ascii("\\") {
-        let escapedByte = try lexStringEscape()
-        value.append(escapedByte)
+        value += try lexStringEscape()
       } else {
         value.append(byte)
       }
@@ -156,25 +155,17 @@ struct SpecificationLexer {
     throw SpecificationParseError(message: "Unterminated string literal", utf8Offset: start)
   }
 
-  /// The byte an escape sequence stands for. Called with the cursor just past the
-  /// backslash, and leaves it just past the escaped byte.
-  private mutating func lexStringEscape() throws -> UInt8 {
+  /// The bytes an escape sequence stands for. Called with the cursor just past the
+  /// backslash, and leaves it just past the escape.
+  private mutating func lexStringEscape() throws -> [UInt8] {
     guard index < bytes.count else {
       throw SpecificationParseError(message: "Unterminated string escape", utf8Offset: index)
     }
-    let escaped = bytes[index]
-    index += 1
-
-    // Escape byte -> the byte it stands for: n, r, t, backslash, double quote.
-    switch escaped {
-    case 110: return 10
-    case 114: return 13
-    case 116: return 9
-    case 92: return 92
-    case 34: return 34
-    default:
-      throw SpecificationParseError(message: "Unsupported string escape", utf8Offset: index - 1)
+    guard let escape = SpecificationEscapes.decode(bytes[index...]) else {
+      throw SpecificationParseError(message: "Unsupported string escape", utf8Offset: index)
     }
+    index += escape.consumed
+    return escape.utf8
   }
 
   private mutating func skipWhitespace() {

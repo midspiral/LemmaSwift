@@ -90,3 +90,13 @@ func theRefusalNamesEveryImplementedProfile() {
     Issue.record("Unexpected error type: \(error)")
   }
 }
+
+@Test
+func unicodeNFCParsesAndNamesTheTablesItTrusts() throws {
+  let configuration = try parseConfiguration(
+    moduleHeader + "\ntextProfile = \"unicodeNFC\"\n")
+  #expect(configuration.modules.first?.textProfile == .unicodeNFC)
+  // The identity carries the Unicode version and table fingerprint, so a table change flips
+  // freshness stale rather than silently re-meaning `==`.
+  #expect(VerificationTextProfile.unicodeNFC.profileIdentity.hasPrefix("unicode-nfc-1+ucd16.0.0-"))
+}

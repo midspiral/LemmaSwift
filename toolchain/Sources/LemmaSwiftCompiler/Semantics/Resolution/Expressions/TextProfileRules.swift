@@ -74,3 +74,18 @@ extension ExpressionResolver {
     return false
   }
 }
+
+extension ExpressionResolver {
+  /// `a == b` on strings where the profile decides equality by normal form. A distinct node
+  /// rather than a `.binary(.equal)`: the backend spells it through `NFC`, and nothing
+  /// downstream may mistake it for the sequence comparison it is not.
+  func canonicalTextEquality(
+    _ left: TypedExpression, _ right: TypedExpression, negated: Bool, span: SourceSpan
+  ) -> TypedExpression {
+    TypedExpression(
+      kind: .text(negated ? .canonicalNotEqual : .canonicalEqual, operands: [left, right]),
+      type: .boolean,
+      span: span
+    )
+  }
+}

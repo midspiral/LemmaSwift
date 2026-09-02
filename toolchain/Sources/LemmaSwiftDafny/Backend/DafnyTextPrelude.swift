@@ -8,8 +8,13 @@ enum DafnyTextPrelude {
   static func render(_ requirements: DafnyPreludeRequirements) -> String {
     var output = ""
     if requirements.needsUTF8Length { output += utf8Length }
+    if requirements.needsCanonicalNormalization {
+      output += DafnyNormalizationPrelude.render(literals: requirements.normalizedLiterals)
+    }
     if requirements.needsScalarTextConcat {
-      output += concatString(checked: requirements.scalarTextConcatIsChecked)
+      output += concatString(
+        checked: requirements.scalarTextConcatIsChecked,
+        normalizing: requirements.needsCanonicalNormalization)
     }
     return output
   }
@@ -48,8 +53,9 @@ enum DafnyTextPrelude {
 
   /// Concatenation is sequence `+`, wrapped so every use carries the additivity lemma — Dafny
   /// does not unfold a recursive length across `+` on its own. Under `swiftChecked` the
-  /// precondition is Swift's own trap condition: the combined byte count must fit `Int`.
-  private static func concatString(checked: Bool) -> String {
+  /// precondition is Swift's own trap condition: the combined byte count must fit `Int`. A
+  /// normalizing profile also hands every join the congruence of canonical equivalence.
+  private static func concatString(checked: Bool, normalizing: Bool) -> String {
     var output = "function ConcatString(left: string, right: string): string\n"
     if checked {
       output += "  requires InInt64(UTF8Length(left) + UTF8Length(right))\n"
@@ -57,7 +63,12 @@ enum DafnyTextPrelude {
     output +=
       "  ensures UTF8Length(ConcatString(left, right)) == UTF8Length(left) + UTF8Length(right)\n"
     output += "  ensures |ConcatString(left, right)| == |left| + |right|\n"
-    output += "{\n  UTF8LengthAdditive(left, right);\n  left + right\n}\n\n"
+    if normalizing {
+      output += "  ensures NFC(ConcatString(left, right)) == NFC(NFC(left) + NFC(right))\n"
+    }
+    output += "{\n  UTF8LengthAdditive(left, right);\n"
+    if normalizing { output += "  NFCConcatCongruence(left, right);\n" }
+    output += "  left + right\n}\n\n"
     return output
   }
 }

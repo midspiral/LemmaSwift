@@ -142,6 +142,8 @@ public enum VerificationTextOperation: String, Codable, Equatable, Sendable {
   case hasSuffix
   case utf8Count
   case unicodeScalarCount
+  case canonicalEqual
+  case canonicalNotEqual
 }
 
 public struct VerificationDictionaryEntry: Codable, Equatable, Sendable {

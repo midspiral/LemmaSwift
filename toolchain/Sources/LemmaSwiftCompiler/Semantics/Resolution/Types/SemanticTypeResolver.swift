@@ -66,7 +66,7 @@ struct SemanticTypeResolver {
   func isHashableModeled(_ type: SemanticType) -> Bool {
     switch type {
     case .boolean, .boundedInteger: true
-    case .string: textProfile.admitsEquality
+    case .string: textProfile.stringEquality == .sequence
     default: false
     }
   }

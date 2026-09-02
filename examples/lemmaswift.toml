@@ -12,3 +12,10 @@ sourceRoot = "Sources/LemmaSwiftTextExamples"
 proofRoot = "Proofs/LemmaSwiftTextExamples"
 integerModel = "mathematical"
 textProfile = "utf8Bytes"
+
+[[modules]]
+name = "LemmaSwiftNFCExamples"
+sourceRoot = "Sources/LemmaSwiftNFCExamples"
+proofRoot = "Proofs/LemmaSwiftNFCExamples"
+integerModel = "mathematical"
+textProfile = "unicodeNFC"
