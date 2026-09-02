@@ -122,6 +122,9 @@ public enum RawTypeKind: String, Codable, Equatable, Sendable {
   case optional
   case array
   case dictionary
+  /// `Set<Element>`, recorded structurally with one child. Other generic-argument spellings
+  /// stay `.named` and fail closed at resolution.
+  case set
   case tuple
   case function
   case unsupported

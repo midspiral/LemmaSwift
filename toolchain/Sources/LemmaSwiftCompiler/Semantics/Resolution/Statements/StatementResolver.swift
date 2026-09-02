@@ -76,6 +76,9 @@ struct StatementResolver {
       )
     case .assignment(let name, let value, let span):
       return resolveAssignment(name: name, value: value, span: span, context: &context)
+    case .subscriptAssignment(let name, let index, let value, let span):
+      return resolveSubscriptAssignment(
+        name: name, index: index, value: value, span: span, context: &context)
     case .ifElse(let condition, let thenBody, let elseBody, let span):
       return resolveIfElse(
         condition: condition, thenBody: thenBody, elseBody: elseBody, span: span, context: &context

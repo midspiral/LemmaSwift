@@ -33,8 +33,36 @@ struct SemanticTypeResolver {
         element != .void
       else { return nil }
       return .sequence(element)
-    case .dictionary, .tuple, .function, .unsupported:
+    case .set:
+      guard rawType.children.count == 1,
+        let element = resolveTypeIfSupported(
+          rawType.children[0], genericParameters: genericParameters, from: symbolID),
+        Self.isHashableModeled(element)
+      else { return nil }
+      return .set(element: element)
+    case .dictionary:
+      guard rawType.children.count == 2,
+        let key = resolveTypeIfSupported(
+          rawType.children[0], genericParameters: genericParameters, from: symbolID),
+        Self.isHashableModeled(key),
+        let value = resolveTypeIfSupported(
+          rawType.children[1], genericParameters: genericParameters, from: symbolID),
+        value != .void
+      else { return nil }
+      return .dictionary(key: key, value: value)
+    case .tuple, .function, .unsupported:
       return nil
+    }
+  }
+
+  /// The element/key types a Dafny `set`/`map` can faithfully carry: standard-library scalars,
+  /// whose synthesised `Hashable` is structural and cannot be redefined by the author. Swift
+  /// keys collections on `Hashable`, so admitting a type here is asserting that its hashing
+  /// agrees with structural equality — outside this list, that cannot be known.
+  static func isHashableModeled(_ type: SemanticType) -> Bool {
+    switch type {
+    case .boolean, .boundedInteger, .string: true
+    default: false
     }
   }
 
@@ -54,9 +82,86 @@ struct SemanticTypeResolver {
     case .array:
       return resolveArrayType(
         rawType, span: span, genericParameters: genericParameters, from: symbolID)
-    case .dictionary, .tuple, .function, .unsupported:
+    case .set:
+      return resolveSetType(
+        rawType, span: span, genericParameters: genericParameters, from: symbolID)
+    case .dictionary:
+      return resolveDictionaryType(
+        rawType, span: span, genericParameters: genericParameters, from: symbolID)
+    case .tuple, .function, .unsupported:
       return reportUnsupportedType(rawType, span: span)
     }
+  }
+
+  /// Set elements and dictionary keys must be hashable-modeled scalars — see
+  /// `isHashableModeled` — so both resolvers share this reporting guard.
+  private func requireHashableModeled(
+    _ type: SemanticType, role: String, in rawType: RawTypeReference, span: SourceSpan
+  ) -> Bool {
+    guard !Self.isHashableModeled(type) else { return true }
+    sink.diagnostic(
+      code: "semantic.type.unsupported-hashable",
+      message:
+        "'\(rawType.spelling)' needs a standard-library scalar \(role) (Bool, Int, UInt8, or "
+        + "String); '\(type.displayName)' hashes with a conformance the model cannot check.",
+      span: span
+    )
+    return false
+  }
+
+  private func resolveSetType(
+    _ rawType: RawTypeReference,
+    span: SourceSpan,
+    genericParameters: Set<String>,
+    from symbolID: String?
+  ) -> SemanticType? {
+    guard rawType.children.count == 1,
+      let element = resolveType(
+        rawType.children[0], span: span, genericParameters: genericParameters, from: symbolID)
+    else {
+      sink.diagnostic(
+        code: "semantic.type.invalid-set",
+        message: "Set type '\(rawType.spelling)' must have one supported element type.",
+        span: span
+      )
+      return nil
+    }
+    guard requireHashableModeled(element, role: "element", in: rawType, span: span) else {
+      return nil
+    }
+    return .set(element: element)
+  }
+
+  private func resolveDictionaryType(
+    _ rawType: RawTypeReference,
+    span: SourceSpan,
+    genericParameters: Set<String>,
+    from symbolID: String?
+  ) -> SemanticType? {
+    guard rawType.children.count == 2,
+      let key = resolveType(
+        rawType.children[0], span: span, genericParameters: genericParameters, from: symbolID),
+      let value = resolveType(
+        rawType.children[1], span: span, genericParameters: genericParameters, from: symbolID)
+    else {
+      sink.diagnostic(
+        code: "semantic.type.invalid-dictionary",
+        message:
+          "Dictionary type '\(rawType.spelling)' must have supported key and value types.",
+        span: span
+      )
+      return nil
+    }
+    guard requireHashableModeled(key, role: "key", in: rawType, span: span) else { return nil }
+    guard value != .void else {
+      sink.diagnostic(
+        code: "semantic.type.dictionary-void",
+        message: "Void cannot be a dictionary value type.",
+        span: span
+      )
+      return nil
+    }
+    return .dictionary(key: key, value: value)
   }
 
   /// The closed table of scalar types the subset admits, spelled both bare and

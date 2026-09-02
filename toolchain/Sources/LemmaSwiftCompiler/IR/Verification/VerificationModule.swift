@@ -12,7 +12,7 @@ public enum VerificationDeclaration: Codable, Equatable, Sendable {
 /// One lowering run's whole program. Source files use a deterministic path order and
 /// declarations preserve their source order within that file sequence.
 public struct VerificationModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 15
+  public static let schemaVersion = 16
 
   public let schemaVersion: Int
   public let name: String
@@ -267,6 +267,13 @@ public indirect enum VerificationStatement: Codable, Equatable, Sendable {
   case assignment(name: String, value: VerificationExpression, span: SourceSpan)
   /// A checked extension of one mutable local sequence by one element.
   case sequenceAppend(name: String, value: VerificationExpression, span: SourceSpan)
+  /// `Set.insert(_:)` on a mutable local set, value-semantic like `sequenceAppend`.
+  case setInsert(name: String, value: VerificationExpression, span: SourceSpan)
+  /// `Set.remove(_:)` on a mutable local set, result discarded.
+  case setRemove(name: String, value: VerificationExpression, span: SourceSpan)
+  /// `dictionary[key] = value`; a nil value is Swift's key removal.
+  case dictionaryAssignment(
+    name: String, key: VerificationExpression, value: VerificationExpression?, span: SourceSpan)
   /// An `assert` or `assume` written above a statement. Both are proof steps rather than program
   /// steps: Swift runs neither. `assert` is a claim the prover must discharge; `assume` is an
   /// unproved assumption the author is taking on deliberately.

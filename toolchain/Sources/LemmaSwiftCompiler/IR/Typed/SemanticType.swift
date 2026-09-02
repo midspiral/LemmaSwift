@@ -57,11 +57,8 @@ extension SemanticType {
   /// ASCII strings, where grapheme count and code-unit count are the same number.
   var isCountable: Bool {
     switch self {
-    case .sequence, .string: true
-    // A dictionary and a set have a count in Swift, but neither is admitted yet; they answer
-    // false until their feature lands rather than claiming an operation nothing emits.
-    case .void, .boolean, .boundedInteger, .genericParameter, .optional, .nominal, .character,
-      .dictionary, .set:
+    case .sequence, .string, .dictionary, .set: true
+    case .void, .boolean, .boundedInteger, .genericParameter, .optional, .nominal, .character:
       false
     }
   }

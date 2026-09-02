@@ -19,7 +19,7 @@ public struct RawSourceFile: Codable, Equatable, Sendable {
   /// v8 adds the conditional expression `condition ? thenValue : elseValue` to lowered bodies
   /// and to the specification dialect, and carries explicit enum-case raw-value expressions.
   /// v9 records whether unexpanded syntax could generate declarations or replace a body.
-  public static let schemaVersion = 9
+  public static let schemaVersion = 10
 
   public let schemaVersion: Int
   public let generatorVersion: String

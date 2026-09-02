@@ -58,6 +58,29 @@ struct TypeReferenceBuilder {
       )
     }
 
+    if let identifier = type.as(IdentifierTypeSyntax.self),
+      let arguments = identifier.genericArgumentClause?.arguments
+    {
+      // The two standard-library collections are recorded structurally, matching their sugar
+      // forms. Any other generic-argument spelling keeps its whole text as a `.named` reference
+      // and fails closed at resolution, exactly as it did before.
+      let argumentTypes = arguments.compactMap { argument -> TypeSyntax? in
+        if case .type(let argumentType) = argument.argument { return argumentType }
+        return nil
+      }
+      if identifier.name.text == "Set", argumentTypes.count == 1 {
+        return RawTypeReference(
+          kind: .set, spelling: spelling, children: [build(argumentTypes[0])])
+      }
+      if identifier.name.text == "Dictionary", argumentTypes.count == 2 {
+        return RawTypeReference(
+          kind: .dictionary,
+          spelling: spelling,
+          children: [build(argumentTypes[0]), build(argumentTypes[1])]
+        )
+      }
+    }
+
     if type.is(IdentifierTypeSyntax.self) || type.is(MemberTypeSyntax.self)
       || type.is(SomeOrAnyTypeSyntax.self)
     {

@@ -92,6 +92,19 @@ extension VerificationLowerer {
     case .sequenceAppend(let name, let value, let span):
       guard let loweredValue = lower(value, diagnostics: &diagnostics) else { return nil }
       return .sequenceAppend(name: name, value: loweredValue, span: span)
+    case .setInsert(let name, let value, let span):
+      guard let loweredValue = lower(value, diagnostics: &diagnostics) else { return nil }
+      return .setInsert(name: name, value: loweredValue, span: span)
+    case .setRemove(let name, let value, let span):
+      guard let loweredValue = lower(value, diagnostics: &diagnostics) else { return nil }
+      return .setRemove(name: name, value: loweredValue, span: span)
+    case .dictionaryAssignment(let name, let key, let value, let span):
+      guard let loweredKey = lower(key, diagnostics: &diagnostics) else { return nil }
+      guard let value else {
+        return .dictionaryAssignment(name: name, key: loweredKey, value: nil, span: span)
+      }
+      guard let loweredValue = lower(value, diagnostics: &diagnostics) else { return nil }
+      return .dictionaryAssignment(name: name, key: loweredKey, value: loweredValue, span: span)
     case .ifElse(let condition, let thenBody, let elseBody, let span):
       return lowerIfElse(
         condition: condition,

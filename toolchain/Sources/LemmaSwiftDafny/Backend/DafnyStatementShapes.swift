@@ -47,7 +47,8 @@ extension Array where Element == VerificationStatement {
 
     // A loop may run zero times, so neither bounds what follows it. The rest do not transfer
     // control at all. Each answered deliberately: a wrong answer here is silent.
-    case .local, .assignment, .sequenceAppend, .expression, .whileLoop, .proofStep,
+    case .local, .assignment, .sequenceAppend, .setInsert, .setRemove, .dictionaryAssignment,
+      .expression, .whileLoop, .proofStep,
       .countedLoop, .repeatLoop, .havoc, .ghostBinding, .ghostAssignment, .reveal, .lemmaCall:
       return false
     }

@@ -67,8 +67,8 @@ struct ExpressionResolver {
       return resolveImplicitEnumCase(member, span: span, expected: expected)
     case .closure(_, _, let span):
       return unimplemented("A closure", span: span)
-    case .dictionaryLiteral(_, let span):
-      return unimplemented("A dictionary literal", span: span)
+    case .dictionaryLiteral(let entries, let span):
+      return resolveDictionaryLiteral(entries, span: span, expected: expected, context: &context)
     case .conditional(let condition, let thenValue, let elseValue, let span):
       return resolveConditional(
         condition: condition, thenValue: thenValue, elseValue: elseValue,

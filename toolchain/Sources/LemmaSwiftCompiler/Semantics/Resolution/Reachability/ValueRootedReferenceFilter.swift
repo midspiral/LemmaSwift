@@ -37,6 +37,8 @@ enum ValueRootedReferenceFilter {
     case .assignment(_, let value, _), .ghostAssignment(_, let value, _),
       .proofStep(_, let value, _):
       collectBindings(in: value, into: &names)
+    case .subscriptAssignment(_, let index, let value, _):
+      collectBindings(in: [index, value], into: &names)
     case .whileLoop(let condition, let invariants, let decreases, let body, _):
       collectBindings(in: [condition] + invariants + [decreases].compactMap { $0 }, into: &names)
       collectBindings(in: body, into: &names)

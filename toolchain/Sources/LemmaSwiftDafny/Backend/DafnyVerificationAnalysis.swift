@@ -35,8 +35,11 @@ extension VerificationStatement {
     switch self {
     case .local(_, _, _, _, let initializer, _):
       initializer.calledSymbolIDs
-    case .assignment(_, let value, _), .sequenceAppend(_, let value, _):
+    case .assignment(_, let value, _), .sequenceAppend(_, let value, _),
+      .setInsert(_, let value, _), .setRemove(_, let value, _):
       value.calledSymbolIDs
+    case .dictionaryAssignment(_, let key, let value, _):
+      key.calledSymbolIDs.union(value?.calledSymbolIDs ?? [])
     case .proofStep(_, let claim, _):
       claim.calledSymbolIDs
     case .countedLoop(_, _, let lower, let upper, _, let element, let invariants, let body, _):
@@ -79,7 +82,11 @@ extension VerificationStatement {
   var allTypes: [VerificationType] {
     switch self {
     case .local(_, let type, _, _, let initializer, _): [type] + initializer.allTypes
-    case .assignment(_, let value, _), .sequenceAppend(_, let value, _): value.allTypes
+    case .assignment(_, let value, _), .sequenceAppend(_, let value, _),
+      .setInsert(_, let value, _), .setRemove(_, let value, _):
+      value.allTypes
+    case .dictionaryAssignment(_, let key, let value, _):
+      key.allTypes + (value?.allTypes ?? [])
     case .proofStep(_, let claim, _): claim.allTypes
     case .countedLoop(
       _, let indexType, let lower, let upper, _, let element, let invariants, let body, _

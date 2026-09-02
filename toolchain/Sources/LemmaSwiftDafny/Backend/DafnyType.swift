@@ -51,7 +51,11 @@ enum DafnyType {
     case .optional(let wrapped): spelling(of: wrapped, known: known).map { "Option<\($0)>" }
     case .string: "string"
     case .character: "char"
-    case .dictionary, .set: nil
+    case .set(let element): spelling(of: element, known: known).map { "set<\($0)>" }
+    case .dictionary(let key, let value):
+      spelling(of: key, known: known).flatMap { keySpelling in
+        spelling(of: value, known: known).map { "map<\(keySpelling), \($0)>" }
+      }
     case .named(let name): known.contains(name) ? DafnyIdentifier.mangled(name) : nil
     case .void: nil
     }
@@ -187,10 +191,50 @@ enum DafnyType {
       // The same ASCII-and-not-CR restriction a string's elements carry, stated about the value.
       return ["\(subject) as int < 128 && \(subject) as int != 13"]
 
-    case .dictionary, .set:
-      // No obligation yet, because nothing can construct one. When the feature lands this must
-      // reach the keys, the values and the count — the compiler will ask again here.
-      return []
+    case .set(let element):
+      // Like a sequence: the count is a Swift Int, and every member carries its own
+      // restrictions, quantified by membership rather than by index.
+      let binder = "lemmaMember\(depth)"
+      let elementPositions = integerPositions(
+        of: element,
+        about: binder,
+        datatypes: datatypes,
+        datatypeValidityPredicates: datatypeValidityPredicates,
+        integerModel: integerModel,
+        depth: depth + 1,
+        expandingDatatypes: expandingDatatypes
+      )
+      let quantified = elementPositions.map {
+        "forall \(binder) :: \(binder) in \(subject) ==> \($0)"
+      }
+      let lengthBound = integerModel == .swiftChecked ? ["InInt64(|\(subject)|)"] : []
+      return lengthBound + quantified
+
+    case .dictionary(let key, let value):
+      let binder = "lemmaKey\(depth)"
+      let keyPositions = integerPositions(
+        of: key,
+        about: binder,
+        datatypes: datatypes,
+        datatypeValidityPredicates: datatypeValidityPredicates,
+        integerModel: integerModel,
+        depth: depth + 1,
+        expandingDatatypes: expandingDatatypes
+      )
+      let valuePositions = integerPositions(
+        of: value,
+        about: "\(subject)[\(binder)]",
+        datatypes: datatypes,
+        datatypeValidityPredicates: datatypeValidityPredicates,
+        integerModel: integerModel,
+        depth: depth + 1,
+        expandingDatatypes: expandingDatatypes
+      )
+      let quantified = (keyPositions + valuePositions).map {
+        "forall \(binder) :: \(binder) in \(subject) ==> \($0)"
+      }
+      let lengthBound = integerModel == .swiftChecked ? ["InInt64(|\(subject)|)"] : []
+      return lengthBound + quantified
 
     case .boolean, .void:
       return []
@@ -284,8 +328,18 @@ extension DafnyType {
     case .string:
       // The length bound is an Int64 obligation, so that predicate has to exist.
       return [DafnyIntegerType(bits: 64, isSigned: true)]
-    case .character, .dictionary, .set:
+    case .character:
       return []
+    case .set(let element):
+      // Int64 for the count bound, plus whatever the members carry.
+      return integerTypes(
+        in: element, datatypes: datatypes, expandedDatatypes: &expandedDatatypes
+      ).union([DafnyIntegerType(bits: 64, isSigned: true)])
+    case .dictionary(let key, let value):
+      return integerTypes(in: key, datatypes: datatypes, expandedDatatypes: &expandedDatatypes)
+        .union(
+          integerTypes(in: value, datatypes: datatypes, expandedDatatypes: &expandedDatatypes))
+        .union([DafnyIntegerType(bits: 64, isSigned: true)])
     case .named(let name):
       // A struct's fields need their predicates defined too. `integerPositions` recurses here, so
       // without the same recursion a signature could name a predicate the prelude never emitted.
@@ -307,9 +361,9 @@ extension DafnyType {
   static func mentionsOptional(_ type: VerificationType) -> Bool {
     switch type {
     case .optional: true
-    case .sequence(let element): mentionsOptional(element)
-    case .boolean, .boundedInteger, .genericParameter, .void, .named, .string, .character,
-      .dictionary, .set:
+    case .sequence(let element), .set(let element): mentionsOptional(element)
+    case .dictionary(let key, let value): mentionsOptional(key) || mentionsOptional(value)
+    case .boolean, .boundedInteger, .genericParameter, .void, .named, .string, .character:
       false
     }
   }

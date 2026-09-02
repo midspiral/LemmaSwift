@@ -84,6 +84,9 @@ enum VerificationReferenceCollector {
       collectExpression(initializer, into: &references)
     case .assignment(_, let value, _), .ghostAssignment(_, let value, _):
       collectExpression(value, into: &references)
+    case .subscriptAssignment(_, let index, let value, _):
+      collectExpression(index, into: &references)
+      collectExpression(value, into: &references)
     case .proofStep(_, let expression, _), .expression(let expression):
       collectExpression(expression, into: &references)
     case .whileLoop(let condition, let invariants, let decreases, let body, _):
