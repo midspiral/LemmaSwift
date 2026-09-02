@@ -111,6 +111,11 @@ associated-type bindings, dependent conformances, and proved laws. For example, 
 custom Swift equality that ignores a field—or even returns `false` for equal-looking values—must
 remain possible unless stronger laws were separately proved or trusted.
 
+`Hashable` adds a collection-key equivalence and hash-compatibility obligation; it is not Dafny
+`<T(==)>`. [DESIGN_SWIFT_HASHABLE.md](DESIGN_SWIFT_HASHABLE.md) specifies synthesized, custom,
+conditional, extension-declared, and imported conformance evidence and the required collection
+encodings.
+
 ## 5. Current implementation and target status
 
 | Capability | `main` today | Target |
