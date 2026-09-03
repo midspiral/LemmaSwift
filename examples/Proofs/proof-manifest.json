@@ -146,6 +146,35 @@
       "textProfile" : "asciiNoCR"
     },
     {
+      "contractHash" : "e750851208162bea24ad8ad3026ccbde351e6544696a49e10389fc2f012a9103",
+      "declarationSymbolIDs" : [
+        "LemmaSwiftNFCExamples::canonicalCafe()",
+        "LemmaSwiftNFCExamples::withSuffix(_:String,_:String,_:String)"
+      ],
+      "dependencies" : [
+        {
+          "kind" : "verifiedCallable",
+          "relativeSourcePath" : "CanonicalNames.swift",
+          "symbolID" : "LemmaSwiftNFCExamples::canonicalCafe()"
+        },
+        {
+          "kind" : "verifiedCallable",
+          "relativeSourcePath" : "CanonicalNames.swift",
+          "symbolID" : "LemmaSwiftNFCExamples::withSuffix(_:String,_:String,_:String)"
+        }
+      ],
+      "dependencyHash" : "86a9e2eea02c926810b71ab051ef44b6a6b1eb907d788d29daf2eff17520bded",
+      "generatedHash" : "2f6d9be6f520061d82c4c47879ae76e3efa19fccdbfcf674075a6cae053762f5",
+      "generatedPath" : "Proofs/LemmaSwiftNFCExamples/CanonicalNames.dfy.gen",
+      "integerModel" : "mathematical",
+      "moduleName" : "LemmaSwiftNFCExamples",
+      "proofHash" : "2f6d9be6f520061d82c4c47879ae76e3efa19fccdbfcf674075a6cae053762f5",
+      "proofPath" : "Proofs/LemmaSwiftNFCExamples/CanonicalNames.dfy",
+      "sourceHash" : "7662ea6be53ad15b941923312fa3827e581e452fc095af28d09ca3ea60b7460d",
+      "sourcePath" : "Sources/LemmaSwiftNFCExamples/CanonicalNames.swift",
+      "textProfile" : "unicodeNFC"
+    },
+    {
       "contractHash" : "abe8a8f0753aa0740e2e498f1a26a01a683c430c52fffa9cb587367a4567f69c",
       "declarationSymbolIDs" : [
         "LemmaSwiftTextExamples::fitsLabelBudget(_:String)",
@@ -231,6 +260,27 @@
       "supportHash" : "3e60fce26fb85e42935e83a6b15d0da840ff3b1edd4b4445b7100f1a9611e062",
       "supportPath" : "Proofs/LemmaSwiftExamples/__LemmaSwiftSupport.dfy",
       "textProfile" : "asciiNoCR"
+    },
+    {
+      "configHash" : "fcd3370927f135909af0f21e757421e71a7d449bca799f2aa7eefdf64b9c67e5",
+      "configPath" : "Proofs/LemmaSwiftNFCExamples/dfyconfig.toml",
+      "integerModel" : "mathematical",
+      "moduleName" : "LemmaSwiftNFCExamples",
+      "projectInputs" : [
+        "CanonicalNames.dfy",
+        "__LemmaSwiftSupport.dfy"
+      ],
+      "sourceInputs" : [
+        {
+          "contractHash" : "e750851208162bea24ad8ad3026ccbde351e6544696a49e10389fc2f012a9103",
+          "relativeSourcePath" : "CanonicalNames.swift",
+          "sourceHash" : "7662ea6be53ad15b941923312fa3827e581e452fc095af28d09ca3ea60b7460d",
+          "sourcePath" : "Sources/LemmaSwiftNFCExamples/CanonicalNames.swift"
+        }
+      ],
+      "supportHash" : "84c3e4519a2709817de4fb30a0fd8d91689070d7dbdee7d1d8b0fbc5d13d0ed2",
+      "supportPath" : "Proofs/LemmaSwiftNFCExamples/__LemmaSwiftSupport.dfy",
+      "textProfile" : "unicodeNFC"
     },
     {
       "configHash" : "d69ca9e1c2bc3e3aadd2e435c58e2752e58cde316279e6e1ef3e3a104624fc28",

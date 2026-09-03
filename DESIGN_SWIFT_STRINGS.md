@@ -1,7 +1,7 @@
 # Swift `String` verification design
 
-Status: **authoritative map for text support.** Stages 0–2 (#19, #21) and the second rung,
-`utf8-bytes-1`, are implemented; this document records what is proved today, the profile family
+Status: **authoritative map for text support.** Stages 0–2 (#19, #21), the second rung
+`utf8-bytes-1`, and the third rung `unicode-nfc-1` are implemented; this document records what is proved today, the profile family
 that "strings of various kinds" lands as, and the decisions taken and open. Acceptance rules remain normative in
 [SUBSET.md](Docs/SUBSET.md); lowering remains normative in
 [SEMANTIC_TRANSLATION.md](Docs/SEMANTIC_TRANSLATION.md).
@@ -143,13 +143,13 @@ determine the Swift answer?
 | `hasPrefix`, `hasSuffix` | — | **refused**: Swift decides them by canonical equivalence |
 | `Character`, ordering, indexing, interpolation | — | refused, as before |
 
-Two of the forbidden shortcuts in section 8 are exactly what this rung does *not* do: byte
+Two of the forbidden shortcuts in section 9 are exactly what this rung does *not* do: byte
 equality is never offered as Swift equality, and no count is offered as `.count`. Each refusal
 names the view counts as the admitted alternative. The view counts are admitted under
 `ascii-no-cr-1` too, where both are `|s|`.
 
 Evidence: the length function, its additivity lemma, and the checked concatenation are proved by
-real Dafny in the suite; a differential test spells the adversarial fixtures of section 8 —
+real Dafny in the suite; a differential test spells the adversarial fixtures of section 9 —
 composed and decomposed accents, Hangul, combining-only text, CR-LF, a ZWJ family, a flag, a
 variation selector, an astral scalar, the four encoding-width boundaries — takes the expected
 byte and scalar counts from the pinned Swift toolchain at test time, and has Dafny prove the
@@ -168,14 +168,70 @@ Implementation anchors:
 (operations by profile). Evidence:
 [`TextProfileUTF8BytesEndToEndTests.swift`](toolchain/Tests/LemmaSwiftEndToEndTests/TextProfileUTF8BytesEndToEndTests.swift).
 
-## 6. The ladder: profiles to come
+## 6. The third profile: `unicode-nfc-1`
+
+```text
+StringDomain(s) := true
+a == b          := NFC(a) == NFC(b)
+```
+
+The scalar model of `utf8-bytes-1`, plus Swift's `==`. Swift compares strings by canonical
+equivalence, which is equality of NFC normal forms, so `==` and `!=` lower to `NFC(a) == NFC(b)`
+and `NFC(a) != NFC(b)`. Nothing about the domain is trusted; what is trusted is **normalization
+itself, as a versioned summary**:
+
+- The toolchain carries its own UAX #15 implementation (`LemmaSwiftUnicode`): full canonical
+  decomposition, canonical ordering, canonical composition, Hangul arithmetic, over tables
+  generated from the Unicode 16.0.0 Character Database — the version the pinned Swift 6.1.2
+  standard library carries — with the UCD source digests and a fingerprint of the tables
+  compiled in. `scripts/generate-unicode-tables.py` regenerates them.
+- Its evidence is the standard's own: every line of `NormalizationTest.txt` (19,965 cases) is
+  checked for `NFC(c1) == NFC(c2) == NFC(c3) == c2` and `NFC(c4) == NFC(c5) == c4`; every scalar
+  the file does not list is checked to be a fixed point; and Swift itself is the second oracle —
+  its `==` must agree with equality of normal forms on the whole corpus, within and across lines.
+- Dafny never normalizes. `NFC` is an opaque `function {:axiom}` whose postconditions are the
+  properties of canonical equivalence — `IsNFC(NFC(s))` and `IsNFC(s) ==> NFC(s) == s` (idempotence
+  without a recursive postcondition), emptiness preserved — plus **the normal form of every
+  literal the module spells**, one axiom each, computed by the implementation above. Concatenation
+  routes through `ConcatString`, which additionally carries `NFC(a + b) == NFC(NFC(a) + NFC(b))`,
+  so `a == b` gives `a + c == b + c` under equality by normal form.
+- The header names the trust: *TRUSTED normalization summary (Unicode 16.0.0 tables
+  `<fingerprint>`, UAX #15 conformance-tested)*, and the profile identity carries the version and
+  fingerprint (`unicode-nfc-1+ucd16.0.0-<fingerprint>`), so a table change flips freshness stale.
+
+| Operation | Dafny meaning | Status |
+|---|---|---|
+| `==`, `!=` | `NFC(a) == NFC(b)` / `!=` | exact, relative to the trusted summary |
+| `s.utf8.count`, `s.unicodeScalars.count`, `isEmpty`, `+`, literals | as `utf8-bytes-1` | exact — counts are about the raw scalars, as Swift reports them |
+| contract literals `"\u{E9}"` | decoded by the specification lexer to the same scalar | exact — cross-surface, as with `\n` |
+| `.count`, `Character` | — | **refused**: grapheme segmentation |
+| `hasPrefix`, `hasSuffix` | — | **refused**: Swift decides them Character by Character — `"x\u{300}\u{301}".hasPrefix("x\u{300}")` is false — so they need segmentation, not only equality |
+| `Set<String>`, `[String: V]`, `contains` on `[String]`, `==` on `[String]` and String-bearing structs | — | **refused**: Dafny's structural comparison of a container is scalar equality, not normal-form equality |
+
+Evidence: real Dafny proves that a decomposed literal equals its composed form, that `!=` is the
+negation, that equality is a congruence for concatenation, that emptiness survives normalization,
+and that byte counts stay on the raw value; negative tests confirm the axioms give nothing away —
+`"x" == "y"`, `"cafe" == "caf\u{E9}"`, and `s == "abc"` for an unconstrained `s` are all
+refuted. The `examples/` workspace carries a `unicodeNFC` module (`CanonicalNames.swift`)
+through the CLI and the CI gate.
+
+Implementation anchors:
+[`CanonicalNormalization.swift`](toolchain/Sources/LemmaSwiftUnicode/CanonicalNormalization.swift),
+[`NormalizationTables.swift`](toolchain/Sources/LemmaSwiftUnicode/NormalizationTables.swift),
+[`DafnyNormalizationPrelude.swift`](toolchain/Sources/LemmaSwiftDafny/Backend/DafnyNormalizationPrelude.swift),
+[`SpecificationEscapes.swift`](toolchain/Sources/LemmaSwiftCompiler/Annotations/SpecificationEscapes.swift).
+Evidence:
+[`NormalizationConformanceTests.swift`](toolchain/Tests/LemmaSwiftUnicodeTests/NormalizationConformanceTests.swift),
+[`TextProfileUnicodeNFCEndToEndTests.swift`](toolchain/Tests/LemmaSwiftEndToEndTests/TextProfileUnicodeNFCEndToEndTests.swift).
+
+## 7. The ladder: profiles to come
 
 | Rung | Domain and semantics | Evidence gate |
 |---|---|---|
 | `ascii-no-cr-1` — **shipped** | ASCII minus CR; sequence equality; exact concat/count | done (#19, #21) |
 | **Stage 3 — the boundary** (cross-cutting, not a profile) | how unverified `String` enters a verified kernel | see the decision log below |
 | `utf8-bytes-1` — **shipped** | every String as its scalar sequence; claims are scalar and UTF-8 byte counts — never Swift equality or count | done: proved length model and additivity, Swift-differential fixtures, refutation test (section 5) |
-| `unicode-nfc` | scalar sequences with a pinned canonical-normalization key; equality = canonical equivalence via the key | UAX #15 `NormalizationTest.txt` conformance plus Swift differential corpus; `.count` and `Character` still refused |
+| `unicode-nfc-1` — **shipped** | scalar sequences; equality = canonical equivalence through a trusted, versioned NFC summary | done: UAX #15 `NormalizationTest.txt` conformance, Swift-`==` differential on the corpus, real-Dafny proofs and refutations (section 6) |
 | `grapheme` | adds `Character` and `.count` via pinned extended-grapheme segmentation | UAX #29 `GraphemeBreakTest.txt` conformance; clusters partition text and flatten back to canonically equivalent text |
 | indexing and higher APIs | `String.Index`, views, slicing/mutation, casing, trimming, interpolation, hashing, String-backed raw enums | per-API preservation proof and Swift differential corpus |
 
@@ -184,7 +240,7 @@ versioned profile whose language is closed under every admitted constructor and 
 excluding combining marks alone is insufficient because CR-LF, ZWJ sequences, regional
 indicators, Hangul, and boundary-sensitive concatenation remain.
 
-## 7. Demand evidence from the case studies
+## 8. Demand evidence from the case studies
 
 Which rung pays is an empirical question the case studies already answer:
 
@@ -193,13 +249,14 @@ Which rung pays is an empirical question the case studies already answer:
   case, and the rung retires it: labels are `String` again, with claims about `.utf8.count`.
 - **Rectangle** (RLS-10) verified its ASCII string tables (`WindowAction.aliasName` and the
   unblocked 129-case `name`), but `CycleSize.title`'s fraction glyphs need "a deliberate Unicode
-  model rather than an unsound ASCII approximation" — the `unicode-nfc` profile's first customer.
+  model rather than an unsound ASCII approximation" — the `unicode-nfc` profile's first customer,
+  now available: under `unicodeNFC` those tables verify with `==` meaning what Swift means.
 - **Signal**'s shipped suite is ASCII-fine; message text would need `utf8-bytes` or higher, and
   is far outside the current annotations-only scope anyway.
 - **LemmaScript parity**: the profile machinery and each rung's model are language-agnostic from
   the Typed IR down; the design should stay backportable, as with the `_pure` slot emission.
 
-## 8. Required properties
+## 9. Required properties
 
 Every profile, present and future, must satisfy:
 
@@ -224,7 +281,7 @@ values; UTF-8 byte equality as Swift equality; `.count` as byte or scalar length
 input stays normalized after concatenation; silently trusting Foundation, ICU, Swift, or current
 Unicode tables.
 
-## 9. Decision log
+## 10. Decision log
 
 **Decided — no generated runtime guards** (namin, 2026-08-30, #23). A generated admission check
 would be the toolchain's first executable artifact: the tool is verification-only, and a runtime
@@ -250,6 +307,27 @@ claims from a proved length function. The round-trip evidence the ladder asked f
 stronger form: the length model is checked against Swift's own runtime on the adversarial
 fixtures, and a wrong count is shown to be refuted.
 
+**Decided — normalization is a versioned trusted summary, not a Dafny proof** (2026-09-02).
+The open question was whether to prove the Unicode algorithms in Dafny or admit them as trusted
+summaries with their table hashes in freshness. Two probes settled it: Dafny 4.11 cannot reason
+about a 200-entry `map` literal ("element might not be in domain") and a 2,000-entry one crashes
+Boogie's type checker after 22 s, while a 900-branch `if` chain verifies in 0.7 s — so the
+tables could be encoded, but a full normalizer evaluated symbolically inside every proof about a
+literal would be fragile where it is not slow. The summary is instead a conformance-tested Swift
+implementation whose per-literal results reach Dafny as axioms, with the properties of canonical
+equivalence stated non-recursively (an `IsNFC` marker for idempotence; concatenation congruence
+through the concatenation wrapper). A wrong table, a wrong axiom, or a version drift is the
+unsoundness here — which is why the UCD digests and the table fingerprint are compiled in and
+the identity carries them, and why the conformance file is vendored and pinned rather than
+fetched. Proving the algorithm in Dafny remains possible later without changing any proof's
+meaning: the axioms would become theorems.
+
+**Decided — the authoritative Unicode version is the pinned toolchain's** (2026-09-02). Swift
+6.1.2's standard library carries Unicode 16.0 (probed through `Unicode.Scalar.Properties.age`),
+so the tables are generated from UCD 16.0.0 and the Swift-`==` differential on the conformance
+corpus is what shows the two agree. A toolchain bump that changes Unicode version must
+regenerate the tables, and the differential is the test that would catch a mismatch.
+
 **Decided — the boundary question does not arise for `utf8-bytes`** (2026-09-02). Stage 3 asks
 how a caller's premise is discharged; this rung has none. The wrapper-or-trust choice therefore
 stays a choice for the profiles that carry a premise (`ascii-no-cr-1` today, `unicode-nfc`
@@ -258,12 +336,8 @@ later), decided once for those, unchanged by this rung.
 **Open:**
 
 - Wrapper type or stamped trust (above).
-- Should full Unicode algorithms (normalization, segmentation) be proved in Dafny, or admitted
-  as versioned trusted summaries with their table hashes in freshness?
-- Which compiler artifact is authoritative for decoded literals' Unicode version and for Swift's
-  normalization behavior?
-- Which rung next: `unicode-nfc` is the highest-value and the first with UAX-conformance
-  machinery; `grapheme` is what finally returns `.count`.
+- Which rung next: `grapheme` is what finally returns `.count`, `Character`, and the affix
+  queries, on the same trusted-summary pattern with UAX #29.
 
 Primary references: [Swift Strings and Characters](https://docs.swift.org/swift-book/documentation/the-swift-programming-language/stringsandcharacters/),
 [Dafny 4.11 strings and characters](https://dafny.org/v4.11.0/Compilation/StringsAndChars),

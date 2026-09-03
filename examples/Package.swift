@@ -6,10 +6,12 @@ let package = Package(
   products: [
     .library(name: "LemmaSwiftExamples", targets: ["LemmaSwiftExamples"]),
     .library(name: "LemmaSwiftTextExamples", targets: ["LemmaSwiftTextExamples"]),
+    .library(name: "LemmaSwiftNFCExamples", targets: ["LemmaSwiftNFCExamples"]),
   ],
   targets: [
     .target(name: "LemmaSwiftExamples"),
     .target(name: "LemmaSwiftTextExamples"),
+    .target(name: "LemmaSwiftNFCExamples"),
   ],
   swiftLanguageModes: [.v6]
 )

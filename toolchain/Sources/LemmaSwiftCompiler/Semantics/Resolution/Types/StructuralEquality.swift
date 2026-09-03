@@ -55,14 +55,23 @@ enum StructuralEquality {
       // Swift compares strings by canonical equivalence and Dafny by scalar sequence. The two
       // coincide on ASCII, where every string value already carries that restriction as an
       // obligation; on arbitrary text they do not, and the profile says which domain this is.
-      guard textProfile.admitsEquality else {
+      switch textProfile.stringEquality {
+      case .sequence:
+        return .faithful
+      case .canonicalNormalization:
+        return .unfaithful(
+          reason:
+            "under the \(textProfile.rawValue) text profile String equality is canonical "
+            + "equivalence, which Dafny's structural comparison of a container does not apply; "
+            + "compare the strings themselves"
+        )
+      case .unavailable:
         return .unfaithful(
           reason:
             "under the \(textProfile.rawValue) text profile Swift's canonical-equivalence "
             + "equality is not decided by the scalar sequence; compare counts, or use asciiNoCR"
         )
       }
-      return .faithful
 
     case .sequence(let element), .optional(let element):
       return verdict(for: element, nominals: nominals, textProfile: textProfile)

@@ -4,6 +4,7 @@
 // encodings where native Dafny operators have different semantics.
 
 import LemmaSwiftCompiler
+import LemmaSwiftUnicode
 
 /// What `\result` refers to, and what a recursive mention of the function looks like.
 /// A Dafny function has no result variable, so `\result` in an `ensures` clause has to be
@@ -129,7 +130,15 @@ struct DafnyExpressionPrinter {
           span: expression.span
         )
       }
-      return DafnyStringEscaping.literal(value)
+      let spelling = DafnyStringEscaping.literal(value)
+      if textProfile.stringEquality == .canonicalNormalization {
+        // The literal's normal form is a fact Dafny cannot compute; it becomes an axiom of
+        // `NFC`, computed by the same conformance-tested implementation the header names.
+        requirements.requireNormalizedLiteral(
+          spelling: spelling,
+          normalFormSpelling: DafnyStringEscaping.literal(CanonicalNormalization.nfc(value)))
+      }
+      return spelling
 
     case .constructor(let name, let arguments):
       guard let constructor = DafnyIdentifier.mangled(name) else {

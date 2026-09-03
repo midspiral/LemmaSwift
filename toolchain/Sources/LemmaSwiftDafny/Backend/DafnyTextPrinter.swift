@@ -5,6 +5,7 @@
 // here are the backend's own record of that boundary rather than the diagnostic a user sees.
 
 import LemmaSwiftCompiler
+import LemmaSwiftUnicode
 
 extension DafnyExpressionPrinter {
   mutating func render(
@@ -29,6 +30,12 @@ extension DafnyExpressionPrinter {
       return "|\(try operand(0))|"
     case .utf8Count:
       return renderUTF8Count(of: try operand(0))
+    case .canonicalEqual:
+      requirements.requireCanonicalNormalization()
+      return "(NFC(\(try operand(0))) == NFC(\(try operand(1))))"
+    case .canonicalNotEqual:
+      requirements.requireCanonicalNormalization()
+      return "(NFC(\(try operand(0))) != NFC(\(try operand(1))))"
     case .hasPrefix:
       try requireAffixQueries(at: span)
       return "(\(try operand(1)) <= \(try operand(0)))"
@@ -57,6 +64,12 @@ extension DafnyExpressionPrinter {
     case .utf8Bytes:
       requirements.requireScalarTextConcat(checked: integerModel == .swiftChecked)
       return "ConcatString(\(left), \(right))"
+    case .unicodeNFC:
+      // The wrapper also carries normalization's concatenation congruence, so `a == b` still
+      // implies `a + c == b + c` where equality is by normal form.
+      requirements.requireScalarTextConcat(checked: integerModel == .swiftChecked)
+      requirements.requireCanonicalNormalization()
+      return "ConcatString(\(left), \(right))"
     }
   }
 
@@ -66,7 +79,7 @@ extension DafnyExpressionPrinter {
     switch textProfile {
     case .asciiNoCR:
       return "|\(subject)|"
-    case .utf8Bytes:
+    case .utf8Bytes, .unicodeNFC:
       requirements.requireUTF8Length()
       return "UTF8Length(\(subject))"
     }

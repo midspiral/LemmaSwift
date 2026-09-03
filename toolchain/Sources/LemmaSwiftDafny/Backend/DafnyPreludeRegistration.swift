@@ -17,7 +17,7 @@ extension DafnyPreludeRequirements {
       for integer in DafnyType.integerTypes(in: type, datatypes: datatypes) {
         require(integer)
       }
-      if textProfile == .utf8Bytes, DafnyType.mentionsString(type) {
+      if textProfile.isScalarModel, DafnyType.mentionsString(type) {
         requireUTF8Length()
       }
     }

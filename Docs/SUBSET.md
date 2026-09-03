@@ -145,7 +145,7 @@ checked mode additionally proves the bounded Swift execution cannot divide by ze
 
 The overall text roadmap — the profile family and the ladder to wider kinds — is
 [DESIGN_SWIFT_STRINGS.md](../DESIGN_SWIFT_STRINGS.md). A module selects its profile with
-`textProfile` in `lemmaswift.toml`; two are implemented, and each one's versioned identity is
+`textProfile` in `lemmaswift.toml`; three are implemented, and each one's versioned identity is
 stamped into every generated proof header, recorded in the manifest, and part of the freshness
 hash, so changing the profile makes existing proofs stale rather than silently re-meaning them.
 The generated `dfyconfig.toml` pins Dafny's `unicode-char = true`, so the Dafny-side meaning of
@@ -175,8 +175,19 @@ hashes and looks up by canonical equivalence), `.count` (grapheme clusters), and
 view counts as the admitted alternative. The two view counts are also admitted under
 `asciiNoCR`, where both are `|s|`.
 
+**`unicodeNFC`** (`unicode-nfc-1+ucd16.0.0-…`) is `utf8Bytes` plus Swift's `==`: canonical
+equivalence, modelled as equality of NFC normal forms. Normalization is a trusted, versioned
+summary — the toolchain's own UAX #15 implementation over Unicode 16.0.0 tables, checked against
+the standard's `NormalizationTest.txt` and against Swift's `==` on that corpus — and Dafny sees
+it as an opaque `NFC` whose axioms are the properties of canonical equivalence plus the normal
+form of every literal the module spells. `==`/`!=` on two strings are admitted; counts, `isEmpty`,
+and `+` are as under `utf8Bytes`, with concatenation also carrying normalization's congruence.
+Still refused: `.count`, `hasPrefix`/`hasSuffix` (Swift decides them Character by Character,
+which needs segmentation), `Set<String>`, `[String: V]`, and structural `==` over containers of
+strings. The proof header names the trust and the exact tables.
+
 String literals decode through swift-syntax's own representation of the parsed program —
-escape sequences (`\n`, `\t`, `\"`, `\\`, `\u{...}`), raw `#"..."#` delimiters, and multiline
+escape sequences (`\n`, `\t`, `\"`, `\\`, `\u{...}` — in contracts too), raw `#"..."#` delimiters, and multiline
 `"""` forms all yield exactly the value Swift's compiler sees — and are admitted when that
 decoded value lies in the profile's domain: `\u{E9}` and `\r` are refused under `asciiNoCR`
 where a bare é or CR would be, and admitted under `utf8Bytes`, where the backend spells each

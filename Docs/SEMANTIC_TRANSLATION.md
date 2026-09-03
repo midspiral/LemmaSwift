@@ -455,6 +455,14 @@ refused, because canonical equivalence and grapheme segmentation are not determi
 sequence. Literals decode through swift-syntax and are spelled back one `\U{...}` escape per
 scalar.
 
+Under `unicodeNFC`, the same scalar model gains Swift's `==`: `a == b` lowers to
+`NFC(a) == NFC(b)`, where `NFC` is an opaque `function {:axiom}` — a trusted, versioned summary
+of canonical normalization computed by the toolchain's UAX #15 implementation. Its axioms are
+the properties of canonical equivalence (`IsNFC(NFC(s))`, `IsNFC(s) ==> NFC(s) == s`, emptiness
+preserved) and the normal form of every literal the module spells; `ConcatString` also ensures
+`NFC(a + b) == NFC(NFC(a) + NFC(b))`. The header names the trust and the tables' fingerprint.
+Grapheme count, affix queries, and String-keyed collections remain refused.
+
 In `swiftChecked`, the obligation also bounds the length to `Int64` — `|s|` under `asciiNoCR`,
 `UTF8Length(s)` under `utf8Bytes`, which bounds `|s|` as well — and concatenation's precondition
 is the combined length's bound, Swift's own trap condition. Mathematical mode omits those bounds;

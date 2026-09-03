@@ -86,9 +86,15 @@ extension ExpressionResolver {
       return nil
     }
     guard let pair = resolveComparablePair(node.left, node.right, context: &context),
-      isFaithfullyComparable(pair.left.type, span: node.span),
       types.requireExpected(.boolean, expected: expected, span: node.span)
     else { return nil }
+    // Two strings under a normalizing profile compare by normal form, not by sequence: that is
+    // the one equality Dafny's `==` does not model and the profile does.
+    if pair.left.type == .string, textProfile.stringEquality == .canonicalNormalization {
+      return canonicalTextEquality(
+        pair.left, pair.right, negated: isNegatedEquality(node.operation), span: node.span)
+    }
+    guard isFaithfullyComparable(pair.left.type, span: node.span) else { return nil }
     let typedOperator: TypedBinaryOperator = isNegatedEquality(node.operation) ? .notEqual : .equal
     return booleanResult(typedOperator, pair: pair, span: node.span)
   }

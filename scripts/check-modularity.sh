@@ -15,11 +15,11 @@ big=0
 while read -r count path; do
   [ "$path" = "total" ] && continue
   if [ "$count" -gt "$MAX_FILE" ]; then printf '  %4d  %s\n' "$count" "$path"; big=1; fi
-done < <(cd "$ROOT" && wc -l $(find Sources Tests -name '*.swift') | sort -rn)
+done < <(cd "$ROOT" && wc -l $(find Sources Tests -name '*.swift' -not -path '*/Generated/*') | sort -rn)
 [ "$big" -eq 0 ] && echo "  none" || status=1
 
 echo "== functions over ${MAX_FUNC} lines =="
-for file in $(cd "$ROOT" && find Sources Tests -name '*.swift'); do
+for file in $(cd "$ROOT" && find Sources Tests -name '*.swift' -not -path '*/Generated/*'); do
   awk -v max="$MAX_FUNC" -v f="$file" '
     match($0, /^[[:space:]]*/) { indent = RLENGTH }
     /func / && !open && $0 ~ /^[[:space:]]*(public |package |internal |private |fileprivate |static |mutating |override |final |nonisolated )*func / {
@@ -35,5 +35,5 @@ done | sort -rn > /tmp/lemma-func-check.txt
 if [ -s /tmp/lemma-func-check.txt ]; then cat /tmp/lemma-func-check.txt; status=1; else echo "  none"; fi
 
 echo "== totals =="
-(cd "$ROOT" && echo "  files: $(find Sources Tests -name '*.swift' | wc -l | tr -d ' ')  lines: $(wc -l $(find Sources Tests -name '*.swift') | tail -1 | awk '{print $1}')  functions over ${MAX_FUNC}: $(wc -l < /tmp/lemma-func-check.txt | tr -d ' ')")
+(cd "$ROOT" && echo "  files: $(find Sources Tests -name '*.swift' -not -path '*/Generated/*' | wc -l | tr -d ' ')  lines: $(wc -l $(find Sources Tests -name '*.swift' -not -path '*/Generated/*') | tail -1 | awk '{print $1}')  functions over ${MAX_FUNC}: $(wc -l < /tmp/lemma-func-check.txt | tr -d ' ')")
 exit $status
