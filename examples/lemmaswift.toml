@@ -5,3 +5,10 @@ name = "LemmaSwiftExamples"
 sourceRoot = "Sources/LemmaSwiftExamples"
 proofRoot = "Proofs/LemmaSwiftExamples"
 integerModel = "mathematical"
+
+[[modules]]
+name = "LemmaSwiftTextExamples"
+sourceRoot = "Sources/LemmaSwiftTextExamples"
+proofRoot = "Proofs/LemmaSwiftTextExamples"
+integerModel = "mathematical"
+textProfile = "utf8Bytes"

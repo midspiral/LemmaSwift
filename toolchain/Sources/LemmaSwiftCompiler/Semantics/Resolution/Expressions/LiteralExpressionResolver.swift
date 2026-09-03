@@ -4,20 +4,20 @@
 // bottom-up. Boolean literals stay inline in ExpressionResolver's switch: their rule is one guard.
 
 extension ExpressionResolver {
-  /// A literal is admitted when its decoded value lies in the text domain: ASCII without
-  /// carriage return. The decoding itself is the frontend's, via swift-syntax, so escapes,
+  /// A literal is admitted when its decoded value lies in the module's text profile domain —
+  /// ASCII without carriage return, or any scalar sequence. The decoding itself is the frontend's, via swift-syntax, so escapes,
   /// raw delimiters, and multiline forms arrive here as the value Swift's compiler would see.
   func resolveStringLiteral(
     _ value: String,
     span: SourceSpan,
     expected: SemanticType?
   ) -> TypedExpression? {
-    guard ASCII.isTextDomainValue(value) else {
+    guard textProfile.admitsLiteral(value) else {
       sink.diagnostic(
         code: "semantic.string.literal-outside-model",
         message:
           "String literal values must be ASCII without carriage return; non-ASCII scalars and "
-          + "\\r are outside the asciiNoCR text profile.",
+          + "\\r are outside the \(textProfile.rawValue) text profile.",
         span: span
       )
       return nil

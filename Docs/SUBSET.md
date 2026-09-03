@@ -79,7 +79,7 @@ capabilities is implied by the declaration-only support above.
 | `T?` for a verified `T` | |
 | structs whose stored properties are all verified types, including recursive carriers through admitted containers | classes |
 | enums with marker conformances whose associated values are verified types; payload-free `Int`- and `UInt8`-backed raw enums | `String` and other raw types; generic, indirect, and defaulted-payload enums |
-| `String`, **over ASCII only** — see below | |
+| `String`, under a named text profile — see below | |
 
 The staged design for expanding `Set` and `Dictionary` from fixed modeled scalar keys to concrete
 and generic Swift `Hashable` evidence is [DESIGN_SWIFT_HASHABLE.md](../DESIGN_SWIFT_HASHABLE.md).
@@ -141,41 +141,49 @@ zero, so `-7 / 2` is `-3` here and `-4` there. Mathematical mode uses `JSTruncDi
 checked mode additionally proves the bounded Swift execution cannot divide by zero or overflow at
 `Int.min / -1`.
 
-### Strings are ASCII-only, and say so
+### Strings are profiled, and say so
 
 The overall text roadmap — the profile family and the ladder to wider kinds — is
-[DESIGN_SWIFT_STRINGS.md](../DESIGN_SWIFT_STRINGS.md).
+[DESIGN_SWIFT_STRINGS.md](../DESIGN_SWIFT_STRINGS.md). A module selects its profile with
+`textProfile` in `lemmaswift.toml`; two are implemented, and each one's versioned identity is
+stamped into every generated proof header, recorded in the manifest, and part of the freshness
+hash, so changing the profile makes existing proofs stale rather than silently re-meaning them.
+The generated `dfyconfig.toml` pins Dafny's `unicode-char = true`, so the Dafny-side meaning of
+one character — a Unicode scalar — is an explicit input rather than a default. Asking for a wider
+profile (`textProfile = "unicode"`) is refused with the staging answer.
+
+**`asciiNoCR`** (`ascii-no-cr-1`, the default) admits ASCII without carriage return. Dafny's
+`string` compares scalar sequences and counts scalars; Swift's `String` compares canonical
+equivalence and counts grapheme clusters. Those agree **exactly on ASCII with carriage return
+excluded**, so every `String` parameter carries an obligation that each character is ASCII and
+is not CR, which the caller must discharge. CR has to go specifically: `"\r\n"` is one Swift
+`Character` and two Dafny `char`s while both scalars are ASCII, so admitting it would make
+`s.count == |s|` false for a string the obligation accepted. Under the restriction as stated,
+`.count` really is `|s|`, `==` is sequence equality, and `isEmpty`, concatenation with `+`, and
+`hasPrefix`/`hasSuffix` are each exact — concatenation cannot merge grapheme clusters, since the
+only ASCII merge is CR followed by LF, so `(a + b).count == a.count + b.count` is a theorem.
+
+**`utf8Bytes`** (`utf8-bytes-1`) admits every Swift `String`, modelled as its Unicode scalar
+sequence — exactly Dafny's `string` under the pin, so no obligation restricts the domain and no
+caller premise is trusted. The claims it supports are the ones a scalar sequence determines:
+`s.utf8.count` (a prelude `UTF8Length`, proved against Swift's runtime on adversarial fixtures),
+`s.unicodeScalars.count` (`|s|`), `isEmpty`, and concatenation, whose byte and scalar counts are
+proved additive. It refuses what a scalar sequence does not determine: `==` and `!=` on strings
+and `contains` on `[String]` (canonical equivalence), `Set<String>` and `[String: V]` (Swift
+hashes and looks up by canonical equivalence), `.count` (grapheme clusters), and
+`hasPrefix`/`hasSuffix` (decided by canonical equivalence in Swift) — each refusal names the
+view counts as the admitted alternative. The two view counts are also admitted under
+`asciiNoCR`, where both are `|s|`.
 
 String literals decode through swift-syntax's own representation of the parsed program —
 escape sequences (`\n`, `\t`, `\"`, `\\`, `\u{...}`), raw `#"..."#` delimiters, and multiline
 `"""` forms all yield exactly the value Swift's compiler sees — and are admitted when that
-decoded value lies in the domain; `\u{E9}` and `\r` are refused where a bare é or CR would be.
-`isEmpty`, concatenation with `+`, and `hasPrefix`/`hasSuffix` are verified operations: each is
-exact on this domain — concatenation cannot merge grapheme clusters, since the only ASCII merge
-is CR followed by LF and CR is excluded — so `(a + b).count == a.count + b.count` is a theorem,
-and under `swiftChecked` a concatenation carries the obligation that its combined length fits
-Swift's `Int`. String ordering, `Character`, indexing, and interpolation remain outside.
-
-The restriction is a named, configured verification profile, `textProfile = "asciiNoCR"` in
-`lemmaswift.toml` — today's only value, and the default. Its versioned identity
-(`ascii-no-cr-1`) is stamped into every generated proof header, recorded in the manifest, and
-part of the freshness hash, and the generated `dfyconfig.toml` pins Dafny's `unicode-char = true`
-so the Dafny-side meaning of one character is an explicit input rather than a default. Asking for
-a wider profile (`textProfile = "unicode"`) is refused with the staging answer: wider text
-profiles are designed but not implemented, and every proof today is made under `asciiNoCR`.
-
-Dafny's `string` compares code units. Swift's `String` compares canonical equivalence and counts
-grapheme clusters. Those agree **exactly on ASCII with carriage return excluded**, so every
-`String` parameter carries an obligation that each character is ASCII and is not CR, which the
-caller must discharge. CR has to go specifically: `"\r\n"` is one Swift `Character` and two Dafny
-`char`s while both scalars are ASCII, so admitting it would make `s.count == |s|` false for a
-string the obligation accepted. Under the restriction as stated, `.count` really is `|s|`. This
-is narrower than Swift, deliberately: the alternative was a model that is quietly wrong on any
-non-ASCII text.
-
-Literal construction begins with a narrower exact spelling: ordinary single-line printable ASCII
-that needs no escaping. Empty literals are included; interpolation, escapes, raw and multiline
-literals, control characters, and Unicode are refused rather than decoded approximately.
+decoded value lies in the profile's domain: `\u{E9}` and `\r` are refused under `asciiNoCR`
+where a bare é or CR would be, and admitted under `utf8Bytes`, where the backend spells each
+scalar back as one `\U{...}` escape. Under `swiftChecked`, a concatenation carries the
+obligation that its combined length — bytes under `utf8Bytes`, characters under `asciiNoCR` —
+fits Swift's `Int`. Interpolation, string ordering, `Character`, and indexing remain outside in
+both profiles.
 
 ## Statements
 

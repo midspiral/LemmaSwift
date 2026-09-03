@@ -16,6 +16,7 @@ struct DafnyFunctionPrinter {
   let datatypeValidityPredicates: [String: String]
   let statementFormCallees: Set<String>
   let integerModel: VerificationIntegerModel
+  let textProfile: VerificationTextProfile
   var requirements = DafnyPreludeRequirements()
 
   mutating func render(_ function: VerificationFunction) throws -> String {
@@ -39,7 +40,8 @@ struct DafnyFunctionPrinter {
       context: context,
       callableNames: callableNames,
       statementFormCallees: statementFormCallees,
-      integerModel: integerModel
+      integerModel: integerModel,
+      textProfile: textProfile
     )
     printer.requirements = requirements
     defer { requirements = printer.requirements }
@@ -190,7 +192,8 @@ struct DafnyFunctionPrinter {
       about: context.selfApplication,
       datatypes: datatypeFields,
       datatypeValidityPredicates: datatypeValidityPredicates,
-      integerModel: integerModel
+      integerModel: integerModel,
+      textProfile: textProfile
     ) {
       clauses += "  ensures \(obligation)\n"
     }
@@ -214,7 +217,8 @@ struct DafnyFunctionPrinter {
         about: parameter.name,
         datatypes: datatypeFields,
         datatypeValidityPredicates: datatypeValidityPredicates,
-        integerModel: integerModel
+        integerModel: integerModel,
+        textProfile: textProfile
       ) {
         clauses += "  requires \(obligation)\n"
       }
@@ -416,12 +420,8 @@ struct DafnyFunctionPrinter {
 
   /// Declares whatever the prelude must define for a type to be spelled and constrained.
   private func register(_ type: VerificationType, in requirements: inout DafnyPreludeRequirements) {
-    if integerModel == .swiftChecked {
-      for integer in DafnyType.integerTypes(in: type, datatypes: datatypeFields) {
-        requirements.require(integer)
-      }
-    }
-    if DafnyType.mentionsOptional(type) { requirements.requireOptional() }
+    requirements.register(
+      type, datatypes: datatypeFields, integerModel: integerModel, textProfile: textProfile)
   }
 
   private func indented(_ text: String) -> String {

@@ -174,12 +174,14 @@ public struct DafnyBackend: Sendable {
       datatypeFields: datatypeFields,
       datatypeValidityPredicates: datatypeValidityPredicates,
       statementFormCallees: statementFormCallees,
-      integerModel: module.integerModel
+      integerModel: module.integerModel,
+      textProfile: module.textProfile
     )
     registerDatatypeRequirements(
       module.datatypes,
       datatypeFields: datatypeFields,
       integerModel: module.integerModel,
+      textProfile: module.textProfile,
       requirements: &printer.requirements
     )
     var renderedDeclarations: [RenderedDafnyDeclaration] = []
@@ -196,7 +198,8 @@ public struct DafnyBackend: Sendable {
               knownDatatypes: knownDatatypes,
               datatypeFields: datatypeFields,
               validityPredicateNames: datatypeValidityPredicates,
-              integerModel: module.integerModel
+              integerModel: module.integerModel,
+              textProfile: module.textProfile
             )
           )
         )
@@ -400,17 +403,15 @@ public struct DafnyBackend: Sendable {
     _ datatypes: [VerificationDatatype],
     datatypeFields: [String: [VerificationParameter]],
     integerModel: VerificationIntegerModel,
+    textProfile: VerificationTextProfile,
     requirements: inout DafnyPreludeRequirements
   ) {
     for component in datatypes.flatMap({
       $0.fields + $0.enumCases.flatMap(\.parameters)
     }) {
-      if integerModel == .swiftChecked {
-        for integer in DafnyType.integerTypes(in: component.type, datatypes: datatypeFields) {
-          requirements.require(integer)
-        }
-      }
-      if DafnyType.mentionsOptional(component.type) { requirements.requireOptional() }
+      requirements.register(
+        component.type, datatypes: datatypeFields, integerModel: integerModel,
+        textProfile: textProfile)
     }
   }
 
@@ -423,7 +424,8 @@ public struct DafnyBackend: Sendable {
     knownDatatypes: Set<String>,
     datatypeFields: [String: [VerificationParameter]],
     validityPredicateNames: [String: String],
-    integerModel: VerificationIntegerModel
+    integerModel: VerificationIntegerModel,
+    textProfile: VerificationTextProfile
   ) throws -> String {
     guard let name = DafnyIdentifier.mangled(datatype.qualifiedName) else {
       throw DafnyBackendError.unrepresentableName(
@@ -472,7 +474,8 @@ public struct DafnyBackend: Sendable {
             about: parameter.name,
             datatypes: datatypeFields,
             datatypeValidityPredicates: validityPredicateNames,
-            integerModel: integerModel
+            integerModel: integerModel,
+            textProfile: textProfile
           )
         }
         output += "    case \(pattern) =>\n"
@@ -507,7 +510,8 @@ public struct DafnyBackend: Sendable {
         about: "\(subject).\(field.name)",
         datatypes: datatypeFields,
         datatypeValidityPredicates: validityPredicateNames,
-        integerModel: integerModel
+        integerModel: integerModel,
+        textProfile: textProfile
       )
     }
     output += "\nleast predicate \(predicateName)(\(subject): \(name))\n{\n"

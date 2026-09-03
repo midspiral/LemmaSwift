@@ -21,7 +21,8 @@ enum StructuralEqualityVerdict {
 enum StructuralEquality {
   static func verdict(
     for type: SemanticType,
-    nominals: NominalTable
+    nominals: NominalTable,
+    textProfile: VerificationTextProfile
   ) -> StructuralEqualityVerdict {
     switch type {
     case .boolean, .boundedInteger:
@@ -42,22 +43,29 @@ enum StructuralEquality {
       // Admission already restricts elements to standard-library scalars, whose synthesised
       // `Hashable` is structural and cannot be redefined — so faithfulness reduces to the
       // element's own verdict, exactly as for sequences.
-      return verdict(for: element, nominals: nominals)
+      return verdict(for: element, nominals: nominals, textProfile: textProfile)
 
     case .dictionary(let key, let value):
-      if case .unfaithful(let reason) = verdict(for: key, nominals: nominals) {
+      if case .unfaithful(let reason) = verdict(for: key, nominals: nominals, textProfile: textProfile) {
         return .unfaithful(reason: reason)
       }
-      return verdict(for: value, nominals: nominals)
+      return verdict(for: value, nominals: nominals, textProfile: textProfile)
 
     case .string:
-      // Swift compares strings by canonical equivalence and Dafny by code units. The subset
-      // admits strings only over ASCII, where those coincide — the restriction is already an
-      // obligation on every string value, so equality is faithful under it.
+      // Swift compares strings by canonical equivalence and Dafny by scalar sequence. The two
+      // coincide on ASCII, where every string value already carries that restriction as an
+      // obligation; on arbitrary text they do not, and the profile says which domain this is.
+      guard textProfile.admitsEquality else {
+        return .unfaithful(
+          reason:
+            "under the \(textProfile.rawValue) text profile Swift's canonical-equivalence "
+            + "equality is not decided by the scalar sequence; compare counts, or use asciiNoCR"
+        )
+      }
       return .faithful
 
     case .sequence(let element), .optional(let element):
-      return verdict(for: element, nominals: nominals)
+      return verdict(for: element, nominals: nominals, textProfile: textProfile)
 
     case .nominal(let symbolID):
       guard let nominal = nominals.type(of: symbolID) else {
@@ -71,7 +79,7 @@ enum StructuralEquality {
       }
       let components = nominal.fields + nominal.enumCases.flatMap(\.parameters)
       for field in components {
-        if case .unfaithful(let reason) = verdict(for: field.type, nominals: nominals) {
+        if case .unfaithful(let reason) = verdict(for: field.type, nominals: nominals, textProfile: textProfile) {
           return .unfaithful(reason: "its field '\(field.localName)' cannot be compared: \(reason)")
         }
       }

@@ -28,6 +28,8 @@ swift build --package-path examples
 toolchain/.build/debug/lemmaswift check --config examples/lemmaswift.toml
 ```
 
-`Sources/LemmaSwiftExamples` is the program source. Files below `Proofs` are generated as
+`Sources/LemmaSwiftExamples` is the program source; `Sources/LemmaSwiftTextExamples` is a
+second module selecting the `utf8Bytes` text profile, so the workspace exercises both profiles
+through the same regeneration gate. Files below `Proofs` are generated as
 additions-only proof workspaces: do not edit `.dfy.gen`; place any necessary proof additions in the
 matching `.dfy` file.

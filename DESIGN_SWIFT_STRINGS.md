@@ -1,8 +1,8 @@
 # Swift `String` verification design
 
-Status: **authoritative map for text support.** Stages 0–2 are implemented (#19, #21); this
-document records what is proved today, the profile family that "strings of various kinds" will
-land as, and the decisions taken and open. Acceptance rules remain normative in
+Status: **authoritative map for text support.** Stages 0–2 (#19, #21) and the second rung,
+`utf8-bytes-1`, are implemented; this document records what is proved today, the profile family
+that "strings of various kinds" lands as, and the decisions taken and open. Acceptance rules remain normative in
 [SUBSET.md](Docs/SUBSET.md); lowering remains normative in
 [SEMANTIC_TRANSLATION.md](Docs/SEMANTIC_TRANSLATION.md).
 
@@ -68,8 +68,9 @@ it, and a change flips freshness stale.
 "Coherent support for strings of various kinds" therefore means a **family of such profiles**,
 selected per module, each landing only with its evidence. One rule spans the family: **profiles
 must agree at verified-call boundaries** — a module may not pass its strings into a module proved
-under a different profile; the call is refused rather than coerced. (Vacuously true today with
-one profile; normative for the ladder.)
+under a different profile; the call is refused rather than coerced. (Still vacuous with two profiles: a verified call
+resolves within its module — imported declarations are outside Raw IR — and a module has one
+profile; normative for the ladder.)
 
 ## 4. The shipped profile: `ascii-no-cr-1`
 
@@ -114,13 +115,66 @@ Evidence:
 plus the real-Dafny string cases in
 [`DafnyEmissionEndToEndTests.swift`](toolchain/Tests/LemmaSwiftEndToEndTests/DafnyEmissionEndToEndTests.swift).
 
-## 5. The ladder: profiles to come
+## 5. The second profile: `utf8-bytes-1`
+
+```text
+StringDomain(s) := true
+```
+
+Every Swift `String` is admitted. The value is modelled as its Unicode scalar sequence, which is
+exactly Dafny's `string` under the pinned `unicode-char = true`: a Dafny `char` ranges over the
+scalar values and excludes surrogates, as a Swift `String` does. So the domain needs no
+obligation and no trust — validity is a fact of both type systems, not a premise a caller must
+discharge — and the header sentence says so: *no caller premise*.
+
+What the model decides, and what it refuses, follows from one question: does a scalar sequence
+determine the Swift answer?
+
+| Operation | Dafny meaning | Status |
+|---|---|---|
+| `s.utf8.count` | `UTF8Length(s)`, a prelude function summing RFC 3629 byte widths per scalar | exact — the encoding is per scalar |
+| `s.unicodeScalars.count` | `\|s\|` | exact |
+| `s.isEmpty` | `\|s\| == 0` | exact |
+| `a + b` | `ConcatString(a, b)`: sequence `+` carrying the proved lemma `UTF8Length(a + b) == UTF8Length(a) + UTF8Length(b)`; under `swiftChecked` its precondition is Swift's trap condition, `InInt64(UTF8Length(a) + UTF8Length(b))` | exact — Swift concatenation appends scalars and does not normalise |
+| literals | decoded by swift-syntax, spelled back one `\U{…}` per scalar | exact |
+| `==`, `!=`, `contains` on `[String]` | — | **refused**: canonical equivalence is not scalar equality |
+| `Set<String>`, `[String: V]` | — | **refused**: Swift hashes and looks up by canonical equivalence |
+| `.count` | — | **refused**: grapheme clusters are not scalars |
+| `hasPrefix`, `hasSuffix` | — | **refused**: Swift decides them by canonical equivalence |
+| `Character`, ordering, indexing, interpolation | — | refused, as before |
+
+Two of the forbidden shortcuts in section 8 are exactly what this rung does *not* do: byte
+equality is never offered as Swift equality, and no count is offered as `.count`. Each refusal
+names the view counts as the admitted alternative. The view counts are admitted under
+`ascii-no-cr-1` too, where both are `|s|`.
+
+Evidence: the length function, its additivity lemma, and the checked concatenation are proved by
+real Dafny in the suite; a differential test spells the adversarial fixtures of section 8 —
+composed and decomposed accents, Hangul, combining-only text, CR-LF, a ZWJ family, a flag, a
+variation selector, an astral scalar, the four encoding-width boundaries — takes the expected
+byte and scalar counts from the pinned Swift toolchain at test time, and has Dafny prove the
+model reaches the same numbers; a negative test confirms Dafny refutes a wrong count. The
+`examples/` workspace carries a `utf8Bytes` module (`LabelBudget.swift`) through the CLI and the
+CI regeneration gate.
+
+Implementation anchors:
+[`VerificationTextProfile.swift`](toolchain/Sources/LemmaSwiftCompiler/IR/Verification/VerificationTextProfile.swift)
+(the profile's admission decisions),
+[`TextProfileRules.swift`](toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Expressions/TextProfileRules.swift)
+(view counts and the profile's refusals),
+[`DafnyTextPrelude.swift`](toolchain/Sources/LemmaSwiftDafny/Backend/DafnyTextPrelude.swift)
+(the Dafny model),
+[`DafnyTextPrinter.swift`](toolchain/Sources/LemmaSwiftDafny/Backend/DafnyTextPrinter.swift)
+(operations by profile). Evidence:
+[`TextProfileUTF8BytesEndToEndTests.swift`](toolchain/Tests/LemmaSwiftEndToEndTests/TextProfileUTF8BytesEndToEndTests.swift).
+
+## 6. The ladder: profiles to come
 
 | Rung | Domain and semantics | Evidence gate |
 |---|---|---|
 | `ascii-no-cr-1` — **shipped** | ASCII minus CR; sequence equality; exact concat/count | done (#19, #21) |
 | **Stage 3 — the boundary** (cross-cutting, not a profile) | how unverified `String` enters a verified kernel | see the decision log below |
-| `utf8-bytes` | arbitrary text as its UTF-8 bytes; claims are about bytes, validity, and encode/decode round trips — never Swift equality or count | round-trip proofs; explicit statement of what is *not* claimed |
+| `utf8-bytes-1` — **shipped** | every String as its scalar sequence; claims are scalar and UTF-8 byte counts — never Swift equality or count | done: proved length model and additivity, Swift-differential fixtures, refutation test (section 5) |
 | `unicode-nfc` | scalar sequences with a pinned canonical-normalization key; equality = canonical equivalence via the key | UAX #15 `NormalizationTest.txt` conformance plus Swift differential corpus; `.count` and `Character` still refused |
 | `grapheme` | adds `Character` and `.count` via pinned extended-grapheme segmentation | UAX #29 `GraphemeBreakTest.txt` conformance; clusters partition text and flatten back to canonically equivalent text |
 | indexing and higher APIs | `String.Index`, views, slicing/mutation, casing, trimming, interpolation, hashing, String-backed raw enums | per-API preservation proof and Swift differential corpus |
@@ -130,13 +184,13 @@ versioned profile whose language is closed under every admitted constructor and 
 excluding combining marks alone is insufficient because CR-LF, ZWJ sequences, regional
 indicators, Hangul, and boundary-sensitive concatenation remain.
 
-## 6. Demand evidence from the case studies
+## 7. Demand evidence from the case studies
 
 Which rung pays is an empirical question the case studies already answer:
 
-- **Talk Timer** stores arbitrary user labels and tags as UTF-8 `[UInt8]` with encoding validity
-  as UI-boundary trust (register LS-08). That workaround *is* the `utf8-bytes` profile's use
-  case: the cheapest rung retires it.
+- **Talk Timer** stored arbitrary user labels and tags as UTF-8 `[UInt8]` with encoding validity
+  as UI-boundary trust (register LS-08). That workaround *was* the `utf8-bytes` profile's use
+  case, and the rung retires it: labels are `String` again, with claims about `.utf8.count`.
 - **Rectangle** (RLS-10) verified its ASCII string tables (`WindowAction.aliasName` and the
   unblocked 129-case `name`), but `CycleSize.title`'s fraction glyphs need "a deliberate Unicode
   model rather than an unsound ASCII approximation" — the `unicode-nfc` profile's first customer.
@@ -145,7 +199,7 @@ Which rung pays is an empirical question the case studies already answer:
 - **LemmaScript parity**: the profile machinery and each rung's model are language-agnostic from
   the Typed IR down; the design should stay backportable, as with the `_pure` slot emission.
 
-## 7. Required properties
+## 8. Required properties
 
 Every profile, present and future, must satisfy:
 
@@ -170,7 +224,7 @@ values; UTF-8 byte equality as Swift equality; `.count` as byte or scalar length
 input stays normalized after concatenation; silently trusting Foundation, ICU, Swift, or current
 Unicode tables.
 
-## 8. Decision log
+## 9. Decision log
 
 **Decided — no generated runtime guards** (namin, 2026-08-30, #23). A generated admission check
 would be the toolchain's first executable artifact: the tool is verification-only, and a runtime
@@ -186,6 +240,21 @@ guard is both limiting and a category change. The Stage-3 choice is therefore be
 Because the wrapper's cost lands on API shape, this should be decided **once for the profile
 family**, not per rung — a wrapper, if chosen, is per-profile (`ASCIIText`, later `NFCText`).
 
+**Decided — `utf8-bytes` models scalars, not bytes** (2026-09-02). The rung is named for what
+it lets you claim, not for its representation. Representing text as a `seq<int>` of bytes would
+have required a hand-written UTF-8 validity predicate — a trusted model of RFC 3629 in which one
+wrong overlong or surrogate rule is an unsoundness — and a decoder behind every round-trip
+claim. Dafny's `string` under `unicode-char = true` already has exactly a Swift `String`'s
+domain, so the scalar model takes validity from the type systems of both sides and derives byte
+claims from a proved length function. The round-trip evidence the ladder asked for became a
+stronger form: the length model is checked against Swift's own runtime on the adversarial
+fixtures, and a wrong count is shown to be refuted.
+
+**Decided — the boundary question does not arise for `utf8-bytes`** (2026-09-02). Stage 3 asks
+how a caller's premise is discharged; this rung has none. The wrapper-or-trust choice therefore
+stays a choice for the profiles that carry a premise (`ascii-no-cr-1` today, `unicode-nfc`
+later), decided once for those, unchanged by this rung.
+
 **Open:**
 
 - Wrapper type or stamped trust (above).
@@ -193,8 +262,8 @@ family**, not per rung — a wrapper, if chosen, is per-profile (`ASCIIText`, la
   as versioned trusted summaries with their table hashes in freshness?
 - Which compiler artifact is authoritative for decoded literals' Unicode version and for Swift's
   normalization behavior?
-- Which rung next: `utf8-bytes` is the cheapest and retires a live workaround; `unicode-nfc` is
-  the highest-value and the first with UAX-conformance machinery.
+- Which rung next: `unicode-nfc` is the highest-value and the first with UAX-conformance
+  machinery; `grapheme` is what finally returns `.count`.
 
 Primary references: [Swift Strings and Characters](https://docs.swift.org/swift-book/documentation/the-swift-programming-language/stringsandcharacters/),
 [Dafny 4.11 strings and characters](https://dafny.org/v4.11.0/Compilation/StringsAndChars),

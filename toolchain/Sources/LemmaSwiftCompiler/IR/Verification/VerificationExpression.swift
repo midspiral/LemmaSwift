@@ -140,6 +140,8 @@ public enum VerificationTextOperation: String, Codable, Equatable, Sendable {
   case isEmpty
   case hasPrefix
   case hasSuffix
+  case utf8Count
+  case unicodeScalarCount
 }
 
 public struct VerificationDictionaryEntry: Codable, Equatable, Sendable {

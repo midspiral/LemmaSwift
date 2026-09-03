@@ -39,7 +39,7 @@ private func positions(_ type: VerificationType) -> [String] {
     of: type,
     about: "subject",
     datatypes: datatypes,
-    integerModel: .swiftChecked
+    integerModel: .swiftChecked, textProfile: .asciiNoCR
   )
 }
 
@@ -123,7 +123,7 @@ func nestedSequencesBindADistinctIndexAtEachDepth() {
   let result = DafnyType.integerPositions(
     of: nested,
     about: "rows",
-    integerModel: .swiftChecked
+    integerModel: .swiftChecked, textProfile: .asciiNoCR
   )
   let innermost = result.last ?? ""
 
@@ -140,7 +140,7 @@ func stringsExcludeCarriageReturnNotJustNonASCII() {
   let positions = DafnyType.integerPositions(
     of: .string,
     about: "text",
-    integerModel: .swiftChecked
+    integerModel: .swiftChecked, textProfile: .asciiNoCR
   )
   let elementBound = positions.last ?? ""
   #expect(elementBound.contains("< 128"))
@@ -154,21 +154,21 @@ func mathematicalModeOmitsRangeBoundsButKeepsStringRestrictions() {
     DafnyType.integerPositions(
       of: integer,
       about: "value",
-      integerModel: .mathematical
+      integerModel: .mathematical, textProfile: .asciiNoCR
     ).isEmpty
   )
   #expect(
     DafnyType.integerPositions(
       of: .sequence(integer),
       about: "values",
-      integerModel: .mathematical
+      integerModel: .mathematical, textProfile: .asciiNoCR
     ).isEmpty
   )
 
   let stringPositions = DafnyType.integerPositions(
     of: .string,
     about: "text",
-    integerModel: .mathematical
+    integerModel: .mathematical, textProfile: .asciiNoCR
   )
   #expect(!stringPositions.contains { $0.contains("InInt64") })
   #expect(stringPositions.contains { $0.contains("< 128") && $0.contains("!= 13") })
@@ -187,7 +187,7 @@ func rangeClausesKeepSiblingBoundsOutsideSequenceQuantifiers() {
     for: type,
     about: "subject",
     datatypes: fields,
-    integerModel: .swiftChecked
+    integerModel: .swiftChecked, textProfile: .asciiNoCR
   )
 
   #expect(clauses.count == 3)
@@ -240,7 +240,7 @@ func checkedRecursiveDatatypesUseNamedValidityPredicates() throws {
       about: "node",
       datatypes: fields,
       datatypeValidityPredicates: predicateNames,
-      integerModel: .swiftChecked
+      integerModel: .swiftChecked, textProfile: .asciiNoCR
     ) == ["ValidNode(node)"]
   )
 
@@ -249,7 +249,7 @@ func checkedRecursiveDatatypesUseNamedValidityPredicates() throws {
     about: "node.children",
     datatypes: fields,
     datatypeValidityPredicates: predicateNames,
-    integerModel: .swiftChecked
+    integerModel: .swiftChecked, textProfile: .asciiNoCR
   )
   #expect(nestedChildren.contains("InInt64(|node.children|)"))
   #expect(nestedChildren.contains { $0.contains("lemmaIndex0") && $0.contains("lemmaIndex1") })
@@ -299,4 +299,20 @@ func mutuallyRecursiveValidityNamesAreFreshenedAwayFromUserDeclarations() throws
     additionalTaken: ["ValidLeft"]
   )
   #expect(predicateNames == ["Left": "ValidLeft'", "Right": "ValidRight"])
+}
+
+@Test
+func utf8BytesStringsCarryNoDomainObligation() {
+  // Every Swift String is a scalar sequence, so the only obligation left is Swift's `Int`
+  // bound on the byte count — and only where integers are checked at all.
+  let mathematical = DafnyType.integerPositions(
+    of: .string, about: "s", integerModel: .mathematical, textProfile: .utf8Bytes)
+  #expect(mathematical.isEmpty)
+  let checked = DafnyType.integerPositions(
+    of: .string, about: "s", integerModel: .swiftChecked, textProfile: .utf8Bytes)
+  #expect(checked == ["InInt64(UTF8Length(s))"])
+  let nested = DafnyType.integerPositions(
+    of: .optional(.sequence(.string)), about: "s", integerModel: .swiftChecked,
+    textProfile: .utf8Bytes)
+  #expect(nested.contains { $0.contains("InInt64(UTF8Length(s.value[lemmaIndex0]))") })
 }

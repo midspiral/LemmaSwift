@@ -29,6 +29,11 @@ public enum TypedTextOperation: String, Codable, Equatable, Sendable {
   case isEmpty
   case hasPrefix
   case hasSuffix
+  /// `s.utf8.count`: the UTF-8 byte length — `|s|` where every scalar is one byte, a prelude
+  /// length function otherwise.
+  case utf8Count
+  /// `s.unicodeScalars.count`: `|s|` in every profile, since a Dafny `char` is one scalar.
+  case unicodeScalarCount
 }
 
 /// Which way a quantifier ranges. Case names are the on-disk spelling.

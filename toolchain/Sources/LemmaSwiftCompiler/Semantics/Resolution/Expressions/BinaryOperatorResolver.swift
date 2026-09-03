@@ -158,7 +158,8 @@ extension ExpressionResolver {
   /// wrote. Where those can disagree the comparison is refused, because emitting `==` anyway would
   /// prove things about the program that are not true of it.
   fileprivate func isFaithfullyComparable(_ type: SemanticType, span: SourceSpan) -> Bool {
-    guard case .unfaithful(let reason) = StructuralEquality.verdict(for: type, nominals: nominals)
+    guard case .unfaithful(let reason) = StructuralEquality.verdict(
+        for: type, nominals: nominals, textProfile: textProfile)
     else { return true }
     sink.diagnostic(
       code: "semantic.equality.unfaithful",

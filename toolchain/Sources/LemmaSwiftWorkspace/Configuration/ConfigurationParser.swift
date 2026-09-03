@@ -146,13 +146,13 @@ struct ConfigurationParser {
         // Wider Unicode profiles are a designed destination, not a hidden default: asking for
         // one by name deserves the staging answer rather than a bare unknown-value error.
         let staging =
-          ["unicode", "utf8", "unicodeNFC", "grapheme"].contains(spelling)
+          ["unicode", "unicodeNFC", "grapheme"].contains(spelling)
           ? " Wider text profiles are staged in DESIGN_SWIFT_STRINGS.md and are not"
-            + " implemented; every proof today is made under 'asciiNoCR'."
+            + " implemented; today's profiles are \(Self.textProfileSpellings)."
           : ""
         throw WorkspaceError.invalidConfiguration(
-          "Module '\(name)' has invalid textProfile '\(spelling)'; expected 'asciiNoCR'."
-            + staging
+          "Module '\(name)' has invalid textProfile '\(spelling)'; expected "
+            + "\(Self.textProfileSpellings)." + staging
         )
       }
       textProfile = parsed
@@ -170,6 +170,11 @@ struct ConfigurationParser {
       )
     )
     currentModule = nil
+  }
+
+  /// Every implemented profile, quoted as the configuration spells it.
+  private static var textProfileSpellings: String {
+    VerificationTextProfile.allCases.map { "'\($0.rawValue)'" }.joined(separator: " or ")
   }
 
   /// The `sources` entries, validated as selection: each must be a relative path that stays

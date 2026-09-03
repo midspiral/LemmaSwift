@@ -15,9 +15,23 @@ struct DafnyPreludeRequirements {
   /// Text concatenation under `swiftChecked` proves the combined length still fits Swift's
   /// `Int`, mirroring the checked arithmetic helpers.
   private(set) var needsCheckedTextConcat = false
+  /// The utf8Bytes profile's text support: `UTF8Length` whenever a byte count or bound is
+  /// spelled, and a `ConcatString` carrying byte-length additivity — with Swift's `Int` bound
+  /// as its precondition under `swiftChecked`.
+  private(set) var needsUTF8Length = false
+  private(set) var needsScalarTextConcat = false
+  private(set) var scalarTextConcatIsChecked = false
   mutating func requireOptional() { needsOptional = true }
   mutating func requireCheckedTextConcat() {
     needsCheckedTextConcat = true
+    integerTypes.insert(DafnyIntegerType(bits: 64, isSigned: true))
+  }
+  mutating func requireUTF8Length() { needsUTF8Length = true }
+  mutating func requireScalarTextConcat(checked: Bool) {
+    needsUTF8Length = true
+    needsScalarTextConcat = true
+    guard checked else { return }
+    scalarTextConcatIsChecked = true
     integerTypes.insert(DafnyIntegerType(bits: 64, isSigned: true))
   }
   mutating func requireTruncatingDivision() { needsTruncatingDivision = true }
@@ -36,6 +50,7 @@ struct DafnyPreludeRequirements {
 
   var isEmpty: Bool {
     integerTypes.isEmpty && checkedOperators.isEmpty && !needsOptional && !needsCheckedTextConcat
+      && !needsUTF8Length && !needsScalarTextConcat
       && !needsTruncatingDivision && !needsTruncatingRemainder
   }
 
@@ -46,6 +61,10 @@ struct DafnyPreludeRequirements {
     if needsOptional { names.formUnion(["Option", "None", "Some"]) }
     if needsTruncatingDivision { names.insert("JSTruncDiv") }
     if needsTruncatingRemainder { names.insert("JSRem") }
+    if needsCheckedTextConcat || needsScalarTextConcat { names.insert("ConcatString") }
+    if needsUTF8Length {
+      names.formUnion(["UTF8ScalarLength", "UTF8Length", "UTF8LengthAdditive"])
+    }
     for type in integerTypes {
       names.formUnion(["\(type.name)Min", "\(type.name)Max", "In\(type.name)"])
     }
@@ -101,6 +120,7 @@ enum DafnyPrelude {
       output += "  requires InInt64(|left| + |right|)\n"
       output += "{\n  left + right\n}\n\n"
     }
+    output += DafnyTextPrelude.render(requirements)
     if requirements.needsTruncatingDivision {
       // This is the same integer operation LemmaScript names JSTruncDiv. The name stays shared so
       // arithmetic proof additions can move between the two generators without adapter lemmas.
