@@ -117,16 +117,27 @@ extension ExpressionResolver {
       )
       return nil
     }
-    guard GraphemeSegmentation.count(value) == 1 else {
+    guard admitLiteral(value, span: span) else { return nil }
+    let clusters = GraphemeSegmentation.stableClusters(value) ?? []
+    guard clusters.count == 1 else {
       sink.diagnostic(
         code: "semantic.character.literal-not-single-cluster",
         message:
           "A Character literal must be exactly one extended grapheme cluster; this value has "
-          + "\(GraphemeSegmentation.count(value)).",
+          + "\(clusters.count).",
         span: span
       )
       return nil
     }
     return TypedExpression(kind: .stringLiteral(value), type: .character, span: span)
+  }
+}
+
+extension ExpressionResolver {
+  /// Reports the profile's refusal of a literal, if any; true when the literal is admitted.
+  func admitLiteral(_ value: String, span: SourceSpan) -> Bool {
+    guard let refusal = textProfile.literalRefusal(value) else { return true }
+    sink.diagnostic(code: refusal.code, message: refusal.message, span: span)
+    return false
   }
 }

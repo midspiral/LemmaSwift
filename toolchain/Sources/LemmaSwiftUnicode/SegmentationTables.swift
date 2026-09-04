@@ -1,10 +1,20 @@
 // Lookups over the generated segmentation tables: a scalar's Grapheme_Cluster_Break property,
 // whether it is Extended_Pictographic, and its Indic_Conjunct_Break class. Each table is a flat
-// sorted array of disjoint ranges, so every question is one binary search.
+// sorted array of disjoint ranges, so every question is one binary search. There is one value
+// per Unicode version, because cluster boundaries have no cross-version stability guarantee:
+// the grapheme profile is faithful to every version in `supported`, and admits a literal only
+// when all of them segment it alike (see StableSegmentation.swift).
 
 extension UnicodeTables {
-  /// A fingerprint of the segmentation tables, for headers and freshness.
-  public static var segmentationFingerprint: String { UnicodeSegmentationTables.fingerprint }
+  /// The Unicode versions whose segmentation tables the grapheme profile carries, oldest first.
+  public static var segmentationVersions: [String] {
+    SegmentationTables.supported.map(\.unicodeVersion)
+  }
+
+  /// One fingerprint per supported version, in the same order, for headers and freshness.
+  public static var segmentationFingerprints: [String] {
+    SegmentationTables.supported.map(\.fingerprint)
+  }
 }
 
 /// Grapheme_Cluster_Break, UAX #29 table 2. Raw values are the generated table's codes.
@@ -33,19 +43,30 @@ enum IndicConjunctBreak: UInt32 {
   case linker = 3
 }
 
-enum SegmentationTables {
-  static func breakProperty(of scalar: UInt32) -> GraphemeBreakProperty {
-    GraphemeBreakProperty(rawValue: value(of: scalar, in: UnicodeSegmentationTables.breakProperties))
-      ?? .other
+/// The segmentation tables of one Unicode version.
+public struct SegmentationTables: Sendable {
+  public let unicodeVersion: String
+  public let fingerprint: String
+  let breakPropertyRanges: [UInt32]
+  let extendedPictographicRanges: [UInt32]
+  let indicConjunctBreakRanges: [UInt32]
+
+  /// Every version the grapheme profile is faithful to, oldest first. Adding a release means
+  /// generating its tables, vendoring its GraphemeBreakTest.txt, and listing it here.
+  public static let supported = [
+    UnicodeSegmentationTables_16_0_0.tables, UnicodeSegmentationTables_17_0_0.tables,
+  ]
+
+  func breakProperty(of scalar: UInt32) -> GraphemeBreakProperty {
+    GraphemeBreakProperty(rawValue: Self.value(of: scalar, in: breakPropertyRanges)) ?? .other
   }
 
-  static func isExtendedPictographic(_ scalar: UInt32) -> Bool {
-    value(of: scalar, in: UnicodeSegmentationTables.extendedPictographic) == 1
+  func isExtendedPictographic(_ scalar: UInt32) -> Bool {
+    Self.value(of: scalar, in: extendedPictographicRanges) == 1
   }
 
-  static func indicConjunctBreak(of scalar: UInt32) -> IndicConjunctBreak {
-    IndicConjunctBreak(rawValue: value(of: scalar, in: UnicodeSegmentationTables.indicConjunctBreak))
-      ?? .none
+  func indicConjunctBreak(of scalar: UInt32) -> IndicConjunctBreak {
+    IndicConjunctBreak(rawValue: Self.value(of: scalar, in: indicConjunctBreakRanges)) ?? .none
   }
 
   /// The third column of the range containing `scalar`, or 0 when no range does.
@@ -60,4 +81,8 @@ enum SegmentationTables {
     guard row < table.count, table[row] <= scalar, scalar <= table[row + 1] else { return 0 }
     return table[row + 2]
   }
+}
+
+extension SegmentationTables: CustomStringConvertible {
+  public var description: String { "Unicode \(unicodeVersion)" }
 }

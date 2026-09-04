@@ -106,4 +106,5 @@ func graphemeParsesAndNamesBothTablesItTrusts() throws {
   let configuration = try parseConfiguration(moduleHeader + "\ntextProfile = \"grapheme\"\n")
   #expect(configuration.modules.first?.textProfile == .grapheme)
   #expect(VerificationTextProfile.grapheme.profileIdentity.hasPrefix("grapheme-1+ucd16.0.0-"))
+  #expect(VerificationTextProfile.grapheme.profileIdentity.contains("+seg16.0.0..17.0.0-"))
 }

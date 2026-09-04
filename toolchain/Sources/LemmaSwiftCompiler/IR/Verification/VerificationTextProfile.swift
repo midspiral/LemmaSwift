@@ -30,9 +30,10 @@ public enum VerificationTextProfile: String, Codable, CaseIterable, Equatable, S
 
   /// `unicodeNFC` plus segmentation: `.count`, `Character`, and the affix queries are extended
   /// grapheme clusters, through a second trusted summary — the toolchain's UAX #29
-  /// implementation over the same pinned tables, conformance-tested and checked against the
-  /// pinned Swift's own segmentation — whose per-literal clusters reach Dafny as axioms of an
-  /// opaque `Clusters` function. String keys stay refused.
+  /// implementation over the tables of every supported Unicode version, each conformance-tested,
+  /// the host Swift checked against one of them — whose per-literal clusters reach Dafny as
+  /// axioms of an opaque `Clusters` function, so a literal is admitted only when every version
+  /// segments it alike. String keys stay refused.
   case grapheme
 
   /// The versioned identity stamped into headers, manifests, and freshness hashes. The suffix
@@ -46,7 +47,7 @@ public enum VerificationTextProfile: String, Codable, CaseIterable, Equatable, S
       "unicode-nfc-1+ucd\(UnicodeTables.version)-\(UnicodeTables.fingerprint.prefix(12))"
     case .grapheme:
       "grapheme-1+ucd\(UnicodeTables.version)-\(UnicodeTables.fingerprint.prefix(8))"
-        + "-\(UnicodeTables.segmentationFingerprint.prefix(8))"
+        + "+seg\(Self.segmentationRange)-\(Self.segmentationFingerprintPrefixes)"
     }
   }
 
@@ -66,9 +67,11 @@ public enum VerificationTextProfile: String, Codable, CaseIterable, Equatable, S
     case .grapheme:
       "text modelled as its Unicode scalar sequence; equality is canonical equivalence and "
         + "count, Character, and affix queries are extended grapheme clusters, both through "
-        + "TRUSTED summaries (Unicode \(UnicodeTables.version) tables "
-        + "\(UnicodeTables.fingerprint.prefix(8))/\(UnicodeTables.segmentationFingerprint.prefix(8)), "
-        + "UAX #15 and UAX #29 conformance-tested); no caller premise"
+        + "TRUSTED summaries (Unicode \(UnicodeTables.version) normalization tables "
+        + "\(UnicodeTables.fingerprint.prefix(8)); segmentation tables for Unicode "
+        + "\(Self.segmentationRange), \(Self.segmentationFingerprintPrefixes); UAX #15 and "
+        + "UAX #29 conformance-tested; literals admitted only where every version segments "
+        + "alike); no caller premise"
     }
   }
 }
@@ -106,12 +109,7 @@ public enum TextEqualityModel: Equatable, Sendable {
 // instead of testing the case, so a new rung answers each of them in one place.
 extension VerificationTextProfile {
   /// Whether a decoded literal value lies in the profile's domain.
-  public func admitsLiteral(_ value: String) -> Bool {
-    switch self {
-    case .asciiNoCR: ASCII.isTextDomainValue(value)
-    case .utf8Bytes, .unicodeNFC, .grapheme: true
-    }
-  }
+  public func admitsLiteral(_ value: String) -> Bool { literalRefusal(value) == nil }
 
   /// What `==` on two strings means here. Swift compares by canonical equivalence, which is
   /// scalar equality only when no two distinct admitted sequences are equivalent.

@@ -12,16 +12,7 @@ extension ExpressionResolver {
     span: SourceSpan,
     expected: SemanticType?
   ) -> TypedExpression? {
-    guard textProfile.admitsLiteral(value) else {
-      sink.diagnostic(
-        code: "semantic.string.literal-outside-model",
-        message:
-          "String literal values must be ASCII without carriage return; non-ASCII scalars and "
-          + "\\r are outside the \(textProfile.rawValue) text profile.",
-        span: span
-      )
-      return nil
-    }
+    guard admitLiteral(value, span: span) else { return nil }
     if expected == .character { return resolveCharacterLiteral(value, span: span) }
     guard types.requireExpected(.string, expected: expected, span: span) else { return nil }
     return TypedExpression(kind: .stringLiteral(value), type: .string, span: span)

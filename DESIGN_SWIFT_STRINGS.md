@@ -43,7 +43,7 @@ clusters.
 | Count | Extended grapheme clusters | Scalar elements | Requires a proved segmentation model |
 | Concatenation | May merge clusters across the join | Sequence length is additive | Count additivity must be proved, never assumed |
 | Index | Opaque `String.Index` with provenance | Integer sequence index | Must not be translated directly |
-| Unicode version | Pinned Swift runtime/toolchain | Dafny settings and modeled tables | Versions and table hashes belong in proof freshness |
+| Unicode version | The runtime's own data, set by the OS or toolchain; cluster boundaries may move between releases | Modeled tables, one set per supported version | Versions and table hashes belong in proof freshness; a segmentation claim names the version range it holds on |
 
 Enabling Dafny Unicode characters only widens the range of one Dafny element. It does not turn a
 Dafny `char` into a Swift `Character`, implement canonical equivalence, or count clusters.
@@ -183,8 +183,8 @@ itself, as a versioned summary**:
 
 - The toolchain carries its own UAX #15 implementation (`LemmaSwiftUnicode`): full canonical
   decomposition, canonical ordering, canonical composition, Hangul arithmetic, over tables
-  generated from the Unicode 16.0.0 Character Database — the version the pinned Swift 6.1.2
-  standard library carries — with the UCD source digests and a fingerprint of the tables
+  generated from the Unicode 16.0.0 Character Database — one version suffices, since Unicode's
+  stability policy fixes NFC for assigned characters — with the UCD source digests and a fingerprint of the tables
   compiled in. `scripts/generate-unicode-tables.py` regenerates them.
 - Its evidence is the standard's own: every line of `NormalizationTest.txt` (19,965 cases) is
   checked for `NFC(c1) == NFC(c2) == NFC(c3) == c2` and `NFC(c4) == NFC(c5) == c4`; every scalar
@@ -238,21 +238,28 @@ Character       := a string s with |Clusters(s)| == 1
 `Character` is one, and `hasPrefix`/`hasSuffix` compare Characters — so all three rest on a second
 trusted summary, built exactly like the first:
 
-- `LemmaSwiftUnicode` gains a UAX #29 implementation (rules GB1–GB13 and GB999 of Unicode 16.0,
-  including GB9c Indic conjuncts and GB11 emoji ZWJ sequences) over tables generated from
-  `GraphemeBreakProperty.txt`, `emoji-data.txt`, and `DerivedCoreProperties.txt`, with digests
-  and a fingerprint compiled in.
-- Evidence: every line of `GraphemeBreakTest.txt` is checked, clusters are checked to partition
-  the text, and the pinned Swift is the second oracle — `Array(String)` must segment the whole
-  corpus identically, and it does (Swift 6.1.2 implements GB9c; probed and confirmed on the
-  corpus).
+- `LemmaSwiftUnicode` gains a UAX #29 implementation (rules GB1–GB13 and GB999, including GB9c
+  Indic conjuncts and GB11 emoji ZWJ sequences) over tables generated per supported Unicode
+  version — 16.0.0 and 17.0.0 today — from `GraphemeBreakProperty.txt`, `emoji-data.txt`, and
+  `DerivedCoreProperties.txt`, with digests and a fingerprint per version compiled in.
+- Evidence: every line of each version's `GraphemeBreakTest.txt` is checked against that
+  version's tables, clusters are checked to partition the text, and the host Swift is the second
+  oracle — `Array(String)` must segment some supported version's whole corpus exactly as its
+  model does, which also places the host inside the range (Swift 6.1.2 matches 16.0.0).
+- Cluster boundaries have no cross-version stability guarantee: Unicode 17.0 removed
+  Extended_Pictographic from 689 code points, so `"\u{2701}\u{200D}\u{2701}"` is one cluster
+  under 16.0.0 and two under 17.0.0. A literal is therefore spelled only when every supported
+  version segments it alike; otherwise `semantic.text.literal-unstable-across-unicode` refuses
+  it. Everything Dafny knows about any other string is the shape of a segmentation, which no
+  version changes — so a proof holds on every runtime in the range.
 - Dafny never segments. `Clusters` is a `function {:axiom}` whose postconditions are the shape
   of any segmentation — every cluster non-empty, `Flatten(Clusters(s)) == s`, empty iff empty —
   plus the clusters of every literal the module spells, one axiom each. Everything else is
   **defined, not assumed**: `GraphemeCount(s) == |Clusters(s)|`, bounded by `|s|` through a proved
   lemma; `HasPrefix`/`HasSuffix` compare clusters pairwise by `NFC`, which is how Swift compares
   Characters; `Character` is a Dafny `string` carrying `|Clusters(c)| == 1`.
-- The header names both trusts and both fingerprints; the identity carries them.
+- The header names both trusts, the version range, and every fingerprint; the identity carries
+  them (`grapheme-1+ucd16.0.0-…+seg16.0.0..17.0.0-…`).
 
 | Operation | Dafny meaning | Status |
 |---|---|---|
@@ -262,6 +269,7 @@ trusted summary, built exactly like the first:
 | `==`, counts, `isEmpty`, `+`, literals | as `unicode-nfc-1` | exact |
 | `(a + b).count == a.count + b.count` | — | **refuted** by Dafny, never assumed: a join may merge clusters |
 | `Set<String>`, `[String: V]`, `contains` on `[String]` | — | refused, as before |
+| a literal the supported Unicode versions segment differently | — | **refused**: its cluster axiom would not hold on every runtime in the range |
 | `String.Index`, `first`, iteration, slicing | — | the next rung |
 
 Evidence: real Dafny proves the counts Swift's runtime reports on the adversarial fixtures
@@ -286,7 +294,7 @@ Evidence:
 | **Stage 3 — the boundary** (cross-cutting, not a profile) | how unverified `String` enters a verified kernel | see the decision log below |
 | `utf8-bytes-1` — **shipped** | every String as its scalar sequence; claims are scalar and UTF-8 byte counts — never Swift equality or count | done: proved length model and additivity, Swift-differential fixtures, refutation test (section 5) |
 | `unicode-nfc-1` — **shipped** | scalar sequences; equality = canonical equivalence through a trusted, versioned NFC summary | done: UAX #15 `NormalizationTest.txt` conformance, Swift-`==` differential on the corpus, real-Dafny proofs and refutations (section 6) |
-| `grapheme-1` — **shipped** | adds `Character`, `.count`, and the affix queries via a trusted, versioned segmentation summary | done: UAX #29 `GraphemeBreakTest.txt` conformance, partition check, Swift-segmentation differential, real-Dafny proofs and refutations (section 7) |
+| `grapheme-1` — **shipped** | adds `Character`, `.count`, and the affix queries via a trusted, versioned segmentation summary | done: UAX #29 `GraphemeBreakTest.txt` conformance, partition check, Swift-segmentation differential, real-Dafny proofs and refutations per supported Unicode version, cross-version literal admission (section 7) |
 | indexing and higher APIs | `String.Index`, views, slicing/mutation, casing, trimming, interpolation, hashing, String-backed raw enums | per-API preservation proof and Swift differential corpus |
 
 A smaller grapheme-stable repertoire may be admitted before full Unicode, but only as a distinct
@@ -376,11 +384,19 @@ the identity carries them, and why the conformance file is vendored and pinned r
 fetched. Proving the algorithm in Dafny remains possible later without changing any proof's
 meaning: the axioms would become theorems.
 
-**Decided — the authoritative Unicode version is the pinned toolchain's** (2026-09-02). Swift
-6.1.2's standard library carries Unicode 16.0 (probed through `Unicode.Scalar.Properties.age`),
-so the tables are generated from UCD 16.0.0 and the Swift-`==` differential on the conformance
-corpus is what shows the two agree. A toolchain bump that changes Unicode version must
-regenerate the tables, and the differential is the test that would catch a mismatch.
+**Decided — the grapheme profile is faithful to a declared range of Unicode versions, not to a
+pinned toolchain** (2026-09-04, superseding the 2026-09-02 pin). Swift's `.count` follows the
+Unicode data of the standard library the program runs on, which the OS sets, and cluster
+boundaries have no stability guarantee: Unicode 17.0 removed Extended_Pictographic from 689
+code points, so `"\u{2701}\u{200D}\u{2701}"` is one cluster under 16.0.0 tables and two on a
+Swift 6.3.3 host, as review of #53 showed. Pinning Swift 6.1.2 was documented but never
+enforced, and enforcing it would leave every newer runtime out. Instead the segmentation
+tables are generated per version, the profile names the range it carries, each version's
+corpus is checked against its own tables, the host Swift must match one of them, and a literal
+is spelled only when every version segments it alike — the one place a proof depends on a
+specific boundary. Adding a release is generating its tables, vendoring its corpus, and
+listing it in `SegmentationTables.supported`. Normalization stays single-version: Unicode's
+stability policy fixes NFC for assigned characters.
 
 **Decided — `Character` is a one-cluster string** (2026-09-02). Dafny's `char` is a scalar and a
 Swift `Character` is a cluster of any length, so `Character` lowers to `string` carrying

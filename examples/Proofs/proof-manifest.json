@@ -169,12 +169,12 @@
           "symbolID" : "LemmaSwiftGraphemeExamples::flagIsOneCharacter()"
         }
       ],
-      "dependencyHash" : "4d354533ef6912553e94a1de2c2a8001ceb839cad9e426a4c4d96492547a4312",
-      "generatedHash" : "b82be308c13bb9900ba7e37ca0ecd170dde7d950537986dcd2ee55776b7f270a",
+      "dependencyHash" : "ca190fa06781efd111d09a07f38d7b439322ad1fa1d734c8bf097115d665b09b",
+      "generatedHash" : "e653ae0648215492182d5a25f04f52f1019e09abdc13663abed8e33d70f7826e",
       "generatedPath" : "Proofs/LemmaSwiftGraphemeExamples/DisplayBudget.dfy.gen",
       "integerModel" : "mathematical",
       "moduleName" : "LemmaSwiftGraphemeExamples",
-      "proofHash" : "b82be308c13bb9900ba7e37ca0ecd170dde7d950537986dcd2ee55776b7f270a",
+      "proofHash" : "e653ae0648215492182d5a25f04f52f1019e09abdc13663abed8e33d70f7826e",
       "proofPath" : "Proofs/LemmaSwiftGraphemeExamples/DisplayBudget.dfy",
       "sourceHash" : "8474928a3db11831f8d8d00c10e27f5c2f8539d841aed3f77f722143880792b1",
       "sourcePath" : "Sources/LemmaSwiftGraphemeExamples/DisplayBudget.swift",
@@ -313,7 +313,7 @@
           "sourcePath" : "Sources/LemmaSwiftGraphemeExamples/DisplayBudget.swift"
         }
       ],
-      "supportHash" : "30fa4a8c1e577d6ec690bc4f3f8c6f9ea40093d995a15e606ef9147cf2d81ada",
+      "supportHash" : "90c92dac65d16219eba3f4e7e7498227c5ece38dda964cca3f73e602456d0d74",
       "supportPath" : "Proofs/LemmaSwiftGraphemeExamples/__LemmaSwiftSupport.dfy",
       "textProfile" : "grapheme"
     },

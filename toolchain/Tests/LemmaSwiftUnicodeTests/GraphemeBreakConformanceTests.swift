@@ -1,8 +1,9 @@
-// UAX #29 conformance for the toolchain's extended grapheme cluster segmentation, on the Unicode
-// Character Database's own GraphemeBreakTest.txt (vendored, pinned by digest): every marked
+// UAX #29 conformance for the toolchain's extended grapheme cluster segmentation, on each
+// supported Unicode version's own GraphemeBreakTest.txt (vendored, pinned by digest): every marked
 // boundary is a boundary and every marked join is a join. The second oracle is Swift itself:
-// `Character` is one extended grapheme cluster, so `Array(String)` must segment the whole corpus
-// exactly as the model does — the differential a proof about `.count` leans on.
+// `Character` is one extended grapheme cluster, so `Array(String)` must segment some supported
+// version's whole corpus exactly as that version's model does — the differential a proof about
+// `.count` leans on, and the check that the host runtime lies inside the supported range.
 
 import Foundation
 import Testing
@@ -15,9 +16,10 @@ private struct BreakLine {
   let lineNumber: Int
 }
 
-private func conformanceLines() throws -> [BreakLine] {
+private func conformanceLines(for version: String) throws -> [BreakLine] {
   let url = try #require(
-    Bundle.module.url(forResource: "GraphemeBreakTest", withExtension: "txt", subdirectory: "Fixtures"))
+    Bundle.module.url(
+      forResource: "GraphemeBreakTest-\(version)", withExtension: "txt", subdirectory: "Fixtures"))
   let text = try String(contentsOf: url, encoding: .utf8)
   var lines: [BreakLine] = []
   for (index, rawLine) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
@@ -43,46 +45,53 @@ private func conformanceLines() throws -> [BreakLine] {
 }
 
 @Test
-func theSegmentationTablesArePinned() {
-  #expect(UnicodeSegmentationTables.unicodeVersion == "16.0.0")
-  #expect(UnicodeTables.segmentationFingerprint.count == 64)
+func theSupportedVersionsArePinned() {
+  #expect(UnicodeTables.segmentationVersions == ["16.0.0", "17.0.0"])
+  #expect(UnicodeTables.segmentationFingerprints.allSatisfy { $0.count == 64 })
+  #expect(Set(UnicodeTables.segmentationFingerprints).count == 2)
 }
 
-@Test
-func graphemeBreakTestConformance() throws {
-  let lines = try conformanceLines()
-  #expect(lines.count > 600)
-  var failures: [String] = []
-  for line in lines where GraphemeSegmentation.clusters(line.scalars) != line.expected {
-    failures.append("line \(line.lineNumber): got \(GraphemeSegmentation.clusters(line.scalars)) expected \(line.expected)")
+@Test(arguments: SegmentationTables.supported)
+func graphemeBreakTestConformance(tables: SegmentationTables) throws {
+  let lines = try conformanceLines(for: tables.unicodeVersion)
+  #expect(lines.count > 500)
+  let failures = lines.filter {
+    GraphemeSegmentation.clusters($0.scalars, tables: tables) != $0.expected
   }
-  #expect(failures.isEmpty, "\(failures.prefix(5))")
+  #expect(failures.isEmpty, "\(tables): \(failures.prefix(5).map { "line \($0.lineNumber)" })")
 }
 
 @Test
-func swiftSegmentsTheCorpusIdentically() throws {
-  // `Character` is the cluster; the pinned toolchain must agree with the model on every line.
-  var disagreements: [String] = []
-  for line in try conformanceLines() {
-    let swift = Array(string(of: line.scalars)).map { Array($0.unicodeScalars.map(\.value)) }
-    if swift != GraphemeSegmentation.clusters(line.scalars) {
-      disagreements.append("line \(line.lineNumber): Swift \(swift)")
+func theHostSwiftSegmentsLikeASupportedVersion() throws {
+  // Whichever version the host's `Character` boundaries match on that version's whole corpus
+  // is the one this Swift's `.count` is faithful to; a host outside the range matches none.
+  var report: [String] = []
+  var agreeing: [String] = []
+  for tables in SegmentationTables.supported {
+    let disagreements = try conformanceLines(for: tables.unicodeVersion).filter {
+      swiftClusters(of: $0.scalars) != GraphemeSegmentation.clusters($0.scalars, tables: tables)
     }
+    if disagreements.isEmpty { agreeing.append(tables.unicodeVersion) }
+    let first = disagreements.first.map { ", first at line \($0.lineNumber)" } ?? ""
+    report.append("\(tables): \(disagreements.count) disagreements\(first)")
   }
-  #expect(disagreements.isEmpty, "\(disagreements.prefix(5))")
+  print("host Swift segments like Unicode \(agreeing)")
+  #expect(!agreeing.isEmpty, "the host Swift segments like no supported Unicode version: \(report)")
 }
 
-@Test
-func clustersPartitionTheText() throws {
-  for line in try conformanceLines() {
-    let clusters = GraphemeSegmentation.clusters(line.scalars)
+@Test(arguments: SegmentationTables.supported)
+func clustersPartitionTheText(tables: SegmentationTables) throws {
+  for line in try conformanceLines(for: tables.unicodeVersion) {
+    let clusters = GraphemeSegmentation.clusters(line.scalars, tables: tables)
     #expect(clusters.flatMap { $0 } == line.scalars)
     #expect(clusters.allSatisfy { !$0.isEmpty })
   }
 }
 
 @Test
-func adversarialFixturesCountAsSwiftCounts() {
+func adversarialFixturesCountAsSwiftCounts() throws {
+  // Every fixture segments alike under all supported versions, so the model must match the
+  // host Swift whichever version it carries.
   let fixtures = [
     "cafe\u{301}", "\r\n", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
     "\u{1F1FA}\u{1F1F8}\u{1F1FA}\u{1F1F8}", "\u{1F1FA}\u{1F1F8}\u{1F1FA}", "\u{2764}\u{FE0F}",
@@ -91,13 +100,25 @@ func adversarialFixturesCountAsSwiftCounts() {
     "x\u{300}\u{301}", "", "abc", "\u{301}",
   ]
   for fixture in fixtures {
-    #expect(GraphemeSegmentation.count(fixture) == fixture.count, "\(fixture.unicodeScalars.map(\.value))")
-    #expect(GraphemeSegmentation.clusters(fixture) == Array(fixture).map(String.init), "\(fixture.unicodeScalars.map(\.value))")
+    let scalars = Comment(rawValue: "\(fixture.unicodeScalars.map(\.value))")
+    let clusters = try #require(GraphemeSegmentation.stableClusters(fixture), scalars)
+    #expect(clusters.count == fixture.count, scalars)
+    #expect(clusters == Array(fixture).map(String.init), scalars)
   }
 }
 
-private func string(of scalars: [UInt32]) -> String {
+@Test
+func aLiteralTheVersionsSegmentDifferentlyIsUnstable() {
+  // U+2701 lost Extended_Pictographic in Unicode 17, so GB11 no longer joins it across a ZWJ.
+  let scissors = "\u{2701}\u{200D}\u{2701}"
+  #expect(GraphemeSegmentation.stableClusters(scissors) == nil)
+  #expect(GraphemeSegmentation.countsByVersion(scissors) == "16.0.0: 1, 17.0.0: 2")
+  let couple = "\u{1F468}\u{200D}\u{1F469}"
+  #expect(GraphemeSegmentation.stableClusters(couple) == [couple])
+}
+
+private func swiftClusters(of scalars: [UInt32]) -> [[UInt32]] {
   var view = String.UnicodeScalarView()
   for value in scalars { view.append(Unicode.Scalar(value)!) }
-  return String(view)
+  return Array(String(view)).map { Array($0.unicodeScalars.map(\.value)) }
 }

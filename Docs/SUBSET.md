@@ -186,9 +186,10 @@ Still refused: `.count`, `hasPrefix`/`hasSuffix` (Swift decides them Character b
 which needs segmentation), `Set<String>`, `[String: V]`, and structural `==` over containers of
 strings. The proof header names the trust and the exact tables.
 
-**`grapheme`** (`grapheme-1+ucd16.0.0-…`) is `unicodeNFC` plus segmentation, through a second
-trusted summary — the toolchain's UAX #29 implementation, checked against `GraphemeBreakTest.txt`
-and against the pinned Swift's own `Character` segmentation on that corpus. `.count` is the
+**`grapheme`** (`grapheme-1+ucd16.0.0-…+seg16.0.0..17.0.0-…`) is `unicodeNFC` plus segmentation, through a second
+trusted summary — the toolchain's UAX #29 implementation, checked against each supported Unicode
+version's `GraphemeBreakTest.txt` and against the host Swift's own `Character` segmentation, which
+must match one of them; a literal is spelled only when every supported version segments it alike. `.count` is the
 number of extended grapheme clusters; `Character` is a type — one cluster, a literal is admitted
 when it is exactly one, and `==` on Characters is canonical equivalence; `hasPrefix`/`hasSuffix`
 compare Characters, as Swift does, so `"x\u{300}\u{301}".hasPrefix("x\u{300}")` is provably

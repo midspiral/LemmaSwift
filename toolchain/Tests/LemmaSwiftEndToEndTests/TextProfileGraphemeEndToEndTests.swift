@@ -217,3 +217,21 @@ func stringKeysStayRefused() {
   let result = resolve("//@ pure\n//@ verify\npublic func f(_ names: Set<String>) -> Int { return 0 }")
   #expect(result.diagnostics.contains { $0.code == "semantic.type.unsupported-hashable" })
 }
+
+@Test
+func literalsTheSupportedUnicodeVersionsSegmentDifferentlyAreRefused() {
+  // U+2701 lost Extended_Pictographic in Unicode 17: one cluster under 16.0.0, two under 17.0.0.
+  // Its cluster axiom could not hold on every runtime in the range, so the grapheme profile
+  // refuses to spell it; the scalar profiles never segment and admit it.
+  let source = """
+    //@ pure
+    //@ verify
+    public func scissors() -> String { return "\\u{2701}\\u{200D}\\u{2701}" }
+    """
+  let refused = resolve(source)
+  #expect(refused.diagnostics.contains { $0.code == "semantic.text.literal-unstable-across-unicode" })
+  #expect(resolve(source, textProfile: .unicodeNFC).diagnostics.isEmpty)
+  let character = resolve(
+    "//@ pure\n//@ verify\npublic func c() -> Character { return \"\\u{2701}\\u{200D}\\u{2701}\" }")
+  #expect(character.diagnostics.contains { $0.code == "semantic.text.literal-unstable-across-unicode" })
+}

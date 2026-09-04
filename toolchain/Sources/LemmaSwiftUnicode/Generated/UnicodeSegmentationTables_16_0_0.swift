@@ -4,7 +4,7 @@
 //   emoji-data.txt  f1365a5173eee18e1f98b240cdc492e84a25f1ce7e0c9d1094eb29c41a22696a
 //   DerivedCoreProperties.txt  39d35161f2954497f69e08bdb9e701493f476a3d30222de20028feda36c1dabd
 
-enum UnicodeSegmentationTables {
+enum UnicodeSegmentationTables_16_0_0 {
   static let unicodeVersion = "16.0.0"
   /// SHA-256 over the version and every table below, so a proof can name the tables it trusted.
   static let fingerprint = "69362348ff547b7ccfc54720bc4d910c51ebb0eaf954c9d7a090d8c9f5546f78"
@@ -13,6 +13,10 @@ enum UnicodeSegmentationTables {
     "emoji-data.txt": "f1365a5173eee18e1f98b240cdc492e84a25f1ce7e0c9d1094eb29c41a22696a",
     "DerivedCoreProperties.txt": "39d35161f2954497f69e08bdb9e701493f476a3d30222de20028feda36c1dabd",
   ]
+  /// The tables as one value, for `SegmentationTables.supported`.
+  static let tables = SegmentationTables(
+    unicodeVersion: unicodeVersion, fingerprint: fingerprint, breakPropertyRanges: breakProperties,
+    extendedPictographicRanges: extendedPictographic, indicConjunctBreakRanges: indicConjunctBreak)
 
   /// (low, high, property) triples, ascending and disjoint, for the 1376 Grapheme_Cluster_Break ranges other than Other; codes are GraphemeBreakProperty's raw values.
   static let breakProperties: [UInt32] = [
