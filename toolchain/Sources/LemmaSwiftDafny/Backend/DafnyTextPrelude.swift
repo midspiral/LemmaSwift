@@ -7,7 +7,7 @@
 enum DafnyTextPrelude {
   static func render(_ requirements: DafnyPreludeRequirements) -> String {
     var output = ""
-    if requirements.needsIntegerDescription || requirements.needsCanonicalNormalization {
+    if requirements.needsASCIIPredicate {
       output += "predicate IsASCII(s: string)\n{\n  forall i :: 0 <= i < |s| ==> s[i] as int < 128\n}\n\n"
     }
     if requirements.needsIntegerDescription { output += DafnyDescriptionPrelude.integer }

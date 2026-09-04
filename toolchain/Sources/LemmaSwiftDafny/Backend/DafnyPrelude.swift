@@ -59,6 +59,12 @@ struct DafnyPreludeRequirements {
   }
   mutating func requireIntegerDescription() { needsIntegerDescription = true }
   mutating func requireBooleanDescription() { needsBooleanDescription = true }
+
+  /// `IsASCII` is promised by every description rendering and used by normalization, so it is
+  /// defined whenever any of them is.
+  var needsASCIIPredicate: Bool {
+    needsIntegerDescription || needsBooleanDescription || needsCanonicalNormalization
+  }
   mutating func requireClusterOperations() {
     requireSegmentation()
     needsOptional = true
@@ -121,7 +127,7 @@ struct DafnyPreludeRequirements {
       names.formUnion(["DigitChar", "NatToString", "IntToString", "IsDecimalText"])
     }
     if needsBooleanDescription { names.insert("BoolToString") }
-    if needsIntegerDescription || needsCanonicalNormalization { names.insert("IsASCII") }
+    if needsASCIIPredicate { names.insert("IsASCII") }
     for type in integerTypes {
       names.formUnion(["\(type.name)Min", "\(type.name)Max", "In\(type.name)"])
     }

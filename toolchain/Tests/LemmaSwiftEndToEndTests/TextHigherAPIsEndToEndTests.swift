@@ -309,3 +309,19 @@ func clusterAPIsNeedTheGraphemeProfile() {
     #expect(!result.succeeded, Comment(rawValue: body))
   }
 }
+
+@Test
+func interpolationOfOnlyBooleansStillDefinesIsASCII() throws {
+  // `BoolToString` promises `IsASCII`. A module with no integer interpolation and no
+  // normalization must still define the predicate, or the emitted Dafny does not resolve.
+  for profile in [VerificationTextProfile.asciiNoCR, .utf8Bytes] {
+    let dafny = try emitDafny(
+      """
+      //@ pure
+      //@ verify
+      public func flag() -> String { return "yes:\\(1 < 2)" }
+      """, textProfile: profile)
+    #expect(dafny.contains("predicate IsASCII"), Comment(rawValue: profile.rawValue))
+    #expect(try verifyWithDafny(dafny), Comment(rawValue: profile.rawValue))
+  }
+}
