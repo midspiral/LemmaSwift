@@ -76,6 +76,18 @@ struct DafnyMethodPrinter {
       return normalized.prefix
         + "\(indent)\(name) := \(try printer.render(normalized.expression));\n"
 
+    case .sequenceAssignment(let name, let index, let value, _):
+      let normalizedIndex = try normalize(index, indent: indent)
+      let normalizedValue = try normalize(value, indent: indent)
+      let renderedIndex = try printer.render(normalizedIndex.expression)
+      let renderedValue = try printer.render(normalizedValue.expression)
+      // Dafny's sequence update is immutable, exactly matching Array's value semantics once the
+      // local is rebound. Spell the range check explicitly so Swift's subscript trap is visible as
+      // a source-local proof obligation instead of being hidden in Dafny's update well-formedness.
+      return normalizedIndex.prefix + normalizedValue.prefix
+        + "\(indent)assert 0 <= \(renderedIndex) < |\(name)|;\n"
+        + "\(indent)\(name) := \(name)[\(renderedIndex) := \(renderedValue)];\n"
+
     case .sequenceAppend(let name, let value, _):
       let normalized = try normalize(value, indent: indent)
       let renderedValue = try printer.render(normalized.expression)
@@ -733,7 +745,8 @@ extension Array where Element == VerificationStatement {
       switch statement {
       // Anything that assigns, or loops, needs statements. `havoc` assigns an arbitrary value and
       // `ghostAssignment` assigns to an existing binding, so both do too.
-      case .assignment, .sequenceAppend, .setInsert, .setRemove, .dictionaryAssignment,
+      case .assignment, .sequenceAssignment, .sequenceAppend, .setInsert, .setRemove,
+        .dictionaryAssignment,
         .whileLoop, .countedLoop, .repeatLoop, .havoc,
         .ghostAssignment:
         true

@@ -94,6 +94,15 @@ recursive value, but recursively retains restrictions unrelated to overflow, suc
 Self-recursive and mutually recursive structs may be split across Swift files in one configured
 module.
 
+### Array replacement is value reassignment
+
+`array[index] = value` is admitted when `array` is a mutable plain local. The index must be an
+`Int`, the value must have the array's element type, and LemmaSwift emits the range obligation
+`0 <= index < array.count` before rebinding the local to Dafny's immutable sequence update
+`array := array[index := value]`. This preserves Swift `Array` value semantics: aliases and input
+parameters are not modified. Assignment through a property path or a nested subscript remains
+outside the subset because it needs writeback to an owning value.
+
 ### Sets and dictionaries ride Dafny's native collections
 
 Swift's `Set` and `Dictionary` are value types, and so are Dafny's `set` and `map` — so the
@@ -239,7 +248,7 @@ fits Swift's `Int`. String ordering and `String.Index` remain outside in every p
 | early `return`, `guard` | `throw`, `try` |
 | `while`, with `//@ invariant` and `//@ decreases` | |
 | `for x in a..<b`, `for x in a...b`, `for x in sequence` | `for` over anything else |
-| `array.append(value)` on a mutable local array | collection mutation through a property path |
+| `array.append(value)` and `array[index] = value` on a mutable local array | collection mutation through a property path or nested subscript |
 
 A `for` loop terminates by its range, so it takes no `//@ decreases`; writing one is an error
 rather than being ignored. A closed range `a...b` carries an extra obligation that `a <= b`,

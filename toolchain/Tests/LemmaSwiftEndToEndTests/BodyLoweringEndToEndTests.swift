@@ -241,6 +241,57 @@ func declarationDirectiveMidBodyIsRefused() {
 // MARK: - Constructs without a verified meaning stay refused
 
 @Test
+func arrayElementAssignmentHasItsOwnTypedStatement() throws {
+  let body = try firstBody(
+    """
+    //@ pure
+    //@ verify
+    //@ requires 0 <= index && index < values.length
+    public func replacing(_ values: [Int], _ index: Int, _ replacement: Int) -> [Int] {
+      var result = values
+      result[index] = replacement
+      return result
+    }
+    """
+  )
+  guard case .sequenceAssignment(let name, let index, let value, _) = body[1] else {
+    Issue.record("Expected a typed sequence assignment.")
+    return
+  }
+  #expect(name == "result")
+  #expect(index.type == .swiftInt)
+  #expect(value.type == .swiftInt)
+}
+
+@Test
+func arrayAssignmentRefusesWritebackThroughAnOwnerOrNestedSubscript() {
+  for source in [
+    """
+    public struct Box { public var values: [Int] }
+
+    //@ verify
+    public func replacing(_ box: Box) -> Int {
+      var copy = box
+      copy.values[0] = 1
+      return 0
+    }
+    """,
+    """
+    //@ verify
+    public func replacing() -> Int {
+      var rows = [[0]]
+      rows[0][0] = 1
+      return 0
+    }
+    """,
+  ] {
+    let result = resolve(source)
+    #expect(!result.succeeded)
+    #expect(result.diagnostics.contains { $0.code == "semantic.expression.unsupported" })
+  }
+}
+
+@Test
 func memberTargetAssignmentIsRefused() {
   let result = resolve(
     """

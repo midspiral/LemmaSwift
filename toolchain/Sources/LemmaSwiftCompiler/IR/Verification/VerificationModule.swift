@@ -12,7 +12,7 @@ public enum VerificationDeclaration: Codable, Equatable, Sendable {
 /// One lowering run's whole program. Source files use a deterministic path order and
 /// declarations preserve their source order within that file sequence.
 public struct VerificationModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 16
+  public static let schemaVersion = 17
 
   public let schemaVersion: Int
   public let name: String
@@ -271,6 +271,13 @@ public indirect enum VerificationStatement: Codable, Equatable, Sendable {
     span: SourceSpan
   )
   case assignment(name: String, value: VerificationExpression, span: SourceSpan)
+  /// A bounds-checked replacement in one mutable local sequence.
+  case sequenceAssignment(
+    name: String,
+    index: VerificationExpression,
+    value: VerificationExpression,
+    span: SourceSpan
+  )
   /// A checked extension of one mutable local sequence by one element.
   case sequenceAppend(name: String, value: VerificationExpression, span: SourceSpan)
   /// `Set.insert(_:)` on a mutable local set, value-semantic like `sequenceAppend`.

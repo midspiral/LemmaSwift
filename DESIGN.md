@@ -308,6 +308,7 @@ Maps Verification IR to Dafny 4 text. The mapping:
 | division / remainder | truncation-toward-zero helpers; checked executable variants also carry Swift range and overflow conditions |
 | sequence | `seq<T>`; subscripts use native `s[i]`, whose bounds obligation models Swift's trap |
 | unconstrained generic free function | `function name<T>`; the type parameter stays opaque, and only backend-generated companion calls infer it |
+| array element assignment | explicit `0 <= i < \|s\|` assertion, then native immutable update `s := s[i := value]` |
 | append | native `s := s + [value]`; `swiftChecked` first asserts the new length fits `Int64` |
 | top-level contract or invariant `a && b` | two ordered Dafny clauses; nested conjunctions remain expressions |
 | optional | `datatype Option<T> = None \| Some(value: T)`; each implicit Swift promotion adds an explicit `Some` |

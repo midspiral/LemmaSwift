@@ -68,6 +68,10 @@ extension VerificationStatement {
       .setRemove(let target, let value, _),
       .ghostAssignment(let target, let value, _):
       return target == name || value.usesDafnyName(name, callableNames: callableNames)
+    case .sequenceAssignment(let target, let index, let value, _):
+      return target == name
+        || index.usesDafnyName(name, callableNames: callableNames)
+        || value.usesDafnyName(name, callableNames: callableNames)
     case .dictionaryAssignment(let target, let key, let value, _):
       return target == name
         || key.usesDafnyName(name, callableNames: callableNames)

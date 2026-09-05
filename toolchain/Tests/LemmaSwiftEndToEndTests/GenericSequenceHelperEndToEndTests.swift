@@ -26,8 +26,9 @@ func emitsAndVerifiesGenericSetAtAndRemoveAtWithProofAdditions() throws {
   #expect(
     dafny.contains("lemma removeAt_ensures<Element>(values: seq<Element>, target: int)")
   )
-  #expect(dafny.contains("var result: seq<Element> := [];"))
-  #expect(dafny.contains("result := result + [replacement];"))
+  #expect(dafny.contains("var result: seq<Element> := values;"))
+  #expect(dafny.contains("assert 0 <= target < |result|;"))
+  #expect(dafny.contains("result := result[target := replacement];"))
   #expect(dafny.contains("result := result + [values[index]];"))
   #expect(dafny.contains("requires (InInt64(|values|))"))
   #expect(
