@@ -86,8 +86,12 @@ Contract expressions are not Swift. They read close to it, with these difference
   normalize to the same syntax tree
 - `nil` and `undefined` both mean absence
 - decimal integer literals may use Swift-style separators, such as `100_000_000`
-- string literals are limited to ordinary single-line printable ASCII without escapes or
-  interpolation
+- string literals are ordinary single-line `"..."` forms; the escape subset `\n`, `\r`, `\t`,
+  `\"`, `\\`, and `\u{...}` is decoded exactly as Swift's compiler decodes it, and the decoded
+  value must then lie in the module's text profile domain (so `"\u{E9}"` is refused under
+  `asciiNoCR` and admitted under the other profiles). Swift's raw `#"..."#` delimiters,
+  multiline `"""` forms, and `\(...)` interpolation are body syntax only and are not accepted
+  in a specification
 - `Int.min`, `Int.max`, `UInt8.min`, and `UInt8.max` are typed constant expressions
 - `.length` and `.count` both mean size
 - calls, enum-case payloads, and struct construction are positional; argument labels are read

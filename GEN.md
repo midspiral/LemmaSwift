@@ -42,13 +42,18 @@ The paired examples already contain the right comparison corpus. The integer-mod
 indexing, native-append, and clause-shape slices removed much of the old checked machinery from
 default output and aligned its structure; the remaining gap still makes the next work visible:
 
-| Example | old checked baseline | current mathematical | LemmaScript `.dfy.gen` |
+| Example | old checked baseline | current mathematical (2026-09-04) | LemmaScript `.dfy.gen` |
 |---|---:|---:|---:|
-| Clamp | 31 lines | 26 lines | 16 lines |
-| IsSorted | 67 lines | 30 lines | 23 lines |
-| LinearSearch | 75 lines | 30 lines | 25 lines |
-| Maximum | 70 lines | 33 lines | 23 lines |
-| Parity / Iff | 51 lines | 30 lines | 34 lines |
+| Clamp | 31 lines | 31 lines | 16 lines |
+| IsSorted | 67 lines | 35 lines | 23 lines |
+| LinearSearch | 75 lines | 34 lines | 25 lines |
+| Maximum / maxElement | 70 lines | 38 lines | 23 lines |
+| Parity / iff | 51 lines | 31 lines | 34 lines |
+
+(The current column grew by a few lines since the integer-model work: every header now carries a
+text-profile line, and multi-line `if/then/else` and clause spacing are the emitter's current
+shape. The counts are a snapshot, not a gate; `wc -l examples/Proofs/LemmaSwiftExamples/*.dfy.gen`
+is the source of truth.)
 
 Default mathematical generation no longer emits `InInt64`, checked ordinary-arithmetic wrappers,
 `SeqIndex`, `SeqExtensional`, or `SeqAppend`. It also keeps datatypes and callables in their shared
@@ -428,8 +433,9 @@ implemented in this repository:
   project-local `dfyconfig.toml` and verified in one Dafny invocation;
 - executable method calls nested in expressions are lifted to deterministic left-to-right
   temporaries while short-circuit and loop-condition evaluation order is preserved;
-- SCC-collapsed dependency closures feed manifest schema 3 hashes, while support, config, and
-  complete module inputs are freshness-checked separately; and
+- SCC-collapsed dependency closures feed the manifest's hashes (schema 4 today — the canonical
+  numbers are in [DESIGN.md §6](DESIGN.md)), while support, config, and complete module inputs
+  are freshness-checked separately; and
 - `SeqIndex`, `SeqExtensional`, and `SeqAppend` have been removed from generated output.
 
 Phase 1 is implemented and its checked-in proof workspaces have been regenerated. Phase 0 is also
@@ -514,8 +520,9 @@ Phase 3 is implemented. Executable Dafny 4.11.0 fixtures cover cross-file calls,
 recursion, single-owner shared support, duplicate-declaration rejection, explicit project inputs,
 and independent configured-module namespaces. The CLI compiles complete configured modules,
 writes one generated-only support artifact and one exact-input project per module, and verifies
-each project once. Manifest schema 3 records declaration ownership and SCC-aware transitive
-dependency identities; freshness recomputes dependency, module-input, support, and config hashes.
+each project once. The manifest (schema 4 today) records declaration ownership and SCC-aware
+transitive dependency identities; freshness recomputes dependency, module-input, support, config,
+integer-model, and text-profile hashes.
 The checked-in example workspace has been migrated from file-local wrappers and verifies as one
 module project while preserving its hand-written proof addition. The app-scale `Core` fixture also
 pins reachability: its many unrelated unsupported declarations remain complete-module freshness
@@ -573,18 +580,33 @@ change is supported by a measured case-study improvement rather than output aest
 
 ### Phase 5 — Expand ports, then the subset
 
+Landed foundation, each with a written semantic rule and paired positive/negative tests:
+
+- payload-bearing and payload-free enums plus exhaustive switches, from the Talk Timer port;
+- integer raw-value enums, their projection, and their failable initializer, from the Rectangle
+  case-study pass; String raw enums followed with the higher text APIs, under every text profile
+  that models `==`;
+- `Set` and `Dictionary` on Dafny's native collections with fixed scalar keys (`Bool`, `Int`,
+  `UInt8`, `String` under `asciiNoCR`), containers of keys, and local synthesized-`Hashable`
+  nominals — the Stage 0 and Stage 2 foundation of
+  [DESIGN_SWIFT_HASHABLE.md](DESIGN_SWIFT_HASHABLE.md);
+- the four text profiles and the first cut of the higher text APIs (interpolation, cluster APIs,
+  String iteration) of [DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md);
+- the `_pure` slot emission for imperative pure functions (LS-02).
+
+Remaining expansion:
+
 - Port increasingly proof-heavy LemmaScript examples before inventing Swift-only generator forms.
-- Use those ports to drive sets, maps, ghost state, lemmas, and other shared constructs.
-  Payload-bearing and payload-free enums plus exhaustive switches landed from the Talk Timer port.
-  Integer raw-value enums, their projection, and their failable initializer landed from the
-  Rectangle case-study pass; string and other raw types remain evidence-driven follow-ups.
+- Use those ports to drive ghost state, lemmas, set/dictionary iteration, and other shared
+  constructs. Other raw types (`Character`, floating point, other integer widths) remain
+  evidence-driven follow-ups.
 - Keep the implemented declaration boundary in
   [DESIGN_GENERIC_FREE_FUNCTIONS.md](DESIGN_GENERIC_FREE_FUNCTIONS.md), then follow
   [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md) for expansion: preserve compiler-selected
   identities, witnesses, and conversions rather than equating Swift constraints or subtyping with
   similarly spelled Dafny features.
 - Follow [DESIGN_SWIFT_HASHABLE.md](DESIGN_SWIFT_HASHABLE.md) when expanding sets and maps beyond
-  fixed modeled scalar keys: prove native Dafny equality matches Swift, or carry a verified custom
+  the landed key set: prove native Dafny equality matches Swift, or carry a verified custom
   equality witness instead of accepting the `Hashable` spelling alone.
 - Add Swift-only features only with a written semantic rule and paired positive and negative tests.
 

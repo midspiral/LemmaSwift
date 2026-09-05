@@ -12,13 +12,13 @@ that "strings of various kinds" lands as, and the decisions taken and open. Acce
 Mapping Swift's spelling `String` to Dafny's spelling `string` is not enough. LemmaSwift must show
 that each operation observed by verified Swift has the same mathematical meaning after lowering.
 
-| Capability | Swift meaning to preserve | Status under `ascii-no-cr-1` |
+| Capability | Swift meaning to preserve | Status today, by profile (§4–§8) |
 |---|---|---|
-| Value representation | Opaque native text with UTF-8, UTF-16, scalar, and `Character` views | ASCII scalar sequences without CR |
-| Equality | Canonical equivalence | Sequence equality — proved to coincide on the domain |
-| `.count` | Number of extended grapheme clusters | Sequence length — proved to coincide on the domain |
-| Construction | Compiler-decoded literals, escapes, interpolation, mutation | Escaped/raw/multiline literals, decoded by swift-syntax itself; interpolation of Int/Bool/String/Character defined in Dafny |
-| Operations | The standard-library API surface | `isEmpty`, `+`, `hasPrefix`, `hasSuffix` — each proved exact; ordering, casing, indexing refused |
+| Value representation | Opaque native text with UTF-8, UTF-16, scalar, and `Character` views | Unicode scalar sequences — restricted to ASCII without CR under `ascii-no-cr-1`, unrestricted under the other three |
+| Equality | Canonical equivalence | Sequence equality, proved to coincide on the domain (`ascii-no-cr-1`); refused (`utf8-bytes-1`); equality of NFC normal forms through a trusted summary (`unicode-nfc-1`, `grapheme-1`) |
+| `.count` | Number of extended grapheme clusters | Sequence length, proved to coincide on the domain (`ascii-no-cr-1`); refused (`utf8-bytes-1`, `unicode-nfc-1`); cluster count through a trusted summary (`grapheme-1`) |
+| Construction | Compiler-decoded literals, escapes, interpolation, mutation | Escaped/raw/multiline literals, decoded by swift-syntax itself, admitted when in the domain (every profile); interpolation of Int/UInt8/Bool/String defined in Dafny (every profile) and of `Character` (`grapheme-1` only) |
+| Operations | The standard-library API surface | `isEmpty`, `+`, view counts (every profile); `hasPrefix`/`hasSuffix` (`ascii-no-cr-1`, `grapheme-1`); `Character` and the cluster APIs (`grapheme-1`); ordering, casing, `String.Index` refused everywhere |
 
 These capabilities are independent. A UTF-8-valid byte sequence does not by itself give Swift
 equality, grapheme count, `Character`, or indexing semantics. Three small examples expose the
@@ -67,13 +67,14 @@ configuration, `ascii-no-cr-1` is the identity, headers carry it, `proof-manifes
 it, and a change flips freshness stale.
 
 "Coherent support for strings of various kinds" therefore means a **family of such profiles**,
-selected per module, each landing only with its evidence. One rule spans the family: **profiles
-must agree at verified-call boundaries** — a module may not pass its strings into a module proved
-under a different profile; the call is refused rather than coerced. (Still vacuous with two profiles: a verified call
-resolves within its module — imported declarations are outside Raw IR — and a module has one
-profile; normative for the ladder.)
+selected per module, each landing only with its evidence — four are shipped today (§4–§7). One
+rule spans the family: **profiles must agree at verified-call boundaries** — a module may not
+pass its strings into a module proved under a different profile; the call is refused rather than
+coerced. (Still vacuous with four profiles: a verified call resolves within its module — imported
+declarations are outside Raw IR — and a module has exactly one profile; it becomes normative the
+day cross-module calls exist.)
 
-## 4. The shipped profile: `ascii-no-cr-1`
+## 4. The first profile: `ascii-no-cr-1`
 
 ```text
 StringDomain(s) := forall i :: 0 <= i < |s| ==> (s[i] as int < 128 && s[i] as int != 13)
@@ -85,13 +86,15 @@ cluster — CR is excluded because segmentation joins CR followed by LF, which i
 concatenation is exact and count is additive on this domain (proved by real Dafny in the test
 suite, not assumed).
 
-What Stages 0–2 delivered, all under `allow-warnings = false`:
+What Stages 0–2 delivered, all under `allow-warnings = false` (a historical snapshot of the first
+cut — interpolation, refused then, landed later in §8, and every item below now holds across the
+family, not only this profile):
 
 - **Literals decode as the compiler sees them** (#21): escapes, raw `#"…"#` delimiters, and
   multiline forms decode through swift-syntax's own `representedLiteralValue` — the pinned parser
   is the decoder, never a reimplementation — and the decoded value must lie in the domain.
-  Interpolation stays refused. The specification lexer decodes its escape subset identically,
-  and a cross-surface test pins that a contract's `"a\nb"` equals the body's.
+  The specification lexer decodes its escape subset identically, and a cross-surface test pins
+  that a contract's `"a\nb"` equals the body's.
 - **Operations proved exact** (#21): `isEmpty` (`|s| == 0`), concatenation (sequence `+`, with
   `(a+b).count == a.count + b.count` a discharged theorem), `hasPrefix` (sequence `<=`),
   `hasSuffix` (guarded tail-slice). Under `swiftChecked`, concatenation routes through a prelude
@@ -142,7 +145,8 @@ determine the Swift answer?
 | `Set<String>`, `[String: V]` | — | **refused**: Swift hashes and looks up by canonical equivalence |
 | `.count` | — | **refused**: grapheme clusters are not scalars |
 | `hasPrefix`, `hasSuffix` | — | **refused**: Swift decides them by canonical equivalence |
-| `Character`, ordering, indexing, interpolation | — | refused, as before |
+| `Character`, ordering, indexing | — | refused, as before |
+| interpolation, `enum E: String` | see §8 | interpolation is admitted (profile-wide); String raw enums are refused here, since they need `==` |
 
 Two of the forbidden shortcuts in section 11 are exactly what this rung does *not* do: byte
 equality is never offered as Swift equality, and no count is offered as `.count`. Each refusal
@@ -245,7 +249,10 @@ trusted summary, built exactly like the first:
 - Evidence: every line of each version's `GraphemeBreakTest.txt` is checked against that
   version's tables, clusters are checked to partition the text, and the host Swift is the second
   oracle — `Array(String)` must segment some supported version's whole corpus exactly as its
-  model does, which also places the host inside the range (Swift 6.1.2 matches 16.0.0).
+  model does, which also places the host inside the range. Swift 6.1.2 matched 16.0.0; the
+  Swift 6.3.3 host this was last checked on (2026-09-04) matches neither (one disagreement
+  against 16.0.0, eight against 17.0.0), so that test currently fails there — an open policy
+  question recorded in §12, not a reason to weaken the gate.
 - Cluster boundaries have no cross-version stability guarantee: Unicode 17.0 removed
   Extended_Pictographic from 689 code points, so `"\u{2701}\u{200D}\u{2701}"` is one cluster
   under 16.0.0 and two under 17.0.0. A literal is therefore spelled only when every supported
@@ -270,7 +277,8 @@ trusted summary, built exactly like the first:
 | `(a + b).count == a.count + b.count` | — | **refuted** by Dafny, never assumed: a join may merge clusters |
 | `Set<String>`, `[String: V]`, `contains` on `[String]` | — | refused, as before |
 | a literal the supported Unicode versions segment differently | — | **refused**: its cluster axiom would not hold on every runtime in the range |
-| `String.Index`, `first`, iteration, slicing | — | the next rung |
+| `first`/`last`, `Array(s)`, count-based slicing, `contains(Character)`, iteration | defined on `Clusters` | shipped — §8 |
+| `String.Index` | — | deferred (§8) |
 
 Evidence: real Dafny proves the counts Swift's runtime reports on the adversarial fixtures
 (CR-LF, ZWJ family, two flags and a lone third indicator, a Devanagari conjunct, Hangul jamo,
@@ -464,13 +472,29 @@ to be one cluster by the same segmentation summary that later spells it. `hasPre
 `"x\u{300}\u{301}"` — which is why they arrive with this rung and not the previous one.
 
 **Decided — the boundary question does not arise for `utf8-bytes`** (2026-09-02). Stage 3 asks
-how a caller's premise is discharged; this rung has none. The wrapper-or-trust choice therefore
-stays a choice for the profiles that carry a premise (`ascii-no-cr-1` today, `unicode-nfc`
-later), decided once for those, unchanged by this rung.
+how a caller's premise is discharged; this rung has none. Nor do `unicode-nfc-1` and
+`grapheme-1`: their domains are unrestricted, and what they trust is the normalization and
+segmentation summaries, named in the header — a different kind of trust from a caller premise.
+The wrapper-or-trust choice is therefore a choice for `ascii-no-cr-1` alone today, decided once
+for any future profile that restricts its domain.
+
+**Open — the `grapheme` host-compatibility policy** (2026-09-04). The decision above makes the
+profile faithful to the versions it carries and asks the host Swift to match one of them, but
+that check lives only in the test suite (`theHostSwiftSegmentsLikeASupportedVersion`); `check`
+accepts `textProfile = "grapheme"` on any host. On the current Swift 6.3.3 host the check fails —
+one disagreement against 16.0.0, eight against 17.0.0 — so a proof made there is a claim about
+runtimes in the carried range, not about that host, and nothing at the CLI says so. Two ways to
+close it, neither taken yet: add and identify a segmentation model that matches every supported
+Swift runtime exactly (its identity joining the profile identity and freshness) while keeping the
+whole-corpus gate; or fail closed when `grapheme` is selected outside an explicitly supported,
+enforced toolchain/runtime set, and say so in the README and the header sentence. The runtime the
+verified Swift executes on is what matters, not only the compiler that generated the proof. The
+conformance test is not to be weakened to make CI green.
 
 **Open:**
 
 - Wrapper type or stamped trust (above).
+- The `grapheme` host policy (above).
 - Which next: casing as a third summary (full case mappings, with the non-length-preserving
   cases named), or String-keyed collections under normalization with the iteration restriction
   designed in.

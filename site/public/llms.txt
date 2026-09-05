@@ -1,0 +1,41 @@
+# LemmaSwift documentation
+
+> LemmaSwift is a verification toolchain for Swift. Contracts are written as `//@` comments,
+> translated through Raw, Typed, and Verification IR, and proved with Dafny 4.11.0. Unsupported
+> Swift is rejected with a source location rather than approximated.
+
+Key facts:
+
+- Source: https://github.com/midspiral/LemmaSwift
+- Build: SwiftPM from the repository's `toolchain/` package
+- Verify: `lemmaswift check`
+- Dafny: exactly 4.11.0
+- Integer models: `mathematical` (default) and `swiftChecked`
+- Text profiles: `asciiNoCR`, `utf8Bytes`, `unicodeNFC`, and `grapheme`
+
+## Start here
+
+- https://docs.lemmaswift.org/
+- https://docs.lemmaswift.org/installation/
+- https://docs.lemmaswift.org/how-the-loop-works/
+- https://docs.lemmaswift.org/tutorials/hello-lemmaswift/
+- https://docs.lemmaswift.org/project-overview/
+
+## Reference
+
+- https://docs.lemmaswift.org/reference/cli/
+- https://docs.lemmaswift.org/subset/
+- https://docs.lemmaswift.org/annotations/
+- https://docs.lemmaswift.org/semantic-translation/
+- https://docs.lemmaswift.org/diagnostics/
+
+## Design and architecture
+
+- https://docs.lemmaswift.org/design/
+- https://docs.lemmaswift.org/design/swift-checked/
+- https://docs.lemmaswift.org/design/swift-strings/
+- https://docs.lemmaswift.org/design/generic-free-functions/
+- https://docs.lemmaswift.org/design/swift-generics/
+- https://docs.lemmaswift.org/design/swift-hashable/
+- https://docs.lemmaswift.org/codebase-map/
+- https://docs.lemmaswift.org/generation/

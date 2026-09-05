@@ -11,7 +11,7 @@ For the reasons behind the architecture, read [DESIGN.md](../DESIGN.md). For the
 language, read [SUBSET.md](SUBSET.md). The implemented generic declaration boundary lives
 in [DESIGN_GENERIC_FREE_FUNCTIONS.md](../DESIGN_GENERIC_FREE_FUNCTIONS.md); the broader Swift–Dafny
 generic design lives in [DESIGN_SWIFT_GENERICS.md](../DESIGN_SWIFT_GENERICS.md). This map describes
-the current working tree and was checked against it on 2026-08-26.
+the current working tree and was checked against it on 2026-09-04.
 
 ## The five-minute version
 
@@ -54,11 +54,12 @@ point inward; the CLI is the composition root.
 
 | Target | Direct dependencies | Owns |
 |---|---|---|
-| `LemmaSwiftCompiler` | none | annotations/specification grammar, diagnostics, all three IRs, semantic resolution, verification lowering |
+| `LemmaSwiftUnicode` | none | UAX #15 normalization and UAX #29 segmentation, the generated Unicode tables (16.0.0; segmentation also 17.0.0) with digests and fingerprints, cross-version segmentation stability |
+| `LemmaSwiftCompiler` | Unicode | annotations/specification grammar, diagnostics, all three IRs, semantic resolution, text-profile admission, verification lowering |
 | `LemmaSwiftHashing` | swift-crypto | SHA-256 source and artifact digests |
-| `LemmaSwiftSwiftFrontend` | Compiler, Hashing, swift-syntax | Swift parsing, annotation attachment, declaration extraction, syntax eligibility, SwiftSyntax-to-Raw lowering |
-| `LemmaSwiftDafny` | Compiler | Verification IR emission and the Dafny process runner |
-| `LemmaSwiftWorkspace` | Compiler, Hashing | configuration, complete-module discovery, proof layout, additions-only merging, manifests, freshness, atomic writes |
+| `LemmaSwiftSwiftFrontend` | Compiler, Hashing, swift-syntax (`SwiftParser`, `SwiftSyntax`, `SwiftOperators`, `SwiftParserDiagnostics`, `SwiftDiagnostics`) | Swift parsing, operator folding, annotation attachment, declaration extraction, syntax eligibility, SwiftSyntax-to-Raw lowering |
+| `LemmaSwiftDafny` | Compiler, Unicode | Verification IR emission (including the per-literal normalization/segmentation axioms) and the Dafny process runner |
+| `LemmaSwiftWorkspace` | Compiler, Hashing | configuration, complete-module discovery, proof layout, additions-only merging, `_pure` slot scan, manifests, freshness, atomic writes |
 | `LemmaSwiftCLI` | Compiler, Frontend, Dafny, Workspace | commands, options, input wiring, JSON and terminal output |
 
 Two seams are intentional:
@@ -193,7 +194,14 @@ The semantic policy is split by subject:
 | expressions, calls, construction, member access | [`Expressions/`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Expressions) |
 | structural struct construction | [`StructuralConstructionAnalyzer.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/StructuralConstructionAnalyzer.swift) |
 | equality soundness | [`StructuralEquality.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/StructuralEquality.swift) |
-| integer raw-enum rules | [`RawEnumResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/RawEnumResolver.swift), [`RawEnumValueResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/RawEnumValueResolver.swift) |
+| integer and String raw-enum rules | [`RawEnumResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/RawEnumResolver.swift), [`RawEnumValueResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/RawEnumValueResolver.swift) |
+| set/dictionary key admission (`hashableIssue`) | [`SemanticTypeResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/SemanticTypeResolver.swift) with [`StructuralEquality.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Types/StructuralEquality.swift) |
+| set/dictionary literals, lookup, `keys`, membership, counts | [`LiteralExpressionResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Expressions/LiteralExpressionResolver.swift), [`SequenceAccessResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Expressions/SequenceAccessResolver.swift) |
+| set/dictionary mutation statements | [`CollectionMutationResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Statements/CollectionMutationResolver.swift) |
+| text-profile policy: what `==`, `.count`, affixes, and literals mean per profile | [`VerificationTextProfile.swift`](../toolchain/Sources/LemmaSwiftCompiler/IR/Verification/VerificationTextProfile.swift), [`VerificationTextProfileLiterals.swift`](../toolchain/Sources/LemmaSwiftCompiler/IR/Verification/VerificationTextProfileLiterals.swift); applied in [`TextProfileRules.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Expressions/TextProfileRules.swift) |
+| `Character` and the cluster APIs (`first`, `Array(s)`, slices, `contains`, `for c in s`) | [`TextClusterRules.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Expressions/TextClusterRules.swift), [`ForStatementResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Statements/ForStatementResolver.swift) |
+| string interpolation | [`InterpolationResolver.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Expressions/InterpolationResolver.swift) |
+| Unicode algorithms and tables | [`LemmaSwiftUnicode/`](../toolchain/Sources/LemmaSwiftUnicode): `CanonicalNormalization`, `NormalizationTables`, `GraphemeSegmentation`, `SegmentationTables`, `StableSegmentation`; regenerated by `scripts/generate-unicode-tables.py` |
 | selected-declaration dependency closure | [`VerificationReachability.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Reachability/VerificationReachability.swift), [`VerificationReferenceCollector.swift`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Reachability/VerificationReferenceCollector.swift) |
 
 [`DiagnosticSink`](../toolchain/Sources/LemmaSwiftCompiler/Semantics/Resolution/Support/DiagnosticSink.swift)
@@ -242,6 +250,9 @@ views of the same renderer:
 | expression text | [`DafnyExpressionPrinter.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyExpressionPrinter.swift) |
 | type text and integer refinements | [`DafnyType.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyType.swift), [`DafnyDatatypeValidity.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyDatatypeValidity.swift) |
 | demand-driven helpers and checked operators | [`DafnyPrelude.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyPrelude.swift) |
+| text operations by profile | [`DafnyTextPrinter.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyTextPrinter.swift) |
+| text preludes: `UTF8Length`/`ConcatString`, the opaque `NFC` and `Clusters` summaries with per-literal axioms, and `IntToString`/`BoolToString` | [`DafnyTextPrelude.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyTextPrelude.swift), [`DafnyNormalizationPrelude.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyNormalizationPrelude.swift), [`DafnySegmentationPrelude.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnySegmentationPrelude.swift), [`DafnyDescriptionPrelude.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyDescriptionPrelude.swift) |
+| `_pure` slot naming for `function by method` | [`DafnyBackend.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyBackend.swift) (`pureSlotNames`); the pending-slot scan is the workspace's [`LogicalSlotScan.swift`](../toolchain/Sources/LemmaSwiftWorkspace/Generation/LogicalSlotScan.swift) |
 | stable Swift-to-Dafny names | [`DafnyIdentifier.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyIdentifier.swift), [`DafnyResultName.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyResultName.swift) |
 | declaration dependencies and source ownership | [`DafnyDependencyGraph.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyDependencyGraph.swift), [`DafnyEmissionPlan.swift`](../toolchain/Sources/LemmaSwiftDafny/Backend/DafnyEmissionPlan.swift) |
 
@@ -294,13 +305,14 @@ consumer.
 
 | IR | Current schema | Answers | Must not contain |
 |---|---:|---|---|
-| Raw | 9 | What Swift syntax and annotations were present? | resolved names/types, inferred semantics |
-| Typed | 13 | What does the admitted Swift program mean? | backend-specific names or Dafny text |
-| Verification | 14 | What backend-neutral proof problem should be emitted? | SwiftSyntax, unresolved calls, Dafny text |
+| Raw | 10 | What Swift syntax and annotations were present? | resolved names/types, inferred semantics |
+| Typed | 14 | What does the admitted Swift program mean? | backend-specific names or Dafny text |
+| Verification | 16 | What backend-neutral proof problem should be emitted? | SwiftSyntax, unresolved calls, Dafny text |
 
-Schema constants live on `RawSourceFile`, `TypedModule`, and `VerificationModule`. Change a schema
-version whenever its `Codable` shape or encoded meaning changes. Update round-trip tests and every
-documented version in the same change.
+Schema constants live on `RawSourceFile`, `TypedModule`, and `VerificationModule` (the proof
+manifest, schema 4, on `ProofManifest`). Change a schema version whenever its `Codable` shape or
+encoded meaning changes. Update round-trip tests, this table, and [DESIGN.md §6](../DESIGN.md) —
+the canonical copy — in the same change.
 
 Source spans should survive every stage, and declaration symbol IDs should remain stable across
 the resolved layers. If a later error cannot point back to Swift, the information was dropped too
@@ -362,8 +374,9 @@ TypeDeclarations
 RawDeclaration.enumRawValue
   preserves written syntax; omitted remains nil
       ↓
-RawEnumResolver
-  admits Int/UInt8, infers omitted values, validates uniqueness/range
+RawEnumResolver / RawEnumValueResolver
+  admits Int/UInt8 (and String under a profile that models ==),
+  infers omitted values, validates uniqueness/range/domain
       ↓
 TypedDatatype / TypedEnumCase / TypedExpressionKind
   carry raw type, resolved values, .rawValue, and Enum(rawValue:)
@@ -420,6 +433,7 @@ Tests mirror package boundaries:
 
 | Target | Best for |
 |---|---|
+| `LemmaSwiftUnicodeTests` | UAX #15/#29 conformance over the vendored standard corpora, table fingerprints, the host-Swift segmentation gate |
 | `LemmaSwiftHashingTests` | digest behavior |
 | `LemmaSwiftSwiftFrontendTests` | Swift extraction, annotations, source diagnostics |
 | `LemmaSwiftCompilerTests` | specification parsing, semantic and lowering IR behavior |
@@ -477,6 +491,8 @@ passing gate. It identifies large files and functions that make ownership harder
 | [DESIGN_SWIFT_CHECKED.md](../DESIGN_SWIFT_CHECKED.md) | What evidence supports the checked-integer model? |
 | [DESIGN_SWIFT_GENERICS.md](../DESIGN_SWIFT_GENERICS.md) | What generic semantics are proposed, where Swift and Dafny differ, and what remains unimplemented? |
 | [DESIGN_SWIFT_HASHABLE.md](../DESIGN_SWIFT_HASHABLE.md) | When may Swift `Hashable` values soundly become Dafny set elements or map keys? |
+| [DESIGN_SWIFT_STRINGS.md](../DESIGN_SWIFT_STRINGS.md) | What does each text profile prove about `String`, what does it trust, and what is the ladder? |
+| [DIAGNOSTICS.md](DIAGNOSTICS.md) | What is the `file:line:column:` diagnostic format? |
 | [GEN.md](../GEN.md) | What is implemented, what comes next, and how does LemmaScript alignment guide it? |
 | [TALKTIMER_PAIN_POINTS.md](TALKTIMER_PAIN_POINTS.md) | What did the Talk Timer case study expose? |
 | [LEMMA_SWIFT_DAFNY_PLAN.md](LEMMA_SWIFT_DAFNY_PLAN.md) | Historical context only; its old state snapshots are not current requirements |

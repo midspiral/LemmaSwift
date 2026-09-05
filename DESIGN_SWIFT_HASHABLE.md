@@ -1,9 +1,10 @@
 # Swift `Hashable` and keyed-collection semantics
 
-Status (2026-09-02): **Stage 0 and Stage 2 implemented; Stages 1 and 3–6 designed.**
+Status (2026-09-04): **Stage 0 and Stage 2 implemented; Stages 1 and 3–6 designed.**
 [PR #47](https://github.com/midspiral/LemmaSwift/pull/47) landed the first collection slice —
 `Set` and `Dictionary` on Dafny's native collections, with set elements and dictionary keys
-limited to `Bool`, `Int`, `UInt8`, and the verified `String` profile. Stage 2 then admitted local
+limited to `Bool`, `Int`, `UInt8`, and `String` only under the `asciiNoCR` text profile (the one
+whose equality is native sequence equality; §10). Stage 2 then admitted local
 structs and enums, and the standard-library containers of keys, on **declaration-boundary
 evidence** (section 10) rather than the compiler-bound artifact of Stage 1, which has no producer
 yet. This document designs the path from there to evidence-based support for every Swift
@@ -98,8 +99,8 @@ rejected rather than approximated.
 
 Use Dafny `set<K>` / `map<K, V>` only for a closed modeled standard-library scalar, or when
 compiler-bound evidence establishes a structural conformance and every component's equality is
-faithful. This is the small, efficient lane proposed for scalar keys in PR #47 and later for
-eligible structs and enums.
+faithful. This is the small, efficient lane that landed for scalar keys in PR #47 and, in Stage 2,
+for eligible local structs and enums.
 
 Synthesis is the first automatic producer of compatibility evidence, not its definition. A custom
 `==` may use this lane only after proving `SwiftEq(a, b) <==> DafnyEq(a, b)`; a synthesized outer
@@ -136,24 +137,27 @@ authority.
 
 ## 6. Current and target status
 
-| Capability | `main` | PR #47 proposal | This design's target |
-|---|---:|---:|---:|
-| `Set` / `Dictionary` IR and Dafny emission | Yes (#47) | Yes | Retain |
-| Fixed modeled scalar keys/elements | Four types, plus `[K]`, `K?`, `Set<K>`, `[K: V]` of keys | Four types | Retain and expand from evidence |
-| Local synthesized nominal `Hashable` | Yes, on declaration-boundary evidence (section 10) | No | Native structural lane |
-| Custom `==` / `hash(into:)` | No | No | Verified witnessed lane |
-| Conformance declared in an extension | Same-module `extension T: Hashable {}` with no members that witness | No | Compiler-bound, by case above |
-| Conditional conformance | No | No | Forward substitutions and evidence |
-| Generic `K: Hashable` algorithms | No | No | Abstract evidence after generic calls land |
-| Imported or retroactive conformance | No | No | Verified summary or explicit trust |
-| `AnyHashable`, classes, bridging, `Float` keys | No | No | Separate designs |
+| Capability | Implemented now | This design's target |
+|---|---:|---:|
+| `Set` / `Dictionary` IR and Dafny emission | Yes (#47): literals, lookup, `keys`, membership, `count`/`isEmpty`, insert/remove/update, checked count growth | Retain |
+| Fixed modeled scalar keys/elements | `Bool`, `Int`, `UInt8`; `String` under `asciiNoCR` only; plus `[K]`, `K?`, `Set<K>`, `[K: V]` of keys | Retain and expand from evidence |
+| Local synthesized nominal `Hashable` | Yes, on declaration-boundary evidence (section 10) | Native structural lane |
+| `String` keys under `unicodeNFC` / `grapheme` | No — refused, naming canonical equivalence | Witnessed lane over normal forms (section 10) |
+| Custom `==` / `hash(into:)` | No | Verified witnessed lane |
+| Conformance declared in an extension | Same-module `extension T: Hashable {}` with no members that witness | Compiler-bound, by case above |
+| Conditional conformance | No | Forward substitutions and evidence |
+| Generic `K: Hashable` algorithms | No | Abstract evidence after generic calls land |
+| Imported or retroactive conformance | No | Verified summary or explicit trust |
+| Set/dictionary iteration | No — its sound model is nondeterministic choice, staged separately | Separate design |
+| `AnyHashable`, classes, bridging, `Float` keys | No | Separate designs |
 
 Dictionary values do not need to be `Hashable`; they only need an otherwise verified value model.
 
 ## 7. Delivery stages
 
-0. **Scalar collection foundation.** Land the closed built-in key set from PR #47 with native
-   Dafny collections and fail-closed diagnostics. **Landed.**
+0. **Scalar collection foundation.** The closed built-in key set — `Bool`, `Int`, `UInt8`, and
+   `String` under `asciiNoCR` — on native Dafny collections with fail-closed diagnostics.
+   **Landed** in PR #47; `CollectionsEndToEndTests` is the evidence.
 1. **Compiler-bound conformance artifact.** Record selected conformance identity, synthesis/custom
    origin, requirements, substitutions, imports, branches, and macro expansion; admit nothing new.
 2. **Synthesized local values.** Admit eligible non-generic structs and payload/raw enums, including

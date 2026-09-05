@@ -15,10 +15,11 @@ array bounds, recursive value carriers, conditions, short-circuit expressions, o
 in the currently admitted subset. The helper representation is more verbose than mathematical
 mode, but that alone is not a reason to replace it.
 
-Work on `swiftChecked` should continue from the permanent core validation matrix described in §5,
-fix the confirmed issues in §6, and complete the remaining boundary tests. A different
-representation should be adopted only if it has a measured proof-usability or correctness
-advantage on the case studies.
+Work on `swiftChecked` continues from the permanent core validation matrix described in §5. The
+boundary tests it called for are complete (SWC-007, §6), and the confirmed issues in §6 are
+resolved except the deliberately deferred source map (SWC-004). A different representation should
+be adopted only if it has a measured proof-usability or correctness advantage on the case
+studies.
 
 ## 2. Proof claim
 
@@ -74,9 +75,15 @@ The backend derives obligations at every reachable position:
 | `[T]` | bounded `count`, plus `T`'s obligations for every element |
 | `T?` | `T`'s obligations when the value is `Some` |
 | struct | every stored property's obligations |
+| enum | a constructor-sensitive validity predicate carrying each payload's obligations |
+| `Set<E>`, `[K: V]` | bounded `count`, plus the key's and value's obligations for every entry |
+| `String` | by text profile: an `Int64` bound on `\|s\|` plus the ASCII-without-CR domain under `asciiNoCR`; an `Int64` bound on `UTF8Length(s)` and no domain restriction under the other three |
+| `Character` (`grapheme`) | the `String` obligation plus `\|Clusters(c)\| == 1` |
 | mutable local crossing a loop | the same obligations as generated loop invariants |
 
-Parameters receive `requires` clauses and results receive `ensures` clauses. Calls therefore
+The complete traversal, including recursive carriers, is the table in
+[SEMANTIC_TRANSLATION.md §5](Docs/SEMANTIC_TRANSLATION.md); this one lists the shapes the checked
+audit exercised. Parameters receive `requires` clauses and results receive `ensures` clauses. Calls therefore
 transfer the Swift-type facts between generated declarations. Array literals, struct
 construction, local initialization, and assignment must establish the corresponding facts from
 their operands.
@@ -124,9 +131,12 @@ conditional on that side being evaluated. When statement-form calls require lift
 uses an explicit branch and keeps the same short-circuit rule. Loop-condition temporaries are
 evaluated inside each iteration, after the invariant is available.
 
-An empty logical body of a generated `function by method` is intentional. It is an additions-only
-proof hole for the agent to fill with the mathematical definition. Dafny then proves that the
-checked imperative implementation computes that definition.
+A generated `function by method` carries a logical body that delegates to a separate bodyless
+`<name>_pure` slot function. The slot is the intentional, additions-only proof hole: the author
+supplies its definition below its declaration in the proof file, and Dafny then proves that the
+checked imperative implementation computes that definition. While the slot is pending the file
+still parses and `check` lists it as a worklist item (the LS-02 resolution in
+[TALKTIMER_PAIN_POINTS.md](Docs/TALKTIMER_PAIN_POINTS.md)).
 
 ## 4. Why helpers remain a reasonable baseline
 
@@ -332,7 +342,10 @@ Parameters, results, constructors, projections, and loop-carried locals use `Val
 recursive boundary. Mutually recursive predicates may live in different source-owned proof files;
 the module project loads each declaration once and verifies the component together. Mathematical
 mode emits no predicate for an integer-only recursive carrier, so it does not accidentally narrow
-that abstraction, but it does recursively preserve restrictions such as the ASCII string model.
+that abstraction, but it does recursively preserve the restrictions a text profile imposes — the
+ASCII-without-CR domain under `asciiNoCR`, and the one-cluster obligation on a `Character` under
+`grapheme`; the other profiles restrict no domain, so a carrier of their strings gets no
+predicate in mathematical mode.
 
 ### SWC-002 — the direct `Int.min` literal is rejected — resolved
 
@@ -463,8 +476,8 @@ evidence, and every intentionally excluded shift-count class has a paired native
   range-checked during resolution and `.rawValue` returns a `UInt8`-typed verification expression.
 - **Specifications remain mathematical.** Helpers appear only in executable rendering.
 - **The checked prelude adds no trust.** The audited fixture had no axioms or assumptions.
-- **An empty `function by method` logical body is not an emitter bug.** It is the intended manual
-  proof target.
+- **A bodyless `<name>_pure` slot function is not an emitter bug.** It is the intended manual
+  proof target; the `function by method` delegates to it, and `check` reports it until defined.
 - **The 64-bit `Int` model is deliberate.** Supporting another Swift target width would require a
   separate configured proof claim, not silent host inference.
 
