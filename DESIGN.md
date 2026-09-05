@@ -728,13 +728,11 @@ Deliberately recorded rather than papered over. Each is a design commitment not 
 |---|---|---|
 | **`genCheck()` has no CLI caller.** `freshness` is exposed and `check` regenerates before proving, but there is no non-mutating `gen-check` command | CI has no byte-diff generation gate | CLI |
 | **Structural budgets are not yet enforced.** `check-modularity.sh` reports existing files and functions over its limits | The intended module boundaries can continue to erode while CI stays green | throughout |
-| **No separate audit manifest.** Trust is recorded in the emitted header, not in a machine-readable `audit-manifest.json` with author and reason | An assumption count cannot be asserted against an allowlist in CI | — |
+| **The audit allowlist has no attribution metadata.** CI pins every trusted declaration by path and name, while generated headers explain the trust boundary, but there is no machine-readable manifest with an author and reason | Review can prevent an unnoticed new assumption, but cannot enforce ownership or rationale fields | `scripts/dafny-audit-allowlist.txt` |
 | **SHA-256 is hand-rolled** with thin coverage of the multi-block padding path | A padding bug would produce stable-but-wrong digests, so freshness checks would keep passing | `Hashing/SourceDigest.swift` |
 | **Diagnostics have string codes, not stable `LSW####` codes**, and no generated catalogue | Codes can be renamed silently; no `Docs/DIAGNOSTICS.md` | throughout |
 | **Checked-operation failures have no Swift source map.** Dafny reports the generated helper call and support precondition | Users must manually trace an overflow obligation back to the source operator; see SWC-004 | Dafny emission and runner |
 | **The `swiftChecked` core Dafny matrix is permanent, but the compiled-Swift differential and remaining trap matrix are incomplete.** Most historical checks still pin emitted text | A backend change can retain the expected spelling while changing an uncovered boundary behavior; see SWC-007 | end-to-end tests |
-| **`check-generation-drift.sh` cannot fail.** It diffs `example/Wordle.xcodeproj`, which `.gitignore` excludes | A green light wired to nothing | `scripts/check-generation-drift.sh` |
-| **CI installs Dafny via Homebrew**, not from a checksummed pinned archive; GitHub Actions are floating tags, not commit SHAs | Supply-chain substitution would not fail loudly | `.github/workflows/ci.yml` |
 
 Sequencing for closing these is in
 [Docs/LEMMA_SWIFT_DAFNY_PLAN.md §14–15](Docs/LEMMA_SWIFT_DAFNY_PLAN.md). Checked-profile issues and

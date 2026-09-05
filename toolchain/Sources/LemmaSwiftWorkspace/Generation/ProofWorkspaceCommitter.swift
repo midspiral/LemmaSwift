@@ -73,23 +73,15 @@ struct ProofWorkspaceCommitter: Sendable {
 
 }
 
-/// Writes through a temporary sibling and swaps it in, so a crash or a concurrent
-/// reader never observes a half-written proof artifact or manifest.
+/// Uses Foundation's atomic writer, which creates and renames a temporary sibling on every
+/// supported platform. `FileManager.replaceItemAt` cannot be used here: swift-corelibs-foundation
+/// may remove an existing destination without installing its replacement on Linux.
 enum AtomicFileWriter {
   static func write(_ data: Data, to destination: URL) throws {
-    let manager = FileManager.default
-    try manager.createDirectory(
+    try FileManager.default.createDirectory(
       at: destination.deletingLastPathComponent(),
       withIntermediateDirectories: true
     )
-    let temporary = destination.deletingLastPathComponent()
-      .appendingPathComponent(".\(destination.lastPathComponent).tmp-\(UUID().uuidString)")
-    try data.write(to: temporary, options: .atomic)
-    if manager.fileExists(atPath: destination.path) {
-      _ = try manager.replaceItemAt(
-        destination, withItemAt: temporary, backupItemName: nil, options: [])
-    } else {
-      try manager.moveItem(at: temporary, to: destination)
-    }
+    try data.write(to: destination, options: .atomic)
   }
 }
