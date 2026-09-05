@@ -22,10 +22,15 @@ public static func attemptNumber(completed: Int, maximum: Int) -> Int {
 
 ```
 $ lemmaswift check
-check: rendered example/Proofs/Core/.../WordGameAttemptRules.dfy [integer model: mathematical]
-Dafny program verifier finished with 1 verified, 0 errors
+check: rendered example/Proofs/Core/.../WordGameAttemptRules.dfy [integer model: mathematical; text profile: ascii-no-cr-1]
+check: manifest .../example/Proofs/proof-manifest.json
+
+Dafny program verifier finished with 2 verified, 0 errors
 check: verified by Dafny 4.11.0.
 ```
+
+(Path segments elided. The manifest line prints the absolute path; the rendered line prints the
+proof path relative to the repository.)
 
 ## What a successful check means
 
@@ -50,7 +55,18 @@ name = "Core"
 sourceRoot = "Sources/Core"
 proofRoot = "Proofs/Core"
 integerModel = "mathematical" # or "swiftChecked"
+textProfile = "asciiNoCR"     # or "utf8Bytes", "unicodeNFC", "grapheme"
 ```
+
+Text is profiled the same way. `textProfile` selects which model of Swift `String` the proof is
+made under — `asciiNoCR` (the default: ASCII without carriage return, where Dafny's `==` and
+`|s|` are Swift's exactly), `utf8Bytes` (every string as its scalar sequence; byte and scalar
+counts are exact, Swift's `==` and `.count` are refused), `unicodeNFC` (adds Swift's `==` through
+a trusted, versioned normalization summary), or `grapheme` (adds `.count`, `Character`, the affix
+queries, and the cluster APIs through a trusted, versioned segmentation summary). Each profile's
+identity is stamped into every proof header and manifest and is part of freshness. What each one
+proves and refuses is in [SUBSET.md](Docs/SUBSET.md); the design and its trust is in
+[DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md).
 
 Specification arithmetic stays mathematical in both profiles. A postcondition such as
 `ensures \result == value + 1` describes a mathematical result; overflow checks come from the
@@ -96,7 +112,9 @@ verification types as LemmaScript. At a nested-loop boundary, body-prefix annota
 the enclosing loop, matching LemmaScript; put the inner loop's annotations inside its body.
 
 `//@ pure` keeps a declaration logically callable. Expression-shaped bodies emit as Dafny
-functions, while imperative pure bodies emit as `function by method`; their postconditions use a
+functions, while imperative pure bodies emit as `function by method` whose logical body
+delegates to a bodyless `<function>_pure` slot that you define as an addition in the proof file
+(`check` lists every slot still pending before it runs Dafny); their postconditions use a
 deterministically named `<function>_ensures` companion lemma.
 
 Unconstrained generic `//@ verify` free functions are supported as standalone declarations when
@@ -106,8 +124,8 @@ externs, and equality on the generic value remain refused. Swift-source calls to
 also refused until the frontend carries compiler-resolved declaration identities; syntax alone
 cannot exclude imported or implicit-standard-library competitors. Generic verification requires a
 source bundle with no explicit imports, attributes, or freestanding declaration macros. An
-imperative generic `//@ pure` helper still needs the logical-body proof-workspace edit required by
-the `function by method` shape above. See
+imperative generic `//@ pure` helper still needs its `_pure` slot defined in the proof file, like
+every `function by method` above. See
 [DESIGN_GENERIC_FREE_FUNCTIONS.md](DESIGN_GENERIC_FREE_FUNCTIONS.md) for the implemented/missing
 declaration boundary. The broader roadmap is in
 [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md).
@@ -115,10 +133,18 @@ declaration boundary. The broader roadmap is in
 Enums whose cases carry verified associated-value types are verified as Dafny datatypes, and
 exhaustive Swift `switch` statements are verified as Dafny matches. Contextual and qualified case
 construction, immutable payload bindings, payload-free grouped cases, ignored payloads, and
-`default` are supported. Payload-free raw enums backed by `Int` or `UInt8` additionally support
-explicit and inferred case values, `.rawValue`, and the synthesized failable `Enum(rawValue:)`
-initializer. String-backed and other raw types, generic and indirect enums, and advanced patterns
-remain explicit source-located refusals; see [SUBSET.md](Docs/SUBSET.md) for the exact boundary.
+`default` are supported. Payload-free raw enums backed by `Int`, `UInt8`, or (under a text profile
+that models `==`) `String` additionally support explicit and inferred case values, `.rawValue`,
+and the synthesized failable `Enum(rawValue:)` initializer. Other raw types, generic and indirect
+enums, and advanced patterns remain explicit source-located refusals.
+
+`Set` and `Dictionary` ride Dafny's native `set` and `map`, with keys limited to types whose Swift
+equality is provably structural: `Bool`, `Int`, `UInt8`, `String` under `asciiNoCR`, containers
+of those, and local structs and enums whose `Hashable` is the synthesized one. Range, sequence,
+and (under `grapheme`) `String` loops are verified; set and dictionary iteration is not yet.
+
+[SUBSET.md](Docs/SUBSET.md) is the single acceptance matrix: exactly what is verified today, and
+what is refused with which reason.
 
 Three things it deliberately does *not* say:
 
@@ -157,15 +183,22 @@ done about each.
 
 | | |
 |---|---|
-| `lemmaswift check` | resolve, lower, emit Dafny, and prove it. Exits zero only if every obligation was discharged. |
-| `lemmaswift regen` | render the proofs without proving them |
-| `lemmaswift freshness` | do source, transitive dependency, support, config, and proof hashes still match the manifest? |
-| `lemmaswift extract` / `info` | inspect what the frontend sees, as JSON |
+| `lemmaswift check [options] [file] ...` | resolve, lower, emit Dafny, and prove it. Exits zero only if every obligation was discharged. Naming a file selects its whole configured module. |
+| `lemmaswift regen [options] [file] ...` | render the proofs without proving them |
+| `lemmaswift freshness [options]` | do source, transitive dependency, support, config, and proof hashes still match the manifest? What a build gates on. |
+| `lemmaswift extract` / `info` `[options] <file-or-directory> ...` | inspect what the frontend sees, as JSON. Nonzero status for malformed annotations, JSON still printed. |
+| `lemmaswift proof-paths [options] <file-or-directory> ...` | the source-to-proof path mapping |
+| `lemmaswift version` | tool, Raw IR schema, and targeted Dafny version |
+
+Options: `--config <path>` (an explicit `lemmaswift.toml`), `--module <name>` (module name when no
+configuration is loaded), `--compact` (compact JSON), and for `check`: `--emit-only` (write the
+Dafny but do not run it), `--timeout <secs>`, and `--dafny-arg <arg>` (repeatable pass-through).
+`lemmaswift help` prints the same synopsis.
 
 ## Layout
 
 ```
-toolchain/     the SwiftPM package: frontend, compiler, Dafny backend, CLI
+toolchain/     the SwiftPM package: Unicode tables, compiler, hashing, frontend, Dafny backend, workspace, CLI
 examples/      small standalone Swift-to-Dafny verification examples
 example/       a Wordle app carrying contracts, and the proofs generated from it
 Docs/          the documentation above
@@ -174,7 +207,19 @@ scripts/       what CI runs
 
 ## Requirements
 
-Swift 6.1.2 and Dafny 4.11.0. CI exercises the toolchain and proof pipeline on macOS and x86-64
-Linux; the example iOS application is built on macOS. `scripts/install-dafny.sh <directory>`
-installs the supported Dafny release from an official archive, verifies its SHA-256 digest, and
-selects the bundled Z3 4.14.1 used by CI.
+Dafny 4.11.0, pinned and enforced: the generated `dfyconfig.toml` refuses any other version, and
+CI asserts `dafny --version`, because a proof that verified under a different prover is not
+evidence about this one. `scripts/install-dafny.sh <directory>` installs the supported release
+from an official archive, verifies its SHA-256 digest, and selects the bundled Z3 4.14.1 used by
+CI.
+
+CI exercises Swift 6.1.2 and the proof pipeline on macOS and x86-64 Linux; the example iOS
+application is built on macOS. The package itself declares `swift-tools-version: 6.1`, Swift
+language mode 6, and swift-syntax `601.0.1` (the Swift 6.1 parser line); no exact compiler or
+runtime version is enforced by the package or the CLI.
+
+One profile is sensitive to the host: `grapheme` is faithful to the Unicode versions its
+segmentation tables carry (16.0.0 and 17.0.0), and the test suite checks that the host Swift's
+`Character` segmentation matches one of them. On Swift 6.3.3 that check fails — the host matches
+neither — so `grapheme` proofs made there are claims about a runtime in the carried range, not
+about that host. See [DESIGN_SWIFT_STRINGS.md §12](DESIGN_SWIFT_STRINGS.md).

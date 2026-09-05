@@ -35,8 +35,5 @@ profiles, so the workspace exercises every profile through the same regeneration
 and grapheme modules also carry a String raw enum, interpolation, and Character slicing); and
 `Sources/LemmaSwiftKeyExamples` holds struct-keyed collections, which have no LemmaScript
 counterpart. Files below `Proofs` are generated as
-`Sources/LemmaSwiftExamples` is the program source, each file paired with a LemmaScript case;
-`Sources/LemmaSwiftKeyExamples` is a second module for struct-keyed collections, which have no
-LemmaScript counterpart. Files below `Proofs` are generated as
 additions-only proof workspaces: do not edit `.dfy.gen`; place any necessary proof additions in the
 matching `.dfy` file.

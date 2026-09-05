@@ -13,9 +13,9 @@ issue visible beside LemmaSwift's subset and roadmap.
 | LS-04 | Fixed 2026-08-23 | A public custom initializer disqualified structural constructor lowering, while Swift's synthesized memberwise initializer is internal across targets. | LemmaSwift admits hand-written memberwise initializers only when complete initializer-set analysis proves that the field-label call has structural semantics; factories are no longer needed for cross-module construction. |
 | LS-05 | Fixed 2026-08-24 | `helper(value, label: value)` failed specification parsing; omitting the label then failed semantic resolution as a missing Swift argument label. | Specification calls are positional: the resolver reads each argument's label from the Swift declaration, so specification-visible helpers keep idiomatic labels. |
 | LS-06 | Fixed 2026-08-24 | Conditional `?:` expressions were rejected in both annotations and verified Swift bodies. | `condition ? a : b` now lowers in bodies and specifications alike, emitting Dafny's `if condition then a else b`. |
-| LS-07 | Fixed 2026-08-26 at the declaration boundary | Generic `setAt<T>` / `removeAt<T>` helpers from LemmaScript were rejected. | LemmaSwift now admits standalone unconstrained generic verified free functions and emits Dafny `<T>` declarations; imperative pure helpers still need the existing LS-02 logical body, while calls and constraints remain deferred. |
+| LS-07 | Fixed 2026-08-26 at the declaration boundary | Generic `setAt<T>` / `removeAt<T>` helpers from LemmaScript were rejected. | LemmaSwift now admits standalone unconstrained generic verified free functions and emits Dafny `<T>` declarations; imperative pure helpers still need their LS-02 `_pure` slot defined, while calls and constraints remain deferred. |
 | LS-08 | Fixed 2026-09-02 | Verified `String` was ASCII-only for sound Swift/Dafny equality and count semantics, so arbitrary user labels/tags had to be stored as UTF-8 `[UInt8]` with encoding validity as UI-boundary trust. | The text profile is named (`ascii-no-cr-1`), configurable (`textProfile`), header-stamped, and freshness-tracked; Stage 2 admits compiler-decoded literals and `isEmpty`/`+`/`hasPrefix`/`hasSuffix` on that domain. The `utf8Bytes` profile (`utf8-bytes-1`) retires the workaround: every `String` is admitted with no caller premise, and `.utf8.count`/`.unicodeScalars.count` claims are exact and proved additive; `==`, `.count`, affix queries, and String keys stay refused there because a scalar sequence does not decide them. |
-| LS-09 | Partially fixed 2026-08-30 | No `Set`, `Dictionary`, generic collection algorithms, property-path mutation, or general array mutation in the subset. | Stage 1 admits `Set`/`Dictionary` over standard-library scalar elements and keys on Dafny's native `set`/`map`: literals, `contains`/`count`/`isEmpty`/`.keys`, optional subscript reads, and insert/remove/subscript-assign as value reassignment. Iteration, algorithms (closures), property-path and general array mutation remain open. |
+| LS-09 | Partially fixed 2026-08-30 | No `Set`, `Dictionary`, generic collection algorithms, property-path mutation, or general array mutation in the subset. | `Set`/`Dictionary` ride Dafny's native `set`/`map` (Stage 0 of `DESIGN_SWIFT_HASHABLE.md`): literals, `contains`/`count`/`isEmpty`/`.keys`, optional subscript reads, and insert/remove/subscript-assign as value reassignment, with keys limited to `Bool`/`Int`/`UInt8`, `String` under `asciiNoCR`, containers of keys, and — since Stage 2 — local structs and enums whose `Hashable` is the synthesized one. Iteration, algorithms (closures), property-path and general array mutation remain open. |
 | LS-10 | Fixed 2026-08-31 | Annotation errors sometimes had no Swift file/line; empty logical bodies were reported only at generated Dafny closing braces. | Every located diagnostic renders as `file:line:column: code: message` through one formatter, annotation-expression errors are pinpointed at the failing column inside the `//@` line, and pending logical bodies are a named worklist (LS-02). |
 | LS-11 | Low | Expression lowering rejected a valid Swift `if` with partial returns followed by a shared fallback return. | Duplicate the fallback return so every branch returns explicitly. |
 | LS-12 | Low | Dafny verified every obligation but one inferred-trigger warning still made `check` exit unsuccessfully under the default warning policy. | Add an explicit sequence-index trigger to the authored `forall`. |
@@ -61,11 +61,15 @@ The format is a written contract shared with LemmaScript
 ## Resolved: LS-02
 
 LS-02 was fixed in two halves. On 2026-08-28, `check` gained a pre-Dafny scan that reports
-every unfilled slot as a worklist naming the function, proof line, and owning Swift source.
-On 2026-08-30, the emission itself changed: a statement-shaped `//@ pure` implementation no
-longer emits an empty logical body — its `function` body is a generated delegation to a
-`<name>_pure` slot function, emitted bodyless — the generated text carries no comments, and
-the worklist identifies slots as the generated file's bodyless declarations.
+every unfilled slot as a worklist naming the function, proof line, and owning Swift source; in
+that first, superseded form the slot was an empty logical body between braces and the scan
+recognized it by the printer's brace pattern. On 2026-08-30, the emission itself changed: a
+statement-shaped `//@ pure` implementation no longer emits an empty logical body — its
+`function` body is a generated delegation to a `<name>_pure` slot function, emitted bodyless —
+the generated text carries no comments, and the worklist identifies slots as the generated
+file's bodyless non-axiom declarations (`LogicalSlotScan`). The generated-placeholder
+alternative was deliberately not taken in either half: any auto-filled logical body is a guess
+about what the implementation means, and a wrong guess would be verified.
 
 The pending state is now ordinary Dafny: the file parses, every other declaration in the
 module verifies, and the open obligations — the by-method agreement and the `_ensures`
@@ -166,24 +170,6 @@ externs, explicit imports, and equality on an unconstrained type parameter remai
 fix also does not change LS-02: the indexed-loop/append implementations are imperative `//@ pure`
 functions, so each still needs one authored logical body in its additions-only proof file. Generic
 support removes the per-element proof duplication; it does not synthesize that proof definition.
-
-## Resolved: LS-02
-
-LS-02 was fixed on 2026-08-28, on the diagnostic side the register proposed. The empty logical
-slot of a `function ... by method` is intentional — its definition is the author's, written
-between the braces in the additions-only proof file — but an unfilled slot is not parseable
-Dafny, and Dafny discovered it as `invalid UnaryExpression` at a closing brace, one slot at a
-time, naming nothing. `check` now scans every proof file before invoking Dafny and, when slots
-are unfilled, fails with the whole worklist at once: each entry names the Dafny function, the
-proof file and line to edit, and the owning Swift source. Once every slot is authored, the scan
-steps aside and Dafny's own messages take over.
-
-The generated-placeholder alternative was deliberately not taken: any auto-filled logical body
-is a guess about what the implementation means, and a wrong guess would be verified. Detection
-is by the printer's own shape — consecutive `{`, `}`, `by method {` lines, which the
-additions-only invariant preserves verbatim until a definition is inserted — so the scan needs
-no metadata, works on proofs generated by earlier tool versions, and cannot mistake a filled
-body, an empty companion lemma, or a plain function for a slot.
 
 ## Clarified: LS-03 is intentional
 

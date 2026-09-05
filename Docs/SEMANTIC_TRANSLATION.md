@@ -26,8 +26,9 @@ The rules behind both profiles are:
 
 1. A semantic difference that belongs to the selected claim is encoded exactly, made a proof
    obligation, or refused. It is not approximated because the source and target syntax look alike.
-2. Restrictions such as the current ASCII string model are visible preconditions, never hidden
-   assumptions.
+2. Restrictions such as the `asciiNoCR` text profile's domain are visible preconditions, never
+   hidden assumptions; an operation the selected profile cannot decide is refused, not
+   approximated.
 3. Specification expressions denote mathematics. Runtime overflow machinery never changes the
    meaning of `requires`, `ensures`, invariants, decreases clauses, assertions, or assumptions.
 4. Every trusted fact and every translation profile is visible in the generated artifact.
@@ -37,10 +38,10 @@ The rules behind both profiles are:
 
 ```text
 lemmaswift.toml
-  │ selects one integer model per Swift module
+  │ selects one integer model and one text profile per Swift module
   ▼
 Swift source → Raw IR → Typed IR → Verification IR
-                                      │ carries integerModel
+                                      │ carries integerModel and textProfile
                                       ▼
                                   Dafny emission
                                       │
@@ -87,16 +88,20 @@ immutable payload bindings become constructor-pattern binders and `_` stays a wi
 resolution rejects a non-enum subject, unknown, repeated, mislabeled, wrong-arity, or missing cases
 before lowering. Grouped payload-free Swift cases are expanded into equivalent match arms.
 
-An `Int`- or `UInt8`-backed raw enum keeps that same finite datatype representation. Resolution
-computes every case's integer—honoring explicit decimal literals and Swift's zero/previous-plus-one
-inference—and rejects duplicates, overflow, and out-of-range `UInt8` values. It carries the raw type
-and complete constructor/value table through Typed and Verification IR. Reading `.rawValue` emits a
-total constructor match. Calling the synthesized `Enum(rawValue:)` emits a finite conditional lookup
-whose result is `Some(case)` for assigned integers and `None` otherwise. Thus raw conversion is
-available without weakening the enum into an unrestricted integer or changing switch
-exhaustiveness. Payload-bearing raw enums, string/character, floating-point and other integer raw
-types, non-decimal or computed raw expressions, generic and indirect enums, and advanced patterns
-are refused rather than erased.
+An `Int`-, `UInt8`-, or `String`-backed raw enum keeps that same finite datatype representation.
+For an integer raw type, resolution computes every case's integer—honoring explicit decimal
+literals and Swift's zero/previous-plus-one inference—and rejects duplicates, overflow, and
+out-of-range `UInt8` values. For `String`, each case's value is its literal or, when omitted, its
+name; the value must lie in the text profile's domain, duplicates are judged by scalar sequence,
+and the raw type is admitted only under a profile that models `==` (`asciiNoCR`, `unicodeNFC`,
+`grapheme`). Resolution carries the raw type and complete constructor/value table through Typed
+and Verification IR. Reading `.rawValue` emits a total constructor match. Calling the synthesized
+`Enum(rawValue:)` emits a finite conditional lookup whose result is `Some(case)` for an assigned
+value and `None` otherwise; a String lookup compares by the profile's equality (§6). Thus raw
+conversion is available without weakening the enum into an unrestricted integer or string or
+changing switch exhaustiveness. Payload-bearing raw enums, `Character`, floating-point and other
+integer raw types, non-decimal or computed raw expressions, String raw values under `utf8Bytes`,
+generic and indirect enums, and advanced patterns are refused rather than erased.
 
 ### 2.1 Unconstrained generic free functions
 
@@ -199,8 +204,8 @@ ordinary function. An imperative `//@ pure` helper such as indexed-loop `setAt<E
 generic support does not synthesize that LS-02 proof definition.
 
 The workspace copies the selection into every source unit, generated artifact report, and manifest
-entry. Changing it produces `staleIntegerModel` until the proofs are regenerated. The generated
-header says either:
+entry. Changing it produces `staleIntegerModel` until the proofs are regenerated (the text profile
+travels the same way and produces `staleTextProfile`). The generated header says either:
 
 ```text
 Integer model: mathematical; Swift overflow safety not verified.
@@ -385,7 +390,11 @@ inside it. One exhaustive traversal derives every checked-mode obligation:
 | `[T]` | `InInt64(|s|)` and every element's obligation under a quantifier |
 | `T?` | the wrapped obligation guarded by `x.Some?` |
 | struct | every stored field's obligation |
-| `String` | by text profile: `asciiNoCR` — an `Int64` length bound plus the ASCII-without-CR restriction below; `utf8Bytes` — an `Int64` bound on the UTF-8 byte count, and no domain restriction |
+| `String` | by text profile (§6): `asciiNoCR` — an `Int64` length bound plus the ASCII-without-CR domain restriction; `utf8Bytes`, `unicodeNFC`, `grapheme` — an `Int64` bound on the UTF-8 byte count (which bounds `\|s\|` as well) and no domain restriction |
+| `Character` (`grapheme` only) | the `String` obligation plus `\|Clusters(c)\| == 1` |
+| enum | a constructor-sensitive validity predicate carrying each payload's obligation |
+| `Set<E>` | `InInt64(\|s\|)` and every element's obligation under a quantifier |
+| `[K: V]` | `InInt64(\|m\|)`, every key's obligation, and every value's obligation under quantifiers |
 
 Nesting composes. A sequence of structs containing integers receives both its length bound and a
 quantified field bound. Quantifier binders are numbered by depth so nested sequences do not shadow
@@ -411,9 +420,10 @@ generated type obligation. Mutually recursive predicates are emitted with their 
 and verified together by the one module project.
 
 Mathematical mode runs the same traversal but omits integer and length bounds. Restrictions not
-about overflow, notably the current string restriction, remain. An integer-only recursive carrier
-therefore receives no unnecessary validity precondition, while a recursive carrier containing
-text preserves the ASCII restriction at every descendant.
+about overflow remain — the `asciiNoCR` domain, and the one-cluster obligation on a `Character`;
+the other three profiles restrict no domain, so they contribute nothing here. An integer-only
+recursive carrier therefore receives no unnecessary validity precondition, while a recursive
+carrier containing `asciiNoCR` text preserves that restriction at every descendant.
 
 An admitted Swift optional uses the same shared helper declaration as LemmaScript:
 
@@ -483,14 +493,15 @@ ASCII fixed point both follow — and a `Bool` is `BoolToString(b)`. A String ra
 profile's equality, `==` or `NFC(...) == NFC(...)`.
 
 In `swiftChecked`, the obligation also bounds the length to `Int64` — `|s|` under `asciiNoCR`,
-`UTF8Length(s)` under `utf8Bytes`, which bounds `|s|` as well — and concatenation's precondition
-is the combined length's bound, Swift's own trap condition. Mathematical mode omits those bounds;
-the profile's semantic restrictions apply in both. Standalone Swift `Character` remains outside
-the verified source subset.
+`UTF8Length(s)` under the three scalar-model profiles, which bounds `|s|` as well — and
+concatenation's precondition is the combined length's bound, Swift's own trap condition.
+Mathematical mode omits those bounds; the profile's semantic restrictions apply in both.
+Standalone `Character` values, parameters, and fields are admitted only under `grapheme`, as
+above; every other profile refuses the type naming the profile that admits it.
 
-## 7. Sequences
+## 7. Sequences, sets, and dictionaries
 
-Swift `[T]` becomes Dafny `seq<T>`.
+Swift `[T]` becomes Dafny `seq<T>`; `Set<E>` becomes `set<E>` and `[K: V]` becomes `map<K, V>`.
 
 ### Indexing
 
@@ -546,6 +557,47 @@ This proves that the new count remains representable as Swift `Int` without intr
 helper into the program's terms. Checked-mode sequence parameters, results, and loop-carried
 locals also retain their length and element bounds.
 
+### Sets and dictionaries
+
+Swift's `Set` and `Dictionary` and Dafny's `set` and `map` are all value types, so the
+translation is direct — with one boundary that decides whether it is faithful. Swift keys a
+collection on `Hashable`: membership and lookup use the selected conformance's `==`. Dafny keys
+its native collections on structural equality. The two agree only when the key type's Swift
+equality *is* structural equality, so a key or element is admitted exactly when the resolver can
+show that (`SemanticTypeResolver.hashableIssue`): the fixed scalars `Bool`, `Int`, and `UInt8`;
+`String` only under `asciiNoCR`, the profile where Swift's canonical-equivalence hashing is
+sequence equality (under `unicodeNFC` and `grapheme` two equivalent spellings are one Swift key
+and two Dafny keys, and `utf8Bytes` does not model `==` at all, so all three refuse the key);
+the standard-library containers of keys (`[K]`, `K?`, `Set<K>`, `[K: V]`), whose synthesized
+conformances cannot be redefined; and a local struct or enum whose conformance the module's own
+text shows to be the synthesized one, by the declaration-boundary rule in
+[DESIGN_SWIFT_HASHABLE.md §10](../DESIGN_SWIFT_HASHABLE.md). A generic type parameter and a
+`Character` are refused as keys. Every refusal names the type and the reason.
+
+Operations are Dafny's own, each with Swift's meaning:
+
+| Swift | Dafny | note |
+|---|---|---|
+| `var s: Set<Int> = [1, 2]` | `{1, 2}` | array-literal conversion; a duplicate is harmless, both sides keep one |
+| `[k1: v1, k2: v2]` | `map[k1 := v1, k2 := v2]` | literal keys must be pairwise distinct as written — Swift traps at runtime on a duplicate key, and distinctness is decided where the literal stands; the literal takes its type from context |
+| `s.contains(x)`, `d.keys.contains(k)` | `x in s`, `k in m` | also `contains` on `[T]` for faithfully comparable `T` |
+| `d[k]` | `if k in m then Some(m[k]) else None` | total, typed `V?`, in bodies and specifications alike |
+| `s.count`, `d.count`, `isEmpty` | `\|s\|`, `\|m\|`, `== 0` | |
+| `d.keys` | `m.Keys` | a `Set<K>` |
+| `s.insert(x)` / `s.remove(x)` | `s := s + {x}` / `s := s - {x}` | on a mutable plain local, like `append` |
+| `d[k] = v` | `m := m[k := v]` | replacement of an equivalent key is Dafny's map update, which is Swift's |
+| `d[k] = nil` | `m := m - {k}` | Swift's key removal |
+
+Under `swiftChecked`, a set or dictionary carries `InInt64` on its count and each key's and
+value's obligations under quantifiers (§5), and every growing mutation asserts the new count fits
+before the assignment, as `append` does. Structural `==` on a set, dictionary, or a struct
+containing one follows the rule in §8: admitted only when every key and value has faithful
+structural equality, which for `String` again means `asciiNoCR`. Iteration (`for x in set`,
+`for (k, v) in dict`) is deliberately not admitted: Swift's order is unspecified, its sound model
+is nondeterministic choice, and that is staged separately. Expanding the key set beyond this
+evidence — custom conformances, conditional conformances, generic `K: Hashable` — is the
+roadmap in [DESIGN_SWIFT_HASHABLE.md](../DESIGN_SWIFT_HASHABLE.md).
+
 ## 8. Equality and structs
 
 Dafny compares datatypes, sequences, and optionals structurally. Swift compares them using their
@@ -572,15 +624,36 @@ A body that can be reduced to one expression becomes a Dafny `function`. Early-r
 shapes become nested `if/then/else` expressions when that preserves Swift evaluation order.
 Reassignment, array replacement, append, and loops normally require a Dafny `method`, which means the declaration
 cannot be called from a specification. An explicit `//@ pure` changes that statement-shaped case
-to `function ... by method`: the generated method block retains the Swift control flow while the
-logical function body is filled as an additions-only proof-workspace edit. Expression-convertible
-bodies are functions with or without the marker.
+to `function ... by method`: the generated method block retains the Swift control flow, while the
+function's logical body is a generated delegation to a separate slot function, `<name>_pure`,
+emitted bodyless with the same signature and preconditions:
+
+```dafny
+function sumTo(n: int): int
+  requires (n >= 0)
+{
+  sumTo_pure(n)
+} by method {
+  ...the Swift control flow...
+}
+
+function sumTo_pure(n: int): int
+  requires (n >= 0)
+```
+
+The definition of the slot is the author's, supplied as an addition below its declaration in the
+`.dfy` file — the additions-only discipline is untouched, because nothing generated is edited or
+deleted. Until it is supplied the file still parses; the open obligations (the by-method agreement
+and the `_ensures` companion) are located Dafny errors at the slot's own declarations, an
+uninterpreted slot contributes no facts to any other proof, and `check` reports every still
+bodyless slot as a worklist before invoking Dafny (`LogicalSlotScan`). Slot names are freshened
+like companion lemmas. Expression-convertible bodies are functions with or without the marker.
 
 Author-written postconditions on a Dafny function are emitted on a `<name>_ensures` companion
 lemma. `\result` becomes the function's self-application there. Companion names are freshened with
 apostrophes away from every source callable and datatype, so generation is deterministic without
 capturing a user name. This matches the LemmaScript proof anchor instead of silently omitting a
-postcondition that Dafny cannot place directly on an empty logical body.
+postcondition that Dafny cannot discharge on a function whose logical body is a pending slot.
 
 A value-returning method names its Dafny out-parameter `res`. If a parameter, local,
 specification binder, or referenced declaration in that method already uses `res`, the generated
