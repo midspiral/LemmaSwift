@@ -1,10 +1,13 @@
 # Swift `Hashable` and keyed-collection semantics
 
-Status (2026-09-01): **design proposal; no new verification capability**. Current `main` rejects
-`Set` and `Dictionary`. [PR #47](https://github.com/midspiral/LemmaSwift/pull/47) proposes a first
-collection slice whose set elements and dictionary keys are limited to `Bool`, `Int`, `UInt8`, and
-the verified `String` profile. This document designs the path from that closed scalar set to
-evidence-based support for Swift `Hashable`, including conformances declared in extensions.
+Status (2026-09-02): **Stage 0 and Stage 2 implemented; Stages 1 and 3–6 designed.**
+[PR #47](https://github.com/midspiral/LemmaSwift/pull/47) landed the first collection slice —
+`Set` and `Dictionary` on Dafny's native collections, with set elements and dictionary keys
+limited to `Bool`, `Int`, `UInt8`, and the verified `String` profile. Stage 2 then admitted local
+structs and enums, and the standard-library containers of keys, on **declaration-boundary
+evidence** (section 10) rather than the compiler-bound artifact of Stage 1, which has no producer
+yet. This document designs the path from there to evidence-based support for every Swift
+`Hashable`, including conformances declared in extensions.
 
 ## 1. Problem statement
 
@@ -135,11 +138,11 @@ authority.
 
 | Capability | `main` | PR #47 proposal | This design's target |
 |---|---:|---:|---:|
-| `Set` / `Dictionary` IR and Dafny emission | No | Yes | Retain |
-| Fixed modeled scalar keys/elements | No | Four types | Retain and expand from evidence |
-| Local synthesized nominal `Hashable` | No | No | Native structural lane |
+| `Set` / `Dictionary` IR and Dafny emission | Yes (#47) | Yes | Retain |
+| Fixed modeled scalar keys/elements | Four types, plus `[K]`, `K?`, `Set<K>`, `[K: V]` of keys | Four types | Retain and expand from evidence |
+| Local synthesized nominal `Hashable` | Yes, on declaration-boundary evidence (section 10) | No | Native structural lane |
 | Custom `==` / `hash(into:)` | No | No | Verified witnessed lane |
-| Conformance declared in an extension | No | No | Compiler-bound, by case above |
+| Conformance declared in an extension | Same-module `extension T: Hashable {}` with no members that witness | No | Compiler-bound, by case above |
 | Conditional conformance | No | No | Forward substitutions and evidence |
 | Generic `K: Hashable` algorithms | No | No | Abstract evidence after generic calls land |
 | Imported or retroactive conformance | No | No | Verified summary or explicit trust |
@@ -150,11 +153,13 @@ Dictionary values do not need to be `Hashable`; they only need an otherwise veri
 ## 7. Delivery stages
 
 0. **Scalar collection foundation.** Land the closed built-in key set from PR #47 with native
-   Dafny collections and fail-closed diagnostics. This stage is proposed, not yet on `main`.
+   Dafny collections and fail-closed diagnostics. **Landed.**
 1. **Compiler-bound conformance artifact.** Record selected conformance identity, synthesis/custom
    origin, requirements, substitutions, imports, branches, and macro expansion; admit nothing new.
 2. **Synthesized local values.** Admit eligible non-generic structs and payload/raw enums, including
    same-file extension synthesis, after cycle-safe recursive component and equality checks.
+   **Implemented on declaration-boundary evidence** (section 10); to be re-based on the Stage 1
+   artifact when one exists, without changing what is admitted.
 3. **Conditional structural values.** Add modeled standard-library conditional conformances and
    local generic value types when every substituted component carries acceptable evidence.
 4. **Verified custom conformances.** Add the witnessed lane, a restricted equality/hash language,
@@ -183,13 +188,78 @@ flag may turn an unproved conformance into an admitted key.
 
 ## 9. Open decisions
 
+- Does the Stage 2 boundary's trusted-import list (`Swift`, `Foundation`) deserve a versioned
+  summary of its own, or is the closed-world refusal of every other import the right shape until
+  the compiler-bound artifact lands?
+
 - Which compiler interface provides conformance identity and synthesized/custom witness origin?
 - Which restricted Swift bodies are sufficient to verify custom equality and hash traces?
 - Should witnessed collections use entry sequences or require a verified canonical key projection?
 - Which conditional standard-library conformances should precede generic user-defined types?
 - What summary format binds an imported conformance proof to its module interface and compiler?
 
-## 10. Primary references
+## 10. Decision log
+
+**Decided — Stage 2 ships on declaration-boundary evidence, the generics precedent**
+(2026-09-02). The compiler-bound artifact of Stage 1 depends on a compiler interface
+[DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md) still leaves open; generic free functions
+were admitted meanwhile on what syntax-only extraction can see, with an import boundary and a
+macro boundary that fail closed. Stage 2 takes the same route. A local struct or enum is a set
+element or dictionary key exactly when, in the extracted module:
+
+- it declares `Hashable` on its declaration or on a same-module extension, or is a payload-free
+  enum (which Swift conforms on its own);
+- no conformance beyond the closed marker set — `Equatable`, `Hashable`, `Sendable`, `Codable`,
+  `CaseIterable`, and an enum's raw type — on its declaration or on an extension of it: the
+  standard library supplies `==` and `hash(into:)` to every `RawRepresentable` (by `rawValue`)
+  and defaults to `Strideable` and `OptionSet`, and a local protocol's extension can supply
+  either, so a conformance that cannot be shown witness-free is refused;
+- no declaration could be the compiler's witness instead of synthesis: no member `==`,
+  `hash(into:)`, or `hashValue` in its body or in an extension of it (extensions resolved
+  through the namespace, an alias followed to its target, and an extension whose target is not
+  local — `extension Hashable` — counting for every type), no free `==` whose parameters spell
+  the type, no generic free `==` — any of these is read as custom, fail closed;
+- nothing could change its stored shape or add a witness unseen: the module contains no attribute
+  or declaration macro that syntax-only extraction cannot expand — a property wrapper being the
+  attribute that changes what synthesis hashes; a type under `#if`, and a generic one, are
+  refused by type resolution before the key rule is reached;
+- the module imports nothing but `Swift` and `Foundation` — the one **trusted premise**, and only
+  together with the marker set above: the standard library's generic witnesses reach a local
+  type through a protocol it conforms to, which the previous rule refuses, and Foundation
+  declares none over arbitrary values; any other import could and is refused by name;
+- every stored property and payload is itself a key, recursively, with a type met again during
+  its own verdict assumed a key so recursive carriers pass the way they do for equality.
+
+Standard-library containers of keys — `[K]`, `K?`, `Set<K>`, `[K: V]` — are keys too: their
+synthesized conformances are structural and cannot be redefined. Each refusal names the reason.
+The same witness scan now serves `==` expressions: a module-level `func ==(a: T, b: T)` had
+slipped past the member-name check and been modelled structurally, the exact hole section 5
+describes; it is closed.
+
+The rule is one function on the type resolver reading one struct of module facts, with a
+shared visiting set as its only state; it returns the reason or nothing, the convention every
+other type rule uses.
+
+**Corrected in review** (2026-09-04): the first cut stated the import premise without the
+conformance condition and missed protocol-supplied witnesses. A `Hashable & RawRepresentable`
+struct with a second stored field was admitted; Dafny proved a two-element set, Swift counted
+one. A local protocol's extension default and an extension of an alias reproduced the same
+mismatch. The marker-set rule, the alias-following extension scan, and the fail-closed reading
+of non-local extensions are the fix; the counterexamples are tests, including a Swift-side check
+that the `RawRepresentable` set really has one element.
+
+What this evidence is not: proof of the compiler's selection. It is the closed-world reading of
+the module's own text, sound under the premises above and refused outside them, and it is what
+the Stage 1 artifact will confirm or replace one premise at a time.
+
+**Noted — String keys under the text profiles** (2026-09-02). The text-profile ladder
+([DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md)) admits `String` keys only under
+`asciiNoCR`, where Swift's canonical-equivalence hashing is sequence equality; under the
+normalizing profiles a String key belongs to the witnessed lane — a set or map of normal forms,
+exact for membership, count, and equality but not for iteration, which yields the stored
+spelling — and stays refused until that lane exists.
+
+## 11. Primary references
 
 - Swift: [`Hashable`](https://developer.apple.com/documentation/Swift/Hashable), [SE-0185 synthesis](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0185-synthesize-equatable-hashable.md),
   [SE-0143 conditional conformances](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0143-conditional-conformances.md), and

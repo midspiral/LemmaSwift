@@ -210,6 +210,35 @@
       "textProfile" : "grapheme"
     },
     {
+      "contractHash" : "d8cc63433de281ced537d365854cb9a6d7ba47d7addb860c20fcec5a7fc27bb5",
+      "declarationSymbolIDs" : [
+        "LemmaSwiftKeyExamples::Sku.structure",
+        "LemmaSwiftKeyExamples::restocked()"
+      ],
+      "dependencies" : [
+        {
+          "kind" : "datatype",
+          "relativeSourcePath" : "Inventory.swift",
+          "symbolID" : "LemmaSwiftKeyExamples::Sku.structure"
+        },
+        {
+          "kind" : "verifiedCallable",
+          "relativeSourcePath" : "Inventory.swift",
+          "symbolID" : "LemmaSwiftKeyExamples::restocked()"
+        }
+      ],
+      "dependencyHash" : "c0bc2a28d9f38b47be0b71679f1f8d50dfc9ac54c8e20b9fbcfd8c512bdf242f",
+      "generatedHash" : "39fc1a2f330363a17565cab8b33cf9c291ccab0efe1050393bffcc143e1d8ba4",
+      "generatedPath" : "Proofs/LemmaSwiftKeyExamples/Inventory.dfy.gen",
+      "integerModel" : "mathematical",
+      "moduleName" : "LemmaSwiftKeyExamples",
+      "proofHash" : "39fc1a2f330363a17565cab8b33cf9c291ccab0efe1050393bffcc143e1d8ba4",
+      "proofPath" : "Proofs/LemmaSwiftKeyExamples/Inventory.dfy",
+      "sourceHash" : "44c931c43ef21b6a52f963d1bb753108abb9cba210682c1de86320138f8eedb0",
+      "sourcePath" : "Sources/LemmaSwiftKeyExamples/Inventory.swift",
+      "textProfile" : "asciiNoCR"
+    },
+    {
       "contractHash" : "e750851208162bea24ad8ad3026ccbde351e6544696a49e10389fc2f012a9103",
       "declarationSymbolIDs" : [
         "LemmaSwiftNFCExamples::canonicalCafe()",
@@ -381,6 +410,27 @@
       "supportHash" : "1d2c79f916ff7c40b9045cbb91e63d2c1387fc3fb353e3be9a20b44702666793",
       "supportPath" : "Proofs/LemmaSwiftGraphemeExamples/__LemmaSwiftSupport.dfy",
       "textProfile" : "grapheme"
+    },
+    {
+      "configHash" : "c24025203cb92f2b3a38690828350fca7ae9bf0baea824f478d63bb87a80fec5",
+      "configPath" : "Proofs/LemmaSwiftKeyExamples/dfyconfig.toml",
+      "integerModel" : "mathematical",
+      "moduleName" : "LemmaSwiftKeyExamples",
+      "projectInputs" : [
+        "Inventory.dfy",
+        "__LemmaSwiftSupport.dfy"
+      ],
+      "sourceInputs" : [
+        {
+          "contractHash" : "d8cc63433de281ced537d365854cb9a6d7ba47d7addb860c20fcec5a7fc27bb5",
+          "relativeSourcePath" : "Inventory.swift",
+          "sourceHash" : "44c931c43ef21b6a52f963d1bb753108abb9cba210682c1de86320138f8eedb0",
+          "sourcePath" : "Sources/LemmaSwiftKeyExamples/Inventory.swift"
+        }
+      ],
+      "supportHash" : "020574e1832e43afbc896347c9333393e51c117469371ff6d51786bf571085d4",
+      "supportPath" : "Proofs/LemmaSwiftKeyExamples/__LemmaSwiftSupport.dfy",
+      "textProfile" : "asciiNoCR"
     },
     {
       "configHash" : "03bbe6a5d2af1eb07a6e3d6ea9d0386687b22abd022d579c73a19b033571b172",

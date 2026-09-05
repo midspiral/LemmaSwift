@@ -75,7 +75,7 @@ capabilities is implied by the declaration-only support above.
 | `Int` (64-bit), `UInt8` | other widths, `Float`, `Double` |
 | an opaque function-scoped type parameter in an admitted generic free function | generic nominal types |
 | `[T]` for a verified `T` | tuples, closures |
-| `Set<E>` and `[K: V]`/`Dictionary<K, V>` for scalar `E`/`K` (`Bool`, `Int`, `UInt8`, `String`) and verified `V` — see below | |
+| `Set<E>` and `[K: V]`/`Dictionary<K, V>` for a key `E`/`K` — a standard-library scalar (`Bool`, `Int`, `UInt8`, `String`), a container of keys, or a local struct or enum whose `Hashable` is the synthesized one — and verified `V`; see below | |
 | `T?` for a verified `T` | |
 | structs whose stored properties are all verified types, including recursive carriers through admitted containers | classes |
 | enums with marker conformances whose associated values are verified types; payload-free `Int`-, `UInt8`-, and (under a text profile that models equality) `String`-backed raw enums | other raw types; generic, indirect, and defaulted-payload enums |
@@ -83,7 +83,8 @@ capabilities is implied by the declaration-only support above.
 
 The staged design for expanding `Set` and `Dictionary` from fixed modeled scalar keys to concrete
 and generic Swift `Hashable` evidence is [DESIGN_SWIFT_HASHABLE.md](../DESIGN_SWIFT_HASHABLE.md).
-It is a proposal and does not change the acceptance boundary in this table.
+Its Stage 2 — local structs and enums as keys, on declaration-boundary evidence — is implemented;
+the rest does not change the acceptance boundary in this table.
 
 Recursive value carriers are supported through admitted containers, including `[Node]` and nested
 forms such as `[[Node?]]`. LemmaSwift emits cycle-safe least predicates for every recursive
@@ -103,10 +104,20 @@ returns the value's optional — Dafny reads it as a membership-guarded `Option`
 `count`, `isEmpty`, and `.keys` are the admitted queries, in bodies and contracts alike, and
 `contains` also works on arrays of faithfully comparable elements.
 
-Three boundaries keep the model honest. Elements and keys must be standard-library scalars
-(`Bool`, `Int`, `UInt8`, `String`), whose synthesised `Hashable` is structural and cannot be
-redefined — Swift keys collections on `Hashable`, so admitting a type is asserting its hashing
-agrees with structural equality. Dictionary literals need their type from context and take only
+Three boundaries keep the model honest. Elements and keys must hash structurally, because Swift
+keys collections on `Hashable` and Dafny on structural equality: standard-library scalars
+(`Bool`, `Int`, `UInt8`, `String`) and the standard-library containers of keys qualify outright,
+their synthesised conformances being fixed; a local struct or enum qualifies exactly when the
+module's own text shows its conformance is the synthesized one — it declares `Hashable` (a
+payload-free enum needs no clause) and no conformance beyond `Equatable`, `Hashable`, `Sendable`,
+`Codable`, `CaseIterable`, and an enum's raw type (the standard library gives `RawRepresentable`
+its own `==` and `hash(into:)`, and a protocol extension can give any conformer one), declares no
+`==`, `hash(into:)`, or `hashValue` in its body, in an extension of it or of an alias of it, in
+an extension of `Equatable` or `Hashable`, or as a free function, sits in a module with no
+attribute or declaration macro that syntax-only extraction cannot expand and importing nothing
+beyond `Swift` and `Foundation`, and stores only keys. The same rule decides whether `==` on
+the type is modelled structurally at all. Each
+refusal names its reason. Dictionary literals need their type from context and take only
 distinct literal keys, because Swift traps at runtime on a duplicated key and distinctness must
 be decidable where the literal stands. And iteration (`for x in set`) is not yet admitted —
 its sound model is nondeterministic choice, staged separately. A set is written through

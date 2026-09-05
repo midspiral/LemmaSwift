@@ -76,10 +76,10 @@ enum StructuralEquality {
       guard let nominal = nominals.type(of: symbolID) else {
         return .unfaithful(reason: "its type is not one this module declares")
       }
-      if nominal.declaresCustomEquality {
+      if let reason = nominal.customEqualityReason {
         return .unfaithful(
-          reason: "'\(nominal.qualifiedName)' declares its own '==', which may not compare every "
-            + "field the way Dafny does"
+          reason: "'\(nominal.qualifiedName)' \(reason), so its '==' may not compare every field "
+            + "the way Dafny does"
         )
       }
       let components = nominal.fields + nominal.enumCases.flatMap(\.parameters)

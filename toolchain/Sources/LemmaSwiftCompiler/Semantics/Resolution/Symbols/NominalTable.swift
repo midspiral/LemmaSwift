@@ -23,9 +23,12 @@ struct NominalType: Sendable {
   /// behavior other than memberwise assignment. This includes overloads that accept the same
   /// call after defaulted or variadic parameters are omitted.
   let permitsStructuralConstruction: Bool
-  /// Whether the type declares its own `==`. A custom conformance can compare anything at all,
-  /// so structural equality stops being a faithful model of the program's.
-  let declaresCustomEquality: Bool
+  /// Why the type's `==` may not be structural — its own operator, or a conformance that could
+  /// supply one — or nil when the module's text shows it is the synthesized one. A custom
+  /// conformance can compare anything at all, so structural equality stops being faithful.
+  let customEqualityReason: String?
+
+  var declaresCustomEquality: Bool { customEqualityReason != nil }
 
   var isEnumeration: Bool { !enumCases.isEmpty }
 

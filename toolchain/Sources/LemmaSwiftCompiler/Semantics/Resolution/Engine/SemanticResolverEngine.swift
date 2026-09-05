@@ -6,6 +6,7 @@ struct SemanticResolverEngine {
   private let rawBundle: RawExtractionBundle
   private let defaultModuleName: String?
   private let sink: DiagnosticSink
+  private let namespace: RawDeclarationNamespace
   private let signatureResolver: FunctionSignatureResolver
   private let functionResolver: FunctionResolver
   private let callables: CallableTable
@@ -22,7 +23,8 @@ struct SemanticResolverEngine {
     let nominals = NominalTable()
     let namespace = RawDeclarationNamespace(in: rawBundle)
     let types = SemanticTypeResolver(
-      sink: sink, nominals: nominals, namespace: namespace, textProfile: textProfile)
+      sink: sink, nominals: nominals, namespace: namespace, textProfile: textProfile,
+      boundary: HashableBoundary(bundle: rawBundle))
     let callables = CallableTable(namespace: namespace)
     let expressions = ExpressionResolver(
       sink: sink, types: types, callables: callables, nominals: nominals,
@@ -30,6 +32,7 @@ struct SemanticResolverEngine {
     self.rawBundle = rawBundle
     self.defaultModuleName = defaultModuleName
     self.sink = sink
+    self.namespace = namespace
     self.callables = callables
     self.nominals = nominals
     self.structDeclarations = StructDeclarationResolver(types: types)
@@ -50,14 +53,19 @@ struct SemanticResolverEngine {
     let moduleName = resolveModuleName()
     let verificationBundle = VerificationReachability(rawBundle: rawBundle).filteredBundle()
     let declarations = verificationBundle.files.flatMap(\.declarations)
+    // A witness for `==` — a free operator above all — need not be reachable to be Swift's
+    // choice, so the equality scan reads the whole module, not the reachable slice.
+    let witnesses = rawBundle.files.flatMap(\.declarations)
     // Names are predeclared before their fields resolve: `State` may contain `[Item]`, and a
     // recursive container such as `[Node]` is a valid Swift value type even though neither type
     // can be completed if name lookup waits for the other's fields.
-    nominals.register(NominalDeclarationStubs.make(from: declarations))
+    nominals.register(
+      NominalDeclarationStubs.make(from: declarations, witnesses: witnesses, namespace: namespace))
     // Completed user-defined types are registered before signatures, because a signature may
     // name one and field access needs the finished shape.
     nominals.register(
-      structDeclarations.resolve(in: declarations) + enumDeclarations.resolve(in: declarations)
+      structDeclarations.resolve(in: declarations, witnesses: witnesses)
+        + enumDeclarations.resolve(in: declarations, witnesses: witnesses)
     )
     let signatures = signatureResolver.predeclareSelectedFunctions(
       in: verificationBundle,

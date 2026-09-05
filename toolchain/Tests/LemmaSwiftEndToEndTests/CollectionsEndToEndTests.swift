@@ -158,7 +158,13 @@ func contractsSpeakContainsCountAndLookup() throws {
 @Test
 func unsoundCollectionShapesAreRefused() {
   for (body, code) in [
-    ("func f(_ s: Set<[Int]>) -> Int { return s.count }", "semantic.type.unsupported-hashable"),
+    // A struct with its own `==` hashes by whatever that means; the synthesized case is a key
+    // since Hashable Stage 2, and `Set<[Int]>` with it.
+    (
+      "struct K: Hashable { let x: Int; static func == (a: K, b: K) -> Bool { a.x == b.x } }\n"
+        + "//@ verify\npublic func f(_ s: Set<K>) -> Int { return s.count }",
+      "semantic.type.unsupported-hashable"
+    ),
     ("func f() -> Int { let d = [1: 2]; return d.count }", "semantic.dictionary.ambiguous"),
     (
       "func f(_ k: Int) -> Int { let d: [Int: Int] = [k: 2]; return d.count }",

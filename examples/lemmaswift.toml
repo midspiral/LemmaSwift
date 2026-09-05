@@ -26,3 +26,9 @@ sourceRoot = "Sources/LemmaSwiftGraphemeExamples"
 proofRoot = "Proofs/LemmaSwiftGraphemeExamples"
 integerModel = "mathematical"
 textProfile = "grapheme"
+
+[[modules]]
+name = "LemmaSwiftKeyExamples"
+sourceRoot = "Sources/LemmaSwiftKeyExamples"
+proofRoot = "Proofs/LemmaSwiftKeyExamples"
+integerModel = "mathematical"
