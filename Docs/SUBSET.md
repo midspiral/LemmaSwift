@@ -75,7 +75,7 @@ capabilities is implied by the declaration-only support above.
 | `Int` (64-bit), `UInt8` | other widths, `Float`, `Double` |
 | an opaque function-scoped type parameter in an admitted generic free function | generic nominal types |
 | `[T]` for a verified `T` | tuples, closures |
-| `Set<E>` and `[K: V]`/`Dictionary<K, V>` for a key `E`/`K` — a standard-library scalar (`Bool`, `Int`, `UInt8`, `String`), a container of keys, or a local struct or enum whose `Hashable` is the synthesized one — and verified `V`; see below | |
+| `Set<E>` and `[K: V]`/`Dictionary<K, V>` for a key `E`/`K` — a fixed scalar (`Bool`, `Int`, `UInt8`; `String` only under the `asciiNoCR` text profile), a container of keys, or a local struct or enum whose `Hashable` is the synthesized one — and verified `V`; see below | `String` keys under `utf8Bytes`, `unicodeNFC`, and `grapheme`; set/dictionary iteration |
 | `T?` for a verified `T` | |
 | structs whose stored properties are all verified types, including recursive carriers through admitted containers | classes |
 | enums with marker conformances whose associated values are verified types; payload-free `Int`-, `UInt8`-, and (under a text profile that models equality) `String`-backed raw enums | other raw types; generic, indirect, and defaulted-payload enums |
@@ -90,7 +90,8 @@ Recursive value carriers are supported through admitted containers, including `[
 forms such as `[[Node?]]`. LemmaSwift emits cycle-safe least predicates for every recursive
 component that can reach a generated type restriction. In `swiftChecked`, those predicates bound
 every descendant integer and array length. Mathematical mode adds no predicate to an integer-only
-recursive value, but recursively retains restrictions unrelated to overflow, such as ASCII text.
+recursive value, but recursively retains restrictions unrelated to overflow, such as the
+`asciiNoCR` text domain.
 Self-recursive and mutually recursive structs may be split across Swift files in one configured
 module.
 
@@ -105,9 +106,14 @@ returns the value's optional — Dafny reads it as a membership-guarded `Option`
 `contains` also works on arrays of faithfully comparable elements.
 
 Three boundaries keep the model honest. Elements and keys must hash structurally, because Swift
-keys collections on `Hashable` and Dafny on structural equality: standard-library scalars
-(`Bool`, `Int`, `UInt8`, `String`) and the standard-library containers of keys qualify outright,
-their synthesised conformances being fixed; a local struct or enum qualifies exactly when the
+keys collections on `Hashable` and Dafny on structural equality: the fixed scalars `Bool`, `Int`,
+and `UInt8` qualify outright, as do the standard-library containers of keys, their synthesised
+conformances being fixed. `String` qualifies only under `asciiNoCR`, the one profile whose
+equality is native sequence equality — Swift hashes strings by canonical equivalence, which
+`utf8Bytes` does not model at all, and which `unicodeNFC` and `grapheme` model through `NFC`
+rather than through the `==` a Dafny `set` or `map` compares keys with, so two equivalent
+spellings would be one Swift key and two Dafny keys; each of those three profiles refuses a
+`String` key naming this reason. A local struct or enum qualifies exactly when the
 module's own text shows its conformance is the synthesized one — it declares `Hashable` (a
 payload-free enum needs no clause) and no conformance beyond `Equatable`, `Hashable`, `Sendable`,
 `Codable`, `CaseIterable`, and an enum's raw type (the standard library gives `RawRepresentable`
@@ -200,7 +206,13 @@ strings. The proof header names the trust and the exact tables.
 **`grapheme`** (`grapheme-1+ucd16.0.0-…+seg16.0.0..17.0.0-…`) is `unicodeNFC` plus segmentation, through a second
 trusted summary — the toolchain's UAX #29 implementation, checked against each supported Unicode
 version's `GraphemeBreakTest.txt` and against the host Swift's own `Character` segmentation, which
-must match one of them; a literal is spelled only when every supported version segments it alike. `.count` is the
+must match one of them; a literal is spelled only when every supported version segments it alike.
+That host check is a gate in the toolchain's test suite, not something `check` enforces when the
+profile is selected, and it currently fails on Swift 6.3.3, whose segmentation matches neither
+Unicode 16.0.0 nor 17.0.0 on the whole corpus — so a `grapheme` proof's cluster claims are
+faithful on a runtime whose segmentation matches one of the carried versions, and the support
+policy for other hosts is an open decision recorded in
+[DESIGN_SWIFT_STRINGS.md §12](../DESIGN_SWIFT_STRINGS.md). `.count` is the
 number of extended grapheme clusters; `Character` is a type — one cluster, a literal is admitted
 when it is exactly one, and `==` on Characters is canonical equivalence; `hasPrefix`/`hasSuffix`
 compare Characters, as Swift does, so `"x\u{300}\u{301}".hasPrefix("x\u{300}")` is provably
@@ -234,12 +246,17 @@ fits Swift's `Int`. String ordering and `String.Index` remain outside in every p
 | verified | not yet |
 |---|---|
 | `let` / `var` bindings, reassignment | `defer`, labelled break/continue |
-| `if` / `else if` / `else` | `repeat` |
+| `if` / `else` | `else if`, refused as `semantic.if.else-if`; `repeat` |
 | exhaustive enum `switch`, including immutable associated-value bindings, payload-free grouped cases, `_`, and `default` | grouped payload bindings, mutable/value patterns, `where`, `fallthrough` |
 | early `return`, `guard` | `throw`, `try` |
 | `while`, with `//@ invariant` and `//@ decreases` | |
-| `for x in a..<b`, `for x in a...b`, `for x in sequence` | `for` over anything else |
-| `array.append(value)` on a mutable local array | collection mutation through a property path |
+| `for x in a..<b`, `for x in a...b`, `for x in sequence`, and `for c in string` under `grapheme` | `for` over a set or dictionary; `for` over anything else |
+| `array.append(value)`, `set.insert(x)`/`set.remove(x)`, `dict[k] = v`, and `dict[k] = nil` on a mutable local | collection mutation through a property path; other array mutation |
+
+An `else if` chain is refused rather than lowered, because the `else` of one `if` would have to
+carry another `if` as an expression. Write the same control flow either as consecutive `if`
+statements when every branch returns, or as a nested `else { if … }`; both are admitted and prove
+the same thing.
 
 A `for` loop terminates by its range, so it takes no `//@ decreases`; writing one is an error
 rather than being ignored. A closed range `a...b` carries an extra obligation that `a <= b`,
@@ -267,14 +284,15 @@ becomes a `method`; a value-returning method can be called as a whole local init
 assignment, or return, and its callers become methods as needed. A nested method call is rejected
 rather than reordered. If the declaration carries `//@ pure`, a statement-shaped implementation
 instead becomes `function ... by method`, so it remains callable in specifications. Its logical
-body is an additions-only proof-workspace slot; `check` reports every slot still unfilled as one
-worklist — function, proof line, owning Swift source — before invoking Dafny. Author-written pure-function postconditions are
-emitted on a deterministic `<name>_ensures` companion lemma, following LemmaScript.
+body is a generated delegation to a bodyless `<name>_pure` slot function; the definition of that
+slot is written as an addition below its declaration in the proof file, and `check` reports every
+slot still bodyless as one worklist — function, proof line, owning Swift source — before invoking
+Dafny. Author-written pure-function postconditions are emitted on a deterministic
+`<name>_ensures` companion lemma, following LemmaScript.
 
 Generic support does not fill that logical slot. An imperative `setAt<Element>` or
 `removeAt<Element>` can now be represented once instead of being specialized per element type,
-but its `function by method` logical body still has to be authored in the additions-only proof
-file.
+but its `<name>_pure` slot still has to be defined in the additions-only proof file.
 
 In both integer profiles, `append` emits direct Dafny sequence concatenation. Mathematical mode
 has no `Int.max` length obligation. In `swiftChecked`, a generated assertion immediately before
@@ -284,10 +302,14 @@ the assignment requires the new length to fit Swift `Int`.
 
 Arithmetic (`+ - * / %`, unary `-`), bitwise AND (`&`), left shift (`<<`), comparison, `&&`,
 `||`, `!`, calls to verified functions, sequence `count`/`length` and subscripting, struct field
-reads, instance dispatch, implicit-`self` stored/computed property reads, integer-enum `.rawValue`,
-plain ASCII string literals, and synthesized failable `Enum(rawValue:)` construction. Calls to
-generic verified functions and source-level explicit generic specialization remain outside the
-body subset. Decimal integer literals may use Swift-style `_` separators.
+reads, instance dispatch, implicit-`self` stored/computed property reads, raw-enum `.rawValue` and
+synthesized failable `Enum(rawValue:)` construction (integer and String raw types), string
+literals in every Swift spelling (escaped, raw, multiline, interpolated) and `Character` literals,
+the text operations the module's text profile admits (equality, view counts, `.count`, `isEmpty`,
+`+`, affix queries, cluster APIs — see *Strings are profiled*), and set/dictionary literals,
+lookup, `contains`, `count`, `isEmpty`, and `.keys`. Calls to generic verified functions and
+source-level explicit generic specialization remain outside the body subset. Decimal integer
+literals may use Swift-style `_` separators.
 
 Parameters and locals shadow implicit `self` members. Method and property spellings remain
 distinct: `value.method` and `value.property()` are refused rather than reinterpreted as calls.
@@ -345,18 +367,24 @@ specification call grammar is positional, can construct only cases whose externa
 are `_`. Enum equality is structural only when every payload type has faithful structural
 equality; a custom `==` is refused under the same rule as a struct.
 
-A payload-free enum may declare `Int` or `UInt8` as the first inherited type, followed by any
-supported marker conformances. Explicit raw values must be decimal integer literals; a directly
-prefixed minus and Swift `_` digit separators are accepted. Omitted values use Swift's integer
-rule: the first is zero and each later omitted value is one greater than the preceding case.
-Resolution rejects duplicates, `Int` overflow, and values outside `UInt8`. The enum stays a finite
-Dafny datatype rather than becoming an arbitrary integer, so ordinary enum equality and exhaustive
-switches keep their existing meaning.
+A payload-free enum may declare `Int`, `UInt8`, or `String` as the first inherited type, followed
+by any supported marker conformances. For an integer raw type, explicit raw values must be decimal
+integer literals; a directly prefixed minus and Swift `_` digit separators are accepted. Omitted
+values use Swift's integer rule: the first is zero and each later omitted value is one greater
+than the preceding case. Resolution rejects duplicates, `Int` overflow, and values outside
+`UInt8`. For `String`, explicit raw values are string literals and an omitted value is the case
+name, as in Swift; each value must lie in the module's text profile domain, duplicates are judged
+by scalar sequence (as Swift's compiler judges literals), and the raw type is admitted only under
+a profile that models `==` — `asciiNoCR`, `unicodeNFC`, and `grapheme`, not `utf8Bytes`. Either
+way the enum stays a finite Dafny datatype rather than becoming an arbitrary integer or string,
+so ordinary enum equality and exhaustive switches keep their existing meaning.
 
 For such an enum, `value.rawValue` lowers to a total match from constructors to their resolved
-integers. `Enum(rawValue: value)` lowers to a finite lookup returning `Enum?`, with `None` for every
-integer not assigned to a case. Swift bodies must spell the `rawValue:` label; specifications use
-the positional dialect spelling `Enum(value)`, as they do for every labeled Swift call.
+values. `Enum(rawValue: value)` lowers to a finite lookup returning `Enum?`, with `None` for every
+value not assigned to a case; for a String raw type the lookup compares by the profile's equality,
+so under `unicodeNFC` and `grapheme` a decomposed spelling reconstructs a case declared with the
+composed one. Swift bodies must spell the `rawValue:` label; specifications use the positional
+dialect spelling `Enum(value)`, as they do for every labeled Swift call.
 
 A verified `switch` must have an enum subject. Without `default`, every declared case must appear
 exactly once. Payloads can be bound with `case let .value(x)` or `case .value(let x)`, labels may be
@@ -366,8 +394,9 @@ that carries payloads is refused because Dafny cannot bind one name across disju
 patterns. A `default` arm also makes the match exhaustive. Unknown, duplicate, mislabeled,
 wrong-arity, and missing cases are source-located errors.
 
-`String`, `Character`, floating-point and other integer raw types, hexadecimal/binary literals, and
-computed raw-value expressions remain outside raw-enum support. Raw enums with associated values
+`Character`, floating-point and other integer raw types, hexadecimal/binary literals, computed
+raw-value expressions, and `String` raw values under `utf8Bytes` remain outside raw-enum support.
+Raw enums with associated values
 are refused. Generic, indirect, recursive, defaulted-payload, inout-payload, and variadic-payload
 enums also remain outside the subset. Mutable bindings, literal/value patterns, `where` clauses,
 and `fallthrough` are rejected rather than approximated.
@@ -388,8 +417,10 @@ Written in the specification dialect, not in Swift:
   so `matches(x, x)` names the Swift function `matches(_:to:)` and each argument's label is read
   from the declaration; a written label gets a diagnostic saying so
 - decimal integer literals may use Swift-style separators, such as `100_000_000`
-- plain single-line printable ASCII string literals use the same narrow construction boundary as
-  verified Swift bodies
+- string literals are ordinary single-line `"..."` forms with the escape subset `\n`, `\r`,
+  `\t`, `\"`, `\\`, and `\u{...}`, decoded as Swift's compiler decodes them; the decoded value
+  must lie in the module's text profile domain, exactly as a body literal must. Raw `#"..."#`
+  delimiters, multiline `"""` forms, and `\(...)` interpolation are body syntax only
 - comparisons do not chain: `a == b < c` is rejected, `a == (b < c)` is not
 
 Declaration contracts, flags, and type refinements may be immediately above a declaration or at
