@@ -5,15 +5,17 @@ struct EnumDeclarationResolver {
   private let sink: DiagnosticSink
   private let caseDeclarations: EnumCaseDeclarationResolver
   private let rawEnums: RawEnumResolver
+  private let namespace: RawDeclarationNamespace
 
   init(sink: DiagnosticSink, types: SemanticTypeResolver) {
     self.sink = sink
     self.caseDeclarations = EnumCaseDeclarationResolver(sink: sink, types: types)
     self.rawEnums = RawEnumResolver(
       sink: sink, namespace: types.namespace, textProfile: types.textProfile)
+    self.namespace = types.namespace
   }
 
-  func resolve(in declarations: [RawDeclaration]) -> [NominalType] {
+  func resolve(in declarations: [RawDeclaration], witnesses: [RawDeclaration]) -> [NominalType] {
     let enumerations = declarations.filter { $0.kind == .enumeration }
     var result: [NominalType] = []
 
@@ -79,9 +81,8 @@ struct EnumDeclarationResolver {
           span: enumeration.span,
           isComplete: true,
           permitsStructuralConstruction: false,
-          declaresCustomEquality: declarations.contains {
-            $0.qualifiedName == enumeration.qualifiedName + ".=="
-          }
+          customEqualityReason: CustomWitnesses(declarations: witnesses, namespace: namespace)
+            .equalityIssue(for: enumeration)
         )
       )
     }

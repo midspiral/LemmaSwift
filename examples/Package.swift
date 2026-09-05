@@ -8,12 +8,14 @@ let package = Package(
     .library(name: "LemmaSwiftTextExamples", targets: ["LemmaSwiftTextExamples"]),
     .library(name: "LemmaSwiftNFCExamples", targets: ["LemmaSwiftNFCExamples"]),
     .library(name: "LemmaSwiftGraphemeExamples", targets: ["LemmaSwiftGraphemeExamples"]),
+    .library(name: "LemmaSwiftKeyExamples", targets: ["LemmaSwiftKeyExamples"]),
   ],
   targets: [
     .target(name: "LemmaSwiftExamples"),
     .target(name: "LemmaSwiftTextExamples"),
     .target(name: "LemmaSwiftNFCExamples"),
     .target(name: "LemmaSwiftGraphemeExamples"),
+    .target(name: "LemmaSwiftKeyExamples"),
   ],
   swiftLanguageModes: [.v6]
 )

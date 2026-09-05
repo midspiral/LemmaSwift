@@ -9,6 +9,9 @@ struct SemanticTypeResolver {
   /// Whether `String` keys hash the way Dafny compares them is a profile question — Swift
   /// hashes by canonical equivalence, which only an ASCII domain makes scalar equality.
   let textProfile: VerificationTextProfile
+  /// What the key rule for local structs and enums reads, and the recursion guard it shares.
+  let boundary: HashableBoundary
+  let keyVisit = KeyVisit()
 
   /// The same type interpretation as `resolveType`, without diagnostics. Analyses of unselected
   /// declarations use this to ask whether a type is demonstrably the same as a selected type;
@@ -58,16 +61,38 @@ struct SemanticTypeResolver {
     }
   }
 
-  /// The element/key types a Dafny `set`/`map` can faithfully carry: standard-library scalars,
-  /// whose synthesised `Hashable` is structural and cannot be redefined by the author. Swift
-  /// keys collections on `Hashable`, so admitting a type here is asserting that its hashing
-  /// agrees with structural equality — outside this list, that cannot be known. `String` hashes
-  /// by canonical equivalence, so it qualifies only under a profile where that is `==`.
-  func isHashableModeled(_ type: SemanticType) -> Bool {
+  /// The element/key types a Dafny `set`/`map` can faithfully carry. Swift keys collections on
+  /// `Hashable`, so admitting a type is asserting that its hashing agrees with structural
+  /// equality: true of standard-library scalars and of the standard-library containers of keys,
+  /// whose synthesised conformances cannot be redefined, and of a local struct or enum exactly
+  /// when the declaration boundary shows its conformance is the synthesized one.
+  func isHashableModeled(_ type: SemanticType) -> Bool { hashableIssue(type) == nil }
+
+  /// A type as a refusal names it: a local type by its Swift name, not its symbol ID.
+  func keyDescription(_ type: SemanticType) -> String {
+    guard case .nominal(let symbolID) = type else { return type.displayName }
+    return nominals.type(of: symbolID)?.qualifiedName ?? type.displayName
+  }
+
+  /// Why a type is not a key, or nil when it is one. `String` hashes by canonical equivalence,
+  /// so it qualifies only under a profile where that is sequence equality.
+  func hashableIssue(_ type: SemanticType) -> String? {
     switch type {
-    case .boolean, .boundedInteger: true
-    case .string: textProfile.stringEquality == .sequence
-    default: false
+    case .boolean, .boundedInteger: return nil
+    case .string:
+      guard textProfile.stringEquality == .sequence else {
+        return "hashes by canonical equivalence, which the \(textProfile.rawValue) text profile "
+          + "does not model"
+      }
+      return nil
+    case .optional(let wrapped), .sequence(let wrapped), .set(let wrapped):
+      return hashableIssue(wrapped)
+    case .dictionary(let key, let value): return hashableIssue(key) ?? hashableIssue(value)
+    case .nominal(let symbolID): return nominalKeyIssue(symbolID)
+    case .character: return "hashes by canonical equivalence, which the model cannot check"
+    case .genericParameter(let name):
+      return "is the type parameter '\(name)', which has no concrete Hashable evidence"
+    case .void: return "has no values"
     }
   }
 
@@ -103,17 +128,13 @@ struct SemanticTypeResolver {
   private func requireHashableModeled(
     _ type: SemanticType, role: String, in rawType: RawTypeReference, span: SourceSpan
   ) -> Bool {
-    guard !isHashableModeled(type) else { return true }
-    let reason =
-      type == .string
-      ? "hashes by canonical equivalence, which the \(textProfile.rawValue) text profile does "
-        + "not model"
-      : "hashes with a conformance the model cannot check"
+    guard let issue = hashableIssue(type) else { return true }
     sink.diagnostic(
       code: "semantic.type.unsupported-hashable",
       message:
-        "'\(rawType.spelling)' needs a standard-library scalar \(role) (Bool, Int, UInt8, or "
-        + "String); '\(type.displayName)' \(reason).",
+        "'\(rawType.spelling)' needs a \(role) whose Hashable is structural — a standard-library "
+        + "scalar, a container of such, or a local struct or enum with the synthesized "
+        + "conformance; '\(keyDescription(type))' \(issue).",
       span: span
     )
     return false

@@ -10,7 +10,7 @@ struct StructDeclarationResolver {
 
   /// A field whose type is unsupported, or whose annotation is absent, drops the whole structure.
   /// Emitting a datatype with a missing Swift field would make construction and equality unsound.
-  func resolve(in declarations: [RawDeclaration]) -> [NominalType] {
+  func resolve(in declarations: [RawDeclaration], witnesses: [RawDeclaration]) -> [NominalType] {
     let structures = declarations.filter { $0.kind == .structure }
     let properties = declarations.filter { $0.kind == .storedProperty }
 
@@ -53,9 +53,8 @@ struct StructDeclarationResolver {
           declarations: declarations,
           types: types
         ).permitsStructuralConstruction(),
-        declaresCustomEquality: declarations.contains {
-          $0.qualifiedName == structure.qualifiedName + ".=="
-        }
+        customEqualityReason: CustomWitnesses(declarations: witnesses, namespace: types.namespace)
+          .equalityIssue(for: structure)
       )
     }
   }

@@ -28,10 +28,15 @@ swift build --package-path examples
 toolchain/.build/debug/lemmaswift check --config examples/lemmaswift.toml
 ```
 
-`Sources/LemmaSwiftExamples` is the program source; `Sources/LemmaSwiftTextExamples` is a
-second module selecting the `utf8Bytes` text profile, and `Sources/LemmaSwiftNFCExamples` a
-third selecting `unicodeNFC`, and `Sources/LemmaSwiftGraphemeExamples` a fourth selecting
-`grapheme`, so the workspace exercises every profile through the same regeneration gate; the
-NFC and grapheme modules also carry a String raw enum, interpolation, and Character slicing. Files below `Proofs` are generated as
+`Sources/LemmaSwiftExamples` is the program source, each file paired with a LemmaScript case;
+`Sources/LemmaSwiftTextExamples`, `Sources/LemmaSwiftNFCExamples`, and
+`Sources/LemmaSwiftGraphemeExamples` select the `utf8Bytes`, `unicodeNFC`, and `grapheme` text
+profiles, so the workspace exercises every profile through the same regeneration gate (the NFC
+and grapheme modules also carry a String raw enum, interpolation, and Character slicing); and
+`Sources/LemmaSwiftKeyExamples` holds struct-keyed collections, which have no LemmaScript
+counterpart. Files below `Proofs` are generated as
+`Sources/LemmaSwiftExamples` is the program source, each file paired with a LemmaScript case;
+`Sources/LemmaSwiftKeyExamples` is a second module for struct-keyed collections, which have no
+LemmaScript counterpart. Files below `Proofs` are generated as
 additions-only proof workspaces: do not edit `.dfy.gen`; place any necessary proof additions in the
 matching `.dfy` file.
