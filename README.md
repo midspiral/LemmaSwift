@@ -176,6 +176,7 @@ done about each.
 | [TALKTIMER_PAIN_POINTS.md](Docs/TALKTIMER_PAIN_POINTS.md) | friction register from the 17-action Talk Timer case study |
 | [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md) | proposed Swift generic semantics, Swift–Dafny mismatches, and future stages |
 | [DESIGN_SWIFT_HASHABLE.md](DESIGN_SWIFT_HASHABLE.md) | evidence-based `Hashable` keys, extension conformances, and keyed-collection roadmap |
+| [DESIGN_COMPILER_BINDING.md](DESIGN_COMPILER_BINDING.md) | binding resolution to the pinned Swift compiler's own decisions — witnesses, conformances, references — instead of inferring them from syntax |
 | [DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md) | the text-profile family: what is proved about strings today, and the ladder to wider kinds |
 | [GEN.md](GEN.md) | generation roadmap and current implementation status |
 
