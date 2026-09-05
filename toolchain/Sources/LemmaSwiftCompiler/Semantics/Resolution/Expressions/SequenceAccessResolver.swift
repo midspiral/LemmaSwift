@@ -27,6 +27,11 @@ extension ExpressionResolver {
     {
       return viewCount
     }
+    if case .resolved(let cluster) = resolveClusterMember(
+      base: base, member: member, span: span, expected: expected, context: &context)
+    {
+      return cluster
+    }
 
     if !rootedInValue {
       if let enumCase = resolveQualifiedEnumCase(

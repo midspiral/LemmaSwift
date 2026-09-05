@@ -469,7 +469,18 @@ flatten back to `s`). From it, `GraphemeCount` is defined as `|Clusters(s)|` and
 by `|s|`; `.count` lowers to it. `HasPrefix`/`HasSuffix` are defined as cluster-wise comparison
 by `NFC`, which is how Swift compares Characters. `Character` lowers to `string` with the
 obligation `|Clusters(c)| == 1`, and a literal in Character position is admitted only when the
-segmentation summary reads it as one cluster.
+segmentation summary reads it as one cluster. The cluster APIs are definitions on `Clusters`:
+`FirstCluster`/`LastCluster` (an `Option`), `PrefixClusters`/`DropFirstClusters`/`DropLastClusters`
+(flattened cluster slices with `requires 0 <= n`, Swift's trap condition, clamped as Swift
+clamps), and `ContainsCluster` (some cluster normal-form-equal to the Character); two axiom
+lemmas state that segmentation is stable under cutting at a cluster boundary.
+
+Interpolation lowers to the profile's concatenation over the segments: text segments are
+literals, a `String` is itself, a `Character` is its string, an integer is `IntToString(n)` — a
+Dafny function proved to yield decimal ASCII, so the ASCII-no-CR obligation and normalization's
+ASCII fixed point both follow — and a `Bool` is `BoolToString(b)`. A String raw enum's
+`rawValue` projects its literal and `E(rawValue:)` is a first-match chain compared by the
+profile's equality, `==` or `NFC(...) == NFC(...)`.
 
 In `swiftChecked`, the obligation also bounds the length to `Int64` — `|s|` under `asciiNoCR`,
 `UTF8Length(s)` under `utf8Bytes`, which bounds `|s|` as well — and concatenation's precondition

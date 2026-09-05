@@ -84,6 +84,14 @@ extension StatementResolver {
           context: &context
         )
       else { return nil }
+      // A String walks its Characters — under a profile that models them, as the sequence of
+      // clusters the segmentation summary defines.
+      if typedSequence.type == .string, expressions.textProfile.textCount == .segmentation {
+        let clusters = TypedExpression(
+          kind: .text(.clusters, operands: [typedSequence]), type: .sequence(.character),
+          span: typedSequence.span)
+        return (.elements(clusters), .character)
+      }
       guard case .sequence(let element) = typedSequence.type else {
         sink.diagnostic(
           code: "semantic.loop.not-a-sequence",

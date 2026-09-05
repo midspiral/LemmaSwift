@@ -13,7 +13,7 @@ struct EnumCaseDeclarationResolver {
   func resolve(
     _ cases: [RawDeclaration],
     for enumeration: RawDeclaration,
-    rawValuesByCaseSymbolID: [String: Int64]
+    rawValuesByCaseSymbolID: [String: TypedRawValue]
   ) -> [TypedEnumCase]? {
     var typedCases: [TypedEnumCase] = []
     var casesAreComplete = true

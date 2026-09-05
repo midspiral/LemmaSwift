@@ -13,6 +13,9 @@ enum DafnyNormalizationPrelude {
     output += "  ensures IsNFC(NFC(s))\n"
     output += "  ensures IsNFC(s) ==> NFC(s) == s\n"
     output += "  ensures (|NFC(s)| == 0) <==> (|s| == 0)\n"
+    // ASCII text has no decompositions and no composing pairs, so it is its own normal form —
+    // the fact that lets an interpolated integer's rendering compare as expected.
+    output += "  ensures IsASCII(s) ==> NFC(s) == s\n"
     // Keys are Dafny spellings — ASCII, one per scalar sequence — sorted so the same module
     // always renders the same text.
     for spelling in literals.keys.sorted() {

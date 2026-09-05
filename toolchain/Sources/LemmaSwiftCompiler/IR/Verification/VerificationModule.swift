@@ -87,17 +87,23 @@ public struct VerificationDatatype: Codable, Equatable, Sendable {
   }
 }
 
+/// A raw-value enum's backing value, as the Typed IR carries it.
+public enum VerificationRawValue: Codable, Equatable, Sendable {
+  case integer(Int64)
+  case text(String)
+}
+
 /// One enum constructor and the positional fields it carries in Dafny.
 public struct VerificationEnumCase: Codable, Equatable, Sendable {
   public let qualifiedName: String
   public let parameters: [VerificationParameter]
-  public let rawValue: Int64?
+  public let rawValue: VerificationRawValue?
   public let span: SourceSpan
 
   public init(
     qualifiedName: String,
     parameters: [VerificationParameter],
-    rawValue: Int64? = nil,
+    rawValue: VerificationRawValue? = nil,
     span: SourceSpan
   ) {
     self.qualifiedName = qualifiedName

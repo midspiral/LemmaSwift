@@ -39,6 +39,23 @@ extension DafnyExpressionPrinter {
     case .graphemeCount:
       requirements.requireSegmentation()
       return "GraphemeCount(\(try operand(0)))"
+    case .integerDescription:
+      requirements.requireIntegerDescription()
+      return "IntToString(\(try operand(0)))"
+    case .booleanDescription:
+      requirements.requireBooleanDescription()
+      return "BoolToString(\(try operand(0)))"
+    case .characterToString:
+      // A Character is the one-cluster string it lowers to.
+      return try operand(0)
+    case .clusters:
+      requirements.requireSegmentation()
+      return "Clusters(\(try operand(0)))"
+    case .firstCluster, .lastCluster, .prefixClusters, .dropFirstClusters, .dropLastClusters,
+      .containsCluster:
+      requirements.requireClusterOperations()
+      let arguments = try operands.indices.map { try operand($0) }.joined(separator: ", ")
+      return "\(Self.clusterFunction(for: textOperation))(\(arguments))"
     case .hasPrefix:
       return try renderAffix("HasPrefix", base: try operand(0), affix: try operand(1), at: span)
     case .hasSuffix:
@@ -81,6 +98,17 @@ extension DafnyExpressionPrinter {
     case .utf8Bytes, .unicodeNFC, .grapheme:
       requirements.requireUTF8Length()
       return "UTF8Length(\(subject))"
+    }
+  }
+
+  private static func clusterFunction(for operation: VerificationTextOperation) -> String {
+    switch operation {
+    case .firstCluster: "FirstCluster"
+    case .lastCluster: "LastCluster"
+    case .prefixClusters: "PrefixClusters"
+    case .dropFirstClusters: "DropFirstClusters"
+    case .dropLastClusters: "DropLastClusters"
+    default: "ContainsCluster"
     }
   }
 

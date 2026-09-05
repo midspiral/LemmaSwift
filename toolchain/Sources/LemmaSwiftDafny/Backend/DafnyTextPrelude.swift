@@ -7,6 +7,11 @@
 enum DafnyTextPrelude {
   static func render(_ requirements: DafnyPreludeRequirements) -> String {
     var output = ""
+    if requirements.needsASCIIPredicate {
+      output += "predicate IsASCII(s: string)\n{\n  forall i :: 0 <= i < |s| ==> s[i] as int < 128\n}\n\n"
+    }
+    if requirements.needsIntegerDescription { output += DafnyDescriptionPrelude.integer }
+    if requirements.needsBooleanDescription { output += DafnyDescriptionPrelude.boolean }
     if requirements.needsUTF8Length { output += utf8Length }
     if requirements.needsCanonicalNormalization {
       output += DafnyNormalizationPrelude.render(literals: requirements.normalizedLiterals)
@@ -14,6 +19,7 @@ enum DafnyTextPrelude {
     if requirements.needsSegmentation {
       output += DafnySegmentationPrelude.render(literals: requirements.clusteredLiterals)
     }
+    if requirements.needsClusterOperations { output += DafnySegmentationPrelude.clusterOperations }
     if requirements.needsScalarTextConcat {
       output += concatString(
         checked: requirements.scalarTextConcatIsChecked,

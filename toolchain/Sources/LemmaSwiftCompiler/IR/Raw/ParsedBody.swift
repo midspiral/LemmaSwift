@@ -101,6 +101,9 @@ public indirect enum ParsedExpression: Codable, Equatable, Sendable {
   case call(ParsedExpression, [ParsedArgument], SourceSpan)
   /// A string literal, already decoded — escapes are resolved before this node is built.
   case string(String, SourceSpan)
+  /// An interpolated string literal: decoded text segments and the expressions between them,
+  /// in source order. Concatenation of the segments' renderings is the value Swift builds.
+  case interpolation([ParsedInterpolationSegment], SourceSpan)
   /// The leading-dot form `.won`, whose type comes from context.
   case implicitMember(String, SourceSpan)
   /// A closure. The body is one expression: the subset has no statement closures.
@@ -129,7 +132,7 @@ public indirect enum ParsedExpression: Codable, Equatable, Sendable {
     switch self {
     case .boolean(_, let span), .integer(_, let span), .nilLiteral(let span),
       .identifier(_, let span), .result(let span), .unsupported(_, let span),
-      .sequence(_, let span), .unary(_, _, let span),
+      .sequence(_, let span), .unary(_, _, let span), .interpolation(_, let span),
       .binary(_, _, _, let span), .member(_, _, let span), .subscriptAccess(_, _, let span),
       .call(_, _, let span), .quantifier(_, _, _, _, let span),
       .string(_, let span), .implicitMember(_, let span), .closure(_, _, let span),
@@ -345,4 +348,10 @@ extension ParsedExpression {
       return .unsupported("Lambdas are outside the verified subset.", span)
     }
   }
+}
+
+/// One piece of an interpolated string literal.
+public enum ParsedInterpolationSegment: Codable, Equatable, Sendable {
+  case text(String)
+  case expression(ParsedExpression)
 }

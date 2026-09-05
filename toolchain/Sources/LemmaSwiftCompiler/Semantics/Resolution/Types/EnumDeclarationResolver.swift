@@ -9,7 +9,8 @@ struct EnumDeclarationResolver {
   init(sink: DiagnosticSink, types: SemanticTypeResolver) {
     self.sink = sink
     self.caseDeclarations = EnumCaseDeclarationResolver(sink: sink, types: types)
-    self.rawEnums = RawEnumResolver(sink: sink, namespace: types.namespace)
+    self.rawEnums = RawEnumResolver(
+      sink: sink, namespace: types.namespace, textProfile: types.textProfile)
   }
 
   func resolve(in declarations: [RawDeclaration]) -> [NominalType] {

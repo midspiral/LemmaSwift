@@ -18,9 +18,9 @@ public struct VerificationExpression: Codable, Equatable, Sendable {
 /// A constructor/integer pair for a lowered raw enum operation.
 public struct VerificationRawEnumCase: Codable, Equatable, Sendable {
   public let constructorName: String
-  public let rawValue: Int64
+  public let rawValue: VerificationRawValue
 
-  public init(constructorName: String, rawValue: Int64) {
+  public init(constructorName: String, rawValue: VerificationRawValue) {
     self.constructorName = constructorName
     self.rawValue = rawValue
   }
@@ -145,6 +145,16 @@ public enum VerificationTextOperation: String, Codable, Equatable, Sendable {
   case canonicalEqual
   case canonicalNotEqual
   case graphemeCount
+  case integerDescription
+  case booleanDescription
+  case characterToString
+  case clusters
+  case firstCluster
+  case lastCluster
+  case prefixClusters
+  case dropFirstClusters
+  case dropLastClusters
+  case containsCluster
 }
 
 public struct VerificationDictionaryEntry: Codable, Equatable, Sendable {

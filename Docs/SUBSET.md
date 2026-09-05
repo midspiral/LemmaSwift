@@ -78,7 +78,7 @@ capabilities is implied by the declaration-only support above.
 | `Set<E>` and `[K: V]`/`Dictionary<K, V>` for scalar `E`/`K` (`Bool`, `Int`, `UInt8`, `String`) and verified `V` — see below | |
 | `T?` for a verified `T` | |
 | structs whose stored properties are all verified types, including recursive carriers through admitted containers | classes |
-| enums with marker conformances whose associated values are verified types; payload-free `Int`- and `UInt8`-backed raw enums | `String` and other raw types; generic, indirect, and defaulted-payload enums |
+| enums with marker conformances whose associated values are verified types; payload-free `Int`-, `UInt8`-, and (under a text profile that models equality) `String`-backed raw enums | other raw types; generic, indirect, and defaulted-payload enums |
 | `String`, under a named text profile — see below | |
 
 The staged design for expanding `Set` and `Dictionary` from fixed modeled scalar keys to concrete
@@ -194,7 +194,20 @@ number of extended grapheme clusters; `Character` is a type — one cluster, a l
 when it is exactly one, and `==` on Characters is canonical equivalence; `hasPrefix`/`hasSuffix`
 compare Characters, as Swift does, so `"x\u{300}\u{301}".hasPrefix("x\u{300}")` is provably
 false. Count is **not** additive across concatenation and Dafny refutes any claim that it is.
-String-keyed collections, `String.Index`, iteration, and slicing remain outside.
+The cluster APIs are admitted here and nowhere else: `s.first`/`s.last` (`Character?`),
+`Array(s)` (`[Character]`), `String(c)`, `s.prefix(n)`/`s.dropFirst(n)`/`s.dropLast(n)` (whole
+Characters, typed `String`; a negative count is a proof obligation, a larger one clamps),
+`s.contains(c)` for a Character, and `for c in s`. String-keyed collections and `String.Index`
+remain outside.
+
+**Interpolation** is admitted under every profile for `Int`, `UInt8`, `Bool`, `String`, and
+(under `grapheme`) `Character` values: the frontend decodes each text segment through
+swift-syntax's own decoder, integers render through a Dafny `IntToString` proved to produce
+decimal ASCII, Booleans as `true`/`false`, and the pieces concatenate under the profile's rule.
+Any other interpolated type is refused. **String-backed raw enums** are admitted under every
+profile that models `==`: raw values are literals or the case name, must lie in the domain, and
+`E(rawValue:)` compares by the profile's equality — canonical equivalence under `unicodeNFC` and
+`grapheme`, so a decomposed spelling reconstructs a case declared with the composed one.
 
 String literals decode through swift-syntax's own representation of the parsed program —
 escape sequences (`\n`, `\t`, `\"`, `\\`, `\u{...}` — in contracts too), raw `#"..."#` delimiters, and multiline
@@ -203,8 +216,7 @@ decoded value lies in the profile's domain: `\u{E9}` and `\r` are refused under 
 where a bare é or CR would be, and admitted under `utf8Bytes`, where the backend spells each
 scalar back as one `\U{...}` escape. Under `swiftChecked`, a concatenation carries the
 obligation that its combined length — bytes under `utf8Bytes`, characters under `asciiNoCR` —
-fits Swift's `Int`. Interpolation, string ordering, `Character`, and indexing remain outside in
-both profiles.
+fits Swift's `Int`. String ordering and `String.Index` remain outside in every profile.
 
 ## Statements
 

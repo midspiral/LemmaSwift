@@ -3,7 +3,7 @@
 
 struct ResolvedRawEnum: Sendable {
   let type: SemanticType?
-  let valuesByCaseSymbolID: [String: Int64]
+  let valuesByCaseSymbolID: [String: TypedRawValue]
 }
 
 struct ResolvedRawEnumInheritance: Sendable {
@@ -21,6 +21,9 @@ struct RawEnumResolver {
 
   let sink: DiagnosticSink
   let namespace: RawDeclarationNamespace
+  /// A String raw type is admitted only where the profile models Swift's `==`: the synthesized
+  /// initializer compares raw values, and comparing them by scalar sequence would be wrong.
+  let textProfile: VerificationTextProfile
 
   /// The wrapper distinguishes "ordinary enum" from "inheritance was invalid", both of which
   /// would otherwise be nil.
@@ -64,6 +67,7 @@ struct RawEnumResolver {
     switch standardName {
     case "Int": return .swiftInt
     case "UInt8": return .swiftUInt8
+    case "String": return textProfile.stringEquality == .unavailable ? nil : .string
     default: return nil
     }
   }
@@ -87,7 +91,8 @@ struct RawEnumResolver {
     diagnose(
       isRawType ? "semantic.enum.raw-type" : "semantic.enum.inheritance",
       isRawType
-        ? "Enum raw type '\(inherited.spelling)' is unsupported; use Int or UInt8."
+        ? "Enum raw type '\(inherited.spelling)' is unsupported here; use Int, UInt8, or String "
+          + "under a text profile that models equality (asciiNoCR, unicodeNFC, grapheme)."
         : "Enum inheritance '\(inherited.spelling)' is not a supported marker conformance.",
       at: enumeration.span
     )

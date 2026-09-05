@@ -103,8 +103,8 @@ extension DeclarationScanner {
             RawEligibilityIssue(
               code: "eligibility.enum.raw-value-expression",
               message:
-                "Enum raw values must be decimal integer literals in the current verification "
-                + "subset: \(error.message)",
+                "Enum raw values must be decimal integer or string literals in the current "
+                + "verification subset: \(error.message)",
               span: error.span
             )
           )
