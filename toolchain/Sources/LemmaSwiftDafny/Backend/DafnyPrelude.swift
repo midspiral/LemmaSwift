@@ -28,6 +28,11 @@ struct DafnyPreludeRequirements {
   /// difference this profile exists to model.
   private(set) var needsCanonicalNormalization = false
   private(set) var normalizedLiterals: [String: String] = [:]
+  /// The grapheme profile's trusted segmentation summary: the opaque `Clusters` function and
+  /// the clusters of every literal the module spells, keyed by Dafny spelling like the normal
+  /// forms. Segmentation implies normalization: the affix predicates compare clusters by NFC.
+  private(set) var needsSegmentation = false
+  private(set) var clusteredLiterals: [String: [String]] = [:]
   mutating func requireOptional() { needsOptional = true }
   mutating func requireCheckedTextConcat() {
     needsCheckedTextConcat = true
@@ -38,6 +43,14 @@ struct DafnyPreludeRequirements {
   mutating func requireNormalizedLiteral(spelling: String, normalFormSpelling: String) {
     needsCanonicalNormalization = true
     normalizedLiterals[spelling] = normalFormSpelling
+  }
+  mutating func requireSegmentation() {
+    needsSegmentation = true
+    needsCanonicalNormalization = true
+  }
+  mutating func requireClusteredLiteral(spelling: String, clusterSpellings: [String]) {
+    requireSegmentation()
+    clusteredLiterals[spelling] = clusterSpellings
   }
   mutating func requireScalarTextConcat(checked: Bool) {
     needsUTF8Length = true
@@ -63,6 +76,7 @@ struct DafnyPreludeRequirements {
   var isEmpty: Bool {
     integerTypes.isEmpty && checkedOperators.isEmpty && !needsOptional && !needsCheckedTextConcat
       && !needsUTF8Length && !needsScalarTextConcat && !needsCanonicalNormalization
+      && !needsSegmentation
       && !needsTruncatingDivision && !needsTruncatingRemainder
   }
 
@@ -78,6 +92,11 @@ struct DafnyPreludeRequirements {
       names.formUnion(["UTF8ScalarLength", "UTF8Length", "UTF8LengthAdditive"])
     }
     if needsCanonicalNormalization { names.formUnion(["NFC", "IsNFC", "NFCConcatCongruence"]) }
+    if needsSegmentation {
+      names.formUnion([
+        "Clusters", "Flatten", "FlattenLengthBound", "GraphemeCount", "HasPrefix", "HasSuffix",
+      ])
+    }
     for type in integerTypes {
       names.formUnion(["\(type.name)Min", "\(type.name)Max", "In\(type.name)"])
     }

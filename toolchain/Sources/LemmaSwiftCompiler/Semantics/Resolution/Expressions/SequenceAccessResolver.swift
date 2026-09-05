@@ -161,10 +161,7 @@ extension ExpressionResolver {
       )
       return nil
     }
-    guard requireGraphemeCountAdmitted(of: typedBase, member: member, span: span) else {
-      return nil
-    }
-    return TypedExpression(kind: .sequenceCount(typedBase), type: .swiftInt, span: span)
+    return textOrSequenceCount(of: typedBase, member: member, span: span)
   }
 
   /// `.isEmpty` on a collection, as the comparison it means. No overflow or zero check: a count

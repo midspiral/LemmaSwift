@@ -36,14 +36,13 @@ extension DafnyExpressionPrinter {
     case .canonicalNotEqual:
       requirements.requireCanonicalNormalization()
       return "(NFC(\(try operand(0))) != NFC(\(try operand(1))))"
+    case .graphemeCount:
+      requirements.requireSegmentation()
+      return "GraphemeCount(\(try operand(0)))"
     case .hasPrefix:
-      try requireAffixQueries(at: span)
-      return "(\(try operand(1)) <= \(try operand(0)))"
+      return try renderAffix("HasPrefix", base: try operand(0), affix: try operand(1), at: span)
     case .hasSuffix:
-      try requireAffixQueries(at: span)
-      let base = try operand(0)
-      let suffix = try operand(1)
-      return "(|\(suffix)| <= |\(base)| && \(base)[|\(base)| - |\(suffix)|..] == \(suffix))"
+      return try renderAffix("HasSuffix", base: try operand(0), affix: try operand(1), at: span)
     case .less, .lessOrEqual, .greater, .greaterOrEqual:
       throw DafnyBackendError.unsupportedExpression(
         description: "string ordering, which is outside the current text profile's operations",
@@ -64,7 +63,7 @@ extension DafnyExpressionPrinter {
     case .utf8Bytes:
       requirements.requireScalarTextConcat(checked: integerModel == .swiftChecked)
       return "ConcatString(\(left), \(right))"
-    case .unicodeNFC:
+    case .unicodeNFC, .grapheme:
       // The wrapper also carries normalization's concatenation congruence, so `a == b` still
       // implies `a + c == b + c` where equality is by normal form.
       requirements.requireScalarTextConcat(checked: integerModel == .swiftChecked)
@@ -79,18 +78,30 @@ extension DafnyExpressionPrinter {
     switch textProfile {
     case .asciiNoCR:
       return "|\(subject)|"
-    case .utf8Bytes, .unicodeNFC:
+    case .utf8Bytes, .unicodeNFC, .grapheme:
       requirements.requireUTF8Length()
       return "UTF8Length(\(subject))"
     }
   }
 
-  private func requireAffixQueries(at span: SourceSpan) throws {
-    guard !textProfile.admitsAffixQueries else { return }
-    throw DafnyBackendError.unsupportedExpression(
-      description:
-        "a prefix or suffix test, which the \(textProfile.rawValue) text profile does not model",
-      span: span
-    )
+  /// `hasPrefix`/`hasSuffix`: sequence prefix and tail-slice where every scalar is its own
+  /// cluster; the segmentation summary's cluster-wise predicates where clusters are modelled.
+  private mutating func renderAffix(
+    _ predicate: String, base: String, affix: String, at span: SourceSpan
+  ) throws -> String {
+    switch textProfile.affixQueries {
+    case .sequence:
+      if predicate == "HasPrefix" { return "(\(affix) <= \(base))" }
+      return "(|\(affix)| <= |\(base)| && \(base)[|\(base)| - |\(affix)|..] == \(affix))"
+    case .segmentation:
+      requirements.requireSegmentation()
+      return "\(predicate)(\(base), \(affix))"
+    case .unavailable:
+      throw DafnyBackendError.unsupportedExpression(
+        description:
+          "a prefix or suffix test, which the \(textProfile.rawValue) text profile does not model",
+        span: span
+      )
+    }
   }
 }

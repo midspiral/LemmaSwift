@@ -138,6 +138,22 @@ struct DafnyExpressionPrinter {
           spelling: spelling,
           normalFormSpelling: DafnyStringEscaping.literal(CanonicalNormalization.nfc(value)))
       }
+      if textProfile.textCount == .segmentation {
+        // Its clusters likewise, each with its own normal form: the affix predicates compare
+        // clusters by NFC, so a cluster of a literal is a literal Dafny must know about.
+        guard let clusters = GraphemeSegmentation.stableClusters(value) else {
+          throw DafnyBackendError.unsupportedExpression(
+            description: "a string literal the supported Unicode versions segment differently",
+            span: expression.span)
+        }
+        for cluster in clusters {
+          requirements.requireNormalizedLiteral(
+            spelling: DafnyStringEscaping.literal(cluster),
+            normalFormSpelling: DafnyStringEscaping.literal(CanonicalNormalization.nfc(cluster)))
+        }
+        requirements.requireClusteredLiteral(
+          spelling: spelling, clusterSpellings: clusters.map(DafnyStringEscaping.literal))
+      }
       return spelling
 
     case .constructor(let name, let arguments):

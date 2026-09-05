@@ -90,7 +90,9 @@ extension ExpressionResolver {
     else { return nil }
     // Two strings under a normalizing profile compare by normal form, not by sequence: that is
     // the one equality Dafny's `==` does not model and the profile does.
-    if pair.left.type == .string, textProfile.stringEquality == .canonicalNormalization {
+    if pair.left.type == .string || pair.left.type == .character,
+      textProfile.stringEquality == .canonicalNormalization
+    {
       return canonicalTextEquality(
         pair.left, pair.right, negated: isNegatedEquality(node.operation), span: node.span)
     }

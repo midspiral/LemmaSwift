@@ -146,6 +146,41 @@
       "textProfile" : "asciiNoCR"
     },
     {
+      "contractHash" : "8897b1c80d3a8596adc4a555e2a91fbc60c8437aa839ccddbbd548848ff56571",
+      "declarationSymbolIDs" : [
+        "LemmaSwiftGraphemeExamples::endsWith(_:String,_:String)",
+        "LemmaSwiftGraphemeExamples::fitsDisplay(_:String)",
+        "LemmaSwiftGraphemeExamples::flagIsOneCharacter()"
+      ],
+      "dependencies" : [
+        {
+          "kind" : "verifiedCallable",
+          "relativeSourcePath" : "DisplayBudget.swift",
+          "symbolID" : "LemmaSwiftGraphemeExamples::endsWith(_:String,_:String)"
+        },
+        {
+          "kind" : "verifiedCallable",
+          "relativeSourcePath" : "DisplayBudget.swift",
+          "symbolID" : "LemmaSwiftGraphemeExamples::fitsDisplay(_:String)"
+        },
+        {
+          "kind" : "verifiedCallable",
+          "relativeSourcePath" : "DisplayBudget.swift",
+          "symbolID" : "LemmaSwiftGraphemeExamples::flagIsOneCharacter()"
+        }
+      ],
+      "dependencyHash" : "ca190fa06781efd111d09a07f38d7b439322ad1fa1d734c8bf097115d665b09b",
+      "generatedHash" : "e653ae0648215492182d5a25f04f52f1019e09abdc13663abed8e33d70f7826e",
+      "generatedPath" : "Proofs/LemmaSwiftGraphemeExamples/DisplayBudget.dfy.gen",
+      "integerModel" : "mathematical",
+      "moduleName" : "LemmaSwiftGraphemeExamples",
+      "proofHash" : "e653ae0648215492182d5a25f04f52f1019e09abdc13663abed8e33d70f7826e",
+      "proofPath" : "Proofs/LemmaSwiftGraphemeExamples/DisplayBudget.dfy",
+      "sourceHash" : "8474928a3db11831f8d8d00c10e27f5c2f8539d841aed3f77f722143880792b1",
+      "sourcePath" : "Sources/LemmaSwiftGraphemeExamples/DisplayBudget.swift",
+      "textProfile" : "grapheme"
+    },
+    {
       "contractHash" : "e750851208162bea24ad8ad3026ccbde351e6544696a49e10389fc2f012a9103",
       "declarationSymbolIDs" : [
         "LemmaSwiftNFCExamples::canonicalCafe()",
@@ -260,6 +295,27 @@
       "supportHash" : "3e60fce26fb85e42935e83a6b15d0da840ff3b1edd4b4445b7100f1a9611e062",
       "supportPath" : "Proofs/LemmaSwiftExamples/__LemmaSwiftSupport.dfy",
       "textProfile" : "asciiNoCR"
+    },
+    {
+      "configHash" : "607bbbc334635f329792149d8a302e8735051f056c187bca8f14169457869d09",
+      "configPath" : "Proofs/LemmaSwiftGraphemeExamples/dfyconfig.toml",
+      "integerModel" : "mathematical",
+      "moduleName" : "LemmaSwiftGraphemeExamples",
+      "projectInputs" : [
+        "DisplayBudget.dfy",
+        "__LemmaSwiftSupport.dfy"
+      ],
+      "sourceInputs" : [
+        {
+          "contractHash" : "8897b1c80d3a8596adc4a555e2a91fbc60c8437aa839ccddbbd548848ff56571",
+          "relativeSourcePath" : "DisplayBudget.swift",
+          "sourceHash" : "8474928a3db11831f8d8d00c10e27f5c2f8539d841aed3f77f722143880792b1",
+          "sourcePath" : "Sources/LemmaSwiftGraphemeExamples/DisplayBudget.swift"
+        }
+      ],
+      "supportHash" : "90c92dac65d16219eba3f4e7e7498227c5ece38dda964cca3f73e602456d0d74",
+      "supportPath" : "Proofs/LemmaSwiftGraphemeExamples/__LemmaSwiftSupport.dfy",
+      "textProfile" : "grapheme"
     },
     {
       "configHash" : "fcd3370927f135909af0f21e757421e71a7d449bca799f2aa7eefdf64b9c67e5",

@@ -463,6 +463,14 @@ preserved) and the normal form of every literal the module spells; `ConcatString
 `NFC(a + b) == NFC(NFC(a) + NFC(b))`. The header names the trust and the tables' fingerprint.
 Grapheme count, affix queries, and String-keyed collections remain refused.
 
+Under `grapheme`, a second opaque summary, `Clusters(s): seq<string>`, carries the clusters of
+every literal the module spells plus the shape of any segmentation (non-empty clusters that
+flatten back to `s`). From it, `GraphemeCount` is defined as `|Clusters(s)|` and proved bounded
+by `|s|`; `.count` lowers to it. `HasPrefix`/`HasSuffix` are defined as cluster-wise comparison
+by `NFC`, which is how Swift compares Characters. `Character` lowers to `string` with the
+obligation `|Clusters(c)| == 1`, and a literal in Character position is admitted only when the
+segmentation summary reads it as one cluster.
+
 In `swiftChecked`, the obligation also bounds the length to `Int64` — `|s|` under `asciiNoCR`,
 `UTF8Length(s)` under `utf8Bytes`, which bounds `|s|` as well — and concatenation's precondition
 is the combined length's bound, Swift's own trap condition. Mathematical mode omits those bounds;

@@ -35,10 +35,6 @@ enum StructuralEquality {
           + "an unconstrained Dafny type"
       )
 
-    case .character:
-      // An admitted character is a single ASCII scalar, and comparing scalars is comparing values.
-      return .faithful
-
     case .set(let element):
       // Admission already restricts elements to standard-library scalars, whose synthesised
       // `Hashable` is structural and cannot be redefined — so faithfulness reduces to the
@@ -51,7 +47,7 @@ enum StructuralEquality {
       }
       return verdict(for: value, nominals: nominals, textProfile: textProfile)
 
-    case .string:
+    case .string, .character:
       // Swift compares strings by canonical equivalence and Dafny by scalar sequence. The two
       // coincide on ASCII, where every string value already carries that restriction as an
       // obligation; on arbitrary text they do not, and the profile says which domain this is.

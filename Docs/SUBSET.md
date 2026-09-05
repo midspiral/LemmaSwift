@@ -71,7 +71,7 @@ capabilities is implied by the declaration-only support above.
 
 | verified | not yet |
 |---|---|
-| `Bool` | `Character` |
+| `Bool`, and `Character` under the `grapheme` text profile | |
 | `Int` (64-bit), `UInt8` | other widths, `Float`, `Double` |
 | an opaque function-scoped type parameter in an admitted generic free function | generic nominal types |
 | `[T]` for a verified `T` | tuples, closures |
@@ -145,7 +145,7 @@ checked mode additionally proves the bounded Swift execution cannot divide by ze
 
 The overall text roadmap — the profile family and the ladder to wider kinds — is
 [DESIGN_SWIFT_STRINGS.md](../DESIGN_SWIFT_STRINGS.md). A module selects its profile with
-`textProfile` in `lemmaswift.toml`; three are implemented, and each one's versioned identity is
+`textProfile` in `lemmaswift.toml`; four are implemented, and each one's versioned identity is
 stamped into every generated proof header, recorded in the manifest, and part of the freshness
 hash, so changing the profile makes existing proofs stale rather than silently re-meaning them.
 The generated `dfyconfig.toml` pins Dafny's `unicode-char = true`, so the Dafny-side meaning of
@@ -185,6 +185,16 @@ and `+` are as under `utf8Bytes`, with concatenation also carrying normalization
 Still refused: `.count`, `hasPrefix`/`hasSuffix` (Swift decides them Character by Character,
 which needs segmentation), `Set<String>`, `[String: V]`, and structural `==` over containers of
 strings. The proof header names the trust and the exact tables.
+
+**`grapheme`** (`grapheme-1+ucd16.0.0-…+seg16.0.0..17.0.0-…`) is `unicodeNFC` plus segmentation, through a second
+trusted summary — the toolchain's UAX #29 implementation, checked against each supported Unicode
+version's `GraphemeBreakTest.txt` and against the host Swift's own `Character` segmentation, which
+must match one of them; a literal is spelled only when every supported version segments it alike. `.count` is the
+number of extended grapheme clusters; `Character` is a type — one cluster, a literal is admitted
+when it is exactly one, and `==` on Characters is canonical equivalence; `hasPrefix`/`hasSuffix`
+compare Characters, as Swift does, so `"x\u{300}\u{301}".hasPrefix("x\u{300}")` is provably
+false. Count is **not** additive across concatenation and Dafny refutes any claim that it is.
+String-keyed collections, `String.Index`, iteration, and slicing remain outside.
 
 String literals decode through swift-syntax's own representation of the parsed program —
 escape sequences (`\n`, `\t`, `\"`, `\\`, `\u{...}` — in contracts too), raw `#"..."#` delimiters, and multiline

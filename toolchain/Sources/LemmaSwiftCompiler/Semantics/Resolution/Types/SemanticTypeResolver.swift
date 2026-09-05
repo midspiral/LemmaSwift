@@ -186,6 +186,16 @@ struct SemanticTypeResolver {
       let type = supportedNamedType(
         rawType, genericParameters: genericParameters, from: symbolID)
     else {
+      if ["Character", "Swift.Character"].contains(rawType.spelling), !textProfile.admitsCharacter {
+        sink.diagnostic(
+          code: "semantic.character.outside-profile",
+          message:
+            "'Character' is one extended grapheme cluster, which the \(textProfile.rawValue) "
+            + "text profile does not model; select the grapheme profile.",
+          span: span
+        )
+        return nil
+      }
       return reportUnsupportedType(rawType, span: span)
     }
     return type
@@ -220,6 +230,7 @@ struct SemanticTypeResolver {
     case "UInt8", "Swift.UInt8": return .swiftUInt8
     case "Void", "Swift.Void", "()": return .void
     case "String", "Swift.String": return .string
+    case "Character", "Swift.Character": return textProfile.admitsCharacter ? .character : nil
     default: return nil
     }
   }

@@ -50,7 +50,7 @@ enum DafnyType {
     case .sequence(let element): spelling(of: element, known: known).map { "seq<\($0)>" }
     case .optional(let wrapped): spelling(of: wrapped, known: known).map { "Option<\($0)>" }
     case .string: "string"
-    case .character: "char"
+    case .character: "string"
     case .set(let element): spelling(of: element, known: known).map { "set<\($0)>" }
     case .dictionary(let key, let value):
       spelling(of: key, known: known).flatMap { keySpelling in
@@ -194,7 +194,7 @@ enum DafnyType {
           "forall \(binder) :: 0 <= \(binder) < |\(subject)| ==> "
             + "\(subject)[\(binder)] as int < 128 && \(subject)[\(binder)] as int != 13"
         ]
-      case .utf8Bytes, .unicodeNFC:
+      case .utf8Bytes, .unicodeNFC, .grapheme:
         // Every Swift String is a scalar sequence, so the domain needs no obligation. What
         // remains is the bound Swift's `Int` puts on `utf8.count` — which, being at least the
         // scalar count, bounds `|s|` as well.
@@ -202,8 +202,21 @@ enum DafnyType {
       }
 
     case .character:
-      // The same ASCII-and-not-CR restriction a string's elements carry, stated about the value.
-      return ["\(subject) as int < 128 && \(subject) as int != 13"]
+      // A Swift Character is one extended grapheme cluster: a string the segmentation summary
+      // reads as a single cluster. Only the grapheme profile admits the type; the other arms
+      // keep the switch total with a fact true of any Character, never a claim of the model.
+      switch textProfile {
+      case .grapheme:
+        let byteBound = integerModel == .swiftChecked ? ["InInt64(UTF8Length(\(subject)))"] : []
+        return byteBound + ["|Clusters(\(subject))| == 1"]
+      case .asciiNoCR:
+        return [
+          "|\(subject)| == 1",
+          "\(subject)[0] as int < 128 && \(subject)[0] as int != 13",
+        ]
+      case .utf8Bytes, .unicodeNFC:
+        return ["|\(subject)| >= 1"]
+      }
 
     case .set(let element):
       // Like a sequence: the count is a Swift Int, and every member carries its own
@@ -348,7 +361,8 @@ extension DafnyType {
       // The length bound is an Int64 obligation, so that predicate has to exist.
       return [DafnyIntegerType(bits: 64, isSigned: true)]
     case .character:
-      return []
+      // A cluster's byte length is bounded like a string's.
+      return [DafnyIntegerType(bits: 64, isSigned: true)]
     case .set(let element):
       // Int64 for the count bound, plus whatever the members carry.
       return integerTypes(
@@ -380,11 +394,23 @@ extension DafnyType {
   /// Whether a value of this type carries a string anywhere a bound could be stated about it.
   static func mentionsString(_ type: VerificationType) -> Bool {
     switch type {
-    case .string: true
+    case .string, .character: true
     case .optional(let wrapped): mentionsString(wrapped)
     case .sequence(let element), .set(let element): mentionsString(element)
     case .dictionary(let key, let value): mentionsString(key) || mentionsString(value)
-    case .boolean, .boundedInteger, .genericParameter, .void, .named, .character: false
+    case .boolean, .boundedInteger, .genericParameter, .void, .named: false
+    }
+  }
+
+  /// Whether a value of this type carries a Character, whose obligation names the segmentation
+  /// summary.
+  static func mentionsCharacter(_ type: VerificationType) -> Bool {
+    switch type {
+    case .character: true
+    case .optional(let wrapped): mentionsCharacter(wrapped)
+    case .sequence(let element), .set(let element): mentionsCharacter(element)
+    case .dictionary(let key, let value): mentionsCharacter(key) || mentionsCharacter(value)
+    case .boolean, .boundedInteger, .genericParameter, .void, .named, .string: false
     }
   }
 
