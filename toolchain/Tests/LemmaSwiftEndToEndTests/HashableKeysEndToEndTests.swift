@@ -232,6 +232,13 @@ func declarationsThatCouldChangeTheWitnessAreRefused() {
       + use, "declares its own '=='"),
     (point + "extension Equatable { public static func == (a: Self, b: Self) -> Bool { return false } }"
       + use, "declares its own '=='"),
+    // Operator lookup is global: a `==` naming the type from an unrelated type's body, or
+    // through an alias, is a candidate witness wherever it sits.
+    (point + "public struct Other { public static func == (a: Point, b: Point) -> Bool { return false } }"
+      + use, "declares its own '=='"),
+    (point + "public typealias Spot = Point\n"
+      + "public func == (a: Spot, b: Spot) -> Bool { return a.x == b.x }" + use,
+     "declares its own '=='"),
     (point + "public struct Pair: Hashable, Sendable { public let a: Point; public let b: Wrapped }\n"
       + "public struct Wrapped: Hashable, Sendable { public let v: Int }\n"
       + "public func == (a: Wrapped, b: Wrapped) -> Bool { return true }\n"
