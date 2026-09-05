@@ -3,14 +3,15 @@
 set -eu
 
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$repo_root"
+dafny=${LEMMASWIFT_DAFNY:-dafny}
 
-for config_file in \
-  "$repo_root/example/Proofs/Core/dfyconfig.toml" \
-  "$repo_root/examples/Proofs/LemmaSwiftExamples/dfyconfig.toml"
-do
-  if [ ! -f "$config_file" ]; then
-    printf '%s\n' "Missing $config_file. Generate the proof workspace before running Dafny verification." >&2
-    exit 1
-  fi
-  dafny verify "$config_file"
+configurations=$(find example/Proofs examples/Proofs -name dfyconfig.toml -type f -print | LC_ALL=C sort)
+if [ -z "$configurations" ]; then
+  printf '%s\n' "No generated Dafny configurations found. Generate the proof workspaces first." >&2
+  exit 1
+fi
+
+printf '%s\n' "$configurations" | while IFS= read -r config_file; do
+  "$dafny" verify "$config_file"
 done

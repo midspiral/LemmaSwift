@@ -1,0 +1,11 @@
+# Each entry is a deliberately trusted Dafny declaration. CI fails when this inventory changes.
+examples/Proofs/LemmaSwiftGraphemeExamples/__LemmaSwiftSupport.dfy:Clusters
+examples/Proofs/LemmaSwiftGraphemeExamples/__LemmaSwiftSupport.dfy:ClustersOfPrefix
+examples/Proofs/LemmaSwiftGraphemeExamples/__LemmaSwiftSupport.dfy:ClustersOfSuffix
+examples/Proofs/LemmaSwiftGraphemeExamples/__LemmaSwiftSupport.dfy:IsCluster
+examples/Proofs/LemmaSwiftGraphemeExamples/__LemmaSwiftSupport.dfy:IsNFC
+examples/Proofs/LemmaSwiftGraphemeExamples/__LemmaSwiftSupport.dfy:NFC
+examples/Proofs/LemmaSwiftGraphemeExamples/__LemmaSwiftSupport.dfy:NFCConcatCongruence
+examples/Proofs/LemmaSwiftNFCExamples/__LemmaSwiftSupport.dfy:IsNFC
+examples/Proofs/LemmaSwiftNFCExamples/__LemmaSwiftSupport.dfy:NFC
+examples/Proofs/LemmaSwiftNFCExamples/__LemmaSwiftSupport.dfy:NFCConcatCongruence

@@ -174,5 +174,7 @@ scripts/       what CI runs
 
 ## Requirements
 
-Swift 6.1 and Dafny 4.11.0 — the version is pinned, because a proof that verified under a
-different prover is not evidence about this one.
+Swift 6.1.2 and Dafny 4.11.0. CI exercises the toolchain and proof pipeline on macOS and x86-64
+Linux; the example iOS application is built on macOS. `scripts/install-dafny.sh <directory>`
+installs the supported Dafny release from an official archive, verifies its SHA-256 digest, and
+selects the bundled Z3 4.14.1 used by CI.

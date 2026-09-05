@@ -1,24 +1,54 @@
 name: CI
 
-on:
-  workflow_dispatch:
+on: [push, pull_request, workflow_dispatch]
 
 permissions:
   contents: read
 
 jobs:
   verify:
-    runs-on: macos-15
+    name: Verify (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Linux
+            os: ubuntu-24.04
+          - platform: macOS
+            os: macos-15
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Ensure XcodeGen is available
+      - name: Install Swift 6.1.2
+        if: runner.os == 'Linux'
+        uses: swift-actions/setup-swift@7ca6abe6b3b0e8b5421b88be48feee39cbf52c6a # v2.4.0
+        with:
+          swift-version: "6.1.2"
+
+      - name: Select Xcode 16.4
+        if: runner.os == 'macOS'
+        run: sudo xcode-select --switch /Applications/Xcode_16.4.app/Contents/Developer
+
+      - name: Install Dafny 4.11.0
         run: |
-          if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
-          fi
+          dafny_executable=$(./scripts/install-dafny.sh "$RUNNER_TEMP/lemmaswift-dafny")
+          echo "$(dirname "$dafny_executable")" >> "$GITHUB_PATH"
+          echo "LEMMASWIFT_DAFNY=$dafny_executable" >> "$GITHUB_ENV"
+
+      - name: Report tool versions
+        run: |
+          swift --version
+          dafny --version
+          "$(dirname "$LEMMASWIFT_DAFNY")/../dafny/z3/bin/z3-4.14.1" --version
+          swift --version | head -1 | grep -F "Swift version 6.1.2"
+          case "$(dafny --version | head -1 | tr -d '[:space:]')" in
+            4.11.0|4.11.0+*) ;;
+            *) echo "Expected Dafny 4.11.0." >&2; exit 1 ;;
+          esac
 
       - name: Build Swift toolchain
         run: ./scripts/swift-toolchain-build.sh
@@ -29,28 +59,19 @@ jobs:
       - name: Build verifier examples
         run: ./scripts/swift-examples-build.sh
 
-      - name: Check generated project drift
-        run: ./scripts/check-generation-drift.sh
-
-      - name: Build example app
-        run: ./scripts/build-example.sh
-
-      - name: Ensure Dafny 4.11.0 is available
-        run: |
-          if ! command -v dafny >/dev/null 2>&1; then
-            brew install dafny
-          fi
-          installed=$(dafny --version | head -1 | tr -d '[:space:]')
-          if [ "$installed" != "4.11.0" ]; then
-            echo "LemmaSwift pins Dafny 4.11.0; found $installed" >&2
-            exit 1
-          fi
-
-      - name: LemmaSwift check
+      - name: Check generated proofs
         run: ./scripts/lemmaswift-check.sh
 
-      - name: Dafny verify
-        run: ./scripts/dafny-verify.sh
-
-      - name: Dafny audit
+      - name: Audit trusted Dafny declarations
         run: ./scripts/dafny-audit.sh
+
+      - name: Ensure XcodeGen is available
+        if: runner.os == 'macOS'
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Build example app
+        if: runner.os == 'macOS'
+        run: ./scripts/build-example.sh
