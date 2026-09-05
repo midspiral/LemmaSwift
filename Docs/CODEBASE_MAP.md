@@ -444,12 +444,12 @@ Tests mirror package boundaries:
 From the repository root, the usual confidence ladder is:
 
 ```sh
+./scripts/swift-toolchain-build.sh
 ./scripts/swift-toolchain-test.sh
 ./scripts/swift-examples-build.sh
-./scripts/check-generation-drift.sh
 ./scripts/lemmaswift-check.sh
-./scripts/dafny-verify.sh
 ./scripts/dafny-audit.sh
+./scripts/build-example.sh # macOS/Xcode only; generates the Xcode project first
 ```
 
 Use focused tests while iterating, but a feature is not complete merely because its resolver unit

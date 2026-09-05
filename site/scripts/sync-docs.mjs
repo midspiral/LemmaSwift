@@ -62,11 +62,6 @@ const DOCS = [
     out: "case-studies/talk-timer.md",
     route: "/case-studies/talk-timer/",
   },
-  {
-    src: "Docs/DOCUMENTATION_DRIFT.md",
-    out: "project/documentation-drift.md",
-    route: "/project/documentation-drift/",
-  },
 ]
 
 const ROUTES = new Map(DOCS.map(({ src, route }) => [src, route]))
@@ -85,11 +80,10 @@ const LINK_NAMES = new Map([
   ["/design/swift-strings/", "String verification"],
   ["/generation/", "Generation roadmap"],
   ["/case-studies/talk-timer/", "Talk Timer findings"],
-  ["/project/documentation-drift/", "Documentation drift audit"],
 ])
 
-// Temporary render-only compatibility for stale canonical links already catalogued in
-// Docs/DOCUMENTATION_DRIFT.md. Remove these entries when DRIFT-011 is repaired at the source.
+// Temporary render-only compatibility for a stale canonical link. Remove this entry when the
+// source document points at the hashing target directly.
 const REPO_LINK_REDIRECTS = new Map([
   [
     "toolchain/Sources/LemmaSwiftCompiler/Hashing/SourceDigest.swift",

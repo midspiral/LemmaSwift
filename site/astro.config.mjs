@@ -72,7 +72,6 @@ export default defineConfig({
             { label: "Toolchain architecture", link: "/codebase-map/" },
             { label: "Generation roadmap", link: "/generation/" },
             { label: "Talk Timer findings", link: "/case-studies/talk-timer/" },
-            { label: "Documentation drift audit", link: "/project/documentation-drift/" },
           ],
         },
       ],

@@ -209,13 +209,17 @@ scripts/       what CI runs
 
 Dafny 4.11.0, pinned and enforced: the generated `dfyconfig.toml` refuses any other version, and
 CI asserts `dafny --version`, because a proof that verified under a different prover is not
-evidence about this one.
+evidence about this one. `scripts/install-dafny.sh <directory>` installs the supported release
+from an official archive, verifies its SHA-256 digest, and selects the bundled Z3 4.14.1 used by
+CI.
 
-A Swift 6 toolchain. The package declares `swift-tools-version: 6.1`, Swift language mode 6, and
-swift-syntax `601.0.1` (the Swift 6.1 parser line); no exact compiler or runtime version is
-enforced by the package or the CLI. One profile is sensitive to the host: `grapheme` is faithful
-to the Unicode versions its segmentation tables carry (16.0.0 and 17.0.0), and the test suite
-checks that the host Swift's `Character` segmentation matches one of them. On Swift 6.3.3 that
-check fails — the host matches neither — so `grapheme` proofs made there are claims about a
-runtime in the carried range, not about that host. See
-[DESIGN_SWIFT_STRINGS.md §12](DESIGN_SWIFT_STRINGS.md).
+CI exercises Swift 6.1.2 and the proof pipeline on macOS and x86-64 Linux; the example iOS
+application is built on macOS. The package itself declares `swift-tools-version: 6.1`, Swift
+language mode 6, and swift-syntax `601.0.1` (the Swift 6.1 parser line); no exact compiler or
+runtime version is enforced by the package or the CLI.
+
+One profile is sensitive to the host: `grapheme` is faithful to the Unicode versions its
+segmentation tables carry (16.0.0 and 17.0.0), and the test suite checks that the host Swift's
+`Character` segmentation matches one of them. On Swift 6.3.3 that check fails — the host matches
+neither — so `grapheme` proofs made there are claims about a runtime in the carried range, not
+about that host. See [DESIGN_SWIFT_STRINGS.md §12](DESIGN_SWIFT_STRINGS.md).
