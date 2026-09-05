@@ -383,6 +383,11 @@ struct DafnyFunctionPrinter {
         description: "an assignment", span: assignmentSpan
       )
 
+    case .sequenceAssignment(_, _, _, let assignmentSpan):
+      throw DafnyBackendError.unsupportedStatement(
+        description: "an array element assignment", span: assignmentSpan
+      )
+
     case .sequenceAppend(_, _, let appendSpan):
       throw DafnyBackendError.unsupportedStatement(
         description: "an array append", span: appendSpan

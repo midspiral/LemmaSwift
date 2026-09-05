@@ -67,7 +67,7 @@ public enum TypedDeclaration: Codable, Equatable, Sendable {
 /// Every declaration one resolution run produced. Source files are sorted by path so a
 /// multi-file module has a deterministic file order; declarations retain source order within it.
 public struct TypedModule: Codable, Equatable, Sendable {
-  public static let schemaVersion = 14
+  public static let schemaVersion = 15
 
   public let schemaVersion: Int
   public let name: String
@@ -245,6 +245,11 @@ public enum TypedProofStep: String, Codable, Equatable, Sendable {
 public indirect enum TypedStatement: Codable, Equatable, Sendable {
   case local(TypedLocalDeclaration)
   case assignment(name: String, value: TypedExpression, span: SourceSpan)
+  /// Swift's value-semantic `array[index] = value`, restricted to a mutable local sequence.
+  /// The index stays explicit so the backend can preserve Swift's out-of-bounds trap as a proof
+  /// obligation before replacing the element in Dafny's immutable sequence value.
+  case sequenceAssignment(
+    name: String, index: TypedExpression, value: TypedExpression, span: SourceSpan)
   /// Swift's value-semantic `Array.append(_:)`, restricted to a mutable local sequence. Keeping
   /// it as a statement prevents a mutating operation from being mistaken for a pure call.
   case sequenceAppend(name: String, value: TypedExpression, span: SourceSpan)
@@ -319,7 +324,8 @@ extension TypedStatement {
   var span: SourceSpan {
     switch self {
     case .local(let local): local.span
-    case .assignment(_, _, let span), .sequenceAppend(_, _, let span),
+    case .assignment(_, _, let span), .sequenceAssignment(_, _, _, let span),
+      .sequenceAppend(_, _, let span),
       .setInsert(_, _, let span), .setRemove(_, _, let span),
       .dictionaryAssignment(_, _, _, let span),
       .ifElse(_, _, _, let span), .return(_, let span),

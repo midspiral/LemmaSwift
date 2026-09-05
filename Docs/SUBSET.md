@@ -95,6 +95,15 @@ recursive value, but recursively retains restrictions unrelated to overflow, suc
 Self-recursive and mutually recursive structs may be split across Swift files in one configured
 module.
 
+### Array replacement is value reassignment
+
+`array[index] = value` is admitted when `array` is a mutable plain local. The index must be an
+`Int`, the value must have the array's element type, and LemmaSwift emits the range obligation
+`0 <= index < array.count` before rebinding the local to Dafny's immutable sequence update
+`array := array[index := value]`. This preserves Swift `Array` value semantics: aliases and input
+parameters are not modified. Assignment through a property path or a nested subscript remains
+outside the subset because it needs writeback to an owning value.
+
 ### Sets and dictionaries ride Dafny's native collections
 
 Swift's `Set` and `Dictionary` are value types, and so are Dafny's `set` and `map` — so the
@@ -251,7 +260,7 @@ fits Swift's `Int`. String ordering and `String.Index` remain outside in every p
 | early `return`, `guard` | `throw`, `try` |
 | `while`, with `//@ invariant` and `//@ decreases` | |
 | `for x in a..<b`, `for x in a...b`, `for x in sequence`, and `for c in string` under `grapheme` | `for` over a set or dictionary; `for` over anything else |
-| `array.append(value)`, `set.insert(x)`/`set.remove(x)`, `dict[k] = v`, and `dict[k] = nil` on a mutable local | collection mutation through a property path; other array mutation |
+| `array.append(value)`, `array[index] = value`, `set.insert(x)`/`set.remove(x)`, `dict[k] = v`, and `dict[k] = nil` on a mutable plain local | collection mutation through a property path or nested subscript; other array mutation |
 
 An `else if` chain is refused rather than lowered, because the `else` of one `if` would have to
 carry another `if` as an expression. Write the same control flow either as consecutive `if`

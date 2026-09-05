@@ -1,7 +1,7 @@
-// Collections Stage 1 (LS-09): Swift's value-semantic Set and Dictionary on Dafny's native
-// set and map. These pin, with real Dafny under the strict no-warnings policy, the mappings
-// the design claims: literals, membership, count, emptiness, keys, lookup-as-Option, and the
-// three mutation statements as value reassignment — plus the boundaries that keep the model
+// Swift's value-semantic Array replacement, Set, and Dictionary on Dafny's native sequence, set,
+// and map. These pin, with real Dafny under the strict no-warnings policy, the mappings the design
+// claims: literals, membership, count, emptiness, keys, lookup-as-Option, and mutation statements
+// as value reassignment — plus the boundaries that keep the model
 // sound: hashable-modeled elements only, decidably distinct literal keys, and the swiftChecked
 // count obligations.
 
@@ -133,6 +133,83 @@ func keysMembershipChainsThroughContains() throws {
   #expect(result.succeeded, "\(result.stdout)")
 }
 
+// MARK: - Array replacement
+
+@Test
+func arrayElementAssignmentProvesReplacementAndFrame() throws {
+  let dafny = try emitDafny(
+    """
+    //@ verify
+    //@ requires 0 <= index && index < values.length
+    //@ ensures \\result.length == values.length
+    //@ ensures \\result[index] == replacement
+    //@ ensures forall(i, 0 <= i && i < values.length && i != index ==> \\result[i] == values[i])
+    public func replacing(_ values: [Int], _ index: Int, _ replacement: Int) -> [Int] {
+      var result = values
+      result[index] = replacement
+      return result
+    }
+
+    //@ verify
+    //@ requires 0 <= index && index < values.length
+    //@ ensures \\result.length == values.length
+    //@ ensures \\result[index] == nil
+    public func clearing(_ values: [Int?], _ index: Int) -> [Int?] {
+      var result = values
+      result[index] = nil
+      return result
+    }
+    """
+  )
+  #expect(dafny.contains("assert 0 <= index < |result|;"))
+  #expect(dafny.contains("result := result[index := replacement];"))
+  let result = try verifyWithDafny(dafny)
+  #expect(result.succeeded, "\(result.stdout)")
+}
+
+@Test
+func arrayElementAssignmentKeepsBoundsAsATrapObligation() throws {
+  let dafny = try emitDafny(
+    """
+    //@ verify
+    //@ requires index == values.length
+    public func trapping(_ values: [Int], _ index: Int) -> [Int] {
+      var result = values
+      result[index] = 0
+      return result
+    }
+    """
+  )
+  let result = try verifyWithDafny(dafny)
+  #expect(!result.succeeded)
+}
+
+@Test
+func swiftCheckedArrayAssignmentChecksTheValueButDoesNotGrowTheArray() throws {
+  let dafny = try emitDafny(
+    """
+    //@ verify
+    //@ requires 0 <= index && index < values.length
+    //@ requires replacement < Int.max
+    //@ ensures \\result.length == values.length
+    //@ ensures \\result[index] == replacement + 1
+    public func incrementing(
+      _ values: [Int], _ index: Int, _ replacement: Int
+    ) -> [Int] {
+      var result = values
+      result[index] = replacement + 1
+      return result
+    }
+    """,
+    integerModel: .swiftChecked
+  )
+  #expect(dafny.contains("assert 0 <= index < |result|;"))
+  #expect(dafny.contains("AddInt64(replacement, 1)"))
+  #expect(!dafny.contains("assert InInt64(|result| + 1);"))
+  let result = try verifyWithDafny(dafny)
+  #expect(result.succeeded, "\(result.stdout)")
+}
+
 // MARK: - Contracts see the same operations
 
 @Test
@@ -175,7 +252,11 @@ func unsoundCollectionShapesAreRefused() {
       "semantic.dictionary.duplicate-key"
     ),
     (
-      "func f() -> Int { var xs: [Int] = [1]; xs[0] = 2; return xs[0] }",
+      "func f() -> Int { let xs: [Int] = [1]; xs[0] = 2; return xs[0] }",
+      "semantic.collection-mutation.immutable"
+    ),
+    (
+      "func f() -> Int { var xs: Set<Int> = [1]; xs[0] = 2; return 0 }",
       "semantic.subscript-assignment.unsupported-base"
     ),
   ] {

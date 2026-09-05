@@ -517,6 +517,26 @@ exactly the proof obligation needed to rule out Swift's trapping subscript. This
 the integer model: mathematical mode omits overflow bounds, not index bounds. No `SeqIndex` or
 `SeqExtensional` helper is generated; pointwise sequence facts use Dafny's native extensionality.
 
+### Element replacement
+
+For a mutable plain local, Swift's value-semantic assignment
+
+```swift
+result[index] = value
+```
+
+becomes an explicit trap obligation followed by immutable sequence update and local rebinding:
+
+```dafny
+assert 0 <= index < |result|;
+result := result[index := value];
+```
+
+The update preserves the sequence length and every element except `index`; Dafny's native sequence
+theory proves those frame facts. The explicit assertion makes the source operation responsible for
+its own bounds proof in both integer models. Parameters, immutable locals, property paths, and
+nested subscript targets are not admitted mutation bases.
+
 ### Append and length
 
 Mathematical mode emits:
@@ -602,7 +622,7 @@ for the current immutable-struct subset; mutating and reference-identity semanti
 
 A body that can be reduced to one expression becomes a Dafny `function`. Early-return and guard
 shapes become nested `if/then/else` expressions when that preserves Swift evaluation order.
-Reassignment, append, and loops normally require a Dafny `method`, which means the declaration
+Reassignment, array replacement, append, and loops normally require a Dafny `method`, which means the declaration
 cannot be called from a specification. An explicit `//@ pure` changes that statement-shaped case
 to `function ... by method`: the generated method block retains the Swift control flow, while the
 function's logical body is a generated delegation to a separate slot function, `<name>_pure`,

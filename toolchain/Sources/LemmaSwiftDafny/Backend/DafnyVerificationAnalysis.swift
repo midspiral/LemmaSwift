@@ -38,6 +38,8 @@ extension VerificationStatement {
     case .assignment(_, let value, _), .sequenceAppend(_, let value, _),
       .setInsert(_, let value, _), .setRemove(_, let value, _):
       value.calledSymbolIDs
+    case .sequenceAssignment(_, let index, let value, _):
+      index.calledSymbolIDs.union(value.calledSymbolIDs)
     case .dictionaryAssignment(_, let key, let value, _):
       key.calledSymbolIDs.union(value?.calledSymbolIDs ?? [])
     case .proofStep(_, let claim, _):
@@ -85,6 +87,8 @@ extension VerificationStatement {
     case .assignment(_, let value, _), .sequenceAppend(_, let value, _),
       .setInsert(_, let value, _), .setRemove(_, let value, _):
       value.allTypes
+    case .sequenceAssignment(_, let index, let value, _):
+      index.allTypes + value.allTypes
     case .dictionaryAssignment(_, let key, let value, _):
       key.allTypes + (value?.allTypes ?? [])
     case .proofStep(_, let claim, _): claim.allTypes

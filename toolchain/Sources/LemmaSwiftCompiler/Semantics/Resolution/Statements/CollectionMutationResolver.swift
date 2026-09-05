@@ -1,12 +1,11 @@
-// The collection mutation statements: `Set.insert`/`Set.remove` and dictionary subscript
-// assignment. All three follow `append`'s discipline — a mutable plain local receiver, value
-// semantics, statement position only — so a mutating operation can never be mistaken for a
-// pure call, and no property-path writeback has to be modeled.
+// The collection mutation statements: array/dictionary subscript assignment and
+// `Set.insert`/`Set.remove`. They follow `append`'s discipline — a mutable plain local receiver,
+// value semantics, statement position only — so a mutating operation can never be mistaken for
+// a pure call, and no property-path writeback has to be modeled.
 
 extension StatementResolver {
-  /// `name[index] = value`. A dictionary is the only admitted base: Swift defines assigning
-  /// nil there as key removal, which is carried as a nil typed value. An array base is refused
-  /// — element assignment needs its own bounds story — naming what would be required.
+  /// `name[index] = value`. Array replacement carries an Int index whose bounds remain a backend
+  /// proof obligation. Dictionary assignment keeps Swift's special nil-as-removal meaning.
   func resolveSubscriptAssignment(
     name: String,
     index: ParsedExpression,
@@ -17,29 +16,44 @@ extension StatementResolver {
     guard let binding = requireMutableLocal(name, operation: "indexed assignment", span: span,
       context: &context)
     else { return nil }
-    guard case .dictionary(let keyType, let valueType) = binding.type else {
+    switch binding.type {
+    case .sequence(let elementType):
+      guard
+        let typedIndex = expressions.resolveExpression(
+          index, expected: .swiftInt, context: &context),
+        types.requireType(typedIndex.type, equals: .swiftInt, span: typedIndex.span),
+        let typedValue = expressions.resolveExpression(
+          value, expected: elementType, context: &context),
+        types.requireType(typedValue.type, equals: elementType, span: typedValue.span)
+      else { return nil }
+      return .sequenceAssignment(
+        name: name, index: typedIndex, value: typedValue, span: span)
+
+    case .dictionary(let keyType, let valueType):
+      guard
+        let typedIndex = expressions.resolveExpression(index, expected: keyType, context: &context),
+        types.requireType(typedIndex.type, equals: keyType, span: typedIndex.span)
+      else { return nil }
+      if case .nilLiteral = value {
+        return .dictionaryAssignment(name: name, key: typedIndex, value: nil, span: span)
+      }
+      guard
+        let typedValue = expressions.resolveExpression(
+          value, expected: valueType, context: &context),
+        types.requireType(typedValue.type, equals: valueType, span: typedValue.span)
+      else { return nil }
+      return .dictionaryAssignment(name: name, key: typedIndex, value: typedValue, span: span)
+
+    default:
       sink.diagnostic(
         code: "semantic.subscript-assignment.unsupported-base",
         message:
-          "Indexed assignment is supported only on a mutable local dictionary; "
+          "Indexed assignment is supported only on a mutable local array or dictionary; "
           + "'\(name)' has type \(binding.type.displayName).",
         span: span
       )
       return nil
     }
-    guard
-      let typedIndex = expressions.resolveExpression(index, expected: keyType, context: &context),
-      types.requireType(typedIndex.type, equals: keyType, span: typedIndex.span)
-    else { return nil }
-    if case .nilLiteral = value {
-      return .dictionaryAssignment(name: name, key: typedIndex, value: nil, span: span)
-    }
-    guard
-      let typedValue = expressions.resolveExpression(
-        value, expected: valueType, context: &context),
-      types.requireType(typedValue.type, equals: valueType, span: typedValue.span)
-    else { return nil }
-    return .dictionaryAssignment(name: name, key: typedIndex, value: typedValue, span: span)
   }
 
   /// `name.insert(x)` / `name.remove(x)` on a mutable local set. The discarded Swift results

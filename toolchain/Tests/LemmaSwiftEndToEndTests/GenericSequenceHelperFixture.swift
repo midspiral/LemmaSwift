@@ -9,19 +9,8 @@ let genericSequenceHelperSource = """
   public func setAt<Element>(
     _ values: [Element], _ target: Int, _ replacement: Element
   ) -> [Element] {
-    var result: [Element] = []
-    var index = 0
-    //@ invariant 0 <= index && index <= values.length
-    //@ invariant result.length == index
-    //@ decreases values.length - index
-    while index < values.count {
-      if index == target {
-        result.append(replacement)
-      } else {
-        result.append(values[index])
-      }
-      index = index + 1
-    }
+    var result = values
+    result[target] = replacement
     return result
   }
 
@@ -50,25 +39,13 @@ let genericSequenceHelperSource = """
 
 func fillGenericSequenceHelperProofSlots(_ generated: String) -> String {
   // The logical definitions are added as the bodies of the generated `_pure` slot functions,
-  // anchored on the companion lemma each slot precedes; the equivalence invariants are added
-  // inside the by-method loops. All four edits are pure additions.
+  // anchored on the companion lemma each slot precedes; the remove-at equivalence invariant is
+  // added inside its by-method loop. All edits are pure additions.
   generated
     .replacingOccurrences(
       of: "\n\n  lemma setAt_ensures",
-      with: "\n  {\n    values[..target] + [replacement] + values[target + 1..]\n  }"
+      with: "\n  {\n    values[target := replacement]\n  }"
         + "\n\n  lemma setAt_ensures"
-    )
-    .replacingOccurrences(
-      of: """
-              invariant (|result| == index)
-              decreases (|values| - index)
-        """,
-      with: """
-              invariant (|result| == index)
-              invariant (index <= target ==> result == values[..index])
-              invariant (index > target ==> result == values[..target] + [replacement] + values[target + 1..index])
-              decreases (|values| - index)
-        """
     )
     .replacingOccurrences(
       of: "\n\n  lemma removeAt_ensures",

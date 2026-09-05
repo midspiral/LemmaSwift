@@ -167,8 +167,8 @@ public indirect enum ParsedStatement: Codable, Equatable, Sendable {
   )
   case assignment(name: String, value: ParsedExpression, span: SourceSpan)
   /// `base[index] = value` on a local binding. The subset's one keyed-write statement: the
-  /// resolver decides which base types admit it (a dictionary today), and `value` may be the
-  /// nil literal, which Swift defines as key removal.
+  /// resolver decides which base types admit it (arrays and dictionaries), and a dictionary
+  /// `value` may be the nil literal, which Swift defines as key removal.
   case subscriptAssignment(
     name: String, index: ParsedExpression, value: ParsedExpression, span: SourceSpan)
   /// An `assert` or `assume` written above a statement. Both are proof steps rather than program

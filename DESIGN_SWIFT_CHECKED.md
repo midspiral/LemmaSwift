@@ -114,6 +114,7 @@ subtraction.
 | `&` | fixed-width bit-vector helper |
 | `<<` | fixed-width helper, currently restricted to `0 <= amount < bitWidth` |
 | `array[index]` | native `sequence[index]`, whose Dafny well-formedness check proves the bounds |
+| `array[index] = value` | explicit bounds assertion followed by native `sequence := sequence[index := value]`; length is unchanged |
 | `array.append(value)` | native concatenation preceded by an assertion that the new count fits |
 | closed range construction | explicit `lower <= upper` assertion |
 
