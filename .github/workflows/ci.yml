@@ -1,9 +1,17 @@
 name: CI
 
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   verify:
@@ -54,7 +62,16 @@ jobs:
         run: ./scripts/swift-toolchain-build.sh
 
       - name: Test Swift toolchain
+        if: runner.os == 'macOS'
         run: ./scripts/swift-toolchain-test.sh
+
+      # The exhaustive end-to-end target starts Dafny once per fixture. macOS runs that complete
+      # matrix; Linux gets every other test target here and exercises the real prover against all
+      # checked-in workspaces below. This keeps cross-platform coverage without dozens of cold
+      # .NET process launches on the smaller Linux runner.
+      - name: Test Swift components
+        if: runner.os == 'Linux'
+        run: ./scripts/swift-toolchain-test.sh --skip LemmaSwiftEndToEndTests
 
       - name: Build verifier examples
         run: ./scripts/swift-examples-build.sh
