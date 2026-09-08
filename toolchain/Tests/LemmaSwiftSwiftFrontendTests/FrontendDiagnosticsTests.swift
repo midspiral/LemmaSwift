@@ -79,7 +79,7 @@ func identifiesExplicitGenericSpecializationAsTheUnsupportedFeature() throws {
 }
 
 @Test
-func rejectsLoopDirectivesThatGovernNoLoop() {
+func rejectsLoopDirectivesThatGovernNoLoop() throws {
   let source = #"""
     //@ contract Identity.
     //@ pure
@@ -104,7 +104,7 @@ func rejectsLoopDirectivesThatGovernNoLoop() {
   #expect(file.diagnostics.isEmpty)
 
   let resolved = SemanticResolver(defaultModuleName: "Core")
-    .resolve(RawExtractionBundle(files: [file]))
+    .resolve(RawExtractionBundle(files: [try compilerBound(file, source: source)]))
   #expect(resolved.diagnostics.contains { $0.code == "semantic.body.directive-without-loop" })
 }
 
@@ -132,7 +132,7 @@ func rejectsStatementOnlyDirectivesAboveADeclaration() {
 }
 
 @Test
-func rejectsDeclarationDirectivesInTheMiddleOfABody() {
+func rejectsDeclarationDirectivesInTheMiddleOfABody() throws {
   let source = #"""
     //@ verify
     func identity(_ value: Int) -> Int {
@@ -150,7 +150,7 @@ func rejectsDeclarationDirectivesInTheMiddleOfABody() {
   #expect(file.diagnostics.isEmpty)
 
   let resolved = SemanticResolver(defaultModuleName: "Core")
-    .resolve(RawExtractionBundle(files: [file]))
+    .resolve(RawExtractionBundle(files: [try compilerBound(file, source: source)]))
   #expect(
     resolved.diagnostics.contains {
       $0.code == "semantic.body.declaration-directive-mid-body"

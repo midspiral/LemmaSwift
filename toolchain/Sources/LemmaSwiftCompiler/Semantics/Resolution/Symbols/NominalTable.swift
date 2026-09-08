@@ -44,33 +44,12 @@ struct NominalType: Sendable {
 }
 
 final class NominalTable: @unchecked Sendable {
-  private var byQualifiedName: [String: NominalType] = [:]
   private var bySymbolID: [String: NominalType] = [:]
 
   func register(_ types: [NominalType]) {
     for type in types {
-      byQualifiedName[type.qualifiedName] = type
       bySymbolID[type.symbolID] = type
     }
-  }
-
-  /// Accepts the qualified spelling and the bare name, so `Point` resolves inside the module that
-  /// declares it. Ambiguity is refused rather than guessed, as it is for callables.
-  func lookup(_ name: String) -> NominalType? {
-    if let exact = byQualifiedName[name] { return exact }
-    let suffix = "." + name
-    let matches = byQualifiedName.values.filter { $0.qualifiedName.hasSuffix(suffix) }
-    return matches.count == 1 ? matches[0] : nil
-  }
-
-  func lookupExact(_ qualifiedName: String) -> NominalType? {
-    byQualifiedName[qualifiedName]
-  }
-
-  /// The qualified name a symbol ID stands for, so a receiver's type can be turned back into the
-  /// prefix its methods are declared under.
-  func qualifiedName(of symbolID: String) -> String? {
-    bySymbolID[symbolID]?.qualifiedName
   }
 
   func type(of symbolID: String) -> NominalType? {

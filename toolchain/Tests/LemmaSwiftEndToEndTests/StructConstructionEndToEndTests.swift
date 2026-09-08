@@ -13,7 +13,7 @@ import LemmaSwiftSwiftFrontend
 import Testing
 
 func structConstructionPipeline(_ source: String) -> SemanticResolutionResult {
-  let raw = SwiftSourceFrontend().parse(
+  let raw = parseBoundSource(
     source: source,
     sourcePath: "Span.swift",
     moduleName: "Core"
@@ -25,13 +25,18 @@ func structConstructionPipeline(_ source: String) -> SemanticResolutionResult {
 func expectConstruction(
   _ source: String,
   refused: Bool,
+  diagnosticCode: String = "semantic.constructor.custom-initializer",
   sourceLocation: Testing.SourceLocation = #_sourceLocation
 ) {
   let result = structConstructionPipeline(source)
-  #expect(result.succeeded == !refused, sourceLocation: sourceLocation)
   #expect(
-    result.diagnostics.contains { $0.code == "semantic.constructor.custom-initializer" }
+    result.succeeded == !refused,
+    Comment(rawValue: "\(result.diagnostics.map { "\($0.code): \($0.message)" })"),
+    sourceLocation: sourceLocation)
+  #expect(
+    result.diagnostics.contains { $0.code == diagnosticCode }
       == refused,
+    Comment(rawValue: "\(result.diagnostics.map { "\($0.code): \($0.message)" })"),
     sourceLocation: sourceLocation
   )
 }
@@ -222,9 +227,9 @@ func initializerWithExtraStatementIsRefused() {
 }
 
 @Test
-func bodyInitializerWithOtherLabelsIsRefused() {
-  // The declared initializer suppresses the synthesized memberwise one without replacing its
-  // signature, so the memberwise-shaped call has no owner at all.
+func bodyInitializerWithOtherLabelsHasNoCompilerSelectedConstructor() {
+  // This is not valid Swift: the declared initializer suppresses the synthesized memberwise one,
+  // so SourceKit deliberately supplies no callable target for the invalid call.
   expectConstruction(
     """
     public struct Span {
@@ -239,14 +244,14 @@ func bodyInitializerWithOtherLabelsIsRefused() {
 
     \(constructingFunction)
     """,
-    refused: true
+    refused: true,
+    diagnosticCode: "semantic.call.unknown"
   )
 }
 
 @Test
-func extensionInitializerWithMemberwiseLabelsAndConstantBodyIsRefused() {
-  // The hazard shape: memberwise labels, but the body discards its arguments. Refused on what
-  // the body does, not on where the initializer is declared.
+func compilerRejectsAnExtensionRedeclarationOfTheSynthesizedInitializer() {
+  // Swift rejects this redeclaration as ambiguous, so there is no compiler-selected call target.
   expectConstruction(
     """
     public struct Span {
@@ -263,14 +268,15 @@ func extensionInitializerWithMemberwiseLabelsAndConstantBodyIsRefused() {
 
     \(constructingFunction)
     """,
-    refused: true
+    refused: true,
+    diagnosticCode: "semantic.call.unknown"
   )
 }
 
 @Test
-func failableMemberwiseInitializerIsRefused() {
-  // `init?` produces Span?, not Span; the memberwise-shaped call no longer means the datatype
-  // constructor even when the body is plain assignment.
+func failableInitializerCannotSatisfyANonoptionalCall() {
+  // `init?` produces Span?, so Swift rejects returning this call as a nonoptional Span and
+  // SourceKit supplies no callable binding for LemmaSwift to reinterpret.
   expectConstruction(
     """
     public struct Span {
@@ -285,13 +291,14 @@ func failableMemberwiseInitializerIsRefused() {
 
     \(constructingFunction)
     """,
-    refused: true
+    refused: true,
+    diagnosticCode: "semantic.call.unknown"
   )
 }
 
 @Test
 func memberwiseBodyInitializerEmitsTheDatatypeConstructor() throws {
-  let raw = SwiftSourceFrontend().parse(
+  let raw = parseBoundSource(
     source: """
       public struct Span {
         public let start: Int

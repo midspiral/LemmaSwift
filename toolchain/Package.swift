@@ -10,6 +10,7 @@ let package = Package(
     .library(name: "LemmaSwiftHashing", targets: ["LemmaSwiftHashing"]),
     .library(name: "LemmaSwiftUnicode", targets: ["LemmaSwiftUnicode"]),
     .library(name: "LemmaSwiftSwiftFrontend", targets: ["LemmaSwiftSwiftFrontend"]),
+    .library(name: "LemmaSwiftSourceKit", targets: ["LemmaSwiftSourceKit"]),
     .library(name: "LemmaSwiftDafny", targets: ["LemmaSwiftDafny"]),
     .library(name: "LemmaSwiftWorkspace", targets: ["LemmaSwiftWorkspace"]),
     .executable(name: "lemmaswift", targets: ["LemmaSwiftCLI"]),
@@ -22,6 +23,10 @@ let package = Package(
     .package(
       url: "https://github.com/apple/swift-crypto.git",
       exact: "3.15.1"
+    ),
+    .package(
+      url: "https://github.com/jpsim/SourceKitten.git",
+      exact: "0.38.0"
     ),
   ],
   targets: [
@@ -44,6 +49,13 @@ let package = Package(
       ]
     ),
     .target(
+      name: "LemmaSwiftSourceKit",
+      dependencies: [
+        "LemmaSwiftCompiler",
+        .product(name: "SourceKittenFramework", package: "SourceKitten"),
+      ]
+    ),
+    .target(
       name: "LemmaSwiftDafny",
       dependencies: ["LemmaSwiftCompiler", "LemmaSwiftUnicode"]
     ),
@@ -57,6 +69,7 @@ let package = Package(
         "LemmaSwiftCompiler",
         "LemmaSwiftDafny",
         "LemmaSwiftSwiftFrontend",
+        "LemmaSwiftSourceKit",
         "LemmaSwiftWorkspace",
       ]
     ),
@@ -75,7 +88,15 @@ let package = Package(
     ),
     .testTarget(
       name: "LemmaSwiftSwiftFrontendTests",
-      dependencies: ["LemmaSwiftCompiler", "LemmaSwiftSwiftFrontend"]
+      dependencies: ["LemmaSwiftCompiler", "LemmaSwiftSourceKit", "LemmaSwiftSwiftFrontend"]
+    ),
+    .testTarget(
+      name: "LemmaSwiftSourceKitTests",
+      dependencies: [
+        "LemmaSwiftCompiler",
+        "LemmaSwiftSourceKit",
+        "LemmaSwiftSwiftFrontend",
+      ]
     ),
     .testTarget(
       name: "LemmaSwiftDafnyTests",
@@ -92,6 +113,7 @@ let package = Package(
         "LemmaSwiftCompiler",
         "LemmaSwiftDafny",
         "LemmaSwiftSwiftFrontend",
+        "LemmaSwiftSourceKit",
         "LemmaSwiftUnicode",
         "LemmaSwiftWorkspace",
       ]

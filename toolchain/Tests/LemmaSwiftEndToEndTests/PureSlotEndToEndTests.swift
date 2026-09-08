@@ -37,7 +37,7 @@ private let sumToSource = """
   """
 
 private func emitDafny(_ source: String) throws -> String {
-  let raw = SwiftSourceFrontend().parse(
+  let raw = parseBoundSource(
     source: source, sourcePath: "Slot.swift", moduleName: "Core")
   let result = SemanticResolver(defaultModuleName: "Core")
     .resolve(RawExtractionBundle(files: [raw]))

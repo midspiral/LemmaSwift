@@ -3,7 +3,7 @@ import LemmaSwiftSwiftFrontend
 import Testing
 
 private func resolveEnumDeclarations(_ source: String) -> SemanticResolutionResult {
-  let raw = SwiftSourceFrontend().parse(
+  let raw = parseBoundSource(
     source: source,
     sourcePath: "EnumDeclaration.swift",
     moduleName: "Core"

@@ -8,7 +8,7 @@ func genericPipeline(
   integerModel: VerificationIntegerModel = .mathematical,
   moduleName: String = "Core"
 ) -> (resolution: SemanticResolutionResult, dafny: String?) {
-  let raw = SwiftSourceFrontend().parse(
+  let raw = parseBoundSource(
     source: source,
     sourcePath: "Generic.swift",
     moduleName: moduleName

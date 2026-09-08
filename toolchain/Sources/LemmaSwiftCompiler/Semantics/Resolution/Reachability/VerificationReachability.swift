@@ -9,13 +9,13 @@ struct VerificationReachability {
     let declaration: RawDeclaration
   }
 
-  private let rawBundle: RawExtractionBundle
+  let rawBundle: RawExtractionBundle
   private let declarations: [LocatedDeclaration]
-  private let declarationNamespace: RawDeclarationNamespace
+  private let names: CompilerNameResolver
 
   init(rawBundle: RawExtractionBundle) {
     self.rawBundle = rawBundle
-    self.declarationNamespace = RawDeclarationNamespace(in: rawBundle)
+    self.names = CompilerNameResolver(in: rawBundle)
     self.declarations = rawBundle.files.enumerated().flatMap { fileIndex, file in
       file.declarations.enumerated().map { declarationIndex, declaration in
         LocatedDeclaration(
@@ -27,39 +27,13 @@ struct VerificationReachability {
     }
   }
 
-  /// The files are deliberately not pruned. Their paths and hashes describe the complete Swift
-  /// module that produced the proof even when most files contain no verification declaration.
-  func filteredBundle() -> RawExtractionBundle {
-    let included = reachableDeclarationIndices()
-    let files = rawBundle.files.enumerated().map { fileIndex, file in
-      RawSourceFile(
-        generatorVersion: file.generatorVersion,
-        specificationLanguageVersion: file.specificationLanguageVersion,
-        moduleName: file.moduleName,
-        sourcePath: file.sourcePath,
-        sourceHash: file.sourceHash,
-        hasPotentialDeclarationMacros: file.hasPotentialDeclarationMacros,
-        imports: file.imports,
-        declarations: file.declarations.enumerated().compactMap { declarationIndex, declaration in
-          included.contains(locationKey(fileIndex, declarationIndex)) ? declaration : nil
-        },
-        diagnostics: file.diagnostics
-      )
-    }
-    return RawExtractionBundle(files: files)
-  }
-
   /// Selected callables are roots. Trusted callables join the compilation only when a reachable
   /// body or specification calls them. Structs and enums join when a reachable signature, local
   /// type, or constructor names them; their complete shape is then followed transitively.
-  private func reachableDeclarationIndices() -> Set<Int> {
+  func reachableDeclarationIndices() -> Set<Int> {
     let callableCandidates = declarations.filter {
       $0.declaration.selection == .selected || $0.declaration.selection == .external
     }
-    let nominalTypes = declarations.filter {
-      $0.declaration.kind == .structure || $0.declaration.kind == .enumeration
-    }.filter { !$0.declaration.isConditionallyCompiled }
-
     var included: Set<Int> = []
     var worklist: [Int] = []
 
@@ -69,6 +43,15 @@ struct VerificationReachability {
     }
 
     func includeNominal(_ located: LocatedDeclaration) {
+      if located.declaration.kind == .enumeration,
+        !declarations.contains(where: {
+          $0.declaration.kind == .enumCase
+            && $0.declaration.parentSymbolID == located.declaration.symbolID
+        })
+      {
+        // An empty enum used only as a static namespace has no verification value to model.
+        return
+      }
       let index = locationKey(located.fileIndex, located.declarationIndex)
       guard included.insert(index).inserted else { return }
 
@@ -99,8 +82,61 @@ struct VerificationReachability {
       }
     }
 
+    func includeTarget(_ target: RawDeclaration) {
+      guard let located = declarations.first(where: { $0.declaration.symbolID == target.symbolID })
+      else { return }
+      if target.kind == .structure || target.kind == .enumeration {
+        includeNominal(located)
+        return
+      }
+      if target.kind == .enumCase,
+        let ownerID = target.parentSymbolID,
+        let owner = declarations.first(where: { $0.declaration.symbolID == ownerID })
+      {
+        includeNominal(owner)
+        return
+      }
+      if target.kind == .initializer,
+        let ownerDeclaration = names.nominalDeclaration(owning: target),
+        let owner = declarations.first(where: {
+          $0.declaration.symbolID == ownerDeclaration.symbolID
+        })
+      {
+        includeNominal(owner)
+        return
+      }
+      if target.kind == .storedProperty,
+        let ownerDeclaration = names.nominalDeclaration(owning: target),
+        let owner = declarations.first(where: {
+          $0.declaration.symbolID == ownerDeclaration.symbolID
+        })
+      {
+        includeNominal(owner)
+        return
+      }
+      if carriesReceiver(target),
+        let ownerDeclaration = names.nominalDeclaration(owning: target),
+        let owner = declarations.first(where: {
+          $0.declaration.symbolID == ownerDeclaration.symbolID
+        })
+      {
+        includeNominal(owner)
+      }
+      if target.selection == .external || target.selection == .selected {
+        include(locationKey(located.fileIndex, located.declarationIndex))
+      }
+    }
+
     for root in callableCandidates where root.declaration.selection == .selected {
       include(locationKey(root.fileIndex, root.declarationIndex))
+      if carriesReceiver(root.declaration),
+        let ownerDeclaration = names.nominalDeclaration(owning: root.declaration),
+        let owner = declarations.first(where: {
+          $0.declaration.symbolID == ownerDeclaration.symbolID
+        })
+      {
+        includeNominal(owner)
+      }
     }
 
     var cursor = 0
@@ -110,51 +146,23 @@ struct VerificationReachability {
       guard let located = declaration(at: index) else { continue }
       let declaration = located.declaration
 
-      var references = VerificationReferenceCollector.references(in: declaration)
-      if carriesReceiver(declaration) {
-        references.typeNames.insert(ownerName(of: declaration.qualifiedName))
+      for symbolID in names.referencedSymbolIDs(in: declaration.span).sorted() {
+        if let target = names.declaration(symbolID: symbolID) { includeTarget(target) }
       }
 
-      for name in references.callableNames.sorted() {
-        if let target = declarationNamespace.lexicalTarget(
-          for: name,
-          from: declaration.symbolID
-        ) {
-          for match in callableCandidates
-          where match.declaration.qualifiedName == target
-            && match.declaration.selection == .external
-          {
-            include(locationKey(match.fileIndex, match.declarationIndex))
-          }
-          // Calls can also be structural construction or enum-case construction. The complete
-          // Raw namespace settles the lexical type before its shape becomes reachable.
-          for match in nominalTypes where match.declaration.qualifiedName == target {
-            includeNominal(match)
-          }
-          if references.potentialEnumConstructors.contains(where: {
-            $0.callableName == name
-          }),
-            declarations.contains(where: {
-              $0.declaration.kind == .enumCase && $0.declaration.qualifiedName == target
-            })
-          {
-            let owner = ownerName(of: target)
-            for match in nominalTypes
-            where match.declaration.qualifiedName == owner
-              && match.declaration.kind == .enumeration
-            {
-              includeNominal(match)
-            }
-          }
+      let references = VerificationReferenceCollector.references(in: declaration)
+      for name in references.specificationCallableNames.sorted() {
+        if let target = names.specificationDeclaration(
+          named: name, from: declaration.symbolID)
+        {
+          includeTarget(target)
         }
       }
-      for name in references.typeNames.sorted() {
-        guard
-          let target = declarationNamespace.lexicalTypeTarget(
-            for: name, from: declaration.symbolID)
-        else { continue }
-        for match in nominalTypes where match.declaration.qualifiedName == target {
-          includeNominal(match)
+      for name in references.specificationTypeNames.sorted() {
+        if let target = names.specificationDeclaration(
+          named: name, from: declaration.symbolID, typeOnly: true)
+        {
+          includeTarget(target)
         }
       }
     }
@@ -166,10 +174,6 @@ struct VerificationReachability {
     declaration.kind == .instanceMethod
       || (declaration.kind == .computedProperty
         && declaration.callableSignature?.effects.isStatic == false)
-  }
-
-  private func ownerName(of qualifiedName: String) -> String {
-    qualifiedName.split(separator: ".").dropLast().joined(separator: ".")
   }
 
   /// The declarations array is flattened once in stable file/declaration order. This reversible

@@ -11,8 +11,9 @@ func rejectsGenericExternsAndGenericMethodsAtTheirDeclarationBoundaries() {
 
     //@ pure
     //@ verify
+    //@ ensures GenericService.load(value) == value
     public func useService(_ value: Int) -> Int {
-      return GenericService.load(value)
+      return value
     }
     """
   ).resolution

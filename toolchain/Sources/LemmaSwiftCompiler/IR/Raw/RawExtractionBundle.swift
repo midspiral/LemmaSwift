@@ -19,7 +19,9 @@ public struct RawSourceFile: Codable, Equatable, Sendable {
   /// v8 adds the conditional expression `condition ? thenValue : elseValue` to lowered bodies
   /// and to the specification dialect, and carries explicit enum-case raw-value expressions.
   /// v9 records whether unexpanded syntax could generate declarations or replace a body.
-  public static let schemaVersion = 10
+  /// v10 adds set/dictionary types and subscript-assignment statements.
+  /// v11 carries SourceKit declaration identities and reference targets.
+  public static let schemaVersion = 11
 
   public let schemaVersion: Int
   public let generatorVersion: String
@@ -33,6 +35,8 @@ public struct RawSourceFile: Codable, Equatable, Sendable {
   public let hasPotentialDeclarationMacros: Bool
   public let imports: [RawImport]
   public let declarations: [RawDeclaration]
+  /// Nil means this file came from syntax-only extraction and cannot be semantically resolved.
+  public let compilerBindings: RawCompilerBindings?
   public let diagnostics: [CompilerDiagnostic]
 
   public init(
@@ -44,6 +48,7 @@ public struct RawSourceFile: Codable, Equatable, Sendable {
     hasPotentialDeclarationMacros: Bool = false,
     imports: [RawImport],
     declarations: [RawDeclaration],
+    compilerBindings: RawCompilerBindings? = nil,
     diagnostics: [CompilerDiagnostic]
   ) {
     schemaVersion = Self.schemaVersion
@@ -55,6 +60,7 @@ public struct RawSourceFile: Codable, Equatable, Sendable {
     self.hasPotentialDeclarationMacros = hasPotentialDeclarationMacros
     self.imports = imports
     self.declarations = declarations
+    self.compilerBindings = compilerBindings
     self.diagnostics = diagnostics
   }
 

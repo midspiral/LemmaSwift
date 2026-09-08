@@ -11,7 +11,7 @@ import Testing
 
 private func resolve(_ source: String, path: String = "Located.swift") -> SemanticResolutionResult
 {
-  let raw = SwiftSourceFrontend().parse(source: source, sourcePath: path, moduleName: "Core")
+  let raw = parseBoundSource(source: source, sourcePath: path, moduleName: "Core")
   return SemanticResolver(defaultModuleName: "Core")
     .resolve(RawExtractionBundle(files: [raw]))
 }

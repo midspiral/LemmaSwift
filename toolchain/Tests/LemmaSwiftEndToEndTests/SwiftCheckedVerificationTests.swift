@@ -13,7 +13,7 @@ private func emitSwiftDafny(
   _ source: String,
   integerModel: VerificationIntegerModel = .swiftChecked
 ) throws -> String {
-  let raw = SwiftSourceFrontend().parse(
+  let raw = parseBoundSource(
     source: source,
     sourcePath: "SwiftCheckedMatrix.swift",
     moduleName: "SwiftCheckedMatrix"

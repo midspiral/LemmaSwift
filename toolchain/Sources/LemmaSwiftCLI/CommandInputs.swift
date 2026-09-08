@@ -4,6 +4,7 @@
 
 import Foundation
 import LemmaSwiftCompiler
+import LemmaSwiftSourceKit
 import LemmaSwiftSwiftFrontend
 import LemmaSwiftWorkspace
 
@@ -34,7 +35,8 @@ struct CommandInputs {
       paths: paths,
       configuration: configuration,
       fallbackModuleName: options.moduleName,
-      frontend: SwiftSourceFrontend()
+      frontend: SwiftSourceFrontend(),
+      compilerBindings: SourceKitCompilerBindingProvider()
     )
   }
 

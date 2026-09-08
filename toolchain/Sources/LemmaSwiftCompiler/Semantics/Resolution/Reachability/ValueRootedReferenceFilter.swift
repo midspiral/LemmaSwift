@@ -24,6 +24,16 @@ enum ValueRootedReferenceFilter {
         DottedName.root(of: reference.callableName).map { !names.contains($0) } ?? true
       }
     )
+    references.specificationCallableNames = Set(
+      references.specificationCallableNames.filter { reference in
+        DottedName.root(of: reference).map { !names.contains($0) } ?? true
+      }
+    )
+    references.specificationEnumConstructors = Set(
+      references.specificationEnumConstructors.filter { reference in
+        DottedName.root(of: reference.callableName).map { !names.contains($0) } ?? true
+      }
+    )
   }
 
   private static func collectBindings(

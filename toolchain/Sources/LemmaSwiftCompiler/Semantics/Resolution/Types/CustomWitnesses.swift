@@ -7,12 +7,12 @@
 //   defaults to `Strideable` and `OptionSet`, and a local protocol's extension can supply either,
 //   so a conformance that cannot be shown witness-free is refused;
 // - a member `==`, `hash(into:)`, or `hashValue` in the type's body or in an extension of it —
-//   extensions resolved through the namespace so an alias is followed to its target, and an
+//   extensions resolved through compiler bindings so an alias is followed to its target, and an
 //   extension whose target is not local (`extension Hashable`, or a type from elsewhere) counts
 //   for every type;
 // - a `==` whose parameters name the type, declared anywhere — Swift finds operators by global
 //   lookup, so a static member of an unrelated type is a candidate too — with parameter types
-//   resolved through the namespace so an alias names the type as well; or any generic `==`.
+//   resolved through compiler bindings so an alias names the type as well; or any generic `==`.
 
 struct CustomWitnesses {
   /// Conformances known to bring no equality or hash witness of their own.
@@ -22,7 +22,7 @@ struct CustomWitnesses {
   private static let enumRawTypes: Set<String> = ["Int", "UInt8", "String"]
 
   let declarations: [RawDeclaration]
-  let namespace: RawDeclarationNamespace
+  let names: CompilerNameResolver
 
   /// Why the type's `==` may not be structural, or nil when nothing in the module could make
   /// it so.
@@ -65,8 +65,11 @@ struct CustomWitnesses {
     if witness.name == "==", let signature = witness.callableSignature {
       if !signature.genericParameters.isEmpty { return true }
       if signature.parameters.contains(where: {
-        resolvedType(named: $0.type.name ?? $0.type.spelling, from: witness.symbolID)
-          == nominal.qualifiedName
+        resolvedType(
+          named: $0.type.name ?? $0.type.spelling,
+          from: witness.symbolID,
+          span: $0.span
+        ) == nominal.symbolID
       }) {
         return true
       }
@@ -81,23 +84,41 @@ struct CustomWitnesses {
   /// nominal — or is nothing local at all, which fails closed.
   private func extends(_ declaration: RawDeclaration, _ nominal: RawDeclaration) -> Bool {
     guard declaration.kind == .extension else { return false }
-    guard let target = resolvedType(named: declaration.name, from: declaration.symbolID) else {
+    guard let target = resolvedType(
+      named: declaration.name, from: declaration.symbolID, span: declaration.span)
+    else {
       return true
     }
-    return target == nominal.qualifiedName
+    return target == nominal.symbolID
   }
 
   /// The local type a spelling names from a scope, aliases followed; nil for anything not local.
-  private func resolvedType(named spelling: String, from symbolID: String) -> String? {
+  private func resolvedType(
+    named spelling: String,
+    from symbolID: String,
+    span: SourceSpan
+  ) -> String? {
     var name = spelling
-    var scope = symbolID
+    var location = span
     for _ in 0..<8 {
-      guard let target = namespace.lexicalTypeTarget(for: name, from: scope) else { return nil }
-      guard let alias = declarations.first(where: { $0.qualifiedName == target && $0.kind == .typeAlias })
-      else { return target }
+      let target: RawDeclaration?
+      if let specification = names.specificationDeclaration(
+        named: name, from: symbolID, typeOnly: true, at: location)
+      {
+        target = specification
+      } else if case .declaration(let compilerTarget) = names.lookup(
+        at: location, purpose: .type, writtenName: name)
+      {
+        target = compilerTarget
+      } else {
+        target = nil
+      }
+      guard let target else { return nil }
+      guard target.kind == .typeAlias else { return target.symbolID }
+      let alias = target
       guard let aliased = alias.nominalSignature?.inheritedTypes.first?.name else { return nil }
       name = aliased
-      scope = alias.symbolID
+      location = alias.span
     }
     return nil
   }

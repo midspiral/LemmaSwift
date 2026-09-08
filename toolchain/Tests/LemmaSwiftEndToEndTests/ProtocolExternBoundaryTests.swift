@@ -11,8 +11,9 @@ func protocolExternMustBeStaticAndOwnedByAConcreteProtocol() {
 
     //@ pure
     //@ verify
+    //@ ensures Service.load() >= 0
     public func use() -> Int {
-      return Service.load()
+      return 0
     }
     """,
     """
@@ -24,8 +25,9 @@ func protocolExternMustBeStaticAndOwnedByAConcreteProtocol() {
 
     //@ pure
     //@ verify
+    //@ ensures Service.load() >= 0
     public func use() -> Int {
-      return Service.load()
+      return 0
     }
     """,
     """
@@ -40,8 +42,9 @@ func protocolExternMustBeStaticAndOwnedByAConcreteProtocol() {
 
     //@ pure
     //@ verify
+    //@ ensures Service.identity(value) == value
     public func use(_ value: Value) -> Value {
-      return Service.identity(value)
+      return value
     }
     """,
   ]

@@ -28,7 +28,7 @@ func rejectsGenericNamesThatCollideWithDafnyTypes() throws {
     }
     """,
   ] {
-    let raw = SwiftSourceFrontend().parse(
+    let raw = parseBoundSource(
       source: source,
       sourcePath: "Generic.swift",
       moduleName: "Core"

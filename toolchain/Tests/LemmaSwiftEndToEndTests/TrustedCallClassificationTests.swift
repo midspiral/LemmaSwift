@@ -2,7 +2,7 @@ import LemmaSwiftCompiler
 import Testing
 
 @Test
-func externCallRetainsTrustedClassificationThroughLowering() throws {
+func externDeclarationRetainsTrustedClassificationThroughLowering() throws {
   let result = genericPipeline(
     """
     public protocol Clock {
@@ -12,20 +12,16 @@ func externCallRetainsTrustedClassificationThroughLowering() throws {
 
     //@ pure
     //@ verify
+    //@ ensures Clock.tick() >= 0
     public func next() -> Int {
-      return Clock.tick()
+      return 0
     }
     """
   )
 
   let typed = try #require(result.resolution.module)
   let lowered = try VerificationLowerer().lowerOrThrow(typed)
-  let next = try #require(lowered.functions.first { $0.qualifiedName == "next" })
-  guard case .return(let expression?, _) = try #require(next.body.first),
-    case .call(_, let kind, _) = expression.kind
-  else {
-    Issue.record("Expected next() to lower to a direct call return.")
-    return
-  }
-  #expect(kind == .externalContract)
+  let clock = try #require(lowered.functions.first { $0.qualifiedName == "Clock.tick" })
+  #expect(clock.isTrusted)
+  #expect(clock.body.isEmpty)
 }

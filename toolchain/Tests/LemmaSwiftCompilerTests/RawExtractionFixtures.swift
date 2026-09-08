@@ -18,6 +18,7 @@ func sourceFile(path: String, declarations: [RawDeclaration]) -> RawSourceFile {
     sourceHash: SourceDigest.sha256(path),
     imports: [],
     declarations: declarations,
+    compilerBindings: fixtureCompilerBindings(declarations),
     diagnostics: []
   )
 }

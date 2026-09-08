@@ -3,10 +3,10 @@
 // It owns the diagnostic sink that all the collaborators below it append into.
 
 struct SemanticResolverEngine {
-  private let rawBundle: RawExtractionBundle
+  let rawBundle: RawExtractionBundle
   private let defaultModuleName: String?
-  private let sink: DiagnosticSink
-  private let namespace: RawDeclarationNamespace
+  let sink: DiagnosticSink
+  private let names: CompilerNameResolver
   private let signatureResolver: FunctionSignatureResolver
   private let functionResolver: FunctionResolver
   private let callables: CallableTable
@@ -21,18 +21,19 @@ struct SemanticResolverEngine {
   ) {
     let sink = DiagnosticSink()
     let nominals = NominalTable()
-    let namespace = RawDeclarationNamespace(in: rawBundle)
+    let names = CompilerNameResolver(in: rawBundle)
     let types = SemanticTypeResolver(
-      sink: sink, nominals: nominals, namespace: namespace, textProfile: textProfile,
+      sink: sink, nominals: nominals, names: names, textProfile: textProfile,
       boundary: HashableBoundary(bundle: rawBundle))
-    let callables = CallableTable(namespace: namespace)
+    let callables = CallableTable()
     let expressions = ExpressionResolver(
       sink: sink, types: types, callables: callables, nominals: nominals,
+      names: names,
       textProfile: textProfile)
     self.rawBundle = rawBundle
     self.defaultModuleName = defaultModuleName
     self.sink = sink
-    self.namespace = namespace
+    self.names = names
     self.callables = callables
     self.nominals = nominals
     self.structDeclarations = StructDeclarationResolver(types: types)
@@ -47,6 +48,7 @@ struct SemanticResolverEngine {
 
   func resolve() -> SemanticResolutionResult {
     validateBundleSchema()
+    validateCompilerBindings()
     appendRawDiagnostics()
     GenericMacroBoundary.diagnose(in: rawBundle, sink: sink)
     GenericImportBoundary.diagnose(in: rawBundle, sink: sink)
@@ -60,7 +62,7 @@ struct SemanticResolverEngine {
     // recursive container such as `[Node]` is a valid Swift value type even though neither type
     // can be completed if name lookup waits for the other's fields.
     nominals.register(
-      NominalDeclarationStubs.make(from: declarations, witnesses: witnesses, namespace: namespace))
+      NominalDeclarationStubs.make(from: declarations, witnesses: witnesses, names: names))
     // Completed user-defined types are registered before signatures, because a signature may
     // name one and field access needs the finished shape.
     nominals.register(
@@ -69,7 +71,6 @@ struct SemanticResolverEngine {
     )
     let signatures = signatureResolver.predeclareSelectedFunctions(
       in: verificationBundle,
-      overloadedQualifiedNames: CallableOverloadRules.overloadedQualifiedNames(in: rawBundle),
       ownerIssues: CallableOwnerRules.issues(in: rawBundle)
     )
     // Registered before any body is resolved, so a function may call one declared later in the
@@ -140,26 +141,6 @@ struct SemanticResolverEngine {
       ),
       diagnostics: orderedDiagnostics
     )
-  }
-
-  private func validateBundleSchema() {
-    guard rawBundle.schemaVersion == RawSourceFile.schemaVersion else {
-      sink.diagnostic(
-        code: "semantic.unsupported-raw-schema",
-        message:
-          "Raw IR schema v\(rawBundle.schemaVersion) is unsupported; expected v\(RawSourceFile.schemaVersion).",
-        span: nil
-      )
-      return
-    }
-    for file in rawBundle.files where file.schemaVersion != RawSourceFile.schemaVersion {
-      sink.diagnostic(
-        code: "semantic.unsupported-raw-file-schema",
-        message:
-          "Raw source '\(file.sourcePath)' uses schema v\(file.schemaVersion); expected v\(RawSourceFile.schemaVersion).",
-        span: nil
-      )
-    }
   }
 
   private func appendRawDiagnostics() {

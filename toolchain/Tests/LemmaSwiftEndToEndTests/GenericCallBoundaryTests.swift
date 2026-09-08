@@ -50,7 +50,7 @@ func rejectsSourceCallsToGenericVerifiedFunctions() {
 
 @Test
 func moduleLikeRootsNeverCanonicalizeToGenericFreeFunctions() {
-  expectUnknownGenericCall(
+  let moduleQualified = genericPipeline(
     """
     //@ pure
     //@ verify
@@ -61,7 +61,8 @@ func moduleLikeRootsNeverCanonicalizeToGenericFreeFunctions() {
     public func useIdentity(_ value: Int) -> Int { Core.identity(value) }
     """,
     moduleName: "Core"
-  )
+  ).resolution
+  #expect(Set(moduleQualified.diagnostics.map(\.code)) == ["semantic.generics.call-unsupported"])
 
   // With `-module-name Optional`, Swift resolves this spelling to its implicit Optional enum case,
   // not to the local free function. Raw must never reinterpret the root as a module qualifier.

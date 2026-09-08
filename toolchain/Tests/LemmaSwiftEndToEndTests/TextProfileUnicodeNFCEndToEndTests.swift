@@ -15,7 +15,7 @@ import LemmaSwiftUnicode
 import Testing
 
 private func resolve(_ source: String) -> SemanticResolutionResult {
-  let raw = SwiftSourceFrontend().parse(
+  let raw = parseBoundSource(
     source: source, sourcePath: "Names.swift", moduleName: "Core")
   return SemanticResolver(defaultModuleName: "Core", textProfile: .unicodeNFC)
     .resolve(RawExtractionBundle(files: [raw]))

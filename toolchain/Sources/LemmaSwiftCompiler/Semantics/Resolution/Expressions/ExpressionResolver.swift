@@ -7,6 +7,7 @@ struct ExpressionResolver {
   let types: SemanticTypeResolver
   let callables: CallableTable
   let nominals: NominalTable
+  let names: CompilerNameResolver
   /// The text model every string rule answers to: which literals are admitted, and whether
   /// `==`, `.count`, and the affix queries mean in Dafny what they mean in Swift.
   let textProfile: VerificationTextProfile
@@ -166,38 +167,5 @@ struct ExpressionResolver {
       span: span
     )
     return nil
-  }
-}
-
-
-extension ExpressionResolver {
-  /// `condition ? thenValue : elseValue`: one value selected by a Bool. The branches agree on
-  /// one type — the then-branch resolves under the caller's expected type, and the else-branch
-  /// under that same expectation or, failing one, under whatever the then-branch settled on, so
-  /// a literal in either arm inherits its context (`flag ? x : 0`). Selection itself carries no
-  /// proof obligation: choosing between two already-checked values cannot trap.
-  func resolveConditional(
-    condition: ParsedExpression,
-    thenValue: ParsedExpression,
-    elseValue: ParsedExpression,
-    span: SourceSpan,
-    expected: SemanticType?,
-    context: inout ExpressionContext
-  ) -> TypedExpression? {
-    guard let typedCondition = resolveExpression(condition, expected: .boolean, context: &context)
-    else { return nil }
-    guard let typedThen = resolveExpression(thenValue, expected: expected, context: &context)
-    else { return nil }
-    guard
-      let typedElse = resolveExpression(
-        elseValue, expected: expected ?? typedThen.type, context: &context),
-      types.requireType(typedElse.type, equals: typedThen.type, span: typedElse.span)
-    else { return nil }
-    return TypedExpression(
-      kind: .conditional(
-        condition: typedCondition, thenValue: typedThen, elseValue: typedElse),
-      type: typedThen.type,
-      span: span
-    )
   }
 }

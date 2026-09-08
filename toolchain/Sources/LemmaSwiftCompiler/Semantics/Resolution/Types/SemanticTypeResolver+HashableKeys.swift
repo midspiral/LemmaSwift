@@ -43,7 +43,7 @@ extension SemanticTypeResolver {
     guard keyVisit.inProgress.insert(symbolID).inserted else { return nil }
     defer { keyVisit.inProgress.remove(symbolID) }
     if !declaresHashable(nominal) { return "does not declare Hashable" }
-    let witnesses = CustomWitnesses(declarations: boundary.declarations, namespace: namespace)
+    let witnesses = CustomWitnesses(declarations: boundary.declarations, names: names)
     if let issue = witnesses.equalityIssue(for: nominal) ?? witnesses.hashingIssue(for: nominal) {
       return issue
     }
@@ -64,15 +64,27 @@ extension SemanticTypeResolver {
   /// enum needs none, because Swift conforms it on its own.
   private func declaresHashable(_ nominal: RawDeclaration) -> Bool {
     let declared = boundary.declarations.contains { declaration in
-      (declaration.symbolID == nominal.symbolID
-        || (declaration.kind == .extension && declaration.qualifiedName == nominal.qualifiedName))
+      (declaration.symbolID == nominal.symbolID || extends(declaration, nominal))
         && (declaration.nominalSignature?.inheritedTypes.contains {
-          ($0.name ?? $0.spelling) == "Hashable" || ($0.name ?? $0.spelling) == "Swift.Hashable"
+          guard case .external(let reference) = names.lookup(
+            at: declaration.span,
+            purpose: .type,
+            writtenName: $0.name ?? $0.spelling
+          ) else { return false }
+          return reference.usr == "s:SH"
         } ?? false)
     }
     return declared
       || (nominal.kind == .enumeration
         && components(of: nominal).allSatisfy { $0.callableSignature?.parameters.isEmpty ?? true })
+  }
+
+  private func extends(_ declaration: RawDeclaration, _ nominal: RawDeclaration) -> Bool {
+    guard declaration.kind == .extension,
+      case .declaration(let target) = names.lookup(
+        at: declaration.span, purpose: .type, writtenName: declaration.name)
+    else { return false }
+    return target.symbolID == nominal.symbolID
   }
 
   private func components(of nominal: RawDeclaration) -> [RawDeclaration] {
@@ -90,7 +102,9 @@ extension SemanticTypeResolver {
       ? [member.callableSignature?.returnType].compactMap { $0 }
       : (member.callableSignature?.parameters.map(\.type) ?? [])
     for spelling in spellings {
-      guard let type = resolveTypeIfSupported(spelling, from: member.symbolID) else {
+      guard let type = resolveTypeIfSupported(
+        spelling, from: member.symbolID, span: member.span)
+      else {
         return "stores '\(member.name)' of the unsupported type '\(spelling.spelling)'"
       }
       if let issue = hashableIssue(type) {

@@ -1,7 +1,7 @@
 import Testing
 
 @Test
-func rejectsGenericHelpersThatCompeteWithConcreteSwiftOverloads() {
+func compilerBindingSelectsTheConcreteOverloadAtTheCallSite() {
   let resolution = genericPipeline(
     """
     //@ pure
@@ -22,15 +22,13 @@ func rejectsGenericHelpersThatCompeteWithConcreteSwiftOverloads() {
     """
   ).resolution
 
-  #expect(
-    resolution.diagnostics.contains {
-      $0.code == "semantic.callable.overload-unsupported"
-    }
-  )
+  #expect(resolution.module == nil)
+  #expect(resolution.diagnostics.contains { $0.code == "semantic.call.unverified-lexical-target" })
+  #expect(!resolution.diagnostics.contains { $0.code == "semantic.callable.overload-unsupported" })
 }
 
 @Test
-func rejectsMonomorphicVerifiedFunctionsWithUnselectedOverloads() {
+func unusedOverloadsDoNotBlockAVerifiedDeclaration() {
   let resolution = genericPipeline(
     """
     //@ pure
@@ -45,15 +43,12 @@ func rejectsMonomorphicVerifiedFunctionsWithUnselectedOverloads() {
     """
   ).resolution
 
-  #expect(
-    resolution.diagnostics.contains {
-      $0.code == "semantic.callable.overload-unsupported"
-    }
-  )
+  #expect(resolution.module != nil)
+  #expect(!resolution.diagnostics.contains { $0.severity == .error })
 }
 
 @Test
-func returnTypeOnlyOverloadsProduceADiagnosticInsteadOfCollidingInTheNamespace() {
+func returnTypeOnlyOverloadsDoNotCollideWithoutACallSite() {
   let resolution = genericPipeline(
     """
     //@ pure
@@ -68,16 +63,12 @@ func returnTypeOnlyOverloadsProduceADiagnosticInsteadOfCollidingInTheNamespace()
     """
   ).resolution
 
-  #expect(resolution.module == nil)
-  #expect(
-    resolution.diagnostics.contains {
-      $0.code == "semantic.callable.overload-unsupported"
-    }
-  )
+  #expect(resolution.module != nil)
+  #expect(!resolution.diagnostics.contains { $0.severity == .error })
 }
 
 @Test
-func conditionalBranchesRemainOverloadBlockers() {
+func inactiveConditionalOverloadsDoNotBlockTheSelectedDeclaration() {
   let resolution = genericPipeline(
     """
     #if os(macOS)
@@ -94,10 +85,6 @@ func conditionalBranchesRemainOverloadBlockers() {
     """
   ).resolution
 
-  #expect(resolution.module == nil)
-  #expect(
-    resolution.diagnostics.contains {
-      $0.code == "semantic.callable.overload-unsupported"
-    }
-  )
+  #expect(resolution.module != nil)
+  #expect(!resolution.diagnostics.contains { $0.severity == .error })
 }

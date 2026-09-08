@@ -12,7 +12,6 @@ struct FunctionSignatureResolver {
   /// source positions, with content-derived tie breakers for malformed or synthetic Raw IR.
   func predeclareSelectedFunctions(
     in rawBundle: RawExtractionBundle,
-    overloadedQualifiedNames: Set<String>,
     ownerIssues: [String: CallableOwnerIssue]
   ) -> [ResolvedFunctionSignature] {
     var results: [ResolvedFunctionSignature] = []
@@ -22,7 +21,6 @@ struct FunctionSignatureResolver {
           let signature = predeclare(
             declaration,
             in: file,
-            overloadedQualifiedNames: overloadedQualifiedNames,
             ownerIssues: ownerIssues
           )
         else { continue }
@@ -61,19 +59,13 @@ struct FunctionSignatureResolver {
   private func predeclare(
     _ declaration: RawDeclaration,
     in file: RawSourceFile,
-    overloadedQualifiedNames: Set<String>,
     ownerIssues: [String: CallableOwnerIssue]
   ) -> ResolvedFunctionSignature? {
     guard let signature = verifiableSignature(of: declaration) else { return nil }
     let declarationIsValid = validateDeclaration(declaration, signature: signature)
-    let overloadIsValid = CallableOverloadRules.validate(
-      declaration,
-      overloadedQualifiedNames: overloadedQualifiedNames,
-      sink: sink
-    )
     let ownerIsValid = CallableOwnerRules.validate(
       declaration, issues: ownerIssues, sink: sink)
-    guard declarationIsValid, overloadIsValid, ownerIsValid else { return nil }
+    guard declarationIsValid, ownerIsValid else { return nil }
     let genericParameters = Set(signature.genericParameters)
     // The parameter list is resolved before the return type so that both report, even when
     // the parameters have already failed.
@@ -120,8 +112,10 @@ struct FunctionSignatureResolver {
       || (declaration.kind == .computedProperty
         && declaration.callableSignature?.effects.isStatic == false)
     guard carriesReceiver else { return [] }
-    let owner = declaration.qualifiedName.split(separator: ".").dropLast().joined(separator: ".")
-    guard let nominal = nominals.lookup(owner) else {
+    guard let ownerID = declaration.parentSymbolID,
+      let nominal = nominals.type(of: ownerID)
+    else {
+      let owner = declaration.qualifiedName.split(separator: ".").dropLast().joined(separator: ".")
       sink.diagnostic(
         code: "semantic.receiver.unsupported-type",
         message: "'\(owner)' is not a verified struct or enum, so 'self' cannot be typed.",

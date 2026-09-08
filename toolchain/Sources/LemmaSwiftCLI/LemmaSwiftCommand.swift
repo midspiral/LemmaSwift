@@ -142,9 +142,8 @@ enum LemmaSwiftCommand {
     return a nonzero status for malformed or ambiguous annotations while still
     printing inspectable diagnostics in JSON.
 
-    bind renders the compiler-binding query plan LemmaSwift would need before
-    replacing manual semantic guesses with SourceKit/swiftc evidence. It is
-    inspection-only and does not change check or regen.
+    bind renders the SourceKit declaration USRs and resolved reference targets
+    consumed by semantic resolution. check and regen use the same evidence.
 
     check runs the whole pipeline: it resolves and lowers the annotated Swift,
     emits Dafny into the configured proof root, and runs Dafny over it. It exits

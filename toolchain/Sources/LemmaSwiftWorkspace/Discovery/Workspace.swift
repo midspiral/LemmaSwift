@@ -41,11 +41,14 @@ public struct Workspace: Sendable {
     paths: [String],
     configuration: LemmaSwiftConfiguration?,
     fallbackModuleName: String?,
-    frontend: any SourceFrontend
+    frontend: any SourceFrontend,
+    compilerBindings: (any CompilerBindingProvider)? = nil
   ) throws -> RawExtractionBundle {
     let files = try discoverSwiftFiles(at: paths)
     let workingDirectory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-    let rawFiles = try files.map { fileURL in
+    var rawFiles: [RawSourceFile] = []
+    var bindingSources: [CompilerBindingSource] = []
+    for fileURL in files {
       guard let source = try? String(contentsOf: fileURL, encoding: .utf8) else {
         throw WorkspaceError.unreadableSource(fileURL.path)
       }
@@ -58,9 +61,20 @@ public struct Workspace: Sendable {
         for: fileURL,
         relativeTo: configuration?.baseDirectory ?? workingDirectory
       )
-      return frontend.parse(source: source, sourcePath: sourcePath, moduleName: owningModuleName)
+      rawFiles.append(
+        frontend.parse(source: source, sourcePath: sourcePath, moduleName: owningModuleName)
+      )
+      bindingSources.append(
+        CompilerBindingSource(
+          absolutePath: fileURL.path,
+          logicalPath: sourcePath,
+          moduleName: owningModuleName
+        )
+      )
     }
-    return RawExtractionBundle(files: rawFiles)
+    let bundle = RawExtractionBundle(files: rawFiles)
+    guard let compilerBindings else { return bundle }
+    return try compilerBindings.bind(bundle, sources: bindingSources)
   }
 
   /// Where the proofs for the given paths would live. Every discovered file must

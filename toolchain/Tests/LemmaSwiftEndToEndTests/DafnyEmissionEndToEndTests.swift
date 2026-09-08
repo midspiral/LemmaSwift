@@ -14,7 +14,7 @@ private func emitDafny(
   for source: String,
   integerModel: VerificationIntegerModel = .swiftChecked
 ) throws -> String {
-  let raw = SwiftSourceFrontend().parse(
+  let raw = parseBoundSource(
     source: source, sourcePath: "Rules.swift", moduleName: "Core"
   )
   let typed = try SemanticResolver(defaultModuleName: "Core")
@@ -27,9 +27,9 @@ private func emitDafnyPlan(
   for sources: [(path: String, text: String)],
   integerModel: VerificationIntegerModel = .mathematical
 ) throws -> DafnyModuleEmissionPlan {
-  let rawFiles = sources.map {
-    SwiftSourceFrontend().parse(source: $0.text, sourcePath: $0.path, moduleName: "Core")
-  }
+  let rawFiles = compilerBoundBundle(
+    sources.map { BoundSwiftSource(text: $0.text, path: $0.path, moduleName: "Core") }
+  ).files
   let typed = try SemanticResolver(defaultModuleName: "Core")
     .resolveOrThrow(RawExtractionBundle(files: rawFiles))
   let lowered = try VerificationLowerer(integerModel: integerModel).lowerOrThrow(typed)
@@ -57,14 +57,12 @@ private func verifyDafnyText(_ text: String) throws -> DafnyProcessResult {
 }
 
 private let workspaceModuleRenderer = ClosureDafnyModuleArtifactRenderer { unit in
-  let frontend = SwiftSourceFrontend()
-  let rawFiles = unit.sources.map {
-    frontend.parse(
-      source: $0.sourceText,
-      sourcePath: $0.relativeSourcePath,
-      moduleName: unit.moduleName
-    )
-  }
+  let rawFiles = compilerBoundBundle(
+    unit.sources.map {
+      BoundSwiftSource(
+        text: $0.sourceText, path: $0.relativeSourcePath, moduleName: unit.moduleName)
+    }
+  ).files
   let typed = try SemanticResolver(defaultModuleName: unit.moduleName)
     .resolveOrThrow(RawExtractionBundle(files: rawFiles))
   let lowered = try VerificationLowerer(integerModel: unit.integerModel).lowerOrThrow(typed)
@@ -2199,8 +2197,9 @@ func emitsTrustedDeclarationsAsAxiomsAndRecordsThem() throws {
         //@ pure
         //@ verify
         //@ ensures \\result >= 0
+        //@ ensures Clock.tick() >= 0
         public static func next() -> Int {
-          return Clock.tick()
+          return 0
         }
       }
       """

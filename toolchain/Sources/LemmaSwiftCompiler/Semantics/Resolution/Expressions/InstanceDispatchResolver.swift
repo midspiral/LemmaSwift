@@ -8,6 +8,7 @@ extension ExpressionResolver {
   func resolveInstanceCall(
     receiver: ParsedExpression,
     member: String,
+    calleeSpan: SourceSpan,
     arguments: [ParsedArgument],
     span: SourceSpan,
     expected: SemanticType?,
@@ -15,9 +16,20 @@ extension ExpressionResolver {
   ) -> TypedExpression?? {
     var probe = context
     guard let typedReceiver = expressionIfNominal(receiver, context: &probe),
-      case .nominal(let symbolID) = typedReceiver.type,
-      let owner = nominals.qualifiedName(of: symbolID),
-      case .found(let callable) = callables.lookupExact("\(owner).\(member)"),
+      case .nominal(let symbolID) = typedReceiver.type
+    else { return nil }
+    let target: RawDeclaration? = {
+      if names.specifications.contains(calleeSpan) {
+        return names.memberDeclaration(named: member, of: symbolID)
+      }
+      guard case .declaration(let declaration) = names.lookup(
+        at: calleeSpan, purpose: .callable)
+      else { return nil }
+      return declaration
+    }()
+    guard let target,
+      target.parentSymbolID == symbolID,
+      case .found(let callable) = callables.lookup(target.symbolID),
       callable.declarationKind == .instanceMethod,
       callable.hasReceiver
     else { return nil }
@@ -46,7 +58,21 @@ extension ExpressionResolver {
       case .nominal(let symbolID) = receiver.type
     else { return nil }
 
-    if let field = nominals.field(member, of: symbolID) {
+    let target: RawDeclaration? = {
+      if let specification = names.specificationDeclaration(
+        named: member, from: context.callableSymbolID, at: span)
+      {
+        return specification
+      }
+      guard case .declaration(let declaration) = names.lookup(
+        at: span, purpose: .value, writtenName: member)
+      else { return nil }
+      return declaration
+    }()
+
+    if target?.kind == .storedProperty, target?.parentSymbolID == symbolID,
+      let field = nominals.field(member, of: symbolID)
+    {
       guard types.requireExpected(field.type, expected: expected, span: span) else {
         return .some(nil)
       }
@@ -59,8 +85,9 @@ extension ExpressionResolver {
       )
     }
 
-    guard let owner = nominals.qualifiedName(of: symbolID),
-      case .found(let callable) = callables.lookupExact("\(owner).\(member)"),
+    guard let target, target.kind == .computedProperty,
+      target.parentSymbolID == symbolID,
+      case .found(let callable) = callables.lookup(target.symbolID),
       callable.declarationKind == .computedProperty,
       callable.hasReceiver
     else { return nil }

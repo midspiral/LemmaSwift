@@ -4,6 +4,7 @@
 extension ExpressionResolver {
   func resolveNominalConstruction(
     _ nominal: NominalType,
+    selectedTarget: RawDeclaration,
     arguments: [ParsedArgument],
     span: SourceSpan,
     expected: SemanticType?,
@@ -20,6 +21,7 @@ extension ExpressionResolver {
     }
     return resolveMemberwiseConstructor(
       nominal,
+      selectedTarget: selectedTarget,
       arguments: arguments,
       span: span,
       expected: expected,
@@ -84,6 +86,7 @@ extension ExpressionResolver {
 
   private func resolveMemberwiseConstructor(
     _ nominal: NominalType,
+    selectedTarget: RawDeclaration,
     arguments: [ParsedArgument],
     span: SourceSpan,
     expected: SemanticType?,
@@ -106,7 +109,10 @@ extension ExpressionResolver {
       )
       return nil
     }
-    guard nominal.permitsStructuralConstruction else {
+    let constructionIsStructural = names.specifications.contains(span)
+      ? nominal.permitsStructuralConstruction
+      : compilerSelectedInitializerIsStructural(selectedTarget, nominal: nominal)
+    guard constructionIsStructural else {
       sink.diagnostic(
         code: "semantic.constructor.custom-initializer",
         message:
@@ -168,5 +174,22 @@ extension ExpressionResolver {
       type: resultType,
       span: span
     )
+  }
+
+  private func compilerSelectedInitializerIsStructural(
+    _ target: RawDeclaration,
+    nominal: NominalType
+  ) -> Bool {
+    if target.symbolID == nominal.symbolID { return true }
+    guard target.kind == .initializer,
+      let structure = names.nominalDeclaration(owning: target),
+      structure.symbolID == nominal.symbolID
+    else { return false }
+    let fields = nominal.fields.map {
+      StructuralConstructionAnalyzer.Field(name: $0.localName, type: $0.type)
+    }
+    return StructuralConstructionAnalyzer(
+      structure: structure, fields: fields, declarations: [], types: types
+    ).isExactlyMemberwise(target)
   }
 }

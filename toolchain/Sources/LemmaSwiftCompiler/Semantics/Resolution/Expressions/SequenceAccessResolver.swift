@@ -46,7 +46,7 @@ extension ExpressionResolver {
       // declared type is fixed by the receiver rather than inferred from context: `UInt8.max`
       // remains a UInt8 even where an Int is expected, just as it does in Swift.
       if case .identifier(let typeName, _) = base,
-        callables.lexicalTarget(for: typeName, from: context.callableSymbolID) == nil,
+        isStandardIntegerMetatype(typeName, span: base.span, context: context),
         let bound = Self.integerBound(typeName: typeName, member: member)
       {
         guard types.requireExpected(bound.type, expected: expected, span: span) else { return nil }
@@ -59,7 +59,17 @@ extension ExpressionResolver {
     if let typedBase = resolveExpression(base, expected: nil, context: &context),
       case .nominal(let symbolID) = typedBase.type
     {
-      if let field = nominals.field(member, of: symbolID) {
+      let sourceTarget: RawDeclaration? = {
+        if names.specifications.contains(span) { return nil }
+        guard case .declaration(let declaration) = names.lookup(
+          at: span, purpose: .value, writtenName: member)
+        else { return nil }
+        return declaration
+      }()
+      if (names.specifications.contains(span)
+        || (sourceTarget?.kind == .storedProperty && sourceTarget?.parentSymbolID == symbolID)),
+        let field = nominals.field(member, of: symbolID)
+      {
         guard types.requireExpected(field.type, expected: expected, span: span) else { return nil }
         return TypedExpression(
           kind: .fieldAccess(base: typedBase, field: member),
@@ -92,17 +102,29 @@ extension ExpressionResolver {
     // stored property, so a struct that declares both spellings resolves to its own storage.
     if case .identifier(let receiverName, _) = base,
       let binding = context.bindings[receiverName],
-      case .nominal(let ownerID) = binding.type,
-      let owner = nominals.qualifiedName(of: ownerID),
-      case .found(let callable) = callables.lookupExact("\(owner).\(member)"),
+      case .nominal(let ownerID) = binding.type
+    {
+      let target: RawDeclaration? = {
+        if names.specifications.contains(span) {
+          return names.memberDeclaration(named: member, of: ownerID)
+        }
+        guard case .declaration(let declaration) = names.lookup(
+          at: span, purpose: .value, writtenName: member)
+        else { return nil }
+        return declaration
+      }()
+      if let target,
+      target.parentSymbolID == ownerID,
+      case .found(let callable) = callables.lookup(target.symbolID),
       callable.declarationKind == .computedProperty,
       callable.hasReceiver
-    {
-      let receiver = TypedExpression(
-        kind: .identifier(receiverName), type: binding.type, span: base.span)
-      return applyCallable(
-        callable, receiver: receiver, arguments: [], span: span,
-        expected: expected, context: &context)
+      {
+        let receiver = TypedExpression(
+          kind: .identifier(receiverName), type: binding.type, span: base.span)
+        return applyCallable(
+          callable, receiver: receiver, arguments: [], span: span,
+          expected: expected, context: &context)
+      }
     }
 
     if member == "isEmpty" {
@@ -169,81 +191,4 @@ extension ExpressionResolver {
     return textOrSequenceCount(of: typedBase, member: member, span: span)
   }
 
-  /// `.isEmpty` on a collection, as the comparison it means. No overflow or zero check: a count
-  /// is never negative and nothing here divides.
-  private func emptinessComparison(of base: TypedExpression, span: SourceSpan) -> TypedExpression {
-    TypedExpression(
-      kind: .binary(
-        operator: .equal,
-        left: TypedExpression(kind: .sequenceCount(base), type: .swiftInt, span: span),
-        right: TypedExpression(kind: .integerLiteral(0), type: .swiftInt, span: span),
-        requiresOverflowCheck: false,
-        requiresNonZeroCheck: false
-      ),
-      type: .boolean,
-      span: span
-    )
-  }
-
-  private static func integerBound(typeName: String, member: String) -> (
-    value: Int64, type: SemanticType
-  )? {
-    switch (typeName, member) {
-    case ("Int", "min"): (Int64.min, .swiftInt)
-    case ("Int", "max"): (Int64.max, .swiftInt)
-    case ("UInt8", "min"): (0, .swiftUInt8)
-    case ("UInt8", "max"): (Int64(UInt8.max), .swiftUInt8)
-    default: nil
-    }
-  }
-
-  /// A subscript yields the sequence's element type, so the index is checked against `Int` rather
-  /// than against the expected type — the expected type belongs to the element that comes out.
-  func resolveSubscriptAccess(
-    sequence: ParsedExpression,
-    index: ParsedExpression,
-    span: SourceSpan,
-    expected: SemanticType?,
-    context: inout ExpressionContext
-  ) -> TypedExpression? {
-    guard let typedSequence = resolveExpression(sequence, expected: nil, context: &context) else {
-      sink.diagnostic(
-        code: "semantic.subscript.invalid",
-        message: "Subscripts require a sequence or dictionary base.",
-        span: span
-      )
-      return nil
-    }
-    // `dictionary[key]` is total and optional — Swift's answer for an absent key is nil, so no
-    // bounds obligation exists and the result type carries the uncertainty instead.
-    if case .dictionary(let keyType, let valueType) = typedSequence.type {
-      guard let typedKey = resolveExpression(index, expected: keyType, context: &context),
-        types.requireType(typedKey.type, equals: keyType, span: typedKey.span),
-        types.requireExpected(.optional(valueType), expected: expected, span: span)
-      else { return nil }
-      return TypedExpression(
-        kind: .dictionaryLookup(dictionary: typedSequence, key: typedKey, default: nil),
-        type: .optional(valueType),
-        span: span
-      )
-    }
-    guard case .sequence(let elementType) = typedSequence.type,
-      let typedIndex = resolveExpression(index, expected: .swiftInt, context: &context),
-      types.requireType(typedIndex.type, equals: .swiftInt, span: typedIndex.span),
-      types.requireExpected(elementType, expected: expected, span: span)
-    else {
-      // As above: added to any diagnostic the sequence or index already produced.
-      sink.diagnostic(
-        code: "semantic.subscript.invalid",
-        message: "Subscripts require a sequence and an Int index, or a dictionary and a key.",
-        span: span
-      )
-      return nil
-    }
-    return TypedExpression(
-      kind: .subscriptAccess(sequence: typedSequence, index: typedIndex),
-      type: elementType,
-      span: span
-    )
-  }
 }

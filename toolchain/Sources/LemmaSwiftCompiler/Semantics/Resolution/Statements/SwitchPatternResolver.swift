@@ -77,7 +77,8 @@ struct SwitchPatternResolver {
       return false
     }
     guard
-      let patternType = types.resolveNominal(named: typeName, from: context.callableSymbolID),
+      let patternType = types.resolveNominal(
+        named: typeName, from: context.callableSymbolID, span: pattern.span),
       patternType.symbolID == context.subjectSymbolID
     else {
       sink.diagnostic(

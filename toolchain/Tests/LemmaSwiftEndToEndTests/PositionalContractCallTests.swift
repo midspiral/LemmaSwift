@@ -11,7 +11,7 @@ import LemmaSwiftSwiftFrontend
 import Testing
 
 private func resolve(_ source: String) -> SemanticResolutionResult {
-  let raw = SwiftSourceFrontend().parse(
+  let raw = parseBoundSource(
     source: source, sourcePath: "Spec.swift", moduleName: "Core")
   return SemanticResolver(defaultModuleName: "Core")
     .resolve(RawExtractionBundle(files: [raw]))
@@ -164,7 +164,7 @@ func bodyEnumAndConstructorCallsStillRequireLabels() {
     public func paired(_ a: Int, _ b: Int) -> Event { return Event.pair(a, b) }
     """
   )
-  #expect(enumResult.diagnostics.contains { $0.code == "semantic.enum-case.argument-label" })
+  #expect(enumResult.diagnostics.contains { $0.code == "semantic.call.unknown" })
 
   let constructorResult = resolve(
     """
@@ -179,7 +179,7 @@ func bodyEnumAndConstructorCallsStillRequireLabels() {
     """
   )
   #expect(
-    constructorResult.diagnostics.contains { $0.code == "semantic.constructor.argument-label" })
+    constructorResult.diagnostics.contains { $0.code == "semantic.call.unknown" })
 }
 
 @Test

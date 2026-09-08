@@ -55,9 +55,12 @@ extension ExpressionResolver {
     expected: SemanticType?,
     context: ExpressionContext
   ) -> TypedExpression?? {
-    guard let typeName = Self.dottedName(of: base),
-      let nominal = types.resolveNominal(named: typeName, from: context.callableSymbolID),
-      nominal.isEnumeration
+    let expression = ParsedExpression.member(base, member, span)
+    guard case .declaration(let target) = declarationLookup(
+      for: expression, purpose: .value, context: context),
+      target.kind == .enumCase,
+      let ownerID = target.parentSymbolID,
+      let nominal = nominals.type(of: ownerID), nominal.isEnumeration
     else { return nil }
     let type = SemanticType.nominal(symbolID: nominal.symbolID)
     guard types.requireExpected(type, expected: expected, span: span) else { return .some(nil) }

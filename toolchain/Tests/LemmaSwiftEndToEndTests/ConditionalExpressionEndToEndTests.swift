@@ -11,7 +11,7 @@ import LemmaSwiftSwiftFrontend
 import Testing
 
 private func resolve(_ source: String) -> SemanticResolutionResult {
-  let raw = SwiftSourceFrontend().parse(
+  let raw = parseBoundSource(
     source: source, sourcePath: "Conditional.swift", moduleName: "Core")
   return SemanticResolver(defaultModuleName: "Core")
     .resolve(RawExtractionBundle(files: [raw]))

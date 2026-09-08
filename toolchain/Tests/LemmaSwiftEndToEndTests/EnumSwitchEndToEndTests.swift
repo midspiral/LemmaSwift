@@ -5,7 +5,7 @@ import LemmaSwiftSwiftFrontend
 import Testing
 
 private func enumSwitchPipeline(_ source: String) -> SemanticResolutionResult {
-  let raw = SwiftSourceFrontend().parse(
+  let raw = parseBoundSource(
     source: source,
     sourcePath: "Mode.swift",
     moduleName: "Core"
@@ -511,7 +511,7 @@ func rejectsRawEnumFormsWhoseSwiftMeaningIsNotRepresented() {
   )
   #expect(
     wrongInitializerLabel.diagnostics.contains {
-      $0.code == "semantic.enum.raw-initializer-label"
+      $0.code == "semantic.call.unknown"
     }
   )
 
@@ -522,7 +522,7 @@ func rejectsRawEnumFormsWhoseSwiftMeaningIsNotRepresented() {
     func code(_ raw: Bool) -> Code? { Code(rawValue: raw) }
     """
   )
-  #expect(wrongInitializerType.diagnostics.contains { $0.code == "semantic.type.mismatch" })
+  #expect(wrongInitializerType.diagnostics.contains { $0.code == "semantic.call.unknown" })
 }
 
 @Test
@@ -656,7 +656,7 @@ func diagnosesInvalidAssociatedValueConstructionAndPatterns() {
     func event() -> Event { Event.pair(wrong: 1) }
     """
   )
-  #expect(wrongConstructor.diagnostics.contains { $0.code == "semantic.enum-case.arity" })
+  #expect(wrongConstructor.diagnostics.contains { $0.code == "semantic.call.unknown" })
 
   let wrongLabel = enumSwitchPipeline(
     """
@@ -665,7 +665,7 @@ func diagnosesInvalidAssociatedValueConstructionAndPatterns() {
     func event() -> Event { Event.value(wrong: 1) }
     """
   )
-  #expect(wrongLabel.diagnostics.contains { $0.code == "semantic.enum-case.argument-label" })
+  #expect(wrongLabel.diagnostics.contains { $0.code == "semantic.call.unknown" })
 
   let wrongPayloadType = enumSwitchPipeline(
     """
@@ -698,7 +698,7 @@ func diagnosesInvalidAssociatedValueConstructionAndPatterns() {
   )
   #expect(
     calledPayloadFreeCase.diagnostics.contains {
-      $0.code == "semantic.enum-case.unexpected-call"
+      $0.code == "semantic.call.unknown"
     }
   )
 

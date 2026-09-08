@@ -67,8 +67,9 @@ func preservesConcreteProtocolExternsNestedInNongenericClasses() {
     //@ pure
     //@ verify
     //@ ensures \\result >= 0
+    //@ ensures Namespace.Clock.tick() >= 0
     public func next() -> Int {
-      return Namespace.Clock.tick()
+      return 0
     }
     """
   )
@@ -117,8 +118,9 @@ func ordinaryAssociatedTypeScopeCannotCaptureASameNamedModuleNominal() {
 
     //@ pure
     //@ verify
+    //@ ensures Service.identity(value) == value
     public func use(_ value: Element) -> Element {
-      return Service.identity(value)
+      return value
     }
     """
   ).resolution

@@ -20,7 +20,7 @@ struct RawEnumResolver {
   ])
 
   let sink: DiagnosticSink
-  let namespace: RawDeclarationNamespace
+  let names: CompilerNameResolver
   /// A String raw type is admitted only where the profile models Swift's `==`: the synthesized
   /// initializer compares raw values, and comparing them by scalar sequence would be wrong.
   let textProfile: VerificationTextProfile
@@ -31,7 +31,7 @@ struct RawEnumResolver {
     let inherited = enumeration.nominalSignature?.inheritedTypes ?? []
     let rawTypes = inherited.filter {
       $0.kind == .named
-        && supportedRawType($0.name, from: enumeration.symbolID) != nil
+        && supportedRawType($0.name, from: enumeration.symbolID, span: enumeration.span) != nil
     }
     guard rawTypes.count <= 1 else {
       diagnose(
@@ -50,20 +50,23 @@ struct RawEnumResolver {
       return nil
     }
     if let unsupported = inherited.first(where: {
-      !isAdmittedInheritance($0, from: enumeration.symbolID)
+      !isAdmittedInheritance($0, from: enumeration.symbolID, span: enumeration.span)
     }) {
       diagnoseUnsupportedInheritance(unsupported, enumeration: enumeration)
       return nil
     }
     return ResolvedRawEnumInheritance(
       type: rawTypes.first.flatMap {
-        supportedRawType($0.name, from: enumeration.symbolID)
+        supportedRawType($0.name, from: enumeration.symbolID, span: enumeration.span)
       }
     )
   }
 
-  private func supportedRawType(_ name: String?, from symbolID: String) -> SemanticType? {
-    guard let name, let standardName = standardLibraryName(name, from: symbolID) else { return nil }
+  private func supportedRawType(
+    _ name: String?, from symbolID: String, span: SourceSpan
+  ) -> SemanticType? {
+    guard let name, let standardName = standardLibraryName(name, from: symbolID, span: span)
+    else { return nil }
     switch standardName {
     case "Int": return .swiftInt
     case "UInt8": return .swiftUInt8
@@ -72,12 +75,14 @@ struct RawEnumResolver {
     }
   }
 
-  private func isAdmittedInheritance(_ inherited: RawTypeReference, from symbolID: String) -> Bool {
+  private func isAdmittedInheritance(
+    _ inherited: RawTypeReference, from symbolID: String, span: SourceSpan
+  ) -> Bool {
     guard inherited.kind == .named, let name = inherited.name,
-      let standardName = standardLibraryName(name, from: symbolID)
+      let standardName = standardLibraryName(name, from: symbolID, span: span)
     else { return false }
     return Self.markerConformances.contains(standardName)
-      || supportedRawType(name, from: symbolID) != nil
+      || supportedRawType(name, from: symbolID, span: span) != nil
   }
 
   private func diagnoseUnsupportedInheritance(
@@ -86,7 +91,7 @@ struct RawEnumResolver {
   ) {
     let name = inherited.name ?? inherited.spelling
     let isRawType =
-      standardLibraryName(name, from: enumeration.symbolID)
+      standardLibraryName(name, from: enumeration.symbolID, span: enumeration.span)
       .map(Self.unsupportedSwiftRawTypes.contains) ?? false
     diagnose(
       isRawType ? "semantic.enum.raw-type" : "semantic.enum.inheritance",
@@ -100,12 +105,28 @@ struct RawEnumResolver {
 
   /// SwiftSyntax preserves qualified standard-library spellings, but `Swift` is still a lexical
   /// type root: a local nominal with that name wins over the imported module qualifier.
-  private func standardLibraryName(_ name: String, from symbolID: String) -> String? {
-    guard namespace.lexicalTypeTarget(for: name, from: symbolID) == nil else { return nil }
-    if !name.contains(".") { return name }
-    guard name.hasPrefix("Swift.") else { return nil }
-    return String(name.dropFirst("Swift.".count))
+  private func standardLibraryName(
+    _ name: String, from symbolID: String, span: SourceSpan
+  ) -> String? {
+    guard case .external(let reference) = names.lookup(
+      at: span, purpose: .type, writtenName: name)
+    else { return nil }
+    return Self.standardLibraryNamesByUSR[reference.usr]
   }
+
+  private static let standardLibraryNamesByUSR: [String: String] = [
+    "s:SQ": "Equatable",
+    "s:SH": "Hashable",
+    "s:s8SendableP": "Sendable",
+    "s:s7Codablea": "Codable",
+    "s:s12CaseIterableP": "CaseIterable",
+    "s:Si": "Int",
+    "s:s5UInt8V": "UInt8",
+    "s:SS": "String",
+    "s:SJ": "Character",
+    "s:Sf": "Float",
+    "s:Sd": "Double",
+  ]
 
   private func diagnose(_ code: String, _ message: String, at span: SourceSpan) {
     sink.diagnostic(code: code, message: message, span: span)

@@ -96,7 +96,7 @@ func functionValuedStoredPropertyBlocksCrossOwnerCallableCapture() {
   #expect(
     resolution.diagnostics.contains {
       $0.code == "semantic.call.unverified-lexical-target"
-    }
+    }, "\(resolution.diagnostics.map { "\($0.code): \($0.message)" })"
   )
 }
 
@@ -128,7 +128,7 @@ func destructuredStoredPropertyNamesRemainLexicalCallBlockers() {
   #expect(
     resolution.diagnostics.contains {
       $0.code == "semantic.call.unverified-lexical-target"
-    }
+    }, "\(resolution.diagnostics.map { "\($0.code): \($0.message)" })"
   )
 }
 

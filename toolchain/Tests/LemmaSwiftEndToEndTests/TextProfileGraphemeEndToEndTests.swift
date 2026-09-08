@@ -17,7 +17,7 @@ import Testing
 private func resolve(
   _ source: String, textProfile: VerificationTextProfile = .grapheme
 ) -> SemanticResolutionResult {
-  let raw = SwiftSourceFrontend().parse(
+  let raw = parseBoundSource(
     source: source, sourcePath: "Display.swift", moduleName: "Core")
   return SemanticResolver(defaultModuleName: "Core", textProfile: textProfile)
     .resolve(RawExtractionBundle(files: [raw]))

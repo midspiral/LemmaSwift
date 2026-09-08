@@ -34,8 +34,9 @@ func extensionOverloadWithDefaultedTailRefusesStructuralConstruction() {
 }
 
 @Test
-func extensionOverloadWithInterleavedDefaultRefusesStructuralConstruction() {
-  // Defaulted parameters may be omitted between supplied arguments, not only at the tail.
+func compilerSelectsMemberwiseOverInterleavedDefaultOverload() {
+  // SourceKit selects the synthesized memberwise initializer for this exact call. LemmaSwift no
+  // longer rejects it merely because a differently shaped overload is also present.
   expectConstruction(
     """
     public struct Span {
@@ -52,14 +53,14 @@ func extensionOverloadWithInterleavedDefaultRefusesStructuralConstruction() {
 
     \(constructingFunction)
     """,
-    refused: true
+    refused: false
   )
 }
 
 @Test
-func extensionOverloadMaySkipARepeatedDefaultedLabel() {
-  // Argument matching is not greedy: Swift may omit the first defaulted `value` parameter and
-  // bind the sole argument to the required parameter with the same external label.
+func compilerSelectsMemberwiseOverRepeatedDefaultedLabel() {
+  // The compiler-selected USR points at the synthesized UInt8 memberwise initializer, so the
+  // unrelated Int overload does not conservatively block structural construction.
   expectConstruction(
     """
     public struct Sample {
@@ -78,7 +79,7 @@ func extensionOverloadMaySkipARepeatedDefaultedLabel() {
       return Sample(value: 1)
     }
     """,
-    refused: true
+    refused: false
   )
 }
 

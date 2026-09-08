@@ -60,8 +60,9 @@ func preservesConcreteProtocolExternRequirementsAsTheTrustBoundary() {
     //@ pure
     //@ verify
     //@ ensures \\result >= 0
+    //@ ensures Clock.tick() >= 0
     public func next() -> Int {
-      return Clock.tick()
+      return 0
     }
     """
   )

@@ -20,35 +20,18 @@ struct Callable: Sendable {
 }
 
 final class CallableTable: @unchecked Sendable {
-  private let namespace: RawDeclarationNamespace
-  private var byQualifiedName: [String: Callable] = [:]
-
-  init(namespace: RawDeclarationNamespace) {
-    self.namespace = namespace
-  }
+  private var bySymbolID: [String: Callable] = [:]
 
   func register(_ callables: [Callable]) {
-    for callable in callables { byQualifiedName[callable.qualifiedName] = callable }
+    for callable in callables { bySymbolID[callable.symbolID] = callable }
   }
 
-  func lexicalTarget(for reference: String, from symbolID: String) -> String? {
-    namespace.lexicalTarget(for: reference, from: symbolID)
-  }
-
-  func lookupResolved(_ qualifiedName: String) -> CallableLookup {
-    byQualifiedName[qualifiedName].map(CallableLookup.found)
-      ?? .unavailable(qualifiedName)
-  }
-
-  /// Receiver typing has already established the complete owner, so instance dispatch and
-  /// computed-property access must never perform another lexical search.
-  func lookupExact(_ qualifiedName: String) -> CallableLookup {
-    byQualifiedName[qualifiedName].map(CallableLookup.found) ?? .unknown
+  func lookup(_ symbolID: String) -> CallableLookup {
+    bySymbolID[symbolID].map(CallableLookup.found) ?? .unavailable(symbolID)
   }
 }
 
 enum CallableLookup {
   case found(Callable)
   case unavailable(String)
-  case unknown
 }

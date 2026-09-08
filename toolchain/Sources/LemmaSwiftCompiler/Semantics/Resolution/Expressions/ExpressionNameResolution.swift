@@ -3,6 +3,26 @@
 // an unrelated module metatype.
 
 extension ExpressionResolver {
+  func declarationLookup(
+    for expression: ParsedExpression,
+    purpose: CompilerReferencePurpose,
+    context: ExpressionContext
+  ) -> CompilerNameLookup {
+    if names.specifications.contains(expression.span), let writtenName = Self.dottedName(of: expression) {
+      let typeOnly: Bool = {
+        if case .type = purpose { return true }
+        return false
+      }()
+      return names.specificationDeclaration(
+        named: writtenName,
+        from: context.callableSymbolID,
+        typeOnly: typeOnly,
+        at: expression.span
+      ).map(CompilerNameLookup.declaration) ?? .missing
+    }
+    return names.lookup(at: expression.span, purpose: purpose)
+  }
+
   /// `WordRules.attemptNumber` from nested member access; nil for anything that is not a plain
   /// dotted name, such as calling the result of another expression.
   static func dottedName(of expression: ParsedExpression) -> String? {

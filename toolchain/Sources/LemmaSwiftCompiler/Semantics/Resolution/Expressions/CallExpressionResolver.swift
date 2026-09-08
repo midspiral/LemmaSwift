@@ -15,17 +15,18 @@ extension ExpressionResolver {
     if rejectGenericMetatypeReference(callee, span: span, context: context) { return nil }
 
     let sourceName = Self.dottedName(of: callee)
-    let resolvedTarget =
-      rootedInValue
-      ? nil
-      : sourceName.flatMap {
-        callables.lexicalTarget(for: $0, from: context.callableSymbolID)
-      }
+    let targetLookup = rootedInValue
+      ? CompilerNameLookup.missing
+      : declarationLookup(for: callee, purpose: .callable, context: context)
+    let resolvedTarget: RawDeclaration? = {
+      guard case .declaration(let declaration) = targetLookup else { return nil }
+      return declaration
+    }()
 
     if !rootedInValue {
       if let enumConstructor = resolveEnumConstructorCall(
         callee: callee,
-        resolvedName: resolvedTarget,
+        resolvedTarget: resolvedTarget,
         arguments: arguments,
         span: span,
         expected: expected,
@@ -36,10 +37,11 @@ extension ExpressionResolver {
 
       // A lexical value root suppresses nominal construction just as it does in Swift.
       if let target = resolvedTarget,
-        let nominal = nominals.lookupExact(target)
+        let nominal = nominalConstructionTarget(for: target)
       {
         return resolveNominalConstruction(
           nominal,
+          selectedTarget: target,
           arguments: arguments,
           span: span,
           expected: expected,
@@ -137,6 +139,7 @@ extension ExpressionResolver {
       let dispatched = resolveInstanceCall(
         receiver: base,
         member: member,
+        calleeSpan: callee.span,
         arguments: arguments,
         span: span,
         expected: expected,
@@ -169,44 +172,15 @@ extension ExpressionResolver {
       return nil
     }
 
-    guard let resolvedTarget else {
-      sink.diagnostic(
-        code: "semantic.call.unknown",
-        message: "'\(name)' is not a verified function in this compilation.",
-        span: span
-      )
-      return nil
-    }
+    return resolveCompilerSelectedCall(
+      named: name, target: resolvedTarget, arguments: arguments,
+      span: span, expected: expected, context: &context)
+  }
 
-    let callable: Callable
-    switch callables.lookupResolved(resolvedTarget) {
-    case .found(let match):
-      callable = match
-    case .unknown:
-      sink.diagnostic(
-        code: "semantic.call.unknown",
-        message: "'\(name)' is not a verified function in this compilation.",
-        span: span
-      )
-      return nil
-    case .unavailable(let target):
-      sink.diagnostic(
-        code: "semantic.call.unverified-lexical-target",
-        message:
-          "'\(name)' resolves to '\(target)', which is not an admitted verified or trusted "
-          + "callable.",
-        span: span
-      )
-      return nil
-    }
-
-    return applyCallable(
-      callable,
-      receiver: nil,
-      arguments: arguments,
-      span: span,
-      expected: expected,
-      context: &context
-    )
+  private func nominalConstructionTarget(for target: RawDeclaration) -> NominalType? {
+    if let nominal = nominals.type(of: target.symbolID) { return nominal }
+    guard target.kind == .initializer else { return nil }
+    guard let owner = names.nominalDeclaration(owning: target) else { return nil }
+    return nominals.type(of: owner.symbolID)
   }
 }

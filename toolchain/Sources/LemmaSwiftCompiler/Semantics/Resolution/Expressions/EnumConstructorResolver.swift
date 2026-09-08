@@ -6,7 +6,7 @@ extension ExpressionResolver {
   /// resolution should continue.
   func resolveEnumConstructorCall(
     callee: ParsedExpression,
-    resolvedName: String?,
+    resolvedTarget: RawDeclaration?,
     arguments: [ParsedArgument],
     span: SourceSpan,
     expected: SemanticType?,
@@ -36,16 +36,11 @@ extension ExpressionResolver {
       )
     }
 
-    guard let resolvedName else { return nil }
-    let components = resolvedName.split(separator: ".").map(String.init)
-    guard components.count > 1 else { return nil }
-    let member = components.last ?? ""
-    let typeName = components.dropLast().joined(separator: ".")
-    guard let nominal = nominals.lookupExact(typeName), nominal.isEnumeration
+    guard let resolvedTarget, resolvedTarget.kind == .enumCase,
+      let ownerID = resolvedTarget.parentSymbolID,
+      let nominal = nominals.type(of: ownerID), nominal.isEnumeration
     else { return nil }
-    // An enum can also own verified static methods. Claim this call as construction only when the
-    // member is actually a case; otherwise ordinary callable lookup must get its chance.
-    guard nominals.enumCase(member, of: nominal.symbolID) != nil else { return nil }
+    let member = resolvedTarget.name
     return .some(
       resolveEnumConstructor(
         member: member,
