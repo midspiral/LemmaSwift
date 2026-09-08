@@ -58,6 +58,9 @@ enum LemmaSwiftCommand {
     case "info":
       return try runInfo(inputs)
 
+    case "bind":
+      return try runBind(inputs)
+
     case "proof-paths":
       return try runProofPaths(inputs)
 
@@ -120,6 +123,7 @@ enum LemmaSwiftCommand {
     USAGE
       lemmaswift extract [options] <file-or-directory> ...
       lemmaswift info [options] <file-or-directory> ...
+      lemmaswift bind [options] <file-or-directory> ...
       lemmaswift proof-paths [options] <file-or-directory> ...
       lemmaswift check [options] [file] ...
       lemmaswift regen [options] [file] ...
@@ -137,6 +141,10 @@ enum LemmaSwiftCommand {
     When paths are omitted, configured module sources are used. extract and info
     return a nonzero status for malformed or ambiguous annotations while still
     printing inspectable diagnostics in JSON.
+
+    bind renders the compiler-binding query plan LemmaSwift would need before
+    replacing manual semantic guesses with SourceKit/swiftc evidence. It is
+    inspection-only and does not change check or regen.
 
     check runs the whole pipeline: it resolves and lowers the annotated Swift,
     emits Dafny into the configured proof root, and runs Dafny over it. It exits
