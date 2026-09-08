@@ -1,235 +1,194 @@
-# Compiler-bound resolution
+# Compiler binding and SourceKit boundary
 
-Status (2026-09-05): **design proposal; no implementation yet.** It answers the question
-[DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md) and
-[DESIGN_SWIFT_HASHABLE.md](DESIGN_SWIFT_HASHABLE.md) both leave open — which compiler interface
-should produce the "binding artifact" — and plans the stages by which the resolver stops inferring
-the Swift compiler's decisions from syntax and starts reading them. The trigger was a false proof
-found in review of Hashable Stage 2 (section 1). Every number in this document was measured; the
-commands are in the appendix.
+Status (2026-09-08): **design proposal; no implementation yet.** This document answers
+how SourceKit can reduce LemmaSwift's manual resolver work, and where SourceKit stops being
+enough for sound verification.
 
-## 1. Problem: the resolver guesses what the compiler decided
+The short answer is: use SourceKit/compiler evidence to stop guessing Swift bindings, but keep
+LemmaSwift's proof admission checks. SourceKit can tell us what Swift resolved; it cannot tell us
+what Dafny may soundly prove.
 
-The toolchain is deliberately parse-only: swift-syntax gives structure, trivia (where the `//@`
-annotations live), and precise spans, and a small local resolver decides types from the explicit
-spellings the subset requires ([LEMMA_SWIFT_DAFNY_PLAN.md](Docs/LEMMA_SWIFT_DAFNY_PLAN.md) §5.2).
-That was the right start: `lemmaswift check` runs on a directory of sources with no SDK, no build
-settings, no dependencies, and produces the same proofs everywhere.
+## 1. Current problem
 
-It has a limit, and the limit has now been reached twice. Wherever the meaning of a construct
-depends on a decision the type checker makes — which declaration a name binds to, which overload
-or initializer a call selects, which `==` witnesses a conformance, which `#if` branch is active —
-the resolver reconstructs the decision from the module's text and fails closed where it cannot.
-Each such reconstruction is a list of premises, and each premise is a place to be wrong:
+`Resolution/` currently does two jobs:
 
-- Hashable Stage 2 admitted a `Hashable & RawRepresentable` struct as a dictionary key because
-  its premise "the standard library supplies no generic `==` applicable to a local type" was
-  false: Swift's `==` for `RawRepresentable` compares `rawValue` alone. Dafny proved a two-element
-  set; Swift counted one. A protocol-extension default and an alias-targeted extension reproduced
-  the same false proof. Each was closed by a narrower premise (a conformance whitelist, an
-  alias-following extension scan, a fail-closed reading of non-local extensions).
-- Before that, a module-level `func ==(a: T, b: T)` slipped past the member-name scan, and `==` on
-  the type was modelled structurally.
-- Generic free functions ship behind an import boundary and a macro boundary — refusals whose
-  only justification is that syntax cannot see what an import or a macro would have contributed.
+1. It reconstructs Swift compiler decisions from syntax.
+2. It decides whether those resolved meanings fit the LemmaSwift proof subset.
 
-The compiler has already made every one of these decisions, and states them on request.
+Only the second job is intrinsically LemmaSwift-specific. The first job grows brittle as soon as
+Swift binding depends on imports, overloads, extensions, generics, active `#if` branches, or
+selected protocol witnesses.
 
-## 2. What the compiler states
+Today the hand-written pieces include:
 
-Three declarations, one command:
+| Current piece | Compiler decision it approximates |
+|---|---|
+| `RawDeclarationNamespace` | lexical declaration and type lookup |
+| `CallableOverloadRules` / `CallableOwnerRules` | whether a callable name is ambiguous or owned by an admitted receiver |
+| `StructuralConstructionAnalyzer` | whether a call is real memberwise construction |
+| `VerificationReferenceCollector` | which declarations a verified root may reference |
+| `GenericImportBoundary` / `GenericMacroBoundary` | whether imports or macros could have changed generic meaning |
+| `CustomWitnesses` / `HashableBoundary` | whether Swift selected structural equality/hash behavior |
 
-```swift
-public struct Point: Hashable { public let x: Int; public let y: Int }
-public struct Key: Hashable, RawRepresentable {
-  public let rawValue: Int
-  public let label: String
-  public init?(rawValue: Int) { self.rawValue = rawValue; self.label = "" }
-}
-public protocol Keyed { var id: Int { get } }
-public extension Keyed { static func == (a: Self, b: Self) -> Bool { a.id == b.id } }
-public struct Tagged: Hashable, Keyed { public let id: Int; public let note: String }
+These are useful fail-closed checks, but they are still guesses about decisions Swift has already
+made.
+
+## 2. What SourceKit can reduce
+
+SourceKit is valuable for reference and type binding. The useful outputs are not "proof facts";
+they are compiler-backed IDs we can join to SwiftSyntax spans.
+
+| Manual work today | SourceKit/compiler evidence | What becomes simpler |
+|---|---|---|
+| Resolve `foo`, `A.foo`, `Swift.Int`, and shadowing by walking local text | symbol USR, kind, module, and best declaration for a source location | `RawDeclarationNamespace` becomes a fallback instead of the main authority for bound files |
+| Guess whether a call names a free function, static member, property, initializer, or dynamic member | cursor/symbol info for the callee location, including kind and dynamic/system flags where available | call resolution starts from the compiler-selected target |
+| Infer expression and variable types from only explicit spellings | expression/variable type requests after type checking | type resolution can cross-check aliases and inferred types instead of accepting only local syntax |
+| Scan references from Raw syntax for proof reachability | index-store occurrences keyed by USR | reachability can follow compiler references, then apply LemmaSwift admission rules |
+| Refuse whole generic bundles with imports because imported overloads may exist | imported/system module identity and resolved references | generic import refusals can narrow to concrete unresolved or unverified bindings |
+| Reproduce user-facing Swift diagnostics separately | compiler diagnostics and build settings | `check` can first confirm the same module type-checks under recorded flags |
+
+This would remove a lot of "small Swift compiler" code from `Resolution/`. The resolver would
+still have tables, but their job changes from "guess the target" to "look up the target stated by
+the binding artifact and decide if it is admissible."
+
+## 3. What SourceKit cannot replace
+
+SourceKit should not be the whole verifier.
+
+It does not decide:
+
+- whether a resolved Swift declaration is in LemmaSwift's verified subset;
+- whether Swift `String` behavior matches the active Dafny string model;
+- whether `Int` operations need overflow, division, or range obligations;
+- whether a loop invariant, precondition, or postcondition is strong enough;
+- whether a protocol requirement carries the laws a proof uses;
+- how a Swift operation lowers to Verification IR or Dafny.
+
+It also is not enough, by itself, for every binding fact we need. SourceKit-LSP is designed for
+editor requests, and its own README notes that global and cross-module results can be limited when
+the project has not been built recently. Some useful LSP extensions are explicitly experimental.
+
+Most importantly for `Hashable`, the public SourceKit request set gives symbol and type facts, but
+does not expose a direct "which witness satisfies this conformance requirement" artifact. For that
+lane, we still need a pinned complete-module compiler output such as SIL witness tables, the
+type-checked AST, or a symbol graph.
+
+## 4. Proposed architecture
+
+Add a compiler-binding layer between Raw IR and semantic resolution:
+
+```text
+Swift source
+  -> SwiftSyntax Raw IR
+  -> BindingArtifact from SourceKit/sourcekitd/swiftc
+  -> LemmaSwift semantic resolver
+  -> Typed IR
+  -> Verification IR
+  -> Dafny
 ```
 
-`swiftc -emit-silgen` emits one `sil_witness_table` per conformance; following each `Equatable`
-witness thunk to the function it calls gives the compiler's selection:
-
-| type | selected `==` witness | what Stage 2's syntactic rule needed to conclude the same |
-|---|---|---|
-| `Point` | `Point.__derived_struct_equals` (synthesized) | six premises: no `==` anywhere, no foreign conformance, no attribute, no macro, no foreign import, components are keys |
-| `Key` | the standard library's generic `== infix<A>` | the false proof; now "conforms to `RawRepresentable`" is refused by name |
-| `Tagged` | `Keyed.==` from the protocol extension | the second counterexample; refused as a non-marker conformance |
-
-The result is identical on Linux (`swift:6.3.3` in Docker) and macOS (Swift 6.1.2). On the
-Wordle `Core` module — 19 files, 734 lines, importing `Combine` and `Foundation`, so it needs the
-macOS SDK — the artifacts cost:
-
-| artifact | time | size | what it carries |
-|---|---|---|---|
-| `-wmo -emit-silgen` | 0.25 s | 656 KB, 8,913 lines | 23 witness tables (`Equatable`×16, `Hashable`×3, `RawRepresentable`, `Identifiable`, `ObservableObject`, `Error`); 58 references to synthesized `__derived_*` witnesses |
-| `-wmo -dump-ast` | 1.44 s | 840 KB | 2,192 implicit (synthesized) nodes, 719 resolved `declref_expr` nodes naming the bound declaration of every reference |
-| `-wmo -emit-symbol-graph` | 0.25 s | 212 KB JSON | 146 symbols, 46 `conformsTo` relationships, `memberOf`, `requirementOf`; synthesized members flagged |
-
-Note what the syntactic rule cannot see in that module: one type conforms to `RawRepresentable`
-and one to `Identifiable`; the compiler names the exact `==` each uses.
-
-## 3. Which interface
-
-| interface | what it exposes | verdict |
-|---|---|---|
-| SourceKit-LSP | hover, definition, references, completion, semantic tokens, over the Language Server Protocol | **No.** Editor questions on possibly-incomplete code; nothing about witnesses, synthesized members, or selected initializers. |
-| `sourcekitd` (`sourcekitd.framework`, `libsourcekitdInProc.so`) | cursor info (USR, resolved type, docs), structure, index, refactoring, macro expansion, diagnostics | **No, for evidence.** The same type checker, but the request set is editor-shaped: there is no request for "which declaration witnesses this requirement", and it is tuned to answer on broken code. Cross-platform, so platform was never the reason. |
-| IndexStoreDB | symbol occurrences and relations (`conformsTo`, `overrideOf`, `calledBy`) | Useful for references; no witness selection; needs an indexing build. |
-| `swiftc -emit-silgen` | `sil_witness_table` per conformance, each requirement's witness as a mangled function; synthesized witnesses named `__derived_struct_equals` / `__derived_enum_equals`; SILGen only, no optimization | **Yes — witnesses and conformances.** |
-| `swiftc -dump-ast` | the type-checked AST: every `declref_expr` with the bound declaration, `implicit` synthesized declarations, active `#if` branches, expanded macros, selected initializers and overloads | **Yes — references and selections.** Debug format; parsed defensively and pinned to the compiler version. |
-| `swiftc -emit-symbol-graph` | stable JSON: symbols with USRs, `conformsTo`/`memberOf`/`requirementOf` relationships, synthesized flags | **Yes — declaration inventory and conformance lists**, and the one stable-format artifact. |
-| a compiler plugin | anything, at the cost of building against compiler internals | Not now; revisit if the AST dump proves too brittle. |
-
-**Decision: bind to the pinned `swiftc` directly** — SIL for witnesses, the AST dump for resolved
-references and selections, the symbol graph for the inventory — and not to SourceKit. SourceKit
-would only ever have answered the editor-shaped subset of our questions, and everything it could
-answer comes out of the same `swiftc` invocation.
-
-## 4. The binding artifact
-
-One JSON document per module, produced by `lemmaswift check` (or by `lemmaswift bind` for
-inspection), stored beside the proofs and hashed into freshness:
+The binding interface should be tool-agnostic:
 
 ```text
 BindingArtifact
-  compiler        version string, target, SDK identity, flags, active -D conditions
-  inputs          every source path and digest, every import and the module it resolved to
-  declarations    USR -> { kind, qualified name, location, synthesized?, attributes, activeBranch }
-  references      location -> USR                       (from declref_expr / type repr nodes)
-  conformances    (type USR, protocol USR) -> [ requirement USR -> Witness ]
-  Witness         synthesized | explicit(USR, location) | derivedRaw | imported(module, USR)
-  selections      call location -> callee USR           (initializers, overloads, static/instance)
-  expansions      macro location -> expanded source digest
+  compiler          version, target, SDK, flags, active conditions
+  inputs            source paths, source hashes, imports, module identities
+  declarations      USR -> kind, qualified name, location, module, synthesized?
+  references        source location -> referenced USR
+  expressionTypes   source location -> compiler type
+  selections        call/operator/initializer location -> selected declaration USR
+  conformances      type USR + protocol USR -> requirement witnesses
+  expansions        macro location -> expanded-source digest, when available
 ```
 
-Rules that follow from the artifact:
+Different producers can fill different parts:
 
-- **A witness is evidence, not a premise.** A struct or enum is a set element or dictionary key
-  when its `Equatable` and `Hashable` witnesses are `synthesized` and every component's are; the
-  six premises of Hashable Stage 2 reduce to that one line. Any other witness is refused by name
-  — `explicit(Keyed.==)`, `imported(Swift, RawRepresentable.==)` — with the same diagnostic code.
-- **A reference is bound, not looked up.** Aliases, shadowing, the `Swift.` root, dotted lookup,
-  and the initializer-set analysis for structural construction all become "the artifact says
-  this location binds to this USR".
-- **Missing or stale evidence fails closed.** No artifact, an artifact whose inputs no longer
-  match, or an artifact from a different compiler: the resolver falls back to today's syntactic
-  rules, which are already fail-closed, and the header says which evidence the proof was made
-  under. A proof made with the artifact says so in its identity.
-- **Never a second Swift inference engine** (the rule [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md)
-  states). As each compiler fact lands, the guessing code that reconstructed it is deleted, not
-  kept as a parallel path.
-
-## 5. What changes in the resolver
-
-The resolver does two jobs; only one is the compiler's.
-
-| today | after |
+| Producer | Best use |
 |---|---|
-| `RawDeclarationNamespace` lexical lookup, alias and shadowing rules, the `Swift.` root rule | replaced by `references` and `declarations` |
-| `CallableOverloadRules`, `CallableOwnerRules`, `StructuralConstructionAnalyzer` | replaced by `selections` |
-| `CustomWitnesses`, `HashableBoundary` and its premise list, `NominalType.customEqualityReason` | replaced by `conformances` witnesses |
-| `GenericImportBoundary`, `GenericMacroBoundary`, conditional-compilation refusals | replaced by `inputs`, `expansions`, and `activeBranch` |
-| the equality and key verdicts, text-profile rules, overflow and division obligations, literal domains, loop and body-shape rules, the specification dialect, Typed IR construction, every diagnostic code | **stay** — this is the verifier, and the compiler has no notion of it |
-| the swift-syntax frontend | **stays** — it owns the annotations and spans; the artifact is joined to it by location and USR |
+| SourceKit-LSP/sourcekitd | reference USRs, symbol kind, expression type, diagnostics, system/import identity |
+| IndexStoreDB | cross-file references after an indexing build |
+| `swiftc -emit-silgen` | `Equatable`/`Hashable` witness selection |
+| `swiftc -dump-ast` | resolved references, overloads, initializers, active branches, synthesized nodes |
+| `swiftc -emit-symbol-graph` | stable JSON inventory of symbols and conformance relationships |
 
-Roughly a third of `Semantics/Resolution/` is inference that becomes thin adapters; the rest has
-nowhere else to live. The plan's own requirement that `check` confirm the sources type-check
-(§5.2 of the Dafny plan, unenforced today) is satisfied as a by-product: no artifact without a
-successful `swiftc` run.
+The resolver should read the artifact through one internal API, not depend directly on SourceKit
+or SIL text everywhere.
 
-## 6. Platform and build context
+## 5. What changes in `Resolution/`
 
-- `swiftc` runs on Linux, macOS, and Windows; the artifacts are compiler flags, so they work
-  wherever the compiler does. CI already verifies on Linux and macOS.
-- A module type-checks only where its imports resolve. Pure-Swift modules — every `examples/`
-  workspace — bind on Linux in the `swift:<version>` Docker image; the Wordle `Core` imports
-  `Combine`, so it binds on macOS with the SDK. The build context (`-sdk`, `-target`, `-D`
-  conditions, module search paths) becomes module configuration in `lemmaswift.toml`, and part of
-  the artifact and of freshness.
-- The binding does not touch the runtime Unicode problem: on Apple platforms the runtime is the
-  OS's `libswiftCore`, chosen at deployment, and no compile-time artifact can know it. That needs
-  the runtime-side check planned in [DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md).
+The goal is not to delete semantic analysis. The goal is to delete syntax-based guesses as each
+artifact field becomes available.
 
-## 7. Delivery stages
-
-A. **Spike (one day).** Run the pinned `swiftc -wmo -emit-silgen` over the Wordle `Core` module
-   and the `examples/` workspaces; extract `sil_witness_table` entries for `Equatable` and
-   `Hashable`; classify each witness as `synthesized`, `explicit(name)`, or `imported`; compare
-   with what `CustomWitnesses` concludes today on the same modules. Gate: every type the syntactic
-   rule admits is `synthesized`; every counterexample from the Hashable review is `explicit` or
-   `imported`; the two disagree only where the syntactic rule was conservative.
-
-B. **Witness artifact.** `conformances` and `compiler`/`inputs` in the artifact; the key rule and
-   the equality verdict read witnesses when the artifact is present and fall back otherwise; the
-   proof identity records which. Gate: Hashable Stage 2's refusal tests pass through the artifact
-   path with `CustomWitnesses` deleted for that path; a stale-artifact test fails closed; real
-   Dafny proofs unchanged; CI produces the artifact on both platforms.
-
-C. **Selections.** `selections` for initializers, overloads, and instance/static dispatch, plus
-   `expansions` and `activeBranch`; delete `StructuralConstructionAnalyzer`, the overload rules,
-   and the generics boundaries for bound modules. Gate: the generic-call refusals in
-   [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md) stage 3 lift for bound modules with
-   compiler-provided target identity, per that design's own fixtures.
-
-D. **References.** `references` and `declarations` replace the namespace's lexical rules; the
-   local type resolver keeps deciding *which* `SemanticType` a bound declaration maps to. Gate:
-   alias, shadowing, and `Swift.`-root tests pass with the syntactic rules deleted for bound
-   modules; unbound modules unchanged.
-
-Each stage lands as one PR with the evidence gate, the generics precedent for staging.
-
-## 8. Risks
-
-| risk | handling |
+| Area | After binding evidence exists |
 |---|---|
-| SIL and AST-dump formats are compiler-internal and change between releases | the artifact records the compiler; parsers are snapshot-tested per supported compiler; an unsupported compiler yields no artifact and the fallback |
-| build context grows the configuration surface | keep it to what `swiftc` needs (SDK, target, conditions, search paths), all recorded in the artifact |
-| two sources of truth — syntax tree and artifact — must agree | join by location and USR; a location the artifact does not bind is a refusal, never a guess |
-| a few seconds per check | measured: under two seconds for `Core`; SILGen alone a quarter second |
-| an artifact produced by a different compiler than the proof's | the identity carries the compiler; freshness flips |
+| name lookup | use `references[location]` to get the Swift-selected USR |
+| callable lookup | use `selections[callLocation]`, then check the selected callable is verified or trusted |
+| type lookup | use compiler type identities, then map only supported types to `SemanticType` |
+| reachability | start from compiler references, then keep LemmaSwift's proof closure rules |
+| generic calls | read selected callee and substitutions instead of re-inferring from names |
+| extension handling | read the selected member/conformance owner instead of matching target text |
+| Hashable keys | read selected witnesses; admit only structural or separately verified witnessed equality |
+| diagnostics | report missing/stale binding evidence as a refusal, never as a guessed success |
 
-## 9. Non-goals
+What stays:
 
-- Modelling the runtime's Unicode data (section 6).
-- A second Swift type checker, or reusing SourceKit as one.
-- Editor integration. If refusals should appear in Xcode or VS Code, a SwiftPM build-tool plugin
-  that runs `check` and prints the existing `file:line:column` diagnostics gets there without
-  SourceKit.
+- expression and statement subset rules;
+- contract resolution;
+- integer and string semantic profiles;
+- equality/key admissibility;
+- Verification IR construction;
+- Dafny emission requirements;
+- every proof obligation.
 
-## 10. Open questions
+That is the important split: SourceKit reduces custom compiler-like work, not custom verifier work.
 
-- Should the artifact be produced by `check` on every run, or by a separate `bind` step whose
-  output is committed beside the proofs like the `.dfy.gen` files?
-- Which compiler versions are supported at once, and does a proof made under one remain fresh
-  under another that produces an identical artifact?
-- How much of the AST dump is worth parsing before a symbol-graph-plus-SIL combination covers the
-  needed references?
+## 6. Staged delivery
 
-## 11. Decision log
+1. **SourceKit spike.** For selected source files, collect symbol info and expression types at
+   call/type-reference locations. Compare with current `RawDeclarationNamespace`, `CallableTable`,
+   and `SemanticTypeResolver` decisions. No verification behavior changes.
+2. **Reference artifact.** Store compiler/source hashes plus `declarations`, `references`, and
+   `expressionTypes`. Bound modules use artifact lookups; unbound modules keep the current
+   fail-closed syntactic path.
+3. **Call selections.** Add selected callee/operator/initializer identities. Remove syntactic
+   overload and memberwise-construction guesses for bound modules.
+4. **Witness evidence.** Add `Equatable`/`Hashable` requirement witnesses from pinned compiler
+   output. Rebase Hashable expansion on selected witnesses instead of `CustomWitnesses`.
+5. **Generics.** Add substitutions and dependent conformance evidence, then lift the generic
+   source-call refusal only when the artifact names the exact callee and substitutions.
+6. **Delete fallbacks per lane.** Once a lane is required by the supported subset, remove its
+   corresponding hand-written guess rather than keeping two sources of truth.
 
-**Decided — bind to `swiftc`, not SourceKit** (2026-09-05). SourceKit was evaluated as the
-interface both earlier designs named; it runs on every platform Swift does, so platform was not
-the reason. The reason is what it exposes: editor questions, answered on possibly-incomplete code,
-with no request for witness selection or synthesized members. `swiftc -emit-silgen`, `-dump-ast`,
-and `-emit-symbol-graph` state the decisions we need, from the complete module, on Linux and
-macOS alike; measured on the Wordle `Core` module at 0.25 s, 1.44 s, and 0.25 s.
+Each stage needs:
 
-**Decided — the syntactic rules stay as the fail-closed fallback, and are deleted per stage for
-bound modules** (2026-09-05). A proof says in its identity whether it was made with the artifact.
+- positive fixtures where SourceKit/compiler evidence admits a case the manual resolver rejects;
+- adversarial fixtures where missing or stale evidence fails closed;
+- a test that the generated proof identity records the binding artifact version;
+- no broad relaxation of the proof subset in the same PR.
 
-## Appendix: reproduction
+## 7. Risks and handling
 
-```sh
-# witness selection for the three declarations in section 2
-swiftc -module-name Core -emit-silgen Keys.swift | grep -A2 'sil_witness_table.*: Equatable'
-# on Linux, from the toolchain's own runtime
-docker run --rm -v "$PWD:/w" -w /w swift:6.3.3 swiftc -module-name Core -emit-silgen Keys.swift
-# the Wordle Core module, whole-module, with the macOS SDK
-swiftc -sdk "$(xcrun --show-sdk-path)" -target arm64-apple-macosx15.0 -module-name Core -wmo \
-  -emit-silgen example/Sources/Core/**/*.swift -o core.sil
-```
+| Risk | Handling |
+|---|---|
+| SourceKit answers editor-shaped requests on incomplete projects | require matching source hashes and a successful type-checking build before using evidence |
+| global index is stale or absent | treat missing references as no artifact, not as approval |
+| SIL and AST dump formats change | isolate parser snapshots by compiler version; prefer symbol graph JSON where it is expressive enough |
+| build configuration becomes part of verification | record SDK, target, flags, imports, active conditions, and compiler version in freshness |
+| artifact and Raw IR disagree | join by location and USR; disagreement is a diagnostic |
+
+## 8. Decision
+
+Use SourceKit to reduce manual name, type, reference, diagnostic, and import-resolution work.
+Do not rely on SourceKit alone for proof-critical witness evidence. The stable internal contract is
+`BindingArtifact`; SourceKit, IndexStoreDB, and direct `swiftc` outputs are producers for different
+fields.
+
+This keeps the good part of SourceKit - "Swift already knows what this name means" - while keeping
+LemmaSwift responsible for the part only it can do: "is this meaning sound to prove in Dafny?"
+
+## 9. References
+
+- SourceKit-LSP README: <https://raw.githubusercontent.com/swiftlang/sourcekit-lsp/main/README.md>
+- SourceKit-LSP `symbolInfo` and build-options extensions: <https://raw.githubusercontent.com/swiftlang/sourcekit-lsp/main/Contributor%20Documentation/LSP%20Extensions.md>
+- SourceKit protocol cursor/type requests: <https://raw.githubusercontent.com/swiftlang/swift/main/tools/SourceKit/docs/Protocol.md>
+- Index store overview: <https://raw.githubusercontent.com/swiftlang/indexstore-db/main/Sources/IndexStore/Index%20Store.md>

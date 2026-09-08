@@ -169,7 +169,7 @@ closed.
 
 ## 8. Open questions
 
-- ~~Which compiler interface should produce the binding artifact: a pinned compiler plugin, SourceKit, SIL, or another serialized form?~~ Decided in [DESIGN_COMPILER_BINDING.md](DESIGN_COMPILER_BINDING.md): the pinned `swiftc` invoked directly — SIL witness tables, the AST dump, and the symbol graph — not SourceKit.
+- ~~Which compiler interface should produce the binding artifact: a pinned compiler plugin, SourceKit, SIL, or another serialized form?~~ Decided in [DESIGN_COMPILER_BINDING.md](DESIGN_COMPILER_BINDING.md): use SourceKit for reference/type evidence where it is sufficient, and pinned `swiftc` outputs for selections and witnesses SourceKit does not expose.
 - Which Swift conversions can the first Verification IR model faithfully: exact identity only, optionals, collection upcasts, or function conversions?
 - What is the smallest backend-neutral evidence representation that supports associated types and default implementations without unproved laws?
 - How are verified generic signatures and conformance proofs versioned across module boundaries?

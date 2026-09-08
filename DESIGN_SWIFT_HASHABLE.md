@@ -160,8 +160,8 @@ Dictionary values do not need to be `Hashable`; they only need an otherwise veri
    **Landed** in PR #47; `CollectionsEndToEndTests` is the evidence.
 1. **Compiler-bound conformance artifact.** Record selected conformance identity, synthesis/custom
    origin, requirements, substitutions, imports, branches, and macro expansion; admit nothing new.
-   Planned in [DESIGN_COMPILER_BINDING.md](DESIGN_COMPILER_BINDING.md), whose first stage is
-   exactly this artifact for `Equatable`/`Hashable` witnesses.
+   Planned in [DESIGN_COMPILER_BINDING.md](DESIGN_COMPILER_BINDING.md); SourceKit can help with
+   reference/type binding, but `Equatable`/`Hashable` witnesses require pinned compiler evidence.
 2. **Synthesized local values.** Admit eligible non-generic structs and payload/raw enums, including
    same-file extension synthesis, after cycle-safe recursive component and equality checks.
    **Implemented on declaration-boundary evidence** (section 10); to be re-based on the Stage 1
