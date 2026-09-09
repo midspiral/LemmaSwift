@@ -49,65 +49,42 @@ func mapsASynthesizedMemberwiseConstructorToItsNominalDeclaration() throws {
 }
 
 @Test
-func bindsAFunctionValuedStaticPropertyReference() throws {
-  let bound = try bind(
-    """
-    struct Host {
-      static let identity: (Int) -> Int = { $0 }
-      static func use(_ value: Int) -> Int { identity(value) }
-    }
-    """)
-  let property = try #require(
-    bound.declarations.first { $0.kind == .storedProperty && $0.name == "identity" })
-  let reference = try #require(
-    bound.compilerBindings?.references.first { $0.name == "identity" && $0.line == 3 },
-    "\(bound.compilerBindings?.references ?? [])")
-
-  #expect(reference.targetSymbolID == property.symbolID)
-}
-
-@Test
-func bindsANestedFunctionValuedStaticPropertyReference() throws {
-  let bound = try bind(
-    """
-    enum Outer {
-      enum Inner {
-        case marker
-        static let identity: (Int) -> Int = { _ in 0 }
+func bindsFunctionValuedPropertiesInEachSupportedScope() throws {
+  let fixtures = [
+    ("""
+      struct Host {
+        static let identity: (Int) -> Int = { $0 }
+        static func use(_ value: Int) -> Int { identity(value) }
       }
-      static func use(_ value: Int) -> Int { Inner.identity(value) }
-    }
-    """)
-  let property = try #require(
-    bound.declarations.first { $0.kind == .storedProperty && $0.name == "identity" })
-  let reference = try #require(
-    bound.compilerBindings?.references.first { $0.name == "identity" && $0.line == 6 },
-    "\(bound.compilerBindings?.references ?? [])")
-
-  #expect(
-    reference.targetSymbolID == property.symbolID,
-    Comment(rawValue: "declarations: \(bound.declarations); reference: \(reference)"))
-}
-
-@Test
-func bindsANestedPropertyDespiteASameNamedTopLevelType() throws {
-  let bound = try bind(
-    """
-    enum A {
-      enum B {
-        case marker
-        static let identity: (Int) -> Int = { _ in 0 }
+      """, 3),
+    ("""
+      enum Outer {
+        enum Inner {
+          case marker
+          static let identity: (Int) -> Int = { _ in 0 }
+        }
+        static func use(_ value: Int) -> Int { Inner.identity(value) }
       }
-      static func caller(_ value: Int) -> Int { B.identity(value) }
-    }
-    struct B { static func identity(_ value: Int) -> Int { value } }
-    """)
-  let property = try #require(
-    bound.declarations.first { $0.kind == .storedProperty && $0.name == "identity" })
-  let reference = try #require(
-    bound.compilerBindings?.references.first { $0.name == "identity" && $0.line == 6 })
-
-  #expect(reference.targetSymbolID == property.symbolID)
+      """, 6),
+    ("""
+      enum A {
+        enum B {
+          case marker
+          static let identity: (Int) -> Int = { _ in 0 }
+        }
+        static func caller(_ value: Int) -> Int { B.identity(value) }
+      }
+      struct B { static func identity(_ value: Int) -> Int { value } }
+      """, 6),
+  ]
+  for (source, line) in fixtures {
+    let bound = try bind(source)
+    let property = try #require(
+      bound.declarations.first { $0.kind == .storedProperty && $0.name == "identity" })
+    let reference = try #require(
+      bound.compilerBindings?.references.first { $0.name == "identity" && $0.line == line })
+    #expect(reference.targetSymbolID == property.symbolID)
+  }
 }
 
 @Test

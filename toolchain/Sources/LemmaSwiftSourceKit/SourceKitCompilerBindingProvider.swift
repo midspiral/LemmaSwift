@@ -11,12 +11,12 @@ public struct SourceKitCompilerBindingProvider: CompilerBindingProvider {
     _ bundle: RawExtractionBundle,
     sources: [CompilerBindingSource]
   ) throws -> RawExtractionBundle {
-    let rawByPath = Dictionary(uniqueKeysWithValues: bundle.files.map { ($0.sourcePath, $0) })
     var entitiesByPath: [String: [SourceKitIndexEntity]] = [:]
     var typeFactsByPath: [String: [RawCompilerTypeFact]] = [:]
 
     for group in Dictionary(grouping: sources, by: \.moduleName).values {
-      let arguments = compilerArguments(for: group)
+      let arguments = ["-module-name", group.first?.moduleName ?? "LemmaSwiftInput"]
+        + group.map(\.absolutePath).sorted()
       for source in group {
         let response: [String: SourceKitRepresentable]
         let typeFacts: [RawCompilerTypeFact]
@@ -35,47 +35,29 @@ public struct SourceKitCompilerBindingProvider: CompilerBindingProvider {
     }
 
     var targetsByUSR: [String: String] = [:]
-    for source in sources {
-      guard let raw = rawByPath[source.logicalPath] else {
-        throw SourceKitBindingError.missingRawSource(source.logicalPath)
-      }
-      let declarations = entitiesByPath[source.logicalPath, default: []].filter(\.isDeclaration)
+    for raw in bundle.files {
+      let declarations = entitiesByPath[raw.sourcePath, default: []].filter(\.isDeclaration)
       registerDeclarations(declarations, raw: raw, targets: &targetsByUSR)
     }
     registerSynthesizedConstructors(entitiesByPath.values.flatMap { $0 }, targets: &targetsByUSR)
 
-    let files = bundle.files.map { raw in
+    let files = bundle.files.map { raw -> RawSourceFile in
       let references = entitiesByPath[raw.sourcePath, default: []]
         .filter(\.isReference)
         .map {
           RawCompilerReference(
-            usr: $0.usr, targetSymbolID: targetsByUSR[$0.usr],
-            name: $0.name, kind: $0.kind,
+            usr: $0.usr, targetSymbolID: targetsByUSR[$0.usr], name: $0.name, kind: $0.kind,
             line: $0.line, column: $0.column)
         }
-        .sorted(by: referencePrecedes)
-      return RawSourceFile(
-        generatorVersion: raw.generatorVersion,
-        specificationLanguageVersion: raw.specificationLanguageVersion,
-        moduleName: raw.moduleName,
-        sourcePath: raw.sourcePath,
-        sourceHash: raw.sourceHash,
-        hasPotentialDeclarationMacros: raw.hasPotentialDeclarationMacros,
-        imports: raw.imports,
-        declarations: raw.declarations,
-        compilerBindings: RawCompilerBindings(
-          references: references,
-          typeFacts: typeFactsByPath[raw.sourcePath, default: []]
-        ),
-        diagnostics: raw.diagnostics
+        .sorted { ($0.line, $0.column, $0.kind, $0.usr) < ($1.line, $1.column, $1.kind, $1.usr) }
+      var result = raw
+      result.compilerBindings = RawCompilerBindings(
+        references: references,
+        typeFacts: typeFactsByPath[raw.sourcePath, default: []]
       )
+      return result
     }
     return RawExtractionBundle(files: files)
-  }
-
-  private func compilerArguments(for sources: [CompilerBindingSource]) -> [String] {
-    let moduleName = sources.first?.moduleName ?? "LemmaSwiftInput"
-    return ["-module-name", moduleName] + sources.map(\.absolutePath).sorted()
   }
 
   private func registerDeclarations(
@@ -85,9 +67,15 @@ public struct SourceKitCompilerBindingProvider: CompilerBindingProvider {
   ) {
     for entity in entities where !entity.isImplicit && !entity.name.isEmpty {
       let candidates = raw.declarations.filter {
-        $0.name == entity.baseName && contains(entity, in: $0.span)
+        let point = (entity.line, entity.column)
+        return $0.name == entity.baseName
+          && point >= ($0.span.start.line, $0.span.start.column)
+          && point <= ($0.span.end.line, $0.span.end.column)
       }
-      guard let declaration = candidates.min(by: narrowerDeclaration) else { continue }
+      guard let declaration = candidates.min(by: {
+        $0.span.end.utf8Offset - $0.span.start.utf8Offset
+          < $1.span.end.utf8Offset - $1.span.start.utf8Offset
+      }) else { continue }
       targets[entity.usr] = declaration.symbolID
     }
   }
@@ -96,48 +84,21 @@ public struct SourceKitCompilerBindingProvider: CompilerBindingProvider {
     _ entities: [SourceKitIndexEntity],
     targets: inout [String: String]
   ) {
-    var changed = true
-    while changed {
-      changed = false
-      for entity in entities
-      where entity.isImplicit && entity.isConstructor && targets[entity.usr] == nil {
-        guard let parent = entity.parentUSR, let target = targets[parent] else { continue }
-        targets[entity.usr] = target
-        changed = true
-      }
+    for entity in entities where entity.isImplicit && entity.isConstructor {
+      guard let parent = entity.parentUSR, let target = targets[parent] else { continue }
+      targets[entity.usr] = target
     }
   }
 
-  private func contains(_ entity: SourceKitIndexEntity, in span: SourceSpan) -> Bool {
-    let point = (entity.line, entity.column)
-    return point >= (span.start.line, span.start.column)
-      && point <= (span.end.line, span.end.column)
-  }
-
-  private func narrowerDeclaration(_ left: RawDeclaration, _ right: RawDeclaration) -> Bool {
-    let leftWidth = left.span.end.utf8Offset - left.span.start.utf8Offset
-    let rightWidth = right.span.end.utf8Offset - right.span.start.utf8Offset
-    return leftWidth < rightWidth
-  }
-
-  private func referencePrecedes(
-    _ left: RawCompilerReference, _ right: RawCompilerReference
-  ) -> Bool {
-    (left.line, left.column, left.kind, left.usr)
-      < (right.line, right.column, right.kind, right.usr)
-  }
 }
 
 public enum SourceKitBindingError: Error, CustomStringConvertible {
   case requestFailed(path: String, reason: String)
-  case missingRawSource(String)
 
   public var description: String {
     switch self {
     case .requestFailed(let path, let reason):
       "SourceKit could not produce bindings for '\(path)': \(reason)"
-    case .missingRawSource(let path):
-      "SourceKit binding input '\(path)' has no matching Raw source file."
     }
   }
 }
@@ -162,10 +123,8 @@ private enum SourceKitIndexEntityReader {
     in response: [String: SourceKitRepresentable]
   ) -> [SourceKitIndexEntity] {
     guard let roots = response["key.entities"] as? [SourceKitRepresentable] else { return [] }
-    return roots.flatMap { entity -> [SourceKitIndexEntity] in
-      guard let dictionary = entity as? [String: SourceKitRepresentable] else { return [] }
-      return flatten(dictionary, parentUSR: nil)
-    }
+    return roots.compactMap { $0 as? [String: SourceKitRepresentable] }
+      .flatMap { flatten($0, parentUSR: nil) }
   }
 
   private static func flatten(
@@ -173,27 +132,21 @@ private enum SourceKitIndexEntityReader {
     parentUSR: String?
   ) -> [SourceKitIndexEntity] {
     let usr = dictionary["key.usr"] as? String
-    var result: [SourceKitIndexEntity] = []
+    let current: [SourceKitIndexEntity]
     if let usr,
       let kind = dictionary["key.kind"] as? String,
       let line = dictionary["key.line"] as? Int64,
       let column = dictionary["key.column"] as? Int64
     {
-      result.append(
-        SourceKitIndexEntity(
-          usr: usr,
-          name: dictionary["key.name"] as? String ?? "",
-          kind: kind,
-          line: Int(line),
-          column: Int(column),
-          isImplicit: dictionary["key.is_implicit"] as? Bool ?? false,
-          parentUSR: parentUSR))
-    }
+      current = [SourceKitIndexEntity(
+        usr: usr, name: dictionary["key.name"] as? String ?? "", kind: kind,
+        line: Int(line), column: Int(column),
+        isImplicit: dictionary["key.is_implicit"] as? Bool ?? false, parentUSR: parentUSR)]
+    } else { current = [] }
     let childParent = usr ?? parentUSR
-    for child in dictionary["key.entities"] as? [SourceKitRepresentable] ?? [] {
-      guard let child = child as? [String: SourceKitRepresentable] else { continue }
-      result += flatten(child, parentUSR: childParent)
-    }
-    return result
+    let children = (dictionary["key.entities"] as? [SourceKitRepresentable] ?? [])
+      .compactMap { $0 as? [String: SourceKitRepresentable] }
+      .flatMap { flatten($0, parentUSR: childParent) }
+    return current + children
   }
 }

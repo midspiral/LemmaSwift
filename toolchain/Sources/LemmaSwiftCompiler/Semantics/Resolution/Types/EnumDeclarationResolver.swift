@@ -1,6 +1,3 @@
-// Completes reachable enum stubs as finite constructor sets, including integer raw-value maps.
-// Unsupported enum forms fail closed here before any callable can observe an incomplete datatype.
-
 struct EnumDeclarationResolver {
   private let sink: DiagnosticSink
   private let caseDeclarations: EnumCaseDeclarationResolver
@@ -20,32 +17,25 @@ struct EnumDeclarationResolver {
     var result: [NominalType] = []
 
     for enumeration in enumerations {
-      let signature = enumeration.nominalSignature
-      if enumeration.modifiers.contains("indirect") {
-        sink.diagnostic(
-          code: "semantic.enum.indirect",
-          message: "Indirect enums are outside the current verification subset.",
-          span: enumeration.span
-        )
+      guard !enumeration.modifiers.contains("indirect") else {
+        _ = sink.fail(
+          "semantic.enum.indirect", "Indirect enums are outside the current verification subset.",
+          at: enumeration.span)
         continue
       }
-      if !(signature?.genericParameters.isEmpty ?? true) {
-        sink.diagnostic(
-          code: "semantic.enum.generic",
-          message: "Generic enums are outside the current verification subset.",
-          span: enumeration.span
-        )
+      guard enumeration.nominalSignature?.genericParameters.isEmpty ?? true else {
+        _ = sink.fail(
+          "semantic.enum.generic", "Generic enums are outside the current verification subset.",
+          at: enumeration.span)
         continue
       }
       let cases = declarations.filter {
         $0.kind == .enumCase && $0.parentSymbolID == enumeration.symbolID
       }.sorted { $0.span.start.utf8Offset < $1.span.start.utf8Offset }
-      if cases.isEmpty {
-        sink.diagnostic(
-          code: "semantic.enum.empty",
-          message: "An enum in the verification subset must declare at least one case.",
-          span: enumeration.span
-        )
+      guard !cases.isEmpty else {
+        _ = sink.fail(
+          "semantic.enum.empty", "An enum in the verification subset must declare at least one case.",
+          at: enumeration.span)
         continue
       }
       guard let rawInheritance = rawEnums.resolveInheritance(of: enumeration) else { continue }

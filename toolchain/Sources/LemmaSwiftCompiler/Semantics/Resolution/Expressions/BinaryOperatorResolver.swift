@@ -1,193 +1,113 @@
-// The binary-operator half of expression resolution: one switch over the operator categories the
-// verification subset accepts, dispatching to a named rule per category. Kept as a switch because
-// that is what a reader can scan. How a pair of operands agrees on a type is a separate concern
-// and lives in OperandPairResolver.swift.
-
 extension ExpressionResolver {
   func resolveBinary(
-    _ operation: String,
-    left: ParsedExpression,
-    right: ParsedExpression,
-    span: SourceSpan,
-    expected: SemanticType?,
-    context: inout ExpressionContext
+    _ operation: String, left: ParsedExpression, right: ParsedExpression,
+    span: SourceSpan, expected: SemanticType?, context: inout ExpressionContext
   ) -> TypedExpression? {
     let node = ParsedBinaryExpression(operation: operation, left: left, right: right, span: span)
     switch operation {
     case "&&", "||", "==>", "<==>":
-      return resolveLogicalConnective(node, expected: expected, context: &context)
+      return resolveLogical(node, expected: expected, context: &context)
     case "==", "!=", "===", "!==":
       return resolveEquality(node, expected: expected, context: &context)
     case "<", "<=", ">", ">=":
-      return resolveOrderedComparison(node, expected: expected, context: &context)
-    case "+":
-      return resolveAddition(node, expected: expected, context: &context)
+      return resolveOrdering(node, expected: expected, context: &context)
+    case "+": return resolveAddition(node, expected: expected, context: &context)
     case "-", "*", "/", "%":
       return resolveArithmetic(node, expected: expected, context: &context)
-    case "&", "<<":
-      return resolveBitwise(node, expected: expected, context: &context)
+    case "&", "<<": return resolveBitwise(node, expected: expected, context: &context)
     default:
-      sink.diagnostic(
+      return sink.reject(
         code: "semantic.binary.unsupported",
-        message: "Binary operator '\(operation)' is unsupported.",
-        span: span
-      )
-      return nil
+        message: "Binary operator '\(operation)' is unsupported.", span: span)
     }
   }
 
-  /// `==>` and `<==>` are specification-only connectives. The gate stays ahead of operand
-  /// resolution so a misplaced implication reports where it may be written and nothing else.
-  private func resolveLogicalConnective(
-    _ node: ParsedBinaryExpression,
-    expected: SemanticType?,
-    context: inout ExpressionContext
+  private func resolveLogical(
+    _ node: ParsedBinaryExpression, expected: SemanticType?, context: inout ExpressionContext
   ) -> TypedExpression? {
-    if isContractOnlyConnective(node.operation), !context.inContract {
-      sink.diagnostic(
+    if ["==>", "<==>"].contains(node.operation), !context.inContract {
+      return sink.reject(
         code: "semantic.operator.contract-only",
-        message: "Operator '\(node.operation)' is available only in contracts.",
-        span: node.span
-      )
-      return nil
+        message: "Operator '\(node.operation)' is available only in contracts.", span: node.span)
     }
     guard let pair = resolveBooleanPair(node, expected: expected, context: &context) else {
       return nil
     }
-    return booleanResult(connective(for: node.operation), pair: pair, span: node.span)
-  }
-
-  private func isContractOnlyConnective(_ operation: String) -> Bool {
-    operation == "==>" || operation == "<==>"
-  }
-
-  private func connective(for operation: String) -> TypedBinaryOperator {
-    switch operation {
+    let operation: TypedBinaryOperator = switch node.operation {
     case "&&": .logicalAnd
     case "||": .logicalOr
     case "==>": .implies
     default: .equivalent
     }
+    return booleanResult(operation, pair: pair, span: node.span)
   }
 
-  /// `===` and `!==` compare references, which the executable scalar subset has no meaning for;
-  /// they survive only inside contracts, where nothing is executed.
   private func resolveEquality(
-    _ node: ParsedBinaryExpression,
-    expected: SemanticType?,
-    context: inout ExpressionContext
+    _ node: ParsedBinaryExpression, expected: SemanticType?, context: inout ExpressionContext
   ) -> TypedExpression? {
-    if isIdentityOperator(node.operation), !context.inContract {
-      sink.diagnostic(
+    let identity = ["===", "!=="].contains(node.operation)
+    if identity, !context.inContract {
+      return sink.reject(
         code: "semantic.operator.identity",
-        message: "Identity operators are unsupported in executable scalar bodies.",
-        span: node.span
-      )
-      return nil
+        message: "Identity operators are unsupported in executable scalar bodies.", span: node.span)
     }
     guard let pair = resolveComparablePair(node.left, node.right, context: &context),
-      types.requireExpected(.boolean, expected: expected, span: node.span)
-    else { return nil }
-    // Two strings under a normalizing profile compare by normal form, not by sequence: that is
-    // the one equality Dafny's `==` does not model and the profile does.
-    if pair.left.type == .string || pair.left.type == .character,
+      types.requireExpected(.boolean, expected: expected, span: node.span) else { return nil }
+    let negated = ["!=", "!=="].contains(node.operation)
+    if [.string, .character].contains(pair.left.type),
       textProfile.stringEquality == .canonicalNormalization
     {
-      return canonicalTextEquality(
-        pair.left, pair.right, negated: isNegatedEquality(node.operation), span: node.span)
+      return canonicalTextEquality(pair.left, pair.right, negated: negated, span: node.span)
     }
-    // A comparison against `nil` tests the case alone, so the wrapped type's own equality —
-    // faithful or not — is never applied.
-    guard comparesToNil(pair.left, pair.right)
-      || isFaithfullyComparable(pair.left.type, span: node.span)
-    else {
+    guard comparesToNil(pair) || isFaithfullyComparable(pair.left.type, span: node.span) else {
       return nil
     }
-    let typedOperator: TypedBinaryOperator = isNegatedEquality(node.operation) ? .notEqual : .equal
-    return booleanResult(typedOperator, pair: pair, span: node.span)
+    return booleanResult(negated ? .notEqual : .equal, pair: pair, span: node.span)
   }
 
-  private func comparesToNil(_ left: TypedExpression, _ right: TypedExpression) -> Bool {
-    if case .nilLiteral = left.kind { return true }
-    if case .nilLiteral = right.kind { return true }
+  private func comparesToNil(_ pair: TypedOperandPair) -> Bool {
+    if case .nilLiteral = pair.left.kind { return true }
+    if case .nilLiteral = pair.right.kind { return true }
     return false
   }
 
-  private func isIdentityOperator(_ operation: String) -> Bool {
-    operation == "===" || operation == "!=="
-  }
-
-  private func isNegatedEquality(_ operation: String) -> Bool {
-    operation == "!=" || operation == "!=="
-  }
-
-  /// Ordering is defined only over the bounded integers, and never inherits the expected type:
-  /// the result is a Bool, so there is no integer context to push down into the operands.
-  private func resolveOrderedComparison(
-    _ node: ParsedBinaryExpression,
-    expected: SemanticType?,
-    context: inout ExpressionContext
+  private func resolveOrdering(
+    _ node: ParsedBinaryExpression, expected: SemanticType?, context: inout ExpressionContext
   ) -> TypedExpression? {
     guard let pair = resolveIntegerPair(node.left, node.right, expected: nil, context: &context),
-      types.requireExpected(.boolean, expected: expected, span: node.span)
-    else { return nil }
-    return booleanResult(ordering(for: node.operation), pair: pair, span: node.span)
-  }
-
-  private func ordering(for operation: String) -> TypedBinaryOperator {
-    switch operation {
+      types.requireExpected(.boolean, expected: expected, span: node.span) else { return nil }
+    let operation: TypedBinaryOperator = switch node.operation {
     case "<": .lessThan
     case "<=": .lessThanOrEqual
     case ">": .greaterThan
     default: .greaterThanOrEqual
     }
+    return booleanResult(operation, pair: pair, span: node.span)
   }
 
-  /// Every boolean-valued binary operator builds the same node: no proof obligation on either
-  /// side, result type `.boolean`.
   private func booleanResult(
-    _ typedOperator: TypedBinaryOperator,
-    pair: TypedOperandPair,
-    span: SourceSpan
+    _ operation: TypedBinaryOperator, pair: TypedOperandPair, span: SourceSpan
   ) -> TypedExpression {
     TypedExpression(
       kind: .binary(
-        operator: typedOperator,
-        left: pair.left,
-        right: pair.right,
-        requiresOverflowCheck: false,
-        requiresNonZeroCheck: false
-      ),
-      type: .boolean,
-      span: span
-    )
+        operator: operation, left: pair.left, right: pair.right,
+        requiresOverflowCheck: false, requiresNonZeroCheck: false),
+      type: .boolean, span: span)
+  }
+
+  fileprivate func isFaithfullyComparable(_ type: SemanticType, span: SourceSpan) -> Bool {
+    guard case .unfaithful(let reason) = StructuralEquality.verdict(
+      for: type, nominals: nominals, textProfile: textProfile) else { return true }
+    return sink.fail(
+      code: "semantic.equality.unfaithful",
+      message: "'\(type.displayName)' cannot be compared here: \(reason). Compare the fields "
+        + "that matter instead.", span: span)
   }
 }
 
-/// The parsed pieces of one binary expression, grouped so each category rule takes the node
-/// instead of four positional arguments that are easy to transpose.
 struct ParsedBinaryExpression {
   let operation: String
   let left: ParsedExpression
   let right: ParsedExpression
   let span: SourceSpan
-}
-
-extension ExpressionResolver {
-  /// Dafny compares structurally; Swift compares with whatever `Equatable` conformance the author
-  /// wrote. Where those can disagree the comparison is refused, because emitting `==` anyway would
-  /// prove things about the program that are not true of it.
-  fileprivate func isFaithfullyComparable(_ type: SemanticType, span: SourceSpan) -> Bool {
-    guard case .unfaithful(let reason) = StructuralEquality.verdict(
-        for: type, nominals: nominals, textProfile: textProfile)
-    else { return true }
-    sink.diagnostic(
-      code: "semantic.equality.unfaithful",
-      message:
-        "'\(type.displayName)' cannot be compared here: \(reason). Compare the fields that "
-        + "matter instead.",
-      span: span
-    )
-    return false
-  }
 }

@@ -1,11 +1,4 @@
-// Reads compiler-selected references by source location. No Swift lexical search happens here:
-// SourceKit has already selected overloads, applied shadowing, and distinguished value/type use.
-
-enum CompilerBindingPurpose {
-  case callable
-  case type
-  case value
-}
+enum CompilerBindingPurpose { case callable, type, value }
 
 enum CompilerBindingLookup {
   case declaration(RawDeclaration)
@@ -13,123 +6,90 @@ enum CompilerBindingLookup {
   case missing
 }
 
+/// A read-only view of the identities and types selected by SourceKit.
 struct CompilerBindingIndex: Sendable {
-  private let declarationsBySymbolID: [String: RawDeclaration]
-  private let declarationsByQualifiedName: [String: [RawDeclaration]]
-  private let referencesByFile: [String: [RawCompilerReference]]
+  private let declarations: [RawDeclaration]
+  private let byID: [String: RawDeclaration]
+  private let byName: [String: [RawDeclaration]]
+  private let references: [String: [RawCompilerReference]]
   let typeFactsByFile: [String: [RawCompilerTypeFact]]
   let moduleNames: Set<String>
   let specifications: SpecificationNameResolver
 
   init(in bundle: RawExtractionBundle) {
-    let declarations = bundle.files.flatMap(\.declarations)
-    declarationsBySymbolID = Dictionary(
-      declarations.map { ($0.symbolID, $0) }, uniquingKeysWith: { first, _ in first })
-    declarationsByQualifiedName = Dictionary(grouping: declarations, by: \.qualifiedName)
-    referencesByFile = bundle.files.reduce(into: [:]) { result, file in
-      let references = file.compilerBindings?.references ?? []
-      result[file.sourcePath, default: []] += references
-      for spanFile in Set(file.declarations.map(\.span.file)) where spanFile != file.sourcePath {
-        result[spanFile, default: []] += references
-      }
-    }
-    typeFactsByFile = bundle.files.reduce(into: [:]) { result, file in
-      let facts = file.compilerBindings?.typeFacts ?? []
-      result[file.sourcePath, default: []] += facts
-      for spanFile in Set(file.declarations.map(\.span.file)) where spanFile != file.sourcePath {
-        result[spanFile, default: []] += facts
-      }
-    }
+    declarations = bundle.files.flatMap(\.declarations)
+    byID = Dictionary(declarations.map { ($0.symbolID, $0) }, uniquingKeysWith: { a, _ in a })
+    byName = Dictionary(grouping: declarations, by: \.qualifiedName)
+    references = Self.fileValues(in: bundle) { $0.compilerBindings?.references ?? [] }
+    typeFactsByFile = Self.fileValues(in: bundle) { $0.compilerBindings?.typeFacts ?? [] }
     moduleNames = Set(bundle.files.compactMap(\.moduleName))
     specifications = SpecificationNameResolver(in: bundle)
   }
 
   func lookup(
-    at span: SourceSpan,
-    purpose: CompilerBindingPurpose,
-    writtenName: String? = nil
+    at span: SourceSpan, purpose: CompilerBindingPurpose, writtenName: String? = nil
   ) -> CompilerBindingLookup {
-    let candidates = references(in: span).filter { reference in
-      guard let writtenName else { return true }
-      return referenceLeaf(reference.name) == referenceLeaf(writtenName)
+    let candidates = references(in: span).filter {
+      writtenName == nil || leaf($0.name) == leaf(writtenName!)
     }
-    guard let reference = preferredReference(in: candidates, purpose: purpose) else {
+    guard let position = candidates.map({ ($0.line, $0.column) }).max(by: { $0 < $1 }) else {
       return .missing
     }
-    guard let symbolID = reference.targetSymbolID,
-      let declaration = declarationsBySymbolID[symbolID]
-    else {
-      // RawRepresentable constructors may be synthesized outside the indexed declaration tree;
-      // SourceKit also emits their local enum target at the same token.
-      if purpose == .callable, reference.kind.contains(".function.constructor"),
-        let declaration = declarationAtSamePosition(as: reference, in: candidates)
-      {
-        return .declaration(declaration)
-      }
-      return .external(reference)
+    let matches = candidates.filter {
+      ($0.line, $0.column) == position && matchesPurpose($0, purpose)
     }
-    return .declaration(declaration)
+    guard let reference = matches.first(where: { $0.targetSymbolID != nil }) ?? matches.first else {
+      return .missing
+    }
+    if let id = reference.targetSymbolID, let declaration = byID[id] {
+      return .declaration(declaration)
+    }
+    if purpose == .callable, reference.kind.contains(".function.constructor"),
+      let declaration = candidates.filter({ ($0.line, $0.column) == position })
+        .compactMap({ $0.targetSymbolID }).compactMap({ byID[$0] })
+        .first(where: { $0.kind == .structure || $0.kind == .enumeration })
+    {
+      return .declaration(declaration)
+    }
+    return .external(reference)
   }
 
   func specificationDeclaration(
-    named name: String,
-    from symbolID: String,
-    typeOnly: Bool = false,
-    at span: SourceSpan
+    named name: String, from symbolID: String, typeOnly: Bool = false,
+    at span: SourceSpan? = nil
   ) -> RawDeclaration? {
-    guard specifications.contains(span) else { return nil }
-    return specificationDeclaration(named: name, from: symbolID, typeOnly: typeOnly)
-  }
-
-  func specificationDeclaration(
-    named name: String,
-    from symbolID: String,
-    typeOnly: Bool = false
-  ) -> RawDeclaration? {
-    let qualifiedName =
-      typeOnly
+    guard span == nil || specifications.contains(span!) else { return nil }
+    let qualified = typeOnly
       ? specifications.lexicalTypeTarget(for: name, from: symbolID)
       : specifications.lexicalTarget(for: name, from: symbolID)
-    guard let qualifiedName else { return nil }
-    let matches = declarationsByQualifiedName[qualifiedName] ?? []
-    return matches.count == 1 ? matches[0] : nil
+    guard let qualified, let matches = byName[qualified], matches.count == 1 else { return nil }
+    return matches[0]
   }
 
   func specificationHasTypeTarget(named name: String, from symbolID: String) -> Bool {
     specifications.lexicalTypeTarget(for: name, from: symbolID) != nil
   }
 
-  func declaration(symbolID: String) -> RawDeclaration? {
-    declarationsBySymbolID[symbolID]
-  }
+  func declaration(symbolID: String) -> RawDeclaration? { byID[symbolID] }
 
-  func declaration(canonicalTypeName: String) -> RawDeclaration? {
-    let unqualified = moduleNames.reduce(canonicalTypeName) { name, module in
-      name.hasPrefix("\(module).") ? String(name.dropFirst(module.count + 1)) : name
+  func declaration(canonicalTypeName name: String) -> RawDeclaration? {
+    let local = moduleNames.reduce(name) { value, module in
+      value.hasPrefix("\(module).") ? String(value.dropFirst(module.count + 1)) : value
     }
-    let matches = declarationsByQualifiedName[unqualified] ?? []
-    return matches.count == 1 ? matches[0] : nil
+    guard let matches = byName[local], matches.count == 1 else { return nil }
+    return matches[0]
   }
 
   func nominalDeclaration(owning declaration: RawDeclaration) -> RawDeclaration? {
-    if let ownerID = declaration.parentSymbolID,
-      let owner = declarationsBySymbolID[ownerID],
-      owner.kind == .structure || owner.kind == .enumeration
-    {
+    if let parent = declaration.parentSymbolID, let owner = byID[parent], owner.isNominal {
       return owner
     }
-    let components = declaration.qualifiedName.split(separator: ".")
-    guard components.count > 1 else { return nil }
-    let ownerName = components.dropLast().joined(separator: ".")
-    return declarationsByQualifiedName[ownerName]?.first {
-      $0.kind == .structure || $0.kind == .enumeration
-    }
+    let ownerName = declaration.qualifiedName.split(separator: ".").dropLast().joined(separator: ".")
+    return byName[ownerName]?.first(where: \.isNominal)
   }
 
-  func memberDeclaration(named name: String, of ownerSymbolID: String) -> RawDeclaration? {
-    let matches = declarationsBySymbolID.values.filter {
-      $0.parentSymbolID == ownerSymbolID && $0.name == name
-    }
+  func memberDeclaration(named name: String, of ownerID: String) -> RawDeclaration? {
+    let matches = declarations.filter { $0.parentSymbolID == ownerID && $0.name == name }
     return matches.count == 1 ? matches[0] : nil
   }
 
@@ -138,23 +98,14 @@ struct CompilerBindingIndex: Sendable {
   }
 
   private func references(in span: SourceSpan) -> [RawCompilerReference] {
-    referencesByFile[span.file, default: []].filter { contains($0, in: span) }
+    references[span.file, default: []].filter {
+      ($0.line, $0.column) >= (span.start.line, span.start.column)
+        && ($0.line, $0.column) <= (span.end.line, span.end.column)
+    }
   }
 
-  private func preferredReference(
-    in references: [RawCompilerReference],
-    purpose: CompilerBindingPurpose
-  ) -> RawCompilerReference? {
-    guard let lastPosition = references.map({ ($0.line, $0.column) }).max(by: { $0 < $1 })
-    else { return nil }
-    let terminal = references.filter { ($0.line, $0.column) == lastPosition }
-    let matching = terminal.filter { matches($0, purpose: purpose) }
-    return matching.first { $0.targetSymbolID != nil } ?? matching.first
-  }
-
-  private func matches(
-    _ reference: RawCompilerReference,
-    purpose: CompilerBindingPurpose
+  private func matchesPurpose(
+    _ reference: RawCompilerReference, _ purpose: CompilerBindingPurpose
   ) -> Bool {
     switch purpose {
     case .callable:
@@ -162,31 +113,26 @@ struct CompilerBindingIndex: Sendable {
         || reference.kind.contains(".var.")
     case .type:
       [".struct", ".enum", ".class", ".protocol", ".typealias", ".associatedtype"]
-        .contains { reference.kind.hasSuffix($0) }
-    case .value:
-      reference.kind.contains(".var.") || reference.kind.contains(".enumelement")
+        .contains(where: reference.kind.hasSuffix)
+    case .value: reference.kind.contains(".var.") || reference.kind.contains(".enumelement")
     }
   }
 
-  private func declarationAtSamePosition(
-    as reference: RawCompilerReference,
-    in candidates: [RawCompilerReference]
-  ) -> RawDeclaration? {
-    candidates.lazy
-      .filter { ($0.line, $0.column) == (reference.line, reference.column) }
-      .compactMap(\.targetSymbolID)
-      .compactMap { declarationsBySymbolID[$0] }
-      .first { $0.kind == .structure || $0.kind == .enumeration }
+  private func leaf(_ name: String) -> String {
+    String((name.split(separator: ".").last.map(String.init) ?? name).prefix { $0 != "(" })
   }
 
-  private func contains(_ reference: RawCompilerReference, in span: SourceSpan) -> Bool {
-    let point = (reference.line, reference.column)
-    return point >= (span.start.line, span.start.column)
-      && point <= (span.end.line, span.end.column)
+  private static func fileValues<T: Sendable>(
+    in bundle: RawExtractionBundle, _ values: (RawSourceFile) -> [T]
+  ) -> [String: [T]] {
+    bundle.files.reduce(into: [:]) { result, file in
+      for path in Set([file.sourcePath] + file.declarations.map(\.span.file)) {
+        result[path, default: []] += values(file)
+      }
+    }
   }
+}
 
-  private func referenceLeaf(_ name: String) -> String {
-    let unqualified = name.split(separator: ".").last.map(String.init) ?? name
-    return String(unqualified.prefix { $0 != "(" })
-  }
+private extension RawDeclaration {
+  var isNominal: Bool { kind == .structure || kind == .enumeration }
 }

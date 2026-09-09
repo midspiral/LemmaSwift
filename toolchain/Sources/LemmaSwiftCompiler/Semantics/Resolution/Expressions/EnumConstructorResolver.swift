@@ -1,133 +1,72 @@
-// Payload-bearing enum construction is call-shaped but not an ordinary callable: the nominal
-// table owns its arity, labels, parameter types, and result constructor identity.
-
 extension ExpressionResolver {
-  /// Nil without a diagnostic means the callee is not an enum constructor and ordinary callable
-  /// resolution should continue.
+  /// Outer nil means the callee is not an enum case; inner nil means a matched case failed.
   func resolveEnumConstructorCall(
-    callee: ParsedExpression,
-    resolvedTarget: RawDeclaration?,
-    arguments: [ParsedArgument],
-    span: SourceSpan,
-    expected: SemanticType?,
-    context: inout ExpressionContext
+    callee: ParsedExpression, resolvedTarget: RawDeclaration?, arguments: [ParsedArgument],
+    span: SourceSpan, expected: SemanticType?, context: inout ExpressionContext
   ) -> TypedExpression?? {
     if case .implicitMember(let member, _) = callee {
       guard let type = types.optionalInjectionSourceType(for: expected),
-        case .nominal(let symbolID) = type,
-        let nominal = nominals.type(of: symbolID), nominal.isEnumeration
+        case .nominal(let id) = type, let nominal = nominals.type(of: id), nominal.isEnumeration
       else {
-        sink.diagnostic(
+        return .some(sink.reject(
           code: "semantic.enum-case.missing-context",
           message: "Leading-dot enum constructor '.\(member)' needs an expected enum type.",
-          span: span
-        )
-        return .some(nil)
+          span: span))
       }
-      return .some(
-        resolveEnumConstructor(
-          member: member,
-          nominal: nominal,
-          arguments: arguments,
-          span: span,
-          expected: type,
-          context: &context
-        )
-      )
+      return .some(resolveEnumConstructor(
+        member, nominal: nominal, arguments: arguments, span: span,
+        expected: type, context: &context))
     }
-
-    guard let resolvedTarget, resolvedTarget.kind == .enumCase,
-      let ownerID = resolvedTarget.parentSymbolID,
-      let nominal = nominals.type(of: ownerID), nominal.isEnumeration
-    else { return nil }
-    let member = resolvedTarget.name
-    return .some(
-      resolveEnumConstructor(
-        member: member,
-        nominal: nominal,
-        arguments: arguments,
-        span: span,
-        expected: expected,
-        context: &context
-      )
-    )
+    guard let target = resolvedTarget, target.kind == .enumCase,
+      let ownerID = target.parentSymbolID, let nominal = nominals.type(of: ownerID),
+      nominal.isEnumeration else { return nil }
+    return .some(resolveEnumConstructor(
+      target.name, nominal: nominal, arguments: arguments, span: span,
+      expected: expected, context: &context))
   }
 
   private func resolveEnumConstructor(
-    member: String,
-    nominal: NominalType,
-    arguments: [ParsedArgument],
-    span: SourceSpan,
-    expected: SemanticType?,
-    context: inout ExpressionContext
+    _ member: String, nominal: NominalType, arguments: [ParsedArgument], span: SourceSpan,
+    expected: SemanticType?, context: inout ExpressionContext
   ) -> TypedExpression? {
     guard let enumCase = nominals.enumCase(member, of: nominal.symbolID) else {
-      sink.diagnostic(
+      return sink.reject(
         code: "semantic.enum-case.unknown",
-        message: "Enum '\(nominal.qualifiedName)' has no case named '\(member)'.",
-        span: span
-      )
-      return nil
+        message: "Enum '\(nominal.qualifiedName)' has no case named '\(member)'.", span: span)
     }
     guard !enumCase.parameters.isEmpty else {
-      sink.diagnostic(
+      return sink.reject(
         code: "semantic.enum-case.unexpected-call",
-        message:
-          "Payload-free enum case '\(enumCase.qualifiedName)' is a value and must not be called.",
-        span: span
-      )
-      return nil
+        message: "Payload-free enum case '\(enumCase.qualifiedName)' is a value and must not be called.",
+        span: span)
     }
     guard enumCase.parameters.count == arguments.count else {
-      sink.diagnostic(
+      return sink.reject(
         code: "semantic.enum-case.arity",
-        message:
-          "Enum case '\(enumCase.qualifiedName)' takes \(enumCase.parameters.count) "
-          + "associated value(s), not \(arguments.count).",
-        span: span
-      )
-      return nil
+        message: "Enum case '\(enumCase.qualifiedName)' takes \(enumCase.parameters.count) "
+          + "associated value(s), not \(arguments.count).", span: span)
     }
-
-    var typedArguments: [TypedExpression] = []
+    var values: [TypedExpression] = []
     for (parameter, argument) in zip(enumCase.parameters, arguments) {
-      guard
-        CallableArgumentLabels.matches(
-          argument.label,
-          expected: parameter.externalName,
-          inContract: context.inContract
-        )
+      guard CallableArgumentLabels.matches(
+        argument.label, expected: parameter.externalName, inContract: context.inContract)
       else {
-        sink.diagnostic(
+        return sink.reject(
           code: "semantic.enum-case.argument-label",
           message: CallableArgumentLabels.mismatch(
-            expected: parameter.externalName,
-            found: argument.label
-          ),
-          span: argument.value.span
-        )
-        return nil
+            expected: parameter.externalName, found: argument.label), span: argument.value.span)
       }
-      guard
-        let typed = resolveExpression(
-          argument.value,
-          expected: parameter.type,
-          context: &context
-        )
-      else { return nil }
-      typedArguments.append(typed)
+      guard let value = resolveExpression(
+        argument.value, expected: parameter.type, context: &context) else { return nil }
+      values.append(value)
     }
-
-    let resultType = SemanticType.nominal(symbolID: nominal.symbolID)
-    guard types.requireExpected(resultType, expected: expected, span: span) else { return nil }
+    let result = SemanticType.nominal(symbolID: nominal.symbolID)
+    guard types.requireExpected(result, expected: expected, span: span) else { return nil }
     return TypedExpression(
       kind: .enumCase(
         datatypeSymbolID: nominal.symbolID,
         constructorQualifiedName: enumCase.qualifiedName,
-        arguments: typedArguments
-      ),
-      type: resultType,
-      span: span
-    )
+        arguments: values),
+      type: result, span: span)
   }
 }

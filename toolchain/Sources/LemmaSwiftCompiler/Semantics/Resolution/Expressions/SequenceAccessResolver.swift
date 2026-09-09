@@ -1,50 +1,21 @@
-// The two ways the verification subset reads into a sequence: `s.count` and `s[i]`. They share a
-// file because they share a shape — each must first prove its base really is a sequence, and each
-// deliberately adds its own diagnostic on top of whatever the base expression already reported, so
-// a failure always names the access rule that rejected it and not just the inner mismatch.
-
 extension ExpressionResolver {
-  /// Two spellings of one member: `.count` as Swift writes it, and `.length` as the
-  /// specification dialect does — contracts are written in LemmaScript's vocabulary, and a
-  /// contract ported from there must keep meaning what it meant. Anything else is rejected
-  /// before the base is resolved at all, since there is no point typing a receiver we discard.
   func resolveMemberAccess(
-    base: ParsedExpression,
-    member: String,
-    span: SourceSpan,
-    expected: SemanticType?,
+    base: ParsedExpression, member: String, span: SourceSpan, expected: SemanticType?,
     context: inout ExpressionContext
   ) -> TypedExpression? {
-    let rootedInValue = Self.dottedRoot(of: base).map { context.bindings[$0] != nil } ?? false
-    // As with calls, a function-scoped generic name wins over a same-named module type. This
-    // check must precede enum-case and integer-bound lookup, both of which otherwise interpret
-    // their base as a concrete metatype without resolving it lexically.
+    let valueRoot = Self.dottedRoot(of: base).map { context.bindings[$0] != nil } ?? false
     if rejectGenericMetatypeReference(base, span: span, context: context) { return nil }
-    // `s.utf8.count` and `s.unicodeScalars.count` are text view counts, decided before the
-    // general member walk would try to read `utf8` as a stored property of the receiver.
-    if case .resolved(let viewCount) = resolveTextViewCount(
+    if case .resolved(let value) = resolveTextViewCount(
       base: base, member: member, span: span, expected: expected, context: &context)
-    {
-      return viewCount
-    }
-    if case .resolved(let cluster) = resolveClusterMember(
+    { return value }
+    if case .resolved(let value) = resolveClusterMember(
       base: base, member: member, span: span, expected: expected, context: &context)
-    {
-      return cluster
-    }
+    { return value }
 
-    if !rootedInValue {
-      if let enumCase = resolveQualifiedEnumCase(
-        base: base, member: member, span: span, expected: expected, context: context
-      ) {
-        return enumCase
-      }
-
-      // Swift's fixed-width integer bounds are static properties, but carrying a separate static
-      // type-expression node through this small IR would add machinery for four constants only.
-      // Recognize the complete admitted table here and lower each bound as a typed literal. The
-      // declared type is fixed by the receiver rather than inferred from context: `UInt8.max`
-      // remains a UInt8 even where an Int is expected, just as it does in Swift.
+    if !valueRoot {
+      if let value = resolveQualifiedEnumCase(
+        base: base, member: member, span: span, expected: expected, context: context)
+      { return value }
       if case .identifier(let typeName, _) = base,
         isStandardIntegerMetatype(typeName, span: base.span, context: context),
         let bound = Self.integerBound(typeName: typeName, member: member)
@@ -54,143 +25,97 @@ extension ExpressionResolver {
       }
     }
 
-    // A user-defined type's stored property is read by the same syntax, so that is tried first:
-    // `.count` on a struct that declares one must mean the struct's field, not a sequence count.
-    if let typedBase = resolveExpression(base, expected: nil, context: &context),
-      case .nominal(let symbolID) = typedBase.type
-    {
-      let sourceTarget: RawDeclaration? = {
-        if bindings.specifications.contains(span) { return nil }
-        guard
-          case .declaration(let declaration) = bindings.lookup(
-            at: span, purpose: .value, writtenName: member)
-        else { return nil }
-        return declaration
-      }()
-      if bindings.specifications.contains(span)
-        || (sourceTarget?.kind == .storedProperty && sourceTarget?.parentSymbolID == symbolID),
-        let field = nominals.field(member, of: symbolID)
+    guard let receiver = resolveExpression(base, expected: nil, context: &context) else {
+      if ["isEmpty", "keys", "count", "length"].contains(member) {
+        return invalidMemberBase(member, span: span)
+      }
+      return unsupportedMember(member, span: span)
+    }
+    if case .nominal(let ownerID) = receiver.type {
+      let target = memberTarget(member, ownerID: ownerID, span: span)
+      if target?.kind == .storedProperty || bindings.specifications.contains(span),
+        let field = nominals.field(member, of: ownerID)
       {
         guard types.requireExpected(field.type, expected: expected, span: span) else { return nil }
         return TypedExpression(
-          kind: .fieldAccess(base: typedBase, field: member),
-          type: field.type,
-          span: span
-        )
+          kind: .fieldAccess(base: receiver, field: member), type: field.type, span: span)
       }
-      if member == "rawValue", let nominal = nominals.type(of: symbolID),
+      if member == "rawValue", let nominal = nominals.type(of: ownerID),
         let rawType = nominal.rawType
       {
-        let mappings = nominal.rawValueCases
-        guard mappings.count == nominal.enumCases.count else {
-          sink.diagnostic(
+        guard nominal.rawValueCases.count == nominal.enumCases.count else {
+          return sink.reject(
             code: "semantic.enum.incomplete-raw-mapping",
             message: "Enum '\(nominal.qualifiedName)' does not have a complete raw-value mapping.",
-            span: span
-          )
-          return nil
+            span: span)
         }
         guard types.requireExpected(rawType, expected: expected, span: span) else { return nil }
         return TypedExpression(
-          kind: .enumRawValue(base: typedBase, cases: mappings),
-          type: rawType,
-          span: span
-        )
+          kind: .enumRawValue(base: receiver, cases: nominal.rawValueCases),
+          type: rawType, span: span)
       }
-    }
-
-    // A computed property is written like a field and is a call on the receiver. Tried after a
-    // stored property, so a struct that declares both spellings resolves to its own storage.
-    if case .identifier(let receiverName, _) = base,
-      let binding = context.bindings[receiverName],
-      case .nominal(let ownerID) = binding.type
-    {
-      let target: RawDeclaration? = {
-        if bindings.specifications.contains(span) {
-          return bindings.memberDeclaration(named: member, of: ownerID)
-        }
-        guard
-          case .declaration(let declaration) = bindings.lookup(
-            at: span, purpose: .value, writtenName: member)
-        else { return nil }
-        return declaration
-      }()
-      if let target,
-        target.parentSymbolID == ownerID,
+      if let target, target.parentSymbolID == ownerID,
         case .found(let callable) = callables.lookup(target.symbolID),
-        callable.declarationKind == .computedProperty,
-        callable.hasReceiver
+        callable.declarationKind == .computedProperty, callable.hasReceiver
       {
-        let receiver = TypedExpression(
-          kind: .identifier(receiverName), type: binding.type, span: base.span)
         return applyCallable(
           callable, receiver: receiver, arguments: [], calleeSpan: nil, span: span,
           expected: expected, context: &context)
       }
     }
 
-    if member == "isEmpty" {
-      guard let typedBase = resolveExpression(base, expected: nil, context: &context),
-        types.requireExpected(.boolean, expected: expected, span: span)
-      else { return nil }
-      if typedBase.type == .string {
-        return TypedExpression(
-          kind: .text(.isEmpty, operands: [typedBase]), type: .boolean, span: span)
+    switch member {
+    case "isEmpty":
+      guard types.requireExpected(.boolean, expected: expected, span: span) else { return nil }
+      if receiver.type == .string {
+        return TypedExpression(kind: .text(.isEmpty, operands: [receiver]), type: .boolean, span: span)
       }
-      // A collection's emptiness is its count reaching zero — desugared here so every layer
-      // downstream reuses the count and comparison it already has.
-      if case .set = typedBase.type {
-        return emptinessComparison(of: typedBase, span: span)
-      }
-      if case .dictionary = typedBase.type {
-        return emptinessComparison(of: typedBase, span: span)
-      }
-      sink.diagnostic(
+      if case .set = receiver.type { return emptinessComparison(of: receiver, span: span) }
+      if case .dictionary = receiver.type { return emptinessComparison(of: receiver, span: span) }
+      return sink.reject(
         code: "semantic.member.invalid-base",
-        message:
-          "'.isEmpty' is available only on strings, sets, and dictionaries in the "
-          + "verified subset.",
-        span: span
-      )
-      return nil
-    }
-    if member == "keys" {
-      guard let typedBase = resolveExpression(base, expected: nil, context: &context),
-        case .dictionary(let keyType, _) = typedBase.type,
-        types.requireExpected(.set(element: keyType), expected: expected, span: span)
+        message: "'.isEmpty' is available only on strings, sets, and dictionaries in the "
+          + "verified subset.", span: span)
+    case "keys":
+      guard case .dictionary(let key, _) = receiver.type,
+        types.requireExpected(.set(element: key), expected: expected, span: span)
       else {
-        sink.diagnostic(
+        return sink.reject(
           code: "semantic.member.invalid-base",
-          message: "'.keys' is available only on dictionaries in the verified subset.",
-          span: span
-        )
-        return nil
+          message: "'.keys' is available only on dictionaries in the verified subset.", span: span)
       }
-      return TypedExpression(
-        kind: .dictionaryKeys(typedBase), type: .set(element: keyType), span: span)
+      return TypedExpression(kind: .dictionaryKeys(receiver), type: .set(element: key), span: span)
+    case "count", "length":
+      guard receiver.type.isCountable,
+        types.requireExpected(.swiftInt, expected: expected, span: span)
+      else { return invalidMemberBase(member, span: span) }
+      return textOrSequenceCount(of: receiver, member: member, span: span)
+    default:
+      return unsupportedMember(member, span: span)
     }
-    guard member == "count" || member == "length" else {
-      sink.diagnostic(
-        code: "semantic.member.unsupported",
-        message: "Member '\(member)' is outside the scalar/sequence subset.",
-        span: span
-      )
-      return nil
-    }
-    guard let typedBase = resolveExpression(base, expected: nil, context: &context),
-      typedBase.type.isCountable,
-      types.requireExpected(.swiftInt, expected: expected, span: span)
-    else {
-      // Emitted alongside whatever the base reported, so `.count` on a non-sequence always
-      // names the member rule that failed.
-      sink.diagnostic(
-        code: "semantic.member.invalid-base",
-        message: "'.\(member)' is available only on sequences, strings, sets, and dictionaries.",
-        span: span
-      )
-      return nil
-    }
-    return textOrSequenceCount(of: typedBase, member: member, span: span)
   }
 
+  private func memberTarget(
+    _ member: String, ownerID: String, span: SourceSpan
+  ) -> RawDeclaration? {
+    if bindings.specifications.contains(span) {
+      return bindings.memberDeclaration(named: member, of: ownerID)
+    }
+    guard case .declaration(let target) = bindings.lookup(
+      at: span, purpose: .value, writtenName: member) else { return nil }
+    return target
+  }
+
+  private func invalidMemberBase<T>(_ member: String, span: SourceSpan) -> T? {
+    sink.reject(
+      code: "semantic.member.invalid-base",
+      message: "'.\(member)' is available only on sequences, strings, sets, and dictionaries.",
+      span: span)
+  }
+
+  private func unsupportedMember<T>(_ member: String, span: SourceSpan) -> T? {
+    sink.reject(
+      code: "semantic.member.unsupported",
+      message: "Member '\(member)' is outside the scalar/sequence subset.", span: span)
+  }
 }

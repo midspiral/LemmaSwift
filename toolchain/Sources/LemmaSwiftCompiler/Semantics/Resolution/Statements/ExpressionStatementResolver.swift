@@ -43,53 +43,37 @@ extension StatementResolver {
     context: inout ExpressionContext
   ) -> TypedStatement? {
     guard case .identifier(let name, _) = receiver else {
-      sink.diagnostic(
-        code: "semantic.sequence-append.unsupported-receiver",
-        message: "'append' is supported only on a mutable local array.",
-        span: span
+      return sink.reject(
+        "semantic.sequence-append.unsupported-receiver",
+        "'append' is supported only on a mutable local array.", at: span
       )
-      return nil
     }
     guard let binding = context.bindings[name] else {
-      sink.diagnostic(
-        code: "semantic.sequence-append.unknown-name",
-        message: "Cannot append to unknown name '\(name)'.",
-        span: span
-      )
-      return nil
+      return sink.reject(
+        "semantic.sequence-append.unknown-name", "Cannot append to unknown name '\(name)'.",
+        at: span)
     }
     guard binding.isMutable else {
-      sink.diagnostic(
-        code: "semantic.sequence-append.immutable",
-        message: "Cannot append to immutable binding '\(name)'.",
-        span: span
-      )
-      return nil
+      return sink.reject(
+        "semantic.sequence-append.immutable", "Cannot append to immutable binding '\(name)'.",
+        at: span)
     }
     guard case .sequence(let elementType) = binding.type else {
-      sink.diagnostic(
-        code: "semantic.sequence-append.non-sequence",
-        message: "'append' requires an array, but '\(name)' has type \(binding.type.displayName).",
-        span: span
+      return sink.reject(
+        "semantic.sequence-append.non-sequence",
+        "'append' requires an array, but '\(name)' has type \(binding.type.displayName).", at: span
       )
-      return nil
     }
     guard arguments.count == 1 else {
-      sink.diagnostic(
-        code: "semantic.sequence-append.arity",
-        message: "'append' takes exactly one argument, not \(arguments.count).",
-        span: span
-      )
-      return nil
+      return sink.reject(
+        "semantic.sequence-append.arity",
+        "'append' takes exactly one argument, not \(arguments.count).", at: span)
     }
     let argument = arguments[0]
     guard argument.label == nil else {
-      sink.diagnostic(
-        code: "semantic.sequence-append.argument-label",
-        message: "'append' takes an unlabeled argument.",
-        span: argument.value.span
-      )
-      return nil
+      return sink.reject(
+        "semantic.sequence-append.argument-label", "'append' takes an unlabeled argument.",
+        at: argument.value.span)
     }
     guard
       let value = expressions.resolveExpression(

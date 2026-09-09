@@ -1,5 +1,3 @@
-// Resolves an enum switch and checks source-level exhaustivity before lowering.
-
 extension StatementResolver {
   func resolveSwitch(
     subject: ParsedExpression,
@@ -15,12 +13,10 @@ extension StatementResolver {
       let nominal = types.nominals.type(of: symbolID),
       nominal.isEnumeration
     else {
-      sink.diagnostic(
-        code: "semantic.switch.non-enum",
-        message: "A verified switch subject must be a supported enum value.",
-        span: subject.span
+      return sink.reject(
+        "semantic.switch.non-enum",
+        "A verified switch subject must be a supported enum value.", at: subject.span
       )
-      return nil
     }
 
     let declaredNames = Set(

@@ -1,6 +1,3 @@
-// Resolves all associated-value bindings in one case pattern. Every position is visited even
-// after an earlier failure so one malformed pattern reports all independent binding problems.
-
 struct SwitchPatternBindingResolver {
   let sink: DiagnosticSink
 
@@ -36,31 +33,22 @@ struct SwitchPatternBindingResolver {
     bindingNames: inout Set<String>
   ) -> TypedCaseBinding? {
     if let label = binding.label, label != parameter.externalName {
-      sink.diagnostic(
-        code: "semantic.switch.associated-label",
-        message:
+      return sink.reject(
+        "semantic.switch.associated-label",
           "Associated-value label '\(label)' does not match "
           + "'\(parameter.externalName ?? "_")'.",
-        span: binding.span
+        at: binding.span
       )
-      return nil
     }
     if let name = binding.name {
       if ReservedNames.isReserved(name) {
-        sink.diagnostic(
-          code: "semantic.name.reserved",
-          message: ReservedNames.message(for: name),
-          span: binding.span
-        )
-        return nil
+        return sink.reject(
+          "semantic.name.reserved", ReservedNames.message(for: name), at: binding.span)
       }
       guard bindingNames.insert(name).inserted else {
-        sink.diagnostic(
-          code: "semantic.switch.duplicate-binding",
-          message: "Switch binding '\(name)' appears more than once in this pattern.",
-          span: binding.span
-        )
-        return nil
+        return sink.reject(
+          "semantic.switch.duplicate-binding",
+          "Switch binding '\(name)' appears more than once in this pattern.", at: binding.span)
       }
     }
     return TypedCaseBinding(name: binding.name, fieldIndex: fieldIndex, type: parameter.type)

@@ -12,17 +12,13 @@ extension StatementResolver {
     context: inout ExpressionContext
   ) -> TypedStatement? {
     if let decreases {
-      sink.diagnostic(
-        code: "semantic.loop.for-with-decreases",
-        message: "A 'for' loop terminates by its range, so it takes no '//@ decreases'.",
-        span: decreases.span
+      return sink.reject(
+        "semantic.loop.for-with-decreases",
+        "A 'for' loop terminates by its range, so it takes no '//@ decreases'.", at: decreases.span
       )
-      return nil
     }
     if let binder, ReservedNames.isReserved(binder) {
-      sink.diagnostic(
-        code: "semantic.name.reserved", message: ReservedNames.message(for: binder), span: span)
-      return nil
+      return sink.reject("semantic.name.reserved", ReservedNames.message(for: binder), at: span)
     }
 
     guard let resolved = resolveLoopHead(head, span: span, context: &context) else { return nil }
@@ -93,12 +89,10 @@ extension StatementResolver {
         return (.elements(clusters), .character)
       }
       guard case .sequence(let element) = typedSequence.type else {
-        sink.diagnostic(
-          code: "semantic.loop.not-a-sequence",
-          message: "A 'for' loop walks a range or a sequence, and this is neither.",
-          span: sequence.span
+        return sink.reject(
+          "semantic.loop.not-a-sequence",
+          "A 'for' loop walks a range or a sequence, and this is neither.", at: sequence.span
         )
-        return nil
       }
       return (.elements(typedSequence), element)
     }

@@ -1,7 +1,3 @@
-// Resolves one predeclared signature into a typed function: parse the preserved Swift body,
-// resolve its statements, then resolve the contract against the same parameter scope.
-// It also defines the lexical scope both of those passes read and extend.
-
 struct ResolvedFunctionSignature: Sendable {
   let file: RawSourceFile
   let declaration: RawDeclaration
@@ -19,25 +15,16 @@ struct FunctionResolver {
 
   func resolve(_ signature: ResolvedFunctionSignature) -> TypedFunction? {
     let declaration = signature.declaration
-    let isTrusted = declaration.selection == .external
-    let parameterScope = parameterBindings(for: signature)
-
-    // A trusted callable has no body to resolve — that is what makes it trusted. Its contract
-    // still resolves against the same parameter scope, because that contract is the whole of
-    // what callers are allowed to assume.
-    var typedBody: [TypedStatement] = []
-    if !isTrusted {
-      guard let parsedStatements = parseBody(of: declaration) else { return nil }
-      typedBody = resolveBody(
-        parsedStatements, signature: signature, parameterScope: parameterScope)
+    let trusted = declaration.selection == .external
+    let parameters = parameterBindings(for: signature)
+    var body: [TypedStatement] = []
+    if !trusted {
+      guard let parsed = parseBody(of: declaration) else { return nil }
+      body = resolveBody(parsed, signature: signature, parameters: parameters)
     }
-
-    validateIntegerRefinements(signature, body: typedBody)
-
-    guard
-      let contract = resolveContract(
-        of: declaration, signature: signature, parameterScope: parameterScope)
-    else { return nil }
+    validateIntegerRefinements(signature, body: body)
+    guard let contract = resolveContract(
+      declaration, signature: signature, parameters: parameters) else { return nil }
     return TypedFunction(
       symbolID: declaration.symbolID,
       qualifiedName: declaration.qualifiedName,
@@ -46,148 +33,102 @@ struct FunctionResolver {
       returnType: signature.returnType,
       returnIntegerType: signature.returnIntegerType,
       contract: contract,
-      body: typedBody,
+      body: body,
       forcePure: declaration.annotations.contains { $0.kind == .pure },
-      isTrusted: isTrusted,
+      isTrusted: trusted,
       sourcePath: signature.file.sourcePath,
       sourceHash: signature.file.sourceHash,
-      span: declaration.span
-    )
+      span: declaration.span)
   }
 
-  /// The body arrives already lowered by the frontend. A recorded lowering failure surfaces
-  /// here — and only here — so unselected declarations may contain what the subset cannot
-  /// express without costing a diagnostic.
   private func parseBody(of declaration: RawDeclaration) -> [ParsedStatement]? {
-    if let statements = declaration.body.statements { return statements }
+    if let body = declaration.body.statements { return body }
     if let failure = declaration.body.loweringFailure {
-      sink.diagnostic(code: failure.code, message: failure.message, span: failure.span)
-      return nil
+      return sink.reject(code: failure.code, message: failure.message, span: failure.span)
     }
-    sink.diagnostic(
+    return sink.reject(
       code: "semantic.body.missing-syntax",
-      message: "The selected declaration has no preserved body syntax.",
-      span: declaration.span
-    )
-    return nil
+      message: "The selected declaration has no preserved body syntax.", span: declaration.span)
   }
 
-  /// The scope both the body and the contract start from. Parameters are immutable: the
-  /// subset has no `inout`, so no parameter can be assigned to.
-  private func parameterBindings(for signature: ResolvedFunctionSignature) -> [String: LocalBinding]
-  {
-    var bindings: [String: LocalBinding] = [:]
-    for parameter in signature.parameters {
-      bindings[parameter.localName] = LocalBinding(
-        type: parameter.type,
-        isMutable: false,
-        span: parameter.span
-      )
+  private func parameterBindings(
+    for signature: ResolvedFunctionSignature
+  ) -> [String: LocalBinding] {
+    signature.parameters.reduce(into: [:]) {
+      $0[$1.localName] = LocalBinding(type: $1.type, isMutable: false, span: $1.span)
     }
-    return bindings
+  }
+
+  private func context(
+    _ signature: ResolvedFunctionSignature, parameters: [String: LocalBinding],
+    inContract: Bool
+  ) -> ExpressionContext {
+    ExpressionContext(
+      bindings: parameters, returnType: signature.returnType, permitsResult: false,
+      inContract: inContract,
+      integerRefinements: inContract ? [:] : signature.integerRefinements.mapValues(\.type),
+      genericParameters: Set(signature.genericParameters),
+      callableSymbolID: signature.declaration.symbolID)
   }
 
   private func resolveBody(
-    _ parsedStatements: [ParsedStatement],
-    signature: ResolvedFunctionSignature,
-    parameterScope: [String: LocalBinding]
+    _ body: [ParsedStatement], signature: ResolvedFunctionSignature,
+    parameters: [String: LocalBinding]
   ) -> [TypedStatement] {
-    var context = ExpressionContext(
-      bindings: parameterScope,
-      returnType: signature.returnType,
-      permitsResult: false,
-      inContract: false,
-      integerRefinements: signature.integerRefinements.mapValues(\.type),
-      genericParameters: Set(signature.genericParameters),
-      callableSymbolID: signature.declaration.symbolID
-    )
-    // Normalization is only meaningful on a body that resolved cleanly; running it after a
-    // failure would pile speculative diagnostics on top of the real one.
-    let bodyDiagnosticCount = sink.count
-    let typedBody = statements.resolveStatements(parsedStatements, context: &context)
-    guard sink.count == bodyDiagnosticCount else { return typedBody }
+    var context = context(signature, parameters: parameters, inContract: false)
+    let diagnosticCount = sink.count
+    let resolved = statements.resolveStatements(body, context: &context)
+    guard sink.count == diagnosticCount else { return resolved }
     return statements.normalizeBody(
-      typedBody,
-      returnType: signature.returnType,
-      declaration: signature.declaration
-    )
+      resolved, returnType: signature.returnType, declaration: signature.declaration)
   }
 
-  /// Built from the original parameter bindings, never from the body's context: locals
-  /// declared inside the body are not in scope in a contract.
   private func resolveContract(
-    of declaration: RawDeclaration,
-    signature: ResolvedFunctionSignature,
-    parameterScope: [String: LocalBinding]
+    _ declaration: RawDeclaration, signature: ResolvedFunctionSignature,
+    parameters: [String: LocalBinding]
   ) -> TypedContract? {
-    var context = ExpressionContext(
-      bindings: parameterScope,
-      returnType: signature.returnType,
-      permitsResult: false,
-      inContract: true,
-      genericParameters: Set(signature.genericParameters),
-      callableSymbolID: signature.declaration.symbolID
-    )
+    var context = context(signature, parameters: parameters, inContract: true)
     return contracts.resolveContract(declaration.annotations, context: &context)
   }
 
-  /// A refinement must name a real `Int` binding. It is never accepted and ignored: misspelling
-  /// a local or attaching `nat` to a Bool would otherwise make the generated signature look more
-  /// precise while proving nothing about the intended value.
   private func validateIntegerRefinements(
-    _ signature: ResolvedFunctionSignature,
-    body: [TypedStatement]
+    _ signature: ResolvedFunctionSignature, body: [TypedStatement]
   ) {
     var bindings: [String: [(SemanticType, SourceSpan)]] = [:]
     for parameter in signature.parameters {
       bindings[parameter.localName, default: []].append((parameter.type, parameter.span))
     }
     bindings["\\result", default: []].append((signature.returnType, signature.declaration.span))
-    collectLocalBindings(in: body, into: &bindings)
-
+    collectLocalBindings(body, into: &bindings)
     for target in signature.integerRefinements.keys.sorted() {
       guard let matches = bindings[target], !matches.isEmpty else {
         sink.diagnostic(
           code: "semantic.type-refinement.unknown-target",
-          message:
-            "Type refinement target '\(target)' is not a parameter, result, or local binding.",
-          span: signature.integerRefinements[target]?.span
-        )
+          message: "Type refinement target '\(target)' is not a parameter, result, or local binding.",
+          span: signature.integerRefinements[target]?.span)
         continue
       }
       for (type, span) in matches where type != .swiftInt {
         sink.diagnostic(
           code: "semantic.type-refinement.non-int",
-          message:
-            "Type refinement target '\(target)' has Swift type \(type.displayName), not Int.",
-          span: span
-        )
+          message: "Type refinement target '\(target)' has Swift type \(type.displayName), not Int.",
+          span: span)
       }
     }
   }
 
   private func collectLocalBindings(
-    in statements: [TypedStatement],
-    into bindings: inout [String: [(SemanticType, SourceSpan)]]
+    _ statements: [TypedStatement], into bindings: inout [String: [(SemanticType, SourceSpan)]]
   ) {
     for statement in statements {
       switch statement {
       case .local(let local):
         bindings[local.name, default: []].append((local.type, local.span))
-      case .ifElse(_, let thenBody, let elseBody, _):
-        collectLocalBindings(in: thenBody, into: &bindings)
-        collectLocalBindings(in: elseBody, into: &bindings)
-      case .whileLoop(_, _, _, let body, _), .forLoop(_, _, _, _, let body, _):
-        collectLocalBindings(in: body, into: &bindings)
-      case .repeatLoop(let body, _, _, _, _):
-        collectLocalBindings(in: body, into: &bindings)
-      case .match(_, let arms, _):
-        for arm in arms { collectLocalBindings(in: arm.body, into: &bindings) }
-      case .assignment, .sequenceAssignment, .sequenceAppend, .setInsert, .setRemove,
-        .dictionaryAssignment,
-        .proofStep, .throwStatement, .havoc,
-        .ghostBinding, .ghostAssignment, .reveal, .lemmaCall, .return, .expression:
-        continue
+      case .ifElse(_, let a, let b, _): collectLocalBindings(a + b, into: &bindings)
+      case .whileLoop(_, _, _, let body, _), .forLoop(_, _, _, _, let body, _),
+        .repeatLoop(let body, _, _, _, _): collectLocalBindings(body, into: &bindings)
+      case .match(_, let arms, _): collectLocalBindings(arms.flatMap(\.body), into: &bindings)
+      default: break
       }
     }
   }

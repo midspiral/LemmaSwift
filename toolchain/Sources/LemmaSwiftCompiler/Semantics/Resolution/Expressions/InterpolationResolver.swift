@@ -1,8 +1,3 @@
-// `"\(a) items"`: Swift renders each interpolated value and concatenates the pieces. The subset
-// admits the renderings it can define exactly — an integer's decimal text, a Bool's `true`/`false`,
-// a String as itself, a Character as the String it is — and folds them into the same
-// concatenation node `+` produces, so every profile's concatenation rule applies unchanged.
-
 extension ExpressionResolver {
   func resolveInterpolation(
     _ segments: [ParsedInterpolationSegment],
@@ -36,8 +31,6 @@ extension ExpressionResolver {
     return result
   }
 
-  /// The String an interpolated value renders as, or a refusal naming the type. A `String`
-  /// renders as itself; anything else is a description the backend defines.
   private func resolveInterpolatedValue(
     _ expression: ParsedExpression, context: inout ExpressionContext
   ) -> TypedExpression? {
@@ -51,14 +44,12 @@ extension ExpressionResolver {
     case .boolean: description = .booleanDescription
     case .character: description = .characterToString
     default:
-      sink.diagnostic(
-        code: "semantic.interpolation.unsupported-type",
-        message:
+      return sink.reject(
+        "semantic.interpolation.unsupported-type",
           "Only Int, UInt8, Bool, String, and Character values can be interpolated; "
           + "'\(value.type.displayName)' has no defined rendering here.",
-        span: value.span
+        at: value.span
       )
-      return nil
     }
     return TypedExpression(kind: .text(description, operands: [value]), type: .string, span: value.span)
   }

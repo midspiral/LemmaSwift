@@ -1,6 +1,3 @@
-// Reads the type-checker's inferred expression and variable types. These requests are stronger
-// than `indexsource`: they include local bindings and specialized generic call-site types.
-
 import LemmaSwiftCompiler
 import LemmaSwiftSwiftFrontend
 import SourceKittenFramework
@@ -9,14 +6,10 @@ enum SourceKitTypeFactReader {
   static func read(file: String, arguments: [String]) throws -> [RawCompilerTypeFact] {
     try request(
       "source.request.expression.type", resultKey: "key.expression_type_list",
-      file: file, arguments: arguments
-    )
-    .compactMap { fact($0, kind: .expression) }
+      file: file, arguments: arguments).compactMap { fact($0, kind: .expression) }
       + request(
         "source.request.variable.type", resultKey: "key.variable_type_list",
-        file: file, arguments: arguments
-      )
-      .compactMap { fact($0, kind: .variable) }
+        file: file, arguments: arguments).compactMap { fact($0, kind: .variable) }
   }
 
   private static func request(
@@ -25,14 +18,13 @@ enum SourceKitTypeFactReader {
     file: String,
     arguments: [String]
   ) throws -> [[String: SourceKitRepresentable]] {
-    let request: SourceKitObject = [
+    let response = try Request.customRequest(request: [
       "key.request": UID(requestName),
       "key.sourcefile": file,
       "key.compilerargs": arguments,
       "key.expectedtypes": [String](),
       "key.fully_qualified": Int64(1),
-    ]
-    let response = try Request.customRequest(request: request).send()
+    ] as SourceKitObject).send()
     return (response[resultKey] as? [SourceKitRepresentable] ?? []).compactMap {
       $0 as? [String: SourceKitRepresentable]
     }
@@ -49,10 +41,6 @@ enum SourceKitTypeFactReader {
       let type = SwiftTypeReferenceParser.parse(spelling)
     else { return nil }
     return RawCompilerTypeFact(
-      kind: kind,
-      utf8Offset: Int(offset),
-      utf8Length: Int(length),
-      type: type
-    )
+      kind: kind, utf8Offset: Int(offset), utf8Length: Int(length), type: type)
   }
 }

@@ -1,170 +1,112 @@
-// Instance dispatch is a narrow probe over lexical nominal values. A failed probe is silent so
-// ordinary qualified-name lookup can report the real error; a matched receiver becomes `self`.
-
 extension ExpressionResolver {
-  /// `receiver.member(...)` where the receiver is a value of a verified nominal. Nil — with no
-  /// diagnostic — when this is not that shape; a genuine failure inside the call is reported and
-  /// returns a resolved-but-nil result.
+  /// Outer nil means "not instance dispatch"; inner nil means a matched call failed.
   func resolveInstanceCall(
-    receiver: ParsedExpression,
-    member: String,
-    calleeSpan: SourceSpan,
-    arguments: [ParsedArgument],
-    span: SourceSpan,
-    expected: SemanticType?,
+    receiver: ParsedExpression, member: String, calleeSpan: SourceSpan,
+    arguments: [ParsedArgument], span: SourceSpan, expected: SemanticType?,
     context: inout ExpressionContext
   ) -> TypedExpression?? {
     var probe = context
-    guard let typedReceiver = expressionIfNominal(receiver, context: &probe),
-      case .nominal(let symbolID) = typedReceiver.type
-    else { return nil }
-    let target: RawDeclaration? = {
-      if bindings.specifications.contains(calleeSpan) {
-        return bindings.memberDeclaration(named: member, of: symbolID)
-      }
-      guard
-        case .declaration(let declaration) = bindings.lookup(
-          at: calleeSpan, purpose: .callable)
-      else { return nil }
-      return declaration
-    }()
-    guard let target,
-      target.parentSymbolID == symbolID,
+    guard let receiver = nominalIdentifier(receiver, context: &probe),
+      case .nominal(let ownerID) = receiver.type else { return nil }
+    let target = memberTarget(
+      member, ownerID: ownerID, span: calleeSpan, purpose: .callable,
+      from: context.callableSymbolID)
+    guard let target, target.parentSymbolID == ownerID,
       case .found(let callable) = callables.lookup(target.symbolID),
-      callable.declarationKind == .instanceMethod,
-      callable.hasReceiver
-    else { return nil }
-
+      callable.declarationKind == .instanceMethod, callable.hasReceiver else { return nil }
     context = probe
     return applyCallable(
-      callable,
-      receiver: typedReceiver,
-      arguments: arguments,
-      calleeSpan: calleeSpan,
-      span: span,
-      expected: expected,
-      context: &context
-    )
+      callable, receiver: receiver, arguments: arguments, calleeSpan: calleeSpan,
+      span: span, expected: expected, context: &context)
   }
 
-  /// Resolves a bare value name through Swift's implicit `self` after ordinary lexical bindings
-  /// have had their chance. Stored fields remain field projections; a selected computed property
-  /// becomes a call with `self` as its leading argument.
   func resolveImplicitSelfValue(
-    _ member: String,
-    span: SourceSpan,
-    expected: SemanticType?,
+    _ member: String, span: SourceSpan, expected: SemanticType?,
     context: inout ExpressionContext
   ) -> TypedExpression?? {
-    guard let receiver = implicitSelfExpression(at: span, context: context),
-      case .nominal(let symbolID) = receiver.type
-    else { return nil }
-
-    let target: RawDeclaration? = {
-      if let specification = bindings.specificationDeclaration(
-        named: member, from: context.callableSymbolID, at: span)
-      {
-        return specification
-      }
-      guard
-        case .declaration(let declaration) = bindings.lookup(
-          at: span, purpose: .value, writtenName: member)
-      else { return nil }
-      return declaration
-    }()
-
-    if target?.kind == .storedProperty, target?.parentSymbolID == symbolID,
-      let field = nominals.field(member, of: symbolID)
+    guard let receiver = implicitSelf(at: span, context: context),
+      case .nominal(let ownerID) = receiver.type else { return nil }
+    let target = memberTarget(
+      member, ownerID: ownerID, span: span, purpose: .value,
+      from: context.callableSymbolID)
+    if target?.kind == .storedProperty, target?.parentSymbolID == ownerID,
+      let field = nominals.field(member, of: ownerID)
     {
       guard types.requireExpected(field.type, expected: expected, span: span) else {
         return .some(nil)
       }
-      return .some(
-        TypedExpression(
-          kind: .fieldAccess(base: receiver, field: member),
-          type: field.type,
-          span: span
-        )
-      )
+      return .some(TypedExpression(
+        kind: .fieldAccess(base: receiver, field: member), type: field.type, span: span))
     }
-
-    guard let target, target.kind == .computedProperty,
-      target.parentSymbolID == symbolID,
+    guard let target, target.kind == .computedProperty, target.parentSymbolID == ownerID,
       case .found(let callable) = callables.lookup(target.symbolID),
-      callable.declarationKind == .computedProperty,
-      callable.hasReceiver
-    else { return nil }
-    return .some(
-      applyCallable(
-        callable,
-        receiver: receiver,
-        arguments: [],
-        calleeSpan: nil,
-        span: span,
-        expected: expected,
-        context: &context
-      )
-    )
+      callable.declarationKind == .computedProperty, callable.hasReceiver else { return nil }
+    return .some(applyCallable(
+      callable, receiver: receiver, arguments: [], calleeSpan: nil,
+      span: span, expected: expected, context: &context))
   }
 
-  private func implicitSelfExpression(
-    at span: SourceSpan,
-    context: ExpressionContext
+  private func memberTarget(
+    _ member: String, ownerID: String, span: SourceSpan, purpose: CompilerBindingPurpose,
+    from callableID: String
+  ) -> RawDeclaration? {
+    if bindings.specifications.contains(span) {
+      if case .callable = purpose {
+        return bindings.memberDeclaration(named: member, of: ownerID)
+      }
+      return bindings.specificationDeclaration(named: member, from: callableID, at: span)
+    }
+    guard case .declaration(let target) = bindings.lookup(
+      at: span, purpose: purpose, writtenName: member) else { return nil }
+    return target
+  }
+
+  private func implicitSelf(
+    at span: SourceSpan, context: ExpressionContext
   ) -> TypedExpression? {
     guard let binding = context.bindings["self"], case .nominal = binding.type else { return nil }
     return TypedExpression(kind: .identifier("self"), type: binding.type, span: span)
   }
 
-  /// Resolves only the identifier shape that can be an admitted immutable receiver. Failing here
-  /// means this was not an instance call, so no diagnostic is emitted by the probe.
-  private func expressionIfNominal(
-    _ expression: ParsedExpression,
-    context: inout ExpressionContext
+  private func nominalIdentifier(
+    _ expression: ParsedExpression, context: inout ExpressionContext
   ) -> TypedExpression? {
-    guard case .identifier(let name, _) = expression,
-      let binding = context.bindings[name],
-      case .nominal = binding.type
-    else { return nil }
+    guard case .identifier(let name, _) = expression, let binding = context.bindings[name],
+      case .nominal = binding.type else { return nil }
     return TypedExpression(kind: .identifier(name), type: binding.type, span: expression.span)
   }
 }
 
 extension ExpressionResolver {
   func resolveSubscriptAccess(
-    sequence: ParsedExpression,
-    index: ParsedExpression,
-    span: SourceSpan,
-    expected: SemanticType?,
-    context: inout ExpressionContext
+    sequence: ParsedExpression, index: ParsedExpression, span: SourceSpan,
+    expected: SemanticType?, context: inout ExpressionContext
   ) -> TypedExpression? {
-    guard let typedSequence = resolveExpression(sequence, expected: nil, context: &context) else {
-      sink.diagnostic(
+    guard let base = resolveExpression(sequence, expected: nil, context: &context) else {
+      return sink.reject(
         code: "semantic.subscript.invalid",
         message: "Subscripts require a sequence or dictionary base.", span: span)
-      return nil
     }
-    if case .dictionary(let keyType, let valueType) = typedSequence.type {
-      guard let typedKey = resolveExpression(index, expected: keyType, context: &context),
-        types.requireType(typedKey.type, equals: keyType, span: typedKey.span),
+    if case .dictionary(let keyType, let valueType) = base.type {
+      guard let key = resolveExpression(index, expected: keyType, context: &context),
+        types.requireType(key.type, equals: keyType, span: key.span),
         types.requireExpected(.optional(valueType), expected: expected, span: span)
       else { return nil }
       return TypedExpression(
-        kind: .dictionaryLookup(dictionary: typedSequence, key: typedKey, default: nil),
+        kind: .dictionaryLookup(dictionary: base, key: key, default: nil),
         type: .optional(valueType), span: span)
     }
-    guard case .sequence(let elementType) = typedSequence.type,
-      let typedIndex = resolveExpression(index, expected: .swiftInt, context: &context),
-      types.requireType(typedIndex.type, equals: .swiftInt, span: typedIndex.span),
-      types.requireExpected(elementType, expected: expected, span: span)
+    guard case .sequence(let element) = base.type,
+      let index = resolveExpression(index, expected: .swiftInt, context: &context),
+      types.requireType(index.type, equals: .swiftInt, span: index.span),
+      types.requireExpected(element, expected: expected, span: span)
     else {
-      sink.diagnostic(
+      return sink.reject(
         code: "semantic.subscript.invalid",
         message: "Subscripts require a sequence and an Int index, or a dictionary and a key.",
         span: span)
-      return nil
     }
     return TypedExpression(
-      kind: .subscriptAccess(sequence: typedSequence, index: typedIndex),
-      type: elementType, span: span)
+      kind: .subscriptAccess(sequence: base, index: index), type: element, span: span)
   }
 }

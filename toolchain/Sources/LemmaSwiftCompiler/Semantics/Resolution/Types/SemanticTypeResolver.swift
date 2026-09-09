@@ -1,161 +1,121 @@
-// The type rules of the verification subset: which Swift type references have a semantic
-// counterpart, whether two types agree, and what a bounded integer can hold.
-// Every other resolver defers to this one, so the subset is defined in a single place.
-
 struct SemanticTypeResolver {
   let sink: DiagnosticSink
   let nominals: NominalTable
   let bindings: CompilerBindingIndex
-  /// Whether `String` keys hash the way Dafny compares them is a profile question — Swift
-  /// hashes by canonical equivalence, which only an ASCII domain makes scalar equality.
   let textProfile: VerificationTextProfile
-  /// What the key rule for local structs and enums reads, and the recursion guard it shares.
   let boundary: HashableBoundary
   let keyVisit = KeyVisit()
 
-  /// The same type interpretation as `resolveType`, without diagnostics. Analyses of unselected
-  /// declarations use this to ask whether a type is demonstrably the same as a selected type;
-  /// an unsupported spelling is simply not evidence and therefore fails closed.
   func resolveTypeIfSupported(
-    _ rawType: RawTypeReference,
-    genericParameters: Set<String> = [],
-    from symbolID: String? = nil,
-    span: SourceSpan? = nil
+    _ type: RawTypeReference, genericParameters: Set<String> = [],
+    from symbolID: String? = nil, span: SourceSpan? = nil
   ) -> SemanticType? {
-    resolveSupportedShape(rawType) {
-      supportedNamedType(
-        $0, genericParameters: genericParameters, from: symbolID, span: span)
+    resolveSupportedShape(type) {
+      supportedNamedType($0, genericParameters: genericParameters, from: symbolID, span: span)
     }
   }
 
   func resolveType(
-    _ rawType: RawTypeReference,
-    span: SourceSpan,
-    genericParameters: Set<String> = [],
+    _ type: RawTypeReference, span: SourceSpan, genericParameters: Set<String> = [],
     from symbolID: String? = nil
   ) -> SemanticType? {
-    switch rawType.kind {
+    switch type.kind {
     case .named:
-      return resolveNamedType(
-        rawType, span: span, genericParameters: genericParameters, from: symbolID)
+      return resolveNamedType(type, span, genericParameters, symbolID)
     case .optional:
-      return resolveOptionalType(
-        rawType, span: span, genericParameters: genericParameters, from: symbolID)
+      return resolveOptionalType(type, span: span, genericParameters: genericParameters, from: symbolID)
     case .array:
-      return resolveArrayType(
-        rawType, span: span, genericParameters: genericParameters, from: symbolID)
+      return resolveArrayType(type, span: span, genericParameters: genericParameters, from: symbolID)
     case .set:
-      return resolveSetType(
-        rawType, span: span, genericParameters: genericParameters, from: symbolID)
+      return resolveSetType(type, span: span, genericParameters: genericParameters, from: symbolID)
     case .dictionary:
-      return resolveDictionaryType(
-        rawType, span: span, genericParameters: genericParameters, from: symbolID)
-    case .tuple, .function, .unsupported:
-      return reportUnsupportedType(rawType, span: span)
+      return resolveDictionaryType(type, span: span, genericParameters: genericParameters, from: symbolID)
+    case .tuple, .function, .unsupported: return unsupported(type, span)
     }
   }
 
-  /// Named types the table does not list and shapes the subset has no counterpart for share
-  /// one code, so "outside the subset" always reads the same way.
-  func reportUnsupportedType(
-    _ rawType: RawTypeReference,
-    span: SourceSpan
-  ) -> SemanticType? {
-    sink.diagnostic(
+  func unsupported(_ type: RawTypeReference, _ span: SourceSpan) -> SemanticType? {
+    sink.reject(
       code: "semantic.type.unsupported",
-      message: "Type '\(rawType.spelling)' is outside the scalar/sequence subset.",
-      span: span
-    )
-    return nil
+      message: "Type '\(type.spelling)' is outside the scalar/sequence subset.", span: span)
   }
-}
 
-extension SemanticTypeResolver {
-  func resolveNamedType(
-    _ rawType: RawTypeReference, span: SourceSpan, genericParameters: Set<String>,
-    from symbolID: String?
+  private func resolveNamedType(
+    _ type: RawTypeReference, _ span: SourceSpan, _ generics: Set<String>, _ symbolID: String?
   ) -> SemanticType? {
-    guard
-      let type = supportedNamedType(
-        rawType, genericParameters: genericParameters, from: symbolID, span: span)
-    else {
-      if ["Character", "Swift.Character"].contains(rawType.spelling), !textProfile.admitsCharacter {
-        sink.diagnostic(
-          code: "semantic.character.outside-profile",
-          message:
-            "'Character' is one extended grapheme cluster, which the \(textProfile.rawValue) "
-            + "text profile does not model; select the grapheme profile.",
-          span: span)
-        return nil
-      }
-      return reportUnsupportedType(rawType, span: span)
+    if let value = supportedNamedType(
+      type, genericParameters: generics, from: symbolID, span: span) { return value }
+    if ["Character", "Swift.Character"].contains(type.spelling), !textProfile.admitsCharacter {
+      return sink.reject(
+        code: "semantic.character.outside-profile",
+        message: "'Character' is one extended grapheme cluster, which the "
+          + "\(textProfile.rawValue) text profile does not model; select the grapheme profile.",
+        span: span)
     }
-    return type
+    return unsupported(type, span)
   }
 
-  func supportedNamedType(
-    _ rawType: RawTypeReference, genericParameters: Set<String>, from symbolID: String?,
+  private func supportedNamedType(
+    _ type: RawTypeReference, genericParameters: Set<String>, from symbolID: String?,
     span: SourceSpan?
   ) -> SemanticType? {
-    let name = rawType.name ?? rawType.spelling
+    let name = type.name ?? type.spelling
     if genericParameters.contains(name) { return .genericParameter(name) }
     if name.contains("."), let root = DottedName.root(of: name), genericParameters.contains(root) {
       return nil
     }
     if let symbolID, let span {
       if bindings.specifications.contains(span) {
-        if let specification = bindings.specificationDeclaration(
+        if let declaration = bindings.specificationDeclaration(
           named: name, from: symbolID, typeOnly: true, at: span)
-        {
-          return nominals.type(of: specification.symbolID).map { .nominal(symbolID: $0.symbolID) }
-        }
+        { return nominalType(declaration) }
         guard !bindings.specificationHasTypeTarget(named: name, from: symbolID) else { return nil }
-        return standardLibraryType(spelling: name)
+        return standardType(spelling: name)
       }
       switch bindings.lookup(at: span, purpose: .type, writtenName: name) {
-      case .declaration(let declaration):
-        return nominals.type(of: declaration.symbolID).map { .nominal(symbolID: $0.symbolID) }
-      case .external(let reference): return standardLibraryType(usr: reference.usr)
-      case .missing: break
+      case .declaration(let declaration): return nominalType(declaration)
+      case .external(let reference): return standardType(usr: reference.usr)
+      case .missing: return nil
       }
     }
-    return name == "Void" || name == "()" ? .void : nil
+    if let standard = standardType(spelling: name) { return standard }
+    return bindings.declaration(canonicalTypeName: name).flatMap(nominalType)
   }
 
-  private func standardLibraryType(usr: String) -> SemanticType? {
+  private func nominalType(_ declaration: RawDeclaration) -> SemanticType? {
+    nominals.type(of: declaration.symbolID).map { .nominal(symbolID: $0.symbolID) }
+  }
+
+  private func standardType(usr: String) -> SemanticType? {
     switch usr {
-    case "s:Sb": return .boolean
-    case "s:Si": return .swiftInt
-    case "s:s5UInt8V": return .swiftUInt8
-    case "s:SS": return .string
-    case "s:SJ": return textProfile.admitsCharacter ? .character : nil
-    case "s:s4Voida": return .void
-    default: return nil
+    case "s:Sb": .boolean
+    case "s:Si": .swiftInt
+    case "s:s5UInt8V": .swiftUInt8
+    case "s:SS": .string
+    case "s:SJ": textProfile.admitsCharacter ? .character : nil
+    case "s:s4Voida": .void
+    default: nil
     }
   }
 
-  private func standardLibraryType(spelling: String) -> SemanticType? {
+  func standardType(spelling: String) -> SemanticType? {
     switch spelling {
-    case "Bool", "Swift.Bool": return .boolean
-    case "Int", "Swift.Int": return .swiftInt
-    case "UInt8", "Swift.UInt8": return .swiftUInt8
-    case "String", "Swift.String": return .string
-    case "Character", "Swift.Character": return textProfile.admitsCharacter ? .character : nil
-    case "Void", "Swift.Void", "()": return .void
-    default: return nil
+    case "Bool", "Swift.Bool": .boolean
+    case "Int", "Swift.Int": .swiftInt
+    case "UInt8", "Swift.UInt8": .swiftUInt8
+    case "String", "Swift.String": .string
+    case "Character", "Swift.Character": textProfile.admitsCharacter ? .character : nil
+    case "Void", "Swift.Void", "()": .void
+    default: nil
     }
   }
 
   func resolveNominal(named name: String, from symbolID: String, span: SourceSpan) -> NominalType? {
     if let target = bindings.specificationDeclaration(
       named: name, from: symbolID, typeOnly: true, at: span)
-    {
-      return nominals.type(of: target.symbolID)
-    }
-    guard
-      case .declaration(let target) = bindings.lookup(
-        at: span, purpose: .type, writtenName: name)
-    else { return nil }
+    { return nominals.type(of: target.symbolID) }
+    guard case .declaration(let target) = bindings.lookup(
+      at: span, purpose: .type, writtenName: name) else { return nil }
     return nominals.type(of: target.symbolID)
   }
 }

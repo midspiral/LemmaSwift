@@ -1,157 +1,104 @@
-// Chooses the declarations semantic resolution is allowed to see from a complete Swift module.
-// Every source file remains in the bundle for provenance and freshness, but unrelated application
-// declarations must not enlarge the verification subset merely because they share that module.
-
+/// Retains selected roots and the declarations their compiler/specification bindings reach.
 struct VerificationReachability {
-  private struct LocatedDeclaration {
-    let index: Int
-    let declaration: RawDeclaration
-  }
-
-  let rawBundle: RawExtractionBundle
-  private let declarations: [LocatedDeclaration]
+  private let bundle: RawExtractionBundle
+  private let declarations: [RawDeclaration]
   private let bindings: CompilerBindingIndex
 
   init(rawBundle: RawExtractionBundle) {
-    self.rawBundle = rawBundle
-    self.bindings = CompilerBindingIndex(in: rawBundle)
-    self.declarations = rawBundle.files.flatMap(\.declarations).enumerated().map {
-      LocatedDeclaration(index: $0.offset, declaration: $0.element)
-    }
+    bundle = rawBundle
+    declarations = rawBundle.files.flatMap(\.declarations)
+    bindings = CompilerBindingIndex(in: rawBundle)
   }
 
-  /// Selected callables are roots. Trusted callables join the compilation only when a reachable
-  /// body or specification calls them. Structs and enums join when a reachable signature, local
-  /// type, or constructor names them; their complete shape is then followed transitively.
   func reachableDeclarationIndices() -> Set<Int> {
     var included: Set<Int> = []
     var worklist: [Int] = []
 
-    func include(_ index: Int, forProcessing: Bool = true) {
-      guard included.insert(index).inserted else { return }
-      if forProcessing { worklist.append(index) }
+    func include(_ index: Int, process: Bool = true) {
+      if included.insert(index).inserted, process { worklist.append(index) }
     }
-
-    func includeNominal(_ located: LocatedDeclaration) {
-      if located.declaration.kind == .enumeration,
-        !declarations.contains(where: {
-          $0.declaration.kind == .enumCase
-            && $0.declaration.parentSymbolID == located.declaration.symbolID
-        })
-      {
-        // An empty enum used only as a static namespace has no verification value to model.
-        return
+    func index(of symbolID: String) -> Int? {
+      declarations.firstIndex { $0.symbolID == symbolID }
+    }
+    func nominalIndex(owning declaration: RawDeclaration) -> Int? {
+      bindings.nominalDeclaration(owning: declaration).flatMap { index(of: $0.symbolID) }
+    }
+    func includeNominal(_ index: Int) {
+      let nominal = declarations[index]
+      let members = declarations.indices.filter { declarations[$0].parentSymbolID == nominal.symbolID }
+      if nominal.kind == .enumeration && !members.contains(where: {
+        declarations[$0].kind == .enumCase
+      }) { return }
+      guard included.insert(index).inserted else { return }
+      for member in members {
+        switch (nominal.kind, declarations[member].kind) {
+        case (.structure, .storedProperty), (.enumeration, .enumCase): include(member)
+        case (.structure, .initializer): include(member, process: false)
+        default: break
+        }
       }
-      guard included.insert(located.index).inserted else { return }
-
-      let nominal = located.declaration
-      for candidate in declarations {
-        let declaration = candidate.declaration
-        if nominal.kind == .structure, declaration.kind == .storedProperty,
-          declaration.parentSymbolID == nominal.symbolID
-        {
-          include(candidate.index)
-        } else if nominal.kind == .enumeration, declaration.kind == .enumCase,
-          declaration.parentSymbolID == nominal.symbolID
-        {
-          // Associated-value types are part of the enum's complete shape and must be followed.
-          include(candidate.index)
-        } else if nominal.kind == .structure, declaration.kind == .initializer,
-          declaration.parentSymbolID == nominal.symbolID
-            || declaration.qualifiedName == nominal.qualifiedName + ".init"
-        {
-          // Initializers affect whether the structural Dafny constructor is sound, but their
-          // executable bodies are not themselves verification dependencies.
-          include(candidate.index, forProcessing: false)
-        } else if declaration.qualifiedName == nominal.qualifiedName + ".==" {
-          // Custom equality likewise changes the model without becoming a proved callable.
-          include(candidate.index, forProcessing: false)
+      for candidate in declarations.indices {
+        let declaration = declarations[candidate]
+        if nominal.kind == .structure,
+          declaration.kind == .initializer,
+          declaration.qualifiedName == nominal.qualifiedName + ".init"
+        { include(candidate, process: false) }
+        if declaration.qualifiedName == nominal.qualifiedName + ".==" {
+          include(candidate, process: false)
         }
       }
     }
-
-    func includeTarget(_ target: RawDeclaration) {
-      guard let targetLocation = located(symbolID: target.symbolID) else { return }
-      if target.kind == .structure || target.kind == .enumeration {
-        includeNominal(targetLocation)
-        return
+    func includeTarget(_ declaration: RawDeclaration) {
+      if declaration.kind == .structure || declaration.kind == .enumeration,
+        let target = index(of: declaration.symbolID)
+      { includeNominal(target); return }
+      if declaration.kind == .enumCase, let owner = declaration.parentSymbolID.flatMap(index(of:)) {
+        includeNominal(owner); return
       }
-      if target.kind == .enumCase,
-        let ownerID = target.parentSymbolID,
-        let owner = located(symbolID: ownerID)
-      {
-        includeNominal(owner)
-        return
-      }
-      if target.kind == .initializer || target.kind == .storedProperty,
-        let ownerDeclaration = bindings.nominalDeclaration(owning: target),
-        let owner = located(symbolID: ownerDeclaration.symbolID)
-      {
-        includeNominal(owner)
-        return
-      }
-      if carriesReceiver(target),
-        let ownerDeclaration = bindings.nominalDeclaration(owning: target),
-        let owner = located(symbolID: ownerDeclaration.symbolID)
-      {
-        includeNominal(owner)
-      }
-      if target.selection == .external || target.selection == .selected {
-        include(targetLocation.index)
-      }
+      if declaration.kind == .initializer || declaration.kind == .storedProperty
+        || carriesReceiver(declaration), let owner = nominalIndex(owning: declaration)
+      { includeNominal(owner) }
+      if declaration.selection == .external || declaration.selection == .selected,
+        let target = index(of: declaration.symbolID)
+      { include(target) }
     }
 
-    for root in declarations where root.declaration.selection == .selected {
-      include(root.index)
-      if carriesReceiver(root.declaration),
-        let ownerDeclaration = bindings.nominalDeclaration(owning: root.declaration),
-        let owner = located(symbolID: ownerDeclaration.symbolID)
-      {
+    for index in declarations.indices where declarations[index].selection == .selected {
+      include(index)
+      if carriesReceiver(declarations[index]), let owner = nominalIndex(owning: declarations[index]) {
         includeNominal(owner)
       }
     }
-
     var cursor = 0
     while cursor < worklist.count {
-      let index = worklist[cursor]
+      let declaration = declarations[worklist[cursor]]
       cursor += 1
-      guard declarations.indices.contains(index) else { continue }
-      let declaration = declarations[index].declaration
-
-      for symbolID in bindings.referencedSymbolIDs(in: declaration.span).sorted() {
-        if let target = bindings.declaration(symbolID: symbolID) { includeTarget(target) }
+      for id in bindings.referencedSymbolIDs(in: declaration.span).sorted() {
+        bindings.declaration(symbolID: id).map(includeTarget)
       }
-
       let references = SpecificationReferenceCollector.references(in: declaration)
-      for (names, typeOnly) in [(references.callableNames, false), (references.typeNames, true)] {
+      for (names, typesOnly) in [(references.callableNames, false), (references.typeNames, true)] {
         for name in names.sorted() {
-          if let target = bindings.specificationDeclaration(
-            named: name, from: declaration.symbolID, typeOnly: typeOnly)
-          {
-            includeTarget(target)
-          }
+          bindings.specificationDeclaration(
+            named: name, from: declaration.symbolID, typeOnly: typesOnly
+          ).map(includeTarget)
         }
       }
     }
-
     return included
   }
 
   private func carriesReceiver(_ declaration: RawDeclaration) -> Bool {
     declaration.kind == .instanceMethod
-      || (declaration.kind == .computedProperty
-        && declaration.callableSignature?.effects.isStatic == false)
-  }
-
-  private func located(symbolID: String) -> LocatedDeclaration? {
-    declarations.first { $0.declaration.symbolID == symbolID }
+      || declaration.kind == .computedProperty
+        && declaration.callableSignature?.effects.isStatic == false
   }
 
   func filteredBundle() -> RawExtractionBundle {
     let included = reachableDeclarationIndices()
-    var precedingDeclarations = 0
-    let files = rawBundle.files.map { file in
-      defer { precedingDeclarations += file.declarations.count }
+    var offset = 0
+    return RawExtractionBundle(files: bundle.files.map { file in
+      defer { offset += file.declarations.count }
       return RawSourceFile(
         generatorVersion: file.generatorVersion,
         specificationLanguageVersion: file.specificationLanguageVersion,
@@ -160,12 +107,11 @@ struct VerificationReachability {
         sourceHash: file.sourceHash,
         hasPotentialDeclarationMacros: file.hasPotentialDeclarationMacros,
         imports: file.imports,
-        declarations: file.declarations.enumerated().compactMap { index, declaration in
-          included.contains(precedingDeclarations + index) ? declaration : nil
+        declarations: file.declarations.enumerated().compactMap {
+          included.contains(offset + $0.offset) ? $0.element : nil
         },
         compilerBindings: file.compilerBindings,
         diagnostics: file.diagnostics)
-    }
-    return RawExtractionBundle(files: files)
+    })
   }
 }

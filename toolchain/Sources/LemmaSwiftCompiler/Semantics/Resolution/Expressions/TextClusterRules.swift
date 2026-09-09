@@ -1,11 +1,4 @@
-// The cluster APIs a segmenting profile admits, each defined on the segmentation summary rather
-// than assumed: `s.first`/`s.last` (an optional Character), `Array(s)` (the Characters),
-// `String(c)` and `String(s)` (identity), `s.prefix(n)`/`s.dropFirst(n)`/`s.dropLast(n)`
-// (whole clusters, clamped as Swift clamps, refused for a negative count as Swift traps), and
-// `s.contains(c)` for a Character. Under any other profile they are refused, naming the profile.
-
 extension ExpressionResolver {
-  /// `s.first` and `s.last` on a String. Nil when the member is not one of these.
   func resolveClusterMember(
     base: ParsedExpression, member: String, span: SourceSpan, expected: SemanticType?,
     context: inout ExpressionContext
@@ -24,7 +17,6 @@ extension ExpressionResolver {
         type: .optional(.character), span: span))
   }
 
-  /// `Array(s)` and `String(x)`. `.notAView` when the call is not one of these conversions.
   func resolveTextConversion(
     _ name: String, arguments: [ParsedArgument], span: SourceSpan, expected: SemanticType?,
     context: inout ExpressionContext
@@ -59,7 +51,6 @@ extension ExpressionResolver {
     }
   }
 
-  /// `s.prefix(n)`, `s.dropFirst(n)`, `s.dropLast(n)`, and `s.contains(c)` on a String receiver.
   func resolveClusterCall(
     receiver: TypedExpression, member: String, arguments: [ParsedArgument], span: SourceSpan,
     expected: SemanticType?, context: inout ExpressionContext
@@ -85,13 +76,11 @@ extension ExpressionResolver {
 
   private func requireSegmentation(for operation: String, span: SourceSpan) -> Bool {
     guard textProfile.textCount != .segmentation else { return true }
-    sink.diagnostic(
-      code: "semantic.text.cluster-api-outside-profile",
-      message:
+    return sink.fail(
+      "semantic.text.cluster-api-outside-profile",
         "'\(operation)' works on Characters, which the \(textProfile.rawValue) text profile does "
         + "not model; select the grapheme profile.",
-      span: span
+      at: span
     )
-    return false
   }
 }

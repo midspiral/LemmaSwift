@@ -1,7 +1,3 @@
-// Specifications are comments and therefore invisible to SourceKit. This resolver is deliberately
-// limited to spans known to come from `//@` expressions; Swift body and signature names never
-// fall back to it when compiler evidence is missing.
-
 struct SpecificationNameResolver: Sendable {
   private let declaredQualifiedNames: Set<String>
   private let declaredTypeQualifiedNames: Set<String>
@@ -11,23 +7,20 @@ struct SpecificationNameResolver: Sendable {
   init(in bundle: RawExtractionBundle) {
     let declarations = bundle.files.flatMap(\.declarations)
     declaredQualifiedNames = Set(declarations.map(\.qualifiedName))
-    declaredTypeQualifiedNames = Set(
-      declarations.compactMap { Self.introducesTypeName($0) ? $0.qualifiedName : nil })
+    declaredTypeQualifiedNames = Set(declarations.compactMap {
+      Self.introducesTypeName($0) ? $0.qualifiedName : nil
+    })
     let declarationsBySymbolID = Dictionary(
       declarations.map { ($0.symbolID, $0) }, uniquingKeysWith: { first, _ in first })
-    lexicalScopesBySymbolID = Dictionary(
-      declarations.map {
-        ($0.symbolID, Self.lexicalScopes(for: $0, declarationsBySymbolID: declarationsBySymbolID))
-      },
-      uniquingKeysWith: { first, _ in first }
-    )
+    lexicalScopesBySymbolID = Dictionary(declarations.map {
+      ($0.symbolID, Self.lexicalScopes(for: $0, declarationsBySymbolID: declarationsBySymbolID))
+    }, uniquingKeysWith: { first, _ in first })
     specificationSpans = declarations.flatMap(Self.specificationSpans)
   }
 
   func contains(_ span: SourceSpan) -> Bool {
     specificationSpans.contains { candidate in
-      candidate.file == span.file
-        && candidate.start.utf8Offset <= span.start.utf8Offset
+      candidate.file == span.file && candidate.start.utf8Offset <= span.start.utf8Offset
         && candidate.end.utf8Offset >= span.end.utf8Offset
     }
   }
@@ -72,8 +65,7 @@ struct SpecificationNameResolver: Sendable {
     var parentSymbolID = declaration.parentSymbolID
     var visited: Set<String> = []
     while let symbolID = parentSymbolID, visited.insert(symbolID).inserted,
-      let parent = declarationsBySymbolID[symbolID]
-    {
+      let parent = declarationsBySymbolID[symbolID] {
       scopes.append(parent.qualifiedName)
       parentSymbolID = parent.parentSymbolID
     }
@@ -90,8 +82,7 @@ struct SpecificationNameResolver: Sendable {
     switch statement {
     case .proofStep(_, _, let span), .havoc(_, _, _, _, let span),
       .ghostBinding(_, _, _, _, let span), .ghostAssignment(_, _, let span),
-      .reveal(_, let span):
-      return [span]
+      .reveal(_, let span): return [span]
     case .whileLoop(_, let invariants, let decreases, let body, _),
       .repeatLoop(let body, _, let invariants, let decreases, _):
       return invariants.map(\.span) + [decreases?.span].compactMap { $0 }

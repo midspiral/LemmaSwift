@@ -1,6 +1,3 @@
-// Completes reachable structure stubs from their stored-property declarations and decides whether
-// their full initializer set permits structural Dafny construction.
-
 struct StructDeclarationResolver {
   private let types: SemanticTypeResolver
 
@@ -8,8 +5,6 @@ struct StructDeclarationResolver {
     self.types = types
   }
 
-  /// A field whose type is unsupported, or whose annotation is absent, drops the whole structure.
-  /// Emitting a datatype with a missing Swift field would make construction and equality unsound.
   func resolve(in declarations: [RawDeclaration], witnesses: [RawDeclaration]) -> [NominalType] {
     let structures = declarations.filter { $0.kind == .structure }
     let properties = declarations.filter { $0.kind == .storedProperty }
@@ -17,12 +12,11 @@ struct StructDeclarationResolver {
     return structures.compactMap { structure in
       let owned = properties.filter { $0.parentSymbolID == structure.symbolID }
       if let conditional = owned.first(where: \.isConditionallyCompiled) {
-        types.sink.diagnostic(
-          code: "semantic.conditional-compilation",
-          message:
+        _ = types.sink.fail(
+          "semantic.conditional-compilation",
             "Stored properties under '#if' cannot define one build-independent verification "
             + "datatype shape.",
-          span: conditional.span
+          at: conditional.span
         )
         return nil
       }

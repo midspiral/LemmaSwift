@@ -1,6 +1,3 @@
-// Resolves the part of an enum that Swift's RawRepresentable synthesis contributes: the admitted
-// backing type and the complete, unique integer assigned to each payload-free case.
-
 struct ResolvedRawEnum: Sendable {
   let type: SemanticType?
   let valuesByCaseSymbolID: [String: TypedRawValue]
@@ -21,12 +18,8 @@ struct RawEnumResolver {
 
   let sink: DiagnosticSink
   let bindings: CompilerBindingIndex
-  /// A String raw type is admitted only where the profile models Swift's `==`: the synthesized
-  /// initializer compares raw values, and comparing them by scalar sequence would be wrong.
   let textProfile: VerificationTextProfile
 
-  /// The wrapper distinguishes "ordinary enum" from "inheritance was invalid", both of which
-  /// would otherwise be nil.
   func resolveInheritance(of enumeration: RawDeclaration) -> ResolvedRawEnumInheritance? {
     let inherited = enumeration.nominalSignature?.inheritedTypes ?? []
     let rawTypes = inherited.filter {
@@ -34,20 +27,17 @@ struct RawEnumResolver {
         && supportedRawType($0.name, from: enumeration.symbolID, span: enumeration.span) != nil
     }
     guard rawTypes.count <= 1 else {
-      diagnose(
+      return sink.reject(
         "semantic.enum.multiple-raw-types",
-        "A raw-value enum must have exactly one raw type.",
-        at: enumeration.span
+        "A raw-value enum must have exactly one raw type.", at: enumeration.span
       )
-      return nil
     }
     if let rawType = rawTypes.first, inherited.first != rawType {
-      diagnose(
+      return sink.reject(
         "semantic.enum.raw-type-position",
         "The raw type '\(rawType.spelling)' must be first in the inheritance clause.",
         at: enumeration.span
       )
-      return nil
     }
     if let unsupported = inherited.first(where: {
       !isAdmittedInheritance($0, from: enumeration.symbolID, span: enumeration.span)
@@ -93,18 +83,16 @@ struct RawEnumResolver {
     let isRawType =
       standardLibraryName(name, from: enumeration.symbolID, span: enumeration.span)
       .map(Self.unsupportedSwiftRawTypes.contains) ?? false
-    diagnose(
-      isRawType ? "semantic.enum.raw-type" : "semantic.enum.inheritance",
-      isRawType
+    sink.diagnostic(
+      code: isRawType ? "semantic.enum.raw-type" : "semantic.enum.inheritance",
+      message: isRawType
         ? "Enum raw type '\(inherited.spelling)' is unsupported here; use Int, UInt8, or String "
           + "under a text profile that models equality (asciiNoCR, unicodeNFC, grapheme)."
         : "Enum inheritance '\(inherited.spelling)' is not a supported marker conformance.",
-      at: enumeration.span
+      span: enumeration.span
     )
   }
 
-  /// SwiftSyntax preserves qualified standard-library spellings, but `Swift` is still a lexical
-  /// type root: a local nominal with that name wins over the imported module qualifier.
   private func standardLibraryName(
     _ name: String, from symbolID: String, span: SourceSpan
   ) -> String? {
@@ -128,8 +116,4 @@ struct RawEnumResolver {
     "s:Sf": "Float",
     "s:Sd": "Double",
   ]
-
-  private func diagnose(_ code: String, _ message: String, at span: SourceSpan) {
-    sink.diagnostic(code: code, message: message, span: span)
-  }
 }

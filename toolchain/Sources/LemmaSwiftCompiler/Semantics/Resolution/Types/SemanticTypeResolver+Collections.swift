@@ -1,137 +1,110 @@
-// Container type rules and their Hashable boundary. Kept separate from name binding so changes
-// to collection modeling do not obscure how a Swift type declaration is selected.
-
 extension SemanticTypeResolver {
   func isHashableModeled(_ type: SemanticType) -> Bool { hashableIssue(type) == nil }
 
   func keyDescription(_ type: SemanticType) -> String {
-    guard case .nominal(let symbolID) = type else { return type.displayName }
-    return nominals.type(of: symbolID)?.qualifiedName ?? type.displayName
+    guard case .nominal(let id) = type else { return type.displayName }
+    return nominals.type(of: id)?.qualifiedName ?? type.displayName
   }
 
   func hashableIssue(_ type: SemanticType) -> String? {
     switch type {
-    case .boolean, .boundedInteger: return nil
+    case .boolean, .boundedInteger: nil
     case .string:
-      guard textProfile.stringEquality == .sequence else {
-        return "hashes by canonical equivalence, which the \(textProfile.rawValue) text profile "
+      textProfile.stringEquality == .sequence ? nil
+        : "hashes by canonical equivalence, which the \(textProfile.rawValue) text profile "
           + "does not model"
-      }
-      return nil
-    case .optional(let wrapped), .sequence(let wrapped), .set(let wrapped):
-      return hashableIssue(wrapped)
-    case .dictionary(let key, let value): return hashableIssue(key) ?? hashableIssue(value)
-    case .nominal(let symbolID): return nominalKeyIssue(symbolID)
-    case .character: return "hashes by canonical equivalence, which the model cannot check"
+    case .optional(let value), .sequence(let value), .set(let value): hashableIssue(value)
+    case .dictionary(let key, let value): hashableIssue(key) ?? hashableIssue(value)
+    case .nominal(let id): nominalKeyIssue(id)
+    case .character: "hashes by canonical equivalence, which the model cannot check"
     case .genericParameter(let name):
-      return "is the type parameter '\(name)', which has no concrete Hashable evidence"
-    case .void: return "has no values"
+      "is the type parameter '\(name)', which has no concrete Hashable evidence"
+    case .void: "has no values"
     }
   }
 
-  private func requireHashableModeled(
-    _ type: SemanticType, role: String, in rawType: RawTypeReference, span: SourceSpan
+  private func requireHashable(
+    _ type: SemanticType, role: String, raw: RawTypeReference, span: SourceSpan
   ) -> Bool {
     guard let issue = hashableIssue(type) else { return true }
-    sink.diagnostic(
+    return sink.fail(
       code: "semantic.type.unsupported-hashable",
-      message:
-        "'\(rawType.spelling)' needs a \(role) whose Hashable is structural — a standard-library "
+      message: "'\(raw.spelling)' needs a \(role) whose Hashable is structural — a standard-library "
         + "scalar, a container of such, or a local struct or enum with the synthesized "
-        + "conformance; '\(keyDescription(type))' \(issue).",
-      span: span
-    )
-    return false
+        + "conformance; '\(keyDescription(type))' \(issue).", span: span)
   }
 
   func resolveSetType(
-    _ rawType: RawTypeReference, span: SourceSpan, genericParameters: Set<String>,
-    from symbolID: String?
+    _ raw: RawTypeReference, span: SourceSpan, genericParameters: Set<String>, from id: String?
   ) -> SemanticType? {
-    guard rawType.children.count == 1,
-      let element = resolveType(
-        rawType.children[0], span: span, genericParameters: genericParameters, from: symbolID)
-    else {
-      sink.diagnostic(
+    guard let element = singleChild(raw, span, genericParameters, id) else {
+      return sink.reject(
         code: "semantic.type.invalid-set",
-        message: "Set type '\(rawType.spelling)' must have one supported element type.", span: span)
-      return nil
+        message: "Set type '\(raw.spelling)' must have one supported element type.", span: span)
     }
-    guard requireHashableModeled(element, role: "element", in: rawType, span: span) else {
-      return nil
-    }
+    guard requireHashable(element, role: "element", raw: raw, span: span) else { return nil }
     return .set(element: element)
   }
 
   func resolveDictionaryType(
-    _ rawType: RawTypeReference, span: SourceSpan, genericParameters: Set<String>,
-    from symbolID: String?
+    _ raw: RawTypeReference, span: SourceSpan, genericParameters: Set<String>, from id: String?
   ) -> SemanticType? {
-    guard rawType.children.count == 2,
+    guard raw.children.count == 2,
       let key = resolveType(
-        rawType.children[0], span: span, genericParameters: genericParameters, from: symbolID),
+        raw.children[0], span: span, genericParameters: genericParameters, from: id),
       let value = resolveType(
-        rawType.children[1], span: span, genericParameters: genericParameters, from: symbolID)
+        raw.children[1], span: span, genericParameters: genericParameters, from: id)
     else {
-      sink.diagnostic(
+      return sink.reject(
         code: "semantic.type.invalid-dictionary",
-        message: "Dictionary type '\(rawType.spelling)' must have supported key and value types.",
+        message: "Dictionary type '\(raw.spelling)' must have supported key and value types.",
         span: span)
-      return nil
     }
-    guard requireHashableModeled(key, role: "key", in: rawType, span: span) else { return nil }
+    guard requireHashable(key, role: "key", raw: raw, span: span) else { return nil }
     guard value != .void else {
-      sink.diagnostic(
-        code: "semantic.type.dictionary-void", message: "Void cannot be a dictionary value type.",
-        span: span)
-      return nil
+      return sink.reject(
+        code: "semantic.type.dictionary-void",
+        message: "Void cannot be a dictionary value type.", span: span)
     }
     return .dictionary(key: key, value: value)
   }
 
   func resolveOptionalType(
-    _ rawType: RawTypeReference, span: SourceSpan, genericParameters: Set<String>,
-    from symbolID: String?
+    _ raw: RawTypeReference, span: SourceSpan, genericParameters: Set<String>, from id: String?
   ) -> SemanticType? {
-    guard rawType.children.count == 1,
-      let wrapped = resolveType(
-        rawType.children[0], span: span, genericParameters: genericParameters, from: symbolID)
-    else {
-      sink.diagnostic(
+    guard let value = singleChild(raw, span, genericParameters, id) else {
+      return sink.reject(
         code: "semantic.type.invalid-optional",
-        message: "Optional type '\(rawType.spelling)' must have one supported wrapped type.",
-        span: span)
-      return nil
+        message: "Optional type '\(raw.spelling)' must have one supported wrapped type.", span: span)
     }
-    guard wrapped != .void else {
-      sink.diagnostic(
-        code: "semantic.type.optional-void", message: "Void cannot be wrapped in an optional type.",
-        span: span)
-      return nil
+    guard value != .void else {
+      return sink.reject(
+        code: "semantic.type.optional-void",
+        message: "Void cannot be wrapped in an optional type.", span: span)
     }
-    return .optional(wrapped)
+    return .optional(value)
   }
 
   func resolveArrayType(
-    _ rawType: RawTypeReference, span: SourceSpan, genericParameters: Set<String>,
-    from symbolID: String?
+    _ raw: RawTypeReference, span: SourceSpan, genericParameters: Set<String>, from id: String?
   ) -> SemanticType? {
-    guard rawType.children.count == 1,
-      let element = resolveType(
-        rawType.children[0], span: span, genericParameters: genericParameters, from: symbolID)
-    else {
-      sink.diagnostic(
+    guard let value = singleChild(raw, span, genericParameters, id) else {
+      return sink.reject(
         code: "semantic.type.invalid-array",
-        message: "Array type '\(rawType.spelling)' must have one supported element type.",
-        span: span)
-      return nil
+        message: "Array type '\(raw.spelling)' must have one supported element type.", span: span)
     }
-    guard element != .void else {
-      sink.diagnostic(
-        code: "semantic.type.sequence-void", message: "Void cannot be an array element type.",
-        span: span)
-      return nil
+    guard value != .void else {
+      return sink.reject(
+        code: "semantic.type.sequence-void",
+        message: "Void cannot be an array element type.", span: span)
     }
-    return .sequence(element)
+    return .sequence(value)
+  }
+
+  private func singleChild(
+    _ raw: RawTypeReference, _ span: SourceSpan, _ generics: Set<String>, _ id: String?
+  ) -> SemanticType? {
+    guard raw.children.count == 1 else { return nil }
+    return resolveType(raw.children[0], span: span, genericParameters: generics, from: id)
   }
 }

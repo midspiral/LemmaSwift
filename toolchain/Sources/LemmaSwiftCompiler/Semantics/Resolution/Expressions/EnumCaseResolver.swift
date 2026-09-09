@@ -1,6 +1,3 @@
-// Resolves payload-free enum values. Leading-dot values take their type from context; qualified
-// values name their nominal type directly before ordinary member lookup gets a chance.
-
 extension ExpressionResolver {
   func resolveImplicitEnumCase(
     _ member: String,
@@ -11,29 +8,23 @@ extension ExpressionResolver {
       case .nominal(let symbolID) = type,
       let nominal = nominals.type(of: symbolID), nominal.isEnumeration
     else {
-      sink.diagnostic(
-        code: "semantic.enum-case.missing-context",
-        message: "Leading-dot enum case '.\(member)' needs an expected enum type.",
-        span: span
+      return sink.reject(
+        "semantic.enum-case.missing-context",
+        "Leading-dot enum case '.\(member)' needs an expected enum type.", at: span
       )
-      return nil
     }
     guard let enumCase = nominals.enumCase(member, of: symbolID) else {
-      sink.diagnostic(
-        code: "semantic.enum-case.unknown",
-        message: "Enum '\(nominal.qualifiedName)' has no case named '\(member)'.",
-        span: span
+      return sink.reject(
+        "semantic.enum-case.unknown",
+        "Enum '\(nominal.qualifiedName)' has no case named '\(member)'.", at: span
       )
-      return nil
     }
     guard enumCase.parameters.isEmpty else {
-      sink.diagnostic(
-        code: "semantic.enum-case.missing-arguments",
-        message:
+      return sink.reject(
+        "semantic.enum-case.missing-arguments",
           "Enum case '.\(member)' requires \(enumCase.parameters.count) associated value(s).",
-        span: span
+        at: span
       )
-      return nil
     }
     return TypedExpression(
       kind: .enumCase(
@@ -46,8 +37,6 @@ extension ExpressionResolver {
     )
   }
 
-  /// Nil without a diagnostic means the base is not a declared enum type, allowing ordinary
-  /// member lookup to continue.
   func resolveQualifiedEnumCase(
     base: ParsedExpression,
     member: String,
@@ -66,22 +55,16 @@ extension ExpressionResolver {
     let type = SemanticType.nominal(symbolID: nominal.symbolID)
     guard types.requireExpected(type, expected: expected, span: span) else { return .some(nil) }
     guard let enumCase = nominals.enumCase(member, of: nominal.symbolID) else {
-      sink.diagnostic(
-        code: "semantic.enum-case.unknown",
-        message: "Enum '\(nominal.qualifiedName)' has no case named '\(member)'.",
-        span: span
-      )
-      return .some(nil)
+      return .some(sink.reject(
+        "semantic.enum-case.unknown",
+        "Enum '\(nominal.qualifiedName)' has no case named '\(member)'.", at: span))
     }
     guard enumCase.parameters.isEmpty else {
-      sink.diagnostic(
-        code: "semantic.enum-case.missing-arguments",
-        message:
+      return .some(sink.reject(
+        "semantic.enum-case.missing-arguments",
           "Enum case '\(nominal.qualifiedName).\(member)' requires "
           + "\(enumCase.parameters.count) associated value(s).",
-        span: span
-      )
-      return .some(nil)
+        at: span))
     }
     return .some(
       TypedExpression(

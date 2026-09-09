@@ -1,154 +1,107 @@
-// Decides whether a callable's enclosing declaration can contribute implicit generic names.
-// This analysis runs on the complete Raw bundle because reachability may retain a selected static
-// method without retaining the nominal or extension that establishes its Swift lexical scope.
-
-enum CallableOwnerIssue: Int {
-  case unprovenExtension
-  case unsupportedNominal
-  case genericNominal
-}
+enum CallableOwnerIssue: Int { case unprovenExtension, unsupportedNominal, genericNominal }
 
 enum CallableOwnerRules {
-  static func issues(in rawBundle: RawExtractionBundle) -> [String: CallableOwnerIssue] {
-    let declarations = rawBundle.files.flatMap(\.declarations)
-    var scopedDeclarations: [String: CallableOwnerIssue] = [:]
-
-    for declaration in declarations
-    where declaration.nominalSignature?.genericParameters.isEmpty == false {
-      merge(.genericNominal, for: declaration.symbolID, into: &scopedDeclarations)
+  static func issues(in bundle: RawExtractionBundle) -> [String: CallableOwnerIssue] {
+    let declarations = bundle.files.flatMap(\.declarations)
+    var scopes: [String: CallableOwnerIssue] = [:]
+    for declaration in declarations where declaration.nominalSignature?.genericParameters.isEmpty == false {
+      merge(.genericNominal, declaration.symbolID, into: &scopes)
     }
-    for declaration in declarations
-    where declaration.kind == .class || declaration.kind == .actor
-      || declaration.kind == .protocol
-    {
-      merge(.unsupportedNominal, for: declaration.symbolID, into: &scopedDeclarations)
+    for declaration in declarations where [.class, .actor, .protocol].contains(declaration.kind) {
+      merge(.unsupportedNominal, declaration.symbolID, into: &scopes)
     }
-    propagateScopes(through: declarations, into: &scopedDeclarations)
+    propagate(declarations, into: &scopes)
 
-    let declaredNominals = Dictionary(
-      grouping: declarations.filter {
-        isNominalDeclaration($0.kind) && !$0.isConditionallyCompiled
-      },
-      by: \.qualifiedName
-    )
-    for declaration in declarations where declaration.kind == .extension {
-      let candidates = declaredNominals[declaration.qualifiedName] ?? []
+    let nominals = Dictionary(grouping: declarations.filter {
+      [.structure, .enumeration, .class, .actor, .protocol].contains($0.kind)
+        && !$0.isConditionallyCompiled
+    }, by: \.qualifiedName)
+    for ext in declarations where ext.kind == .extension {
+      let targets = nominals[ext.qualifiedName] ?? []
       let issue: CallableOwnerIssue?
-      if candidates.contains(where: { scopedDeclarations[$0.symbolID] == .genericNominal }) {
+      if targets.contains(where: { scopes[$0.symbolID] == .genericNominal }) {
         issue = .genericNominal
-      } else if candidates.contains(where: {
-        $0.kind == .class || $0.kind == .actor || $0.kind == .protocol
-      }) {
+      } else if targets.contains(where: { [.class, .actor, .protocol].contains($0.kind) }) {
         issue = .unsupportedNominal
-      } else if candidates.isEmpty {
-        issue = .unprovenExtension
       } else {
-        issue = nil
+        issue = targets.isEmpty ? .unprovenExtension : nil
       }
-      if let issue {
-        merge(issue, for: declaration.symbolID, into: &scopedDeclarations)
-      }
+      if let issue { merge(issue, ext.symbolID, into: &scopes) }
     }
-    propagateScopes(through: declarations, into: &scopedDeclarations)
+    propagate(declarations, into: &scopes)
 
-    let concreteProtocolIDs = Set(
-      declarations.compactMap { declaration -> String? in
-        guard declaration.kind == .protocol, !declaration.isConditionallyCompiled,
-          declaration.nominalSignature?.genericParameters.isEmpty == true,
-          declaration.nominalSignature?.inheritedTypes.isEmpty == true
-        else { return nil }
-        return declaration.symbolID
-      }
-    )
-
+    let concreteProtocols = Set(declarations.compactMap { declaration -> String? in
+      guard declaration.kind == .protocol, !declaration.isConditionallyCompiled,
+        declaration.nominalSignature?.genericParameters.isEmpty == true,
+        declaration.nominalSignature?.inheritedTypes.isEmpty == true else { return nil }
+      return declaration.symbolID
+    })
     return declarations.reduce(into: [:]) { result, declaration in
-      guard declaration.callableSignature != nil,
-        let issue = scopedDeclarations[declaration.symbolID]
-      else { return }
-      // A concrete bodyless protocol requirement is the explicit trust boundary. Executable
-      // protocol members and generic requirements remain owner-ineligible.
-      if issue == .unsupportedNominal, declaration.kind == .protocolRequirement,
-        declaration.selection == .external,
-        declaration.callableSignature?.effects.isStatic == true,
-        !usesProtocolSelf(declaration),
-        declaration.parentSymbolID.map(concreteProtocolIDs.contains) == true
-      {
+      guard declaration.callableSignature != nil, let issue = scopes[declaration.symbolID] else {
         return
       }
-      merge(issue, for: declaration.symbolID, into: &result)
+      let trustedProtocol = issue == .unsupportedNominal
+        && declaration.kind == .protocolRequirement && declaration.selection == .external
+        && declaration.callableSignature?.effects.isStatic == true && !usesProtocolSelf(declaration)
+        && declaration.parentSymbolID.map(concreteProtocols.contains) == true
+      if !trustedProtocol { merge(issue, declaration.symbolID, into: &result) }
     }
   }
 
   static func validate(
-    _ declaration: RawDeclaration,
-    issues: [String: CallableOwnerIssue],
-    sink: DiagnosticSink
+    _ declaration: RawDeclaration, issues: [String: CallableOwnerIssue], sink: DiagnosticSink
   ) -> Bool {
     guard let issue = issues[declaration.symbolID] else { return true }
-    switch issue {
+    let diagnostic: (String, String) = switch issue {
     case .genericNominal:
-      sink.diagnostic(
-        code: "semantic.generics.unsupported-owner",
-        message:
-          "Selected callable '\(declaration.qualifiedName)' inherits generic parameters from "
-          + "an enclosing nominal; generic verification currently supports free functions only.",
-        span: declaration.span
+      (
+        "semantic.generics.unsupported-owner",
+        "Selected callable '\(declaration.qualifiedName)' inherits generic parameters from an "
+          + "enclosing nominal; generic verification currently supports free functions only."
       )
     case .unprovenExtension:
-      sink.diagnostic(
-        code: "semantic.generics.unproven-extension-owner",
-        message:
-          "Selected callable '\(declaration.qualifiedName)' belongs to an extension whose "
-          + "target is not a same-module non-generic struct or enum; its implicit generic scope "
-          + "cannot be verified.",
-        span: declaration.span
+      (
+        "semantic.generics.unproven-extension-owner",
+        "Selected callable '\(declaration.qualifiedName)' belongs to an extension whose target "
+          + "is not a same-module non-generic struct or enum; its implicit generic scope cannot "
+          + "be verified."
       )
     case .unsupportedNominal:
-      sink.diagnostic(
-        code: "semantic.owner.unsupported-nominal",
-        message:
-          "Selected callable '\(declaration.qualifiedName)' inherits class, actor, or protocol owner "
-          + "semantics; only struct and enum owners have a verification model.",
-        span: declaration.span
+      (
+        "semantic.owner.unsupported-nominal",
+        "Selected callable '\(declaration.qualifiedName)' inherits class, actor, or protocol owner "
+          + "semantics; only struct and enum owners have a verification model."
       )
     }
-    return false
+    return sink.fail(code: diagnostic.0, message: diagnostic.1, span: declaration.span)
   }
 
-  private static func propagateScopes(
-    through declarations: [RawDeclaration],
-    into scopes: inout [String: CallableOwnerIssue]
+  private static func propagate(
+    _ declarations: [RawDeclaration], into scopes: inout [String: CallableOwnerIssue]
   ) {
     var changed = true
     while changed {
       changed = false
       for declaration in declarations {
-        guard let parent = declaration.parentSymbolID, let issue = scopes[parent] else { continue }
-        guard let inherited = inheritedIssue(issue, by: declaration) else { continue }
-        changed = merge(inherited, for: declaration.symbolID, into: &scopes) || changed
+        guard let parent = declaration.parentSymbolID, let issue = scopes[parent],
+          let inherited = inherited(issue, by: declaration) else { continue }
+        changed = merge(inherited, declaration.symbolID, into: &scopes) || changed
       }
     }
   }
 
-  /// A nested value type or concrete protocol has its own owner semantics, so a non-generic class
-  /// boundary stops there. Generic scope is different: Swift's nested declaration still depends
-  /// on the outer type arguments, and that issue must continue through every descendant.
-  private static func inheritedIssue(
-    _ issue: CallableOwnerIssue,
-    by declaration: RawDeclaration
+  private static func inherited(
+    _ issue: CallableOwnerIssue, by declaration: RawDeclaration
   ) -> CallableOwnerIssue? {
-    guard issue == .unsupportedNominal,
-      declaration.kind == .structure || declaration.kind == .enumeration
-        || declaration.kind == .protocol,
-      declaration.nominalSignature?.genericParameters.isEmpty == true
-    else { return issue }
-    return nil
+    let concreteValueBoundary = issue == .unsupportedNominal
+      && [.structure, .enumeration, .protocol].contains(declaration.kind)
+      && declaration.nominalSignature?.genericParameters.isEmpty == true
+    return concreteValueBoundary ? nil : issue
   }
 
   @discardableResult
   private static func merge(
-    _ issue: CallableOwnerIssue,
-    for symbolID: String,
+    _ issue: CallableOwnerIssue, _ symbolID: String,
     into issues: inout [String: CallableOwnerIssue]
   ) -> Bool {
     guard (issues[symbolID]?.rawValue ?? -1) < issue.rawValue else { return false }
@@ -156,19 +109,11 @@ enum CallableOwnerRules {
     return true
   }
 
-  private static func isNominalDeclaration(_ kind: RawDeclarationKind) -> Bool {
-    kind == .structure || kind == .enumeration || kind == .class || kind == .actor
-      || kind == .protocol
-  }
-
   private static func usesProtocolSelf(_ declaration: RawDeclaration) -> Bool {
     guard let signature = declaration.callableSignature else { return false }
-    let types =
-      signature.parameters.map(\.type) + [signature.returnType]
+    let types = signature.parameters.map(\.type) + [signature.returnType]
       + [signature.effects.thrownType].compactMap { $0 }
-    return types.contains { type in
-      type.namedTypeRoots.contains("Self")
-    }
+    return types.contains { $0.namedTypeRoots.contains("Self") }
   }
 }
 

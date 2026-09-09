@@ -33,7 +33,7 @@ struct StatementResolver {
         binder: binder, head: head, invariants: invariants, decreases: decreases,
         body: body, span: span, context: &context)
     case .repeatLoop(_, _, _, _, let span):
-      return unimplemented("A 'repeat' loop", span: span)
+      return unsupported("A 'repeat' loop", span: span)
     case .switchStatement(let subject, let cases, let defaultBody, let defaultSpan, let span):
       return resolveSwitch(
         subject: subject,
@@ -44,15 +44,15 @@ struct StatementResolver {
         context: &context
       )
     case .throwStatement(let span):
-      return unimplemented("A 'throw'", span: span)
+      return unsupported("A 'throw'", span: span)
     case .havoc(_, _, _, _, let span):
-      return unimplemented("'//@ havoc'", span: span)
+      return unsupported("'//@ havoc'", span: span)
     case .ghostBinding(_, _, _, _, let span):
-      return unimplemented("A ghost binding", span: span)
+      return unsupported("A ghost binding", span: span)
     case .ghostAssignment(_, _, let span):
-      return unimplemented("A ghost assignment", span: span)
+      return unsupported("A ghost assignment", span: span)
     case .reveal(_, let span):
-      return unimplemented("'//@ reveal'", span: span)
+      return unsupported("'//@ reveal'", span: span)
     case .proofStep(let step, let claim, let span):
       guard let typedClaim = resolveAsSpecification(claim, context: &context) else { return nil }
       return .proofStep(step == .assert ? .assert : .assume, typedClaim, span)
@@ -66,9 +66,7 @@ struct StatementResolver {
         context: &context
       )
     case .local(let name, _, _, _, let span) where ReservedNames.isReserved(name):
-      sink.diagnostic(
-        code: "semantic.name.reserved", message: ReservedNames.message(for: name), span: span)
-      return nil
+      return sink.reject("semantic.name.reserved", ReservedNames.message(for: name), at: span)
     case .local(let name, let isMutable, let annotation, let initializer, let span):
       return resolveLocalDeclaration(
         name: name, isMutable: isMutable, annotation: annotation,
@@ -101,14 +99,8 @@ struct StatementResolver {
     return expressions.resolveExpression(expression, expected: .boolean, context: &context)
   }
 
-  /// A form the IR can carry and this stage cannot yet resolve. Reported rather than ignored, so
-  /// a feature applied halfway fails loudly instead of emitting nothing.
-  private func unimplemented(_ description: String, span: SourceSpan) -> TypedStatement? {
-    sink.diagnostic(
-      code: "semantic.statement.unimplemented",
-      message: "\(description) is not supported yet.",
-      span: span
-    )
-    return nil
+  private func unsupported(_ description: String, span: SourceSpan) -> TypedStatement? {
+    sink.reject(
+      "semantic.statement.unimplemented", "\(description) is not supported yet.", at: span)
   }
 }

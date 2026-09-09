@@ -1,130 +1,76 @@
-// The collection mutation statements: array/dictionary subscript assignment and
-// `Set.insert`/`Set.remove`. They follow `append`'s discipline — a mutable plain local receiver,
-// value semantics, statement position only — so a mutating operation can never be mistaken for
-// a pure call, and no property-path writeback has to be modeled.
-
 extension StatementResolver {
-  /// `name[index] = value`. Array replacement carries an Int index whose bounds remain a backend
-  /// proof obligation. Dictionary assignment keeps Swift's special nil-as-removal meaning.
   func resolveSubscriptAssignment(
-    name: String,
-    index: ParsedExpression,
-    value: ParsedExpression,
-    span: SourceSpan,
+    name: String, index: ParsedExpression, value: ParsedExpression, span: SourceSpan,
     context: inout ExpressionContext
   ) -> TypedStatement? {
-    guard let binding = requireMutableLocal(name, operation: "indexed assignment", span: span,
-      context: &context)
-    else { return nil }
+    guard let binding = mutableLocal(
+      name, operation: "indexed assignment", span: span, context: context) else { return nil }
     switch binding.type {
-    case .sequence(let elementType):
-      guard
-        let typedIndex = expressions.resolveExpression(
-          index, expected: .swiftInt, context: &context),
-        types.requireType(typedIndex.type, equals: .swiftInt, span: typedIndex.span),
-        let typedValue = expressions.resolveExpression(
-          value, expected: elementType, context: &context),
-        types.requireType(typedValue.type, equals: elementType, span: typedValue.span)
-      else { return nil }
-      return .sequenceAssignment(
-        name: name, index: typedIndex, value: typedValue, span: span)
-
+    case .sequence(let element):
+      guard let index = expressions.resolveExpression(index, expected: .swiftInt, context: &context),
+        let value = expressions.resolveExpression(value, expected: element, context: &context),
+        types.requireType(index.type, equals: .swiftInt, span: index.span),
+        types.requireType(value.type, equals: element, span: value.span) else { return nil }
+      return .sequenceAssignment(name: name, index: index, value: value, span: span)
     case .dictionary(let keyType, let valueType):
-      guard
-        let typedIndex = expressions.resolveExpression(index, expected: keyType, context: &context),
-        types.requireType(typedIndex.type, equals: keyType, span: typedIndex.span)
-      else { return nil }
+      guard let key = expressions.resolveExpression(index, expected: keyType, context: &context),
+        types.requireType(key.type, equals: keyType, span: key.span) else { return nil }
       if case .nilLiteral = value {
-        return .dictionaryAssignment(name: name, key: typedIndex, value: nil, span: span)
+        return .dictionaryAssignment(name: name, key: key, value: nil, span: span)
       }
-      guard
-        let typedValue = expressions.resolveExpression(
-          value, expected: valueType, context: &context),
-        types.requireType(typedValue.type, equals: valueType, span: typedValue.span)
-      else { return nil }
-      return .dictionaryAssignment(name: name, key: typedIndex, value: typedValue, span: span)
-
+      guard let value = expressions.resolveExpression(
+        value, expected: valueType, context: &context),
+        types.requireType(value.type, equals: valueType, span: value.span) else { return nil }
+      return .dictionaryAssignment(name: name, key: key, value: value, span: span)
     default:
-      sink.diagnostic(
+      return sink.reject(
         code: "semantic.subscript-assignment.unsupported-base",
-        message:
-          "Indexed assignment is supported only on a mutable local array or dictionary; "
-          + "'\(name)' has type \(binding.type.displayName).",
-        span: span
-      )
-      return nil
+        message: "Indexed assignment is supported only on a mutable local array or dictionary; "
+          + "'\(name)' has type \(binding.type.displayName).", span: span)
     }
   }
 
-  /// `name.insert(x)` / `name.remove(x)` on a mutable local set. The discarded Swift results
-  /// (`(inserted, memberAfterInsert)` and the removed element) are not modeled; using either
-  /// value keeps the call an expression, which the expression resolver refuses on its own.
   func resolveSetMutation(
-    operation: String,
-    receiver: ParsedExpression,
-    arguments: [ParsedArgument],
-    span: SourceSpan,
+    operation: String, receiver: ParsedExpression, arguments: [ParsedArgument], span: SourceSpan,
     context: inout ExpressionContext
   ) -> TypedStatement? {
     guard case .identifier(let name, _) = receiver else {
-      sink.diagnostic(
+      return sink.reject(
         code: "semantic.set-mutation.unsupported-receiver",
-        message: "'\(operation)' is supported only on a mutable local set.",
-        span: span
-      )
-      return nil
+        message: "'\(operation)' is supported only on a mutable local set.", span: span)
     }
-    guard let binding = requireMutableLocal(name, operation: "'\(operation)'", span: span,
-      context: &context)
-    else { return nil }
-    guard case .set(let elementType) = binding.type else {
-      sink.diagnostic(
+    guard let binding = mutableLocal(
+      name, operation: "'\(operation)'", span: span, context: context) else { return nil }
+    guard case .set(let element) = binding.type else {
+      return sink.reject(
         code: "semantic.set-mutation.non-set",
-        message:
-          "'\(operation)' requires a set, but '\(name)' has type \(binding.type.displayName).",
-        span: span
-      )
-      return nil
+        message: "'\(operation)' requires a set, but '\(name)' has type "
+          + "\(binding.type.displayName).", span: span)
     }
-    guard arguments.count == 1, let argument = arguments.first, argument.label == nil else {
-      sink.diagnostic(
+    guard arguments.count == 1, arguments[0].label == nil else {
+      return sink.reject(
         code: "semantic.set-mutation.arity",
-        message: "'\(operation)' takes exactly one unlabeled argument.",
-        span: span
-      )
-      return nil
+        message: "'\(operation)' takes exactly one unlabeled argument.", span: span)
     }
-    guard
-      let value = expressions.resolveExpression(
-        argument.value, expected: elementType, context: &context),
-      types.requireType(value.type, equals: elementType, span: value.span)
-    else { return nil }
-    return operation == "insert"
-      ? .setInsert(name: name, value: value, span: span)
+    guard let value = expressions.resolveExpression(
+      arguments[0].value, expected: element, context: &context),
+      types.requireType(value.type, equals: element, span: value.span) else { return nil }
+    return operation == "insert" ? .setInsert(name: name, value: value, span: span)
       : .setRemove(name: name, value: value, span: span)
   }
 
-  private func requireMutableLocal(
-    _ name: String,
-    operation: String,
-    span: SourceSpan,
-    context: inout ExpressionContext
+  private func mutableLocal(
+    _ name: String, operation: String, span: SourceSpan, context: ExpressionContext
   ) -> LocalBinding? {
     guard let binding = context.bindings[name] else {
-      sink.diagnostic(
+      return sink.reject(
         code: "semantic.collection-mutation.unknown-name",
-        message: "Cannot apply \(operation) to unknown name '\(name)'.",
-        span: span
-      )
-      return nil
+        message: "Cannot apply \(operation) to unknown name '\(name)'.", span: span)
     }
     guard binding.isMutable else {
-      sink.diagnostic(
+      return sink.reject(
         code: "semantic.collection-mutation.immutable",
-        message: "Cannot apply \(operation) to immutable binding '\(name)'.",
-        span: span
-      )
-      return nil
+        message: "Cannot apply \(operation) to immutable binding '\(name)'.", span: span)
     }
     return binding
   }

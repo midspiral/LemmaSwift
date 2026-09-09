@@ -64,15 +64,10 @@ extension SemanticTypeResolver {
     equals expected: SemanticType,
     span: SourceSpan
   ) -> Bool {
-    guard actual == expected else {
-      sink.diagnostic(
-        code: "semantic.type.mismatch",
-        message: "Expected \(expected.displayName), found \(actual.displayName).",
-        span: span
-      )
-      return false
-    }
-    return true
+    actual == expected
+      || sink.fail(
+        "semantic.type.mismatch",
+        "Expected \(expected.displayName), found \(actual.displayName).", at: span)
   }
 
   func isSignedInteger(_ type: SemanticType) -> Bool {

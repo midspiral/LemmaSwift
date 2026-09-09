@@ -1,18 +1,5 @@
-// Whether a local struct or enum is a set element or dictionary key: its `Hashable` must be the
-// synthesized, structural one, so Swift's key identity is Dafny's. The compiler-bound artifact of
-// DESIGN_SWIFT_HASHABLE.md would say so directly; until it exists the rule reads the declaration
-// boundary syntax-only extraction can see, the way generic declarations are admitted — closed
-// world, fail closed. Every refusal names its reason.
-
-/// The module-wide facts the rule reads: every declaration (a witness need not be reachable to
-/// be Swift's choice), the imports outside the trusted two, and whether an attribute or macro
-/// could have changed a stored shape or added a witness unseen.
+// Hashable keys are admitted only when Swift and Dafny use the same structural identity.
 struct HashableBoundary: Sendable {
-  /// Modules whose operators cannot witness a local type's `==` once its conformances are
-  /// limited to the marker set: the standard library's generic witnesses reach a local type
-  /// only through a protocol it conforms to (`RawRepresentable`, `Strideable`, `OptionSet`),
-  /// which `CustomWitnesses` refuses, and Foundation declares none over arbitrary values. Any
-  /// other import could, and fails the closed-world premise.
   private static let trustedImports: Set<String> = ["Swift", "Foundation"]
 
   let declarations: [RawDeclaration]
@@ -28,9 +15,6 @@ struct HashableBoundary: Sendable {
   }
 }
 
-/// The types whose verdict is in progress, shared by every copy of the resolver, so a recursive
-/// carrier — `Node` holding `[Node]` — is assumed a key while its own verdict is computed, the
-/// way recursive carriers pass for equality.
 final class KeyVisit: @unchecked Sendable {
   var inProgress: Set<String> = []
 }
@@ -60,8 +44,6 @@ extension SemanticTypeResolver {
     return nil
   }
 
-  /// A declared conformance on the type or on an extension of it in this module; a payload-free
-  /// enum needs none, because Swift conforms it on its own.
   private func declaresHashable(_ nominal: RawDeclaration) -> Bool {
     let declared = boundary.declarations.contains { declaration in
       (declaration.symbolID == nominal.symbolID || extends(declaration, nominal))
@@ -96,18 +78,14 @@ extension SemanticTypeResolver {
     }
   }
 
-  /// A stored property or payload is a component of the synthesized conformance, and must be a
-  /// key itself.
   private func componentIssue(_ member: RawDeclaration) -> String? {
     let spellings =
       member.kind == .storedProperty
       ? [member.callableSignature?.returnType].compactMap { $0 }
       : (member.callableSignature?.parameters.map(\.type) ?? [])
     for spelling in spellings {
-      guard
-        let type = resolveTypeIfSupported(
-          spelling, from: member.symbolID, span: member.span)
-      else {
+      guard let type = resolveTypeIfSupported(
+        spelling, from: member.symbolID, span: member.span) else {
         return "stores '\(member.name)' of the unsupported type '\(spelling.spelling)'"
       }
       if let issue = hashableIssue(type) {
