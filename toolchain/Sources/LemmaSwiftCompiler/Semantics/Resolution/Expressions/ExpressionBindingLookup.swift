@@ -68,3 +68,81 @@ extension ExpressionResolver {
     return true
   }
 }
+
+extension ExpressionResolver {
+  /// SourceKit must confirm that a fixed-width bound uses the standard-library metatype.
+  func isStandardIntegerMetatype(
+    _ name: String, span: SourceSpan, context: ExpressionContext
+  ) -> Bool {
+    if bindings.specifications.contains(span) {
+      guard ["Int", "Swift.Int", "UInt8", "Swift.UInt8"].contains(name) else { return false }
+      return bindings.specificationDeclaration(
+        named: name, from: context.callableSymbolID, typeOnly: true, at: span) == nil
+    }
+    guard
+      case .external(let reference) = bindings.lookup(
+        at: span, purpose: .type, writtenName: name)
+    else { return false }
+    return ["s:Si", "s:s5UInt8V"].contains(reference.usr)
+  }
+
+  func emptinessComparison(of base: TypedExpression, span: SourceSpan) -> TypedExpression {
+    TypedExpression(
+      kind: .binary(
+        operator: .equal,
+        left: TypedExpression(kind: .sequenceCount(base), type: .swiftInt, span: span),
+        right: TypedExpression(kind: .integerLiteral(0), type: .swiftInt, span: span),
+        requiresOverflowCheck: false,
+        requiresNonZeroCheck: false),
+      type: .boolean,
+      span: span)
+  }
+
+  static func integerBound(typeName: String, member: String) -> (
+    value: Int64, type: SemanticType
+  )? {
+    switch (typeName, member) {
+    case ("Int", "min"): (Int64.min, .swiftInt)
+    case ("Int", "max"): (Int64.max, .swiftInt)
+    case ("UInt8", "min"): (0, .swiftUInt8)
+    case ("UInt8", "max"): (Int64(UInt8.max), .swiftUInt8)
+    default: nil
+    }
+  }
+}
+
+extension ExpressionResolver {
+  /// Admits only the compiler-selected declaration that semantic predeclaration accepted.
+  func resolveCompilerSelectedCall(
+    named name: String,
+    target: RawDeclaration?,
+    arguments: [ParsedArgument],
+    calleeSpan: SourceSpan,
+    span: SourceSpan,
+    expected: SemanticType?,
+    context: inout ExpressionContext
+  ) -> TypedExpression? {
+    guard let target else {
+      sink.diagnostic(
+        code: "semantic.call.unknown",
+        message: "'\(name)' is not a verified function in this compilation.", span: span)
+      return nil
+    }
+    let callable: Callable
+    switch callables.lookup(target.symbolID) {
+    case .found(let match): callable = match
+    case .unavailable:
+      sink.diagnostic(
+        code: "semantic.call.unverified-lexical-target",
+        message:
+          "'\(name)' resolves to '\(target.qualifiedName)', which is not an admitted verified "
+          + "or trusted callable.",
+        span: span)
+      return nil
+    }
+    return applyCallable(
+      callable, receiver: nil, arguments: arguments,
+      calleeSpan: calleeSpan,
+      span: span, expected: expected, context: &context)
+  }
+}

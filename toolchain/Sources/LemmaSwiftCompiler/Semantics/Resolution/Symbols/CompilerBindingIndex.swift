@@ -1,6 +1,5 @@
-// Maps compiler-produced USRs to LemmaSwift's stable declaration IDs. No Swift lexical search
-// happens here: SourceKit has already selected overloads, applied shadowing, and distinguished
-// value/type use.
+// Reads compiler-selected references by source location. No Swift lexical search happens here:
+// SourceKit has already selected overloads, applied shadowing, and distinguished value/type use.
 
 enum CompilerBindingPurpose {
   case callable

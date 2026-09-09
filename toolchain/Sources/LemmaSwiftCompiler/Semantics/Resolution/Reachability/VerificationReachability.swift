@@ -4,8 +4,7 @@
 
 struct VerificationReachability {
   private struct LocatedDeclaration {
-    let fileIndex: Int
-    let declarationIndex: Int
+    let index: Int
     let declaration: RawDeclaration
   }
 
@@ -16,14 +15,8 @@ struct VerificationReachability {
   init(rawBundle: RawExtractionBundle) {
     self.rawBundle = rawBundle
     self.bindings = CompilerBindingIndex(in: rawBundle)
-    self.declarations = rawBundle.files.enumerated().flatMap { fileIndex, file in
-      file.declarations.enumerated().map { declarationIndex, declaration in
-        LocatedDeclaration(
-          fileIndex: fileIndex,
-          declarationIndex: declarationIndex,
-          declaration: declaration
-        )
-      }
+    self.declarations = rawBundle.files.flatMap(\.declarations).enumerated().map {
+      LocatedDeclaration(index: $0.offset, declaration: $0.element)
     }
   }
 
@@ -31,9 +24,6 @@ struct VerificationReachability {
   /// body or specification calls them. Structs and enums join when a reachable signature, local
   /// type, or constructor names them; their complete shape is then followed transitively.
   func reachableDeclarationIndices() -> Set<Int> {
-    let callableCandidates = declarations.filter {
-      $0.declaration.selection == .selected || $0.declaration.selection == .external
-    }
     var included: Set<Int> = []
     var worklist: [Int] = []
 
@@ -52,88 +42,70 @@ struct VerificationReachability {
         // An empty enum used only as a static namespace has no verification value to model.
         return
       }
-      let index = locationKey(located.fileIndex, located.declarationIndex)
-      guard included.insert(index).inserted else { return }
+      guard included.insert(located.index).inserted else { return }
 
       let nominal = located.declaration
       for candidate in declarations {
         let declaration = candidate.declaration
-        let candidateIndex = locationKey(candidate.fileIndex, candidate.declarationIndex)
         if nominal.kind == .structure, declaration.kind == .storedProperty,
           declaration.parentSymbolID == nominal.symbolID
         {
-          include(candidateIndex)
+          include(candidate.index)
         } else if nominal.kind == .enumeration, declaration.kind == .enumCase,
           declaration.parentSymbolID == nominal.symbolID
         {
           // Associated-value types are part of the enum's complete shape and must be followed.
-          include(candidateIndex)
+          include(candidate.index)
         } else if nominal.kind == .structure, declaration.kind == .initializer,
           declaration.parentSymbolID == nominal.symbolID
             || declaration.qualifiedName == nominal.qualifiedName + ".init"
         {
           // Initializers affect whether the structural Dafny constructor is sound, but their
           // executable bodies are not themselves verification dependencies.
-          include(candidateIndex, forProcessing: false)
+          include(candidate.index, forProcessing: false)
         } else if declaration.qualifiedName == nominal.qualifiedName + ".==" {
           // Custom equality likewise changes the model without becoming a proved callable.
-          include(candidateIndex, forProcessing: false)
+          include(candidate.index, forProcessing: false)
         }
       }
     }
 
     func includeTarget(_ target: RawDeclaration) {
-      guard let located = declarations.first(where: { $0.declaration.symbolID == target.symbolID })
-      else { return }
+      guard let targetLocation = located(symbolID: target.symbolID) else { return }
       if target.kind == .structure || target.kind == .enumeration {
-        includeNominal(located)
+        includeNominal(targetLocation)
         return
       }
       if target.kind == .enumCase,
         let ownerID = target.parentSymbolID,
-        let owner = declarations.first(where: { $0.declaration.symbolID == ownerID })
+        let owner = located(symbolID: ownerID)
       {
         includeNominal(owner)
         return
       }
-      if target.kind == .initializer,
+      if target.kind == .initializer || target.kind == .storedProperty,
         let ownerDeclaration = bindings.nominalDeclaration(owning: target),
-        let owner = declarations.first(where: {
-          $0.declaration.symbolID == ownerDeclaration.symbolID
-        })
-      {
-        includeNominal(owner)
-        return
-      }
-      if target.kind == .storedProperty,
-        let ownerDeclaration = bindings.nominalDeclaration(owning: target),
-        let owner = declarations.first(where: {
-          $0.declaration.symbolID == ownerDeclaration.symbolID
-        })
+        let owner = located(symbolID: ownerDeclaration.symbolID)
       {
         includeNominal(owner)
         return
       }
       if carriesReceiver(target),
         let ownerDeclaration = bindings.nominalDeclaration(owning: target),
-        let owner = declarations.first(where: {
-          $0.declaration.symbolID == ownerDeclaration.symbolID
-        })
+        let owner = located(symbolID: ownerDeclaration.symbolID)
       {
         includeNominal(owner)
       }
       if target.selection == .external || target.selection == .selected {
-        include(locationKey(located.fileIndex, located.declarationIndex))
+        include(targetLocation.index)
       }
     }
 
-    for root in callableCandidates where root.declaration.selection == .selected {
-      include(locationKey(root.fileIndex, root.declarationIndex))
+    for root in declarations where root.declaration.selection == .selected {
+      include(root.index)
       if carriesReceiver(root.declaration),
         let ownerDeclaration = bindings.nominalDeclaration(owning: root.declaration),
-        let owner = declarations.first(where: {
-          $0.declaration.symbolID == ownerDeclaration.symbolID
-        })
+        let owner = located(symbolID: ownerDeclaration.symbolID)
       {
         includeNominal(owner)
       }
@@ -143,26 +115,21 @@ struct VerificationReachability {
     while cursor < worklist.count {
       let index = worklist[cursor]
       cursor += 1
-      guard let located = declaration(at: index) else { continue }
-      let declaration = located.declaration
+      guard declarations.indices.contains(index) else { continue }
+      let declaration = declarations[index].declaration
 
       for symbolID in bindings.referencedSymbolIDs(in: declaration.span).sorted() {
         if let target = bindings.declaration(symbolID: symbolID) { includeTarget(target) }
       }
 
-      let references = VerificationReferenceCollector.references(in: declaration)
-      for name in references.specificationCallableNames.sorted() {
-        if let target = bindings.specificationDeclaration(
-          named: name, from: declaration.symbolID)
-        {
-          includeTarget(target)
-        }
-      }
-      for name in references.specificationTypeNames.sorted() {
-        if let target = bindings.specificationDeclaration(
-          named: name, from: declaration.symbolID, typeOnly: true)
-        {
-          includeTarget(target)
+      let references = SpecificationReferenceCollector.references(in: declaration)
+      for (names, typeOnly) in [(references.callableNames, false), (references.typeNames, true)] {
+        for name in names.sorted() {
+          if let target = bindings.specificationDeclaration(
+            named: name, from: declaration.symbolID, typeOnly: typeOnly)
+          {
+            includeTarget(target)
+          }
         }
       }
     }
@@ -176,15 +143,29 @@ struct VerificationReachability {
         && declaration.callableSignature?.effects.isStatic == false)
   }
 
-  /// The declarations array is flattened once in stable file/declaration order. This reversible
-  /// key avoids relying on symbol IDs, because duplicate IDs must survive to semantic diagnostics.
-  private func locationKey(_ fileIndex: Int, _ declarationIndex: Int) -> Int {
-    var preceding = 0
-    for index in 0..<fileIndex { preceding += rawBundle.files[index].declarations.count }
-    return preceding + declarationIndex
+  private func located(symbolID: String) -> LocatedDeclaration? {
+    declarations.first { $0.declaration.symbolID == symbolID }
   }
 
-  private func declaration(at index: Int) -> LocatedDeclaration? {
-    declarations.indices.contains(index) ? declarations[index] : nil
+  func filteredBundle() -> RawExtractionBundle {
+    let included = reachableDeclarationIndices()
+    var precedingDeclarations = 0
+    let files = rawBundle.files.map { file in
+      defer { precedingDeclarations += file.declarations.count }
+      return RawSourceFile(
+        generatorVersion: file.generatorVersion,
+        specificationLanguageVersion: file.specificationLanguageVersion,
+        moduleName: file.moduleName,
+        sourcePath: file.sourcePath,
+        sourceHash: file.sourceHash,
+        hasPotentialDeclarationMacros: file.hasPotentialDeclarationMacros,
+        imports: file.imports,
+        declarations: file.declarations.enumerated().compactMap { index, declaration in
+          included.contains(precedingDeclarations + index) ? declaration : nil
+        },
+        compilerBindings: file.compilerBindings,
+        diagnostics: file.diagnostics)
+    }
+    return RawExtractionBundle(files: files)
   }
 }

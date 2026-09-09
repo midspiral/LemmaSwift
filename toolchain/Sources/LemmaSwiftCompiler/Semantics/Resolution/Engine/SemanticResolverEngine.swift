@@ -1,7 +1,3 @@
-// Drives the resolve stage end to end: check the bundle's schema, settle on a module name,
-// predeclare every selected function, then resolve the survivors into Typed IR.
-// It owns the diagnostic sink that all the collaborators below it append into.
-
 struct SemanticResolverEngine {
   let rawBundle: RawExtractionBundle
   private let defaultModuleName: String?
@@ -50,22 +46,16 @@ struct SemanticResolverEngine {
     validateBundleSchema()
     validateCompilerBindings()
     appendRawDiagnostics()
-    GenericMacroBoundary.diagnose(in: rawBundle, sink: sink)
-    GenericImportBoundary.diagnose(in: rawBundle, sink: sink)
+    GenericDeclarationBoundaries.diagnose(in: rawBundle, sink: sink)
     let moduleName = resolveModuleName()
     let verificationBundle = VerificationReachability(rawBundle: rawBundle).filteredBundle()
     let declarations = verificationBundle.files.flatMap(\.declarations)
-    // A witness for `==` — a free operator above all — need not be reachable to be Swift's
-    // choice, so the equality scan reads the whole module, not the reachable slice.
+    // Equality witnesses need not be reachable, so scan the whole module.
     let witnesses = rawBundle.files.flatMap(\.declarations)
-    // Names are predeclared before their fields resolve: `State` may contain `[Item]`, and a
-    // recursive container such as `[Node]` is a valid Swift value type even though neither type
-    // can be completed if name lookup waits for the other's fields.
+    // Predeclare names so recursive containers can resolve before their fields do.
     nominals.register(
       NominalDeclarationStubs.make(
         from: declarations, witnesses: witnesses, bindings: bindings))
-    // Completed user-defined types are registered before signatures, because a signature may
-    // name one and field access needs the finished shape.
     nominals.register(
       structDeclarations.resolve(in: declarations, witnesses: witnesses)
         + enumDeclarations.resolve(in: declarations, witnesses: witnesses)
@@ -74,8 +64,6 @@ struct SemanticResolverEngine {
       in: verificationBundle,
       ownerIssues: CallableOwnerRules.issues(in: rawBundle)
     )
-    // Registered before any body is resolved, so a function may call one declared later in the
-    // file — declaration order in Swift does not constrain call order.
     callables.register(
       signatures.map {
         Callable(
@@ -148,8 +136,6 @@ struct SemanticResolverEngine {
     sink.adopt(rawBundle.files.flatMap(\.diagnostics))
   }
 
-  /// An explicit default module name always wins; otherwise the alphabetically first name
-  /// found is used, which keeps the choice stable across file orderings.
   private func resolveModuleName() -> String {
     let names = Set(rawBundle.files.compactMap(\.moduleName))
     if names.count > 1 {
@@ -169,5 +155,32 @@ struct SemanticResolverEngine {
   ) -> String {
     if let defaultModuleName { return defaultModuleName }
     return Set(rawBundle.files.compactMap(\.moduleName)).sorted().first ?? "Main"
+  }
+
+  private func validateBundleSchema() {
+    if rawBundle.schemaVersion != RawSourceFile.schemaVersion {
+      sink.diagnostic(
+        code: "semantic.unsupported-raw-schema",
+        message: "Raw IR schema v\(rawBundle.schemaVersion) is unsupported; "
+          + "expected v\(RawSourceFile.schemaVersion).",
+        span: nil)
+    }
+    for file in rawBundle.files where file.schemaVersion != RawSourceFile.schemaVersion {
+      sink.diagnostic(
+        code: "semantic.unsupported-raw-file-schema",
+        message: "Raw source '\(file.sourcePath)' uses schema v\(file.schemaVersion); "
+          + "expected v\(RawSourceFile.schemaVersion).",
+        span: nil)
+    }
+  }
+
+  private func validateCompilerBindings() {
+    for file in rawBundle.files where file.compilerBindings == nil && !file.declarations.isEmpty {
+      sink.diagnostic(
+        code: "semantic.compiler-bindings-unavailable",
+        message: "Raw source '\(file.sourcePath)' has no SourceKit bindings; run semantic "
+          + "resolution through the compiler-backed extract stage.",
+        span: file.declarations.first?.span)
+    }
   }
 }

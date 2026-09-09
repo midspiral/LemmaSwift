@@ -79,3 +79,70 @@ public struct RawImport: Codable, Equatable, Sendable {
     self.span = span
   }
 }
+
+/// Compiler-produced references for one Swift file. A module-owned reference carries its stable
+/// Raw declaration ID directly; external references retain the SourceKit USR.
+public struct RawCompilerBindings: Codable, Equatable, Sendable {
+  public let references: [RawCompilerReference]
+  public let typeFacts: [RawCompilerTypeFact]
+
+  public init(
+    references: [RawCompilerReference],
+    typeFacts: [RawCompilerTypeFact] = []
+  ) {
+    self.references = references
+    self.typeFacts = typeFacts
+  }
+}
+
+public enum RawCompilerTypeFactKind: String, Codable, Equatable, Sendable {
+  case expression
+  case variable
+}
+
+/// A compiler-inferred type attached to an exact UTF-8 source range. Expression facts cover
+/// values and calls; variable facts cover binding identifiers whose type was inferred by Swift.
+public struct RawCompilerTypeFact: Codable, Equatable, Sendable {
+  public let kind: RawCompilerTypeFactKind
+  public let utf8Offset: Int
+  public let utf8Length: Int
+  public let type: RawTypeReference
+
+  public init(
+    kind: RawCompilerTypeFactKind,
+    utf8Offset: Int,
+    utf8Length: Int,
+    type: RawTypeReference
+  ) {
+    self.kind = kind
+    self.utf8Offset = utf8Offset
+    self.utf8Length = utf8Length
+    self.type = type
+  }
+}
+
+/// One SourceKit reference occurrence at a one-based UTF-8 source position.
+public struct RawCompilerReference: Codable, Equatable, Sendable {
+  public let usr: String
+  public let targetSymbolID: String?
+  public let name: String
+  public let kind: String
+  public let line: Int
+  public let column: Int
+
+  public init(
+    usr: String,
+    targetSymbolID: String? = nil,
+    name: String,
+    kind: String,
+    line: Int,
+    column: Int
+  ) {
+    self.usr = usr
+    self.targetSymbolID = targetSymbolID
+    self.name = name
+    self.kind = kind
+    self.line = line
+    self.column = column
+  }
+}
