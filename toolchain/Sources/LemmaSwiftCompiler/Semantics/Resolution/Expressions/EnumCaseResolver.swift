@@ -41,7 +41,6 @@ extension ExpressionResolver {
     base: ParsedExpression,
     member: String,
     span: SourceSpan,
-    expected: SemanticType?,
     context: ExpressionContext
   ) -> TypedExpression?? {
     let expression = ParsedExpression.member(base, member, span)
@@ -53,7 +52,6 @@ extension ExpressionResolver {
       let nominal = nominals.type(of: ownerID), nominal.isEnumeration
     else { return nil }
     let type = SemanticType.nominal(symbolID: nominal.symbolID)
-    guard types.requireExpected(type, expected: expected, span: span) else { return .some(nil) }
     guard let enumCase = nominals.enumCase(member, of: nominal.symbolID) else {
       return .some(sink.reject(
         "semantic.enum-case.unknown",

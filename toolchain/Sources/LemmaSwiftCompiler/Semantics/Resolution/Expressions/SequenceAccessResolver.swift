@@ -1,26 +1,24 @@
 extension ExpressionResolver {
   func resolveMemberAccess(
-    base: ParsedExpression, member: String, span: SourceSpan, expected: SemanticType?,
-    context: inout ExpressionContext
+    base: ParsedExpression, member: String, span: SourceSpan, context: inout ExpressionContext
   ) -> TypedExpression? {
     let valueRoot = Self.dottedRoot(of: base).map { context.bindings[$0] != nil } ?? false
     if rejectGenericMetatypeReference(base, span: span, context: context) { return nil }
     if case .resolved(let value) = resolveTextViewCount(
-      base: base, member: member, span: span, expected: expected, context: &context)
+      base: base, member: member, span: span, context: &context)
     { return value }
     if case .resolved(let value) = resolveClusterMember(
-      base: base, member: member, span: span, expected: expected, context: &context)
+      base: base, member: member, span: span, context: &context)
     { return value }
 
     if !valueRoot {
       if let value = resolveQualifiedEnumCase(
-        base: base, member: member, span: span, expected: expected, context: context)
+        base: base, member: member, span: span, context: context)
       { return value }
       if case .identifier(let typeName, _) = base,
         isStandardIntegerMetatype(typeName, span: base.span, context: context),
         let bound = Self.integerBound(typeName: typeName, member: member)
       {
-        guard types.requireExpected(bound.type, expected: expected, span: span) else { return nil }
         return TypedExpression(kind: .integerLiteral(bound.value), type: bound.type, span: span)
       }
     }
@@ -36,7 +34,6 @@ extension ExpressionResolver {
       if target?.kind == .storedProperty || bindings.specifications.contains(span),
         let field = nominals.field(member, of: ownerID)
       {
-        guard types.requireExpected(field.type, expected: expected, span: span) else { return nil }
         return TypedExpression(
           kind: .fieldAccess(base: receiver, field: member), type: field.type, span: span)
       }
@@ -49,24 +46,22 @@ extension ExpressionResolver {
             message: "Enum '\(nominal.qualifiedName)' does not have a complete raw-value mapping.",
             span: span)
         }
-        guard types.requireExpected(rawType, expected: expected, span: span) else { return nil }
         return TypedExpression(
           kind: .enumRawValue(base: receiver, cases: nominal.rawValueCases),
           type: rawType, span: span)
       }
       if let target, target.parentSymbolID == ownerID,
-        case .found(let callable) = callables.lookup(target.symbolID),
+        let callable = callables.lookup(target.symbolID),
         callable.declarationKind == .computedProperty, callable.hasReceiver
       {
         return applyCallable(
           callable, receiver: receiver, arguments: [], calleeSpan: nil, span: span,
-          expected: expected, context: &context)
+          context: &context)
       }
     }
 
     switch member {
     case "isEmpty":
-      guard types.requireExpected(.boolean, expected: expected, span: span) else { return nil }
       if receiver.type == .string {
         return TypedExpression(kind: .text(.isEmpty, operands: [receiver]), type: .boolean, span: span)
       }
@@ -77,18 +72,14 @@ extension ExpressionResolver {
         message: "'.isEmpty' is available only on strings, sets, and dictionaries in the "
           + "verified subset.", span: span)
     case "keys":
-      guard case .dictionary(let key, _) = receiver.type,
-        types.requireExpected(.set(element: key), expected: expected, span: span)
-      else {
+      guard case .dictionary(let key, _) = receiver.type else {
         return sink.reject(
           code: "semantic.member.invalid-base",
           message: "'.keys' is available only on dictionaries in the verified subset.", span: span)
       }
       return TypedExpression(kind: .dictionaryKeys(receiver), type: .set(element: key), span: span)
     case "count", "length":
-      guard receiver.type.isCountable,
-        types.requireExpected(.swiftInt, expected: expected, span: span)
-      else { return invalidMemberBase(member, span: span) }
+      guard receiver.type.isCountable else { return invalidMemberBase(member, span: span) }
       return textOrSequenceCount(of: receiver, member: member, span: span)
     default:
       return unsupportedMember(member, span: span)

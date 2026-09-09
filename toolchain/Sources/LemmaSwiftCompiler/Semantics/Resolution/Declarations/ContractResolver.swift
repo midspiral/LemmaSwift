@@ -56,8 +56,7 @@ struct ContractResolver {
       callableSymbolID: context.callableSymbolID)
     guard let typed = expressions.resolveExpression(
       .fromSpecification(specification, span: annotation.span),
-      expected: expected, context: &context),
-      types.requireType(typed.type, equals: expected, span: typed.span)
+      expected: expected, context: &context)
     else { return nil }
     return typed
   }

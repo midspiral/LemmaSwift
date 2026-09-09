@@ -1,20 +1,19 @@
 extension ExpressionResolver {
   func resolveNominalConstruction(
     _ nominal: NominalType, selectedTarget: RawDeclaration, arguments: [ParsedArgument],
-    span: SourceSpan, expected: SemanticType?, context: inout ExpressionContext
+    span: SourceSpan, context: inout ExpressionContext
   ) -> TypedExpression? {
     if nominal.rawType != nil {
       return resolveRawEnumInitializer(
-        nominal, arguments: arguments, span: span, expected: expected, context: &context)
+        nominal, arguments: arguments, span: span, context: &context)
     }
     return resolveMemberwiseConstructor(
-      nominal, selectedTarget: selectedTarget, arguments: arguments, span: span,
-      expected: expected, context: &context)
+      nominal, selectedTarget: selectedTarget, arguments: arguments, span: span, context: &context)
   }
 
   private func resolveRawEnumInitializer(
     _ nominal: NominalType, arguments: [ParsedArgument], span: SourceSpan,
-    expected: SemanticType?, context: inout ExpressionContext
+    context: inout ExpressionContext
   ) -> TypedExpression? {
     guard nominal.isEnumeration, let rawType = nominal.rawType else { return nil }
     guard arguments.count == 1 else {
@@ -40,7 +39,6 @@ extension ExpressionResolver {
         span: span)
     }
     let result = SemanticType.optional(.nominal(symbolID: nominal.symbolID))
-    guard types.requireExpected(result, expected: expected, span: span) else { return nil }
     return TypedExpression(
       kind: .rawEnumInitialization(rawValue: rawValue, cases: nominal.rawValueCases),
       type: result, span: span)
@@ -48,7 +46,7 @@ extension ExpressionResolver {
 
   private func resolveMemberwiseConstructor(
     _ nominal: NominalType, selectedTarget: RawDeclaration, arguments: [ParsedArgument],
-    span: SourceSpan, expected: SemanticType?, context: inout ExpressionContext
+    span: SourceSpan, context: inout ExpressionContext
   ) -> TypedExpression? {
     guard !nominal.isEnumeration else {
       return sink.reject(
@@ -92,7 +90,6 @@ extension ExpressionResolver {
       values.append(value)
     }
     let result = SemanticType.nominal(symbolID: nominal.symbolID)
-    guard types.requireExpected(result, expected: expected, span: span) else { return nil }
     return TypedExpression(
       kind: .enumCase(
         datatypeSymbolID: nominal.symbolID,

@@ -79,9 +79,7 @@ extension StatementResolver {
       let value = expressions.resolveExpression(
         argument.value,
         expected: elementType,
-        context: &context
-      ),
-      types.requireType(value.type, equals: elementType, span: value.span)
+        context: &context)
     else { return nil }
     return .sequenceAppend(name: name, value: value, span: span)
   }

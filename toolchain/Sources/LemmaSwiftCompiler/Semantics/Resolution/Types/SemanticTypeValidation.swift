@@ -3,21 +3,7 @@
 // surface of SemanticTypeResolver.
 
 extension SemanticTypeResolver {
-  /// The no-expectation case succeeds silently: an expression resolved without a type
-  /// context is free to be whatever it is. Swift also accepts a value wherever adding one or
-  /// more optional layers reaches the expected type; the explicit IR conversion is added by
-  /// `coerceToExpected` after the expression itself has resolved.
-  func requireExpected(
-    _ actual: SemanticType,
-    expected: SemanticType?,
-    span: SourceSpan
-  ) -> Bool {
-    guard let expected else { return true }
-    guard optionalInjectionDepth(from: actual, to: expected) == nil else { return true }
-    return requireType(actual, equals: expected, span: span)
-  }
-
-  /// Applies exactly the optional promotions admitted by `requireExpected`. Keeping the
+  /// Applies Swift's optional promotions at the expression boundary. Keeping the
   /// conversion as an expression node distinguishes `Some(value)` from `None` all the way to
   /// Dafny and prevents an already-optional expression from being wrapped twice accidentally.
   func coerceToExpected(
@@ -26,8 +12,10 @@ extension SemanticTypeResolver {
   ) -> TypedExpression? {
     guard let expected else { return expression }
     guard let depth = optionalInjectionDepth(from: expression.type, to: expected) else {
-      _ = requireType(expression.type, equals: expected, span: expression.span)
-      return nil
+      return sink.reject(
+        "semantic.type.mismatch",
+        "Expected \(expected.displayName), found \(expression.type.displayName).",
+        at: expression.span)
     }
     var result = expression
     for _ in 0..<depth {
@@ -57,17 +45,6 @@ extension SemanticTypeResolver {
       let innerDepth = optionalInjectionDepth(from: actual, to: wrapped)
     else { return nil }
     return innerDepth + 1
-  }
-
-  func requireType(
-    _ actual: SemanticType,
-    equals expected: SemanticType,
-    span: SourceSpan
-  ) -> Bool {
-    actual == expected
-      || sink.fail(
-        "semantic.type.mismatch",
-        "Expected \(expected.displayName), found \(actual.displayName).", at: span)
   }
 
   func isSignedInteger(_ type: SemanticType) -> Bool {

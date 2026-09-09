@@ -1,16 +1,13 @@
 extension ExpressionResolver {
   func resolveClusterMember(
-    base: ParsedExpression, member: String, span: SourceSpan, expected: SemanticType?,
-    context: inout ExpressionContext
+    base: ParsedExpression, member: String, span: SourceSpan, context: inout ExpressionContext
   ) -> TextViewCountResolution {
     guard member == "first" || member == "last" else { return .notAView }
     guard let receiver = resolveExpression(base, expected: nil, context: &context) else {
       return .resolved(nil)
     }
     guard receiver.type == .string else { return .notAView }
-    guard requireSegmentation(for: ".\(member)", span: span),
-      types.requireExpected(.optional(.character), expected: expected, span: span)
-    else { return .resolved(nil) }
+    guard requireSegmentation(for: ".\(member)", span: span) else { return .resolved(nil) }
     return .resolved(
       TypedExpression(
         kind: .text(member == "first" ? .firstCluster : .lastCluster, operands: [receiver]),
@@ -18,7 +15,7 @@ extension ExpressionResolver {
   }
 
   func resolveTextConversion(
-    _ name: String, arguments: [ParsedArgument], span: SourceSpan, expected: SemanticType?,
+    _ name: String, arguments: [ParsedArgument], span: SourceSpan,
     context: inout ExpressionContext
   ) -> TextViewCountResolution {
     guard name == "Array" || name == "String", arguments.count == 1,
@@ -29,22 +26,14 @@ extension ExpressionResolver {
     }
     switch (name, value.type) {
     case ("Array", .string):
-      guard requireSegmentation(for: "Array(String)", span: span),
-        types.requireExpected(.sequence(.character), expected: expected, span: span)
-      else { return .resolved(nil) }
+      guard requireSegmentation(for: "Array(String)", span: span) else { return .resolved(nil) }
       return .resolved(
         TypedExpression(
           kind: .text(.clusters, operands: [value]), type: .sequence(.character), span: span))
     case ("String", .character):
-      guard types.requireExpected(.string, expected: expected, span: span) else {
-        return .resolved(nil)
-      }
       return .resolved(
         TypedExpression(kind: .text(.characterToString, operands: [value]), type: .string, span: span))
     case ("String", .string):
-      guard types.requireExpected(.string, expected: expected, span: span) else {
-        return .resolved(nil)
-      }
       return .resolved(value)
     default:
       return .notAView
@@ -53,7 +42,7 @@ extension ExpressionResolver {
 
   func resolveClusterCall(
     receiver: TypedExpression, member: String, arguments: [ParsedArgument], span: SourceSpan,
-    expected: SemanticType?, context: inout ExpressionContext
+    context: inout ExpressionContext
   ) -> TextViewCountResolution {
     let operations: [String: (TypedTextOperation, SemanticType, SemanticType)] = [
       "prefix": (.prefixClusters, .swiftInt, .string),
@@ -65,9 +54,7 @@ extension ExpressionResolver {
     else { return .notAView }
     guard requireSegmentation(for: ".\(member)", span: span),
       arguments.count == 1, let argument = arguments.first, argument.label == nil,
-      let operand = resolveExpression(argument.value, expected: argumentType, context: &context),
-      types.requireType(operand.type, equals: argumentType, span: operand.span),
-      types.requireExpected(resultType, expected: expected, span: span)
+      let operand = resolveExpression(argument.value, expected: argumentType, context: &context)
     else { return .resolved(nil) }
     return .resolved(
       TypedExpression(

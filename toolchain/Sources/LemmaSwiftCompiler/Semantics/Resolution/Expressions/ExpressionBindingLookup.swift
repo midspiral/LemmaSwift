@@ -78,15 +78,14 @@ extension ExpressionResolver {
 
   func resolveCompilerSelectedCall(
     named name: String, target: RawDeclaration?, arguments: [ParsedArgument],
-    calleeSpan: SourceSpan, span: SourceSpan, expected: SemanticType?,
-    context: inout ExpressionContext
+    calleeSpan: SourceSpan, span: SourceSpan, context: inout ExpressionContext
   ) -> TypedExpression? {
     guard let target else {
       return sink.reject(
         code: "semantic.call.unknown",
         message: "'\(name)' is not a verified function in this compilation.", span: span)
     }
-    guard case .found(let callable) = callables.lookup(target.symbolID) else {
+    guard let callable = callables.lookup(target.symbolID) else {
       return sink.reject(
         code: "semantic.call.unverified-lexical-target",
         message: "'\(name)' resolves to '\(target.qualifiedName)', which is not an admitted "
@@ -94,6 +93,6 @@ extension ExpressionResolver {
     }
     return applyCallable(
       callable, receiver: nil, arguments: arguments, calleeSpan: calleeSpan,
-      span: span, expected: expected, context: &context)
+      span: span, context: &context)
   }
 }

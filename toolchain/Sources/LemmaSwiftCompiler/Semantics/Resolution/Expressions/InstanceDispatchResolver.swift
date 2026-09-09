@@ -2,8 +2,7 @@ extension ExpressionResolver {
   /// Outer nil means "not instance dispatch"; inner nil means a matched call failed.
   func resolveInstanceCall(
     receiver: ParsedExpression, member: String, calleeSpan: SourceSpan,
-    arguments: [ParsedArgument], span: SourceSpan, expected: SemanticType?,
-    context: inout ExpressionContext
+    arguments: [ParsedArgument], span: SourceSpan, context: inout ExpressionContext
   ) -> TypedExpression?? {
     var probe = context
     guard let receiver = nominalIdentifier(receiver, context: &probe),
@@ -12,17 +11,16 @@ extension ExpressionResolver {
       member, ownerID: ownerID, span: calleeSpan, purpose: .callable,
       from: context.callableSymbolID)
     guard let target, target.parentSymbolID == ownerID,
-      case .found(let callable) = callables.lookup(target.symbolID),
+      let callable = callables.lookup(target.symbolID),
       callable.declarationKind == .instanceMethod, callable.hasReceiver else { return nil }
     context = probe
     return applyCallable(
       callable, receiver: receiver, arguments: arguments, calleeSpan: calleeSpan,
-      span: span, expected: expected, context: &context)
+      span: span, context: &context)
   }
 
   func resolveImplicitSelfValue(
-    _ member: String, span: SourceSpan, expected: SemanticType?,
-    context: inout ExpressionContext
+    _ member: String, span: SourceSpan, context: inout ExpressionContext
   ) -> TypedExpression?? {
     guard let receiver = implicitSelf(at: span, context: context),
       case .nominal(let ownerID) = receiver.type else { return nil }
@@ -32,18 +30,15 @@ extension ExpressionResolver {
     if target?.kind == .storedProperty, target?.parentSymbolID == ownerID,
       let field = nominals.field(member, of: ownerID)
     {
-      guard types.requireExpected(field.type, expected: expected, span: span) else {
-        return .some(nil)
-      }
       return .some(TypedExpression(
         kind: .fieldAccess(base: receiver, field: member), type: field.type, span: span))
     }
     guard let target, target.kind == .computedProperty, target.parentSymbolID == ownerID,
-      case .found(let callable) = callables.lookup(target.symbolID),
+      let callable = callables.lookup(target.symbolID),
       callable.declarationKind == .computedProperty, callable.hasReceiver else { return nil }
     return .some(applyCallable(
       callable, receiver: receiver, arguments: [], calleeSpan: nil,
-      span: span, expected: expected, context: &context))
+      span: span, context: &context))
   }
 
   private func memberTarget(
@@ -80,7 +75,7 @@ extension ExpressionResolver {
 extension ExpressionResolver {
   func resolveSubscriptAccess(
     sequence: ParsedExpression, index: ParsedExpression, span: SourceSpan,
-    expected: SemanticType?, context: inout ExpressionContext
+    context: inout ExpressionContext
   ) -> TypedExpression? {
     guard let base = resolveExpression(sequence, expected: nil, context: &context) else {
       return sink.reject(
@@ -88,18 +83,14 @@ extension ExpressionResolver {
         message: "Subscripts require a sequence or dictionary base.", span: span)
     }
     if case .dictionary(let keyType, let valueType) = base.type {
-      guard let key = resolveExpression(index, expected: keyType, context: &context),
-        types.requireType(key.type, equals: keyType, span: key.span),
-        types.requireExpected(.optional(valueType), expected: expected, span: span)
+      guard let key = resolveExpression(index, expected: keyType, context: &context)
       else { return nil }
       return TypedExpression(
         kind: .dictionaryLookup(dictionary: base, key: key, default: nil),
         type: .optional(valueType), span: span)
     }
     guard case .sequence(let element) = base.type,
-      let index = resolveExpression(index, expected: .swiftInt, context: &context),
-      types.requireType(index.type, equals: .swiftInt, span: index.span),
-      types.requireExpected(element, expected: expected, span: span)
+      let index = resolveExpression(index, expected: .swiftInt, context: &context)
     else {
       return sink.reject(
         code: "semantic.subscript.invalid",

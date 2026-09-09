@@ -1,8 +1,7 @@
 extension ExpressionResolver {
   func resolveBooleanPair(
-    _ node: ParsedBinaryExpression, expected: SemanticType?, context: inout ExpressionContext
+    _ node: ParsedBinaryExpression, context: inout ExpressionContext
   ) -> TypedOperandPair? {
-    guard types.requireExpected(.boolean, expected: expected, span: node.span) else { return nil }
     return resolvePair(node.left, node.right, matching: .boolean, context: &context)
   }
 
@@ -43,9 +42,7 @@ extension ExpressionResolver {
     context: inout ExpressionContext
   ) -> TypedOperandPair? {
     guard let left = resolveExpression(left, expected: type, context: &context),
-      let right = resolveExpression(right, expected: type, context: &context),
-      types.requireType(left.type, equals: type, span: left.span),
-      types.requireType(right.type, equals: type, span: right.span)
+      let right = resolveExpression(right, expected: type, context: &context)
     else { return nil }
     return TypedOperandPair(left: left, right: right)
   }
@@ -54,8 +51,7 @@ extension ExpressionResolver {
     _ first: ParsedExpression, _ second: ParsedExpression, context: inout ExpressionContext
   ) -> TypedOperandPair? {
     guard let first = resolveExpression(first, expected: nil, context: &context),
-      let second = resolveExpression(second, expected: first.type, context: &context),
-      types.requireType(second.type, equals: first.type, span: second.span)
+      let second = resolveExpression(second, expected: first.type, context: &context)
     else { return nil }
     return TypedOperandPair(left: first, right: second)
   }
@@ -64,8 +60,7 @@ extension ExpressionResolver {
     _ first: ParsedExpression, _ second: ParsedExpression, context: inout ExpressionContext
   ) -> TypedOperandPair? {
     guard let second = resolveExpression(second, expected: nil, context: &context),
-      let first = resolveExpression(first, expected: second.type, context: &context),
-      types.requireType(first.type, equals: second.type, span: first.span)
+      let first = resolveExpression(first, expected: second.type, context: &context)
     else { return nil }
     return TypedOperandPair(left: first, right: second)
   }

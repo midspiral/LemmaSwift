@@ -8,7 +8,7 @@ extension ExpressionResolver {
   ) -> TypedExpression? {
     switch operation {
     case "!":
-      return resolveLogicalNot(operand, span: span, expected: expected, context: &context)
+      return resolveLogicalNot(operand, span: span, context: &context)
     case "-":
       return resolveNegation(operand, span: span, expected: expected, context: &context)
     default:
@@ -18,18 +18,13 @@ extension ExpressionResolver {
   }
 
   private func resolveLogicalNot(
-    _ operand: ParsedExpression,
-    span: SourceSpan,
-    expected: SemanticType?,
-    context: inout ExpressionContext
+    _ operand: ParsedExpression, span: SourceSpan, context: inout ExpressionContext
   ) -> TypedExpression? {
     guard
       let typedOperand = resolveExpression(
         operand,
         expected: .boolean,
-        context: &context
-      ), types.requireExpected(.boolean, expected: expected, span: span),
-      types.requireType(typedOperand.type, equals: .boolean, span: typedOperand.span)
+        context: &context)
     else { return nil }
     return TypedExpression(
       kind: .unary(operator: .logicalNot, operand: typedOperand),
@@ -52,8 +47,7 @@ extension ExpressionResolver {
         expected: expectedInteger,
         context: &context
       ), typedOperand.type.isInteger,
-      types.isSignedInteger(typedOperand.type),
-      types.requireExpected(typedOperand.type, expected: expected, span: span)
+      types.isSignedInteger(typedOperand.type)
     else {
       return sink.reject(
         "semantic.unary.unsupported", "Unary '-' requires a signed bounded integer.", at: span)

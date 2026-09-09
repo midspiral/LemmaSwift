@@ -26,12 +26,7 @@ final class CallableTable: @unchecked Sendable {
     for callable in callables { bySymbolID[callable.symbolID] = callable }
   }
 
-  func lookup(_ symbolID: String) -> CallableLookup {
-    bySymbolID[symbolID].map(CallableLookup.found) ?? .unavailable(symbolID)
+  func lookup(_ symbolID: String) -> Callable? {
+    bySymbolID[symbolID]
   }
-}
-
-enum CallableLookup {
-  case found(Callable)
-  case unavailable(String)
 }

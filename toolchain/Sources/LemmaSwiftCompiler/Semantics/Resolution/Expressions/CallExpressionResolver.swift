@@ -22,11 +22,11 @@ extension ExpressionResolver {
       if let target, let nominal = nominalConstructionTarget(for: target) {
         return resolveNominalConstruction(
           nominal, selectedTarget: target, arguments: arguments, span: span,
-          expected: expected, context: &context)
+          context: &context)
       }
       if target == nil, case .identifier(let name, _) = callee,
         case .resolved(let value) = resolveTextConversion(
-          name, arguments: arguments, span: span, expected: expected, context: &context)
+          name, arguments: arguments, span: span, context: &context)
       { return value }
     }
 
@@ -36,13 +36,11 @@ extension ExpressionResolver {
     {
       if case .resolved(let value) = resolveClusterCall(
           receiver: receiver, member: member, arguments: arguments, span: span,
-          expected: expected, context: &context)
+          context: &context)
       { return value }
       if receiver.type == .string, member == "hasPrefix" || member == "hasSuffix" {
         guard requireAffixQueriesAdmitted(member, span: span) else { return nil }
-        guard let operand = singleArgument(arguments, type: .string, context: &context),
-          types.requireExpected(.boolean, expected: expected, span: span)
-        else {
+        guard let operand = singleArgument(arguments, type: .string, context: &context) else {
           return sink.reject(
             code: "semantic.call.text-operation",
             message: "'.\(member)' takes one unlabeled String argument and returns Bool.",
@@ -54,8 +52,7 @@ extension ExpressionResolver {
           type: .boolean, span: span)
       }
       if member == "contains", let element = containedElementType(of: receiver.type),
-        let operand = singleArgument(arguments, type: element, context: &context),
-        types.requireExpected(.boolean, expected: expected, span: span)
+        let operand = singleArgument(arguments, type: element, context: &context)
       {
         return TypedExpression(
           kind: .collectionContains(collection: receiver, element: operand),
@@ -70,7 +67,7 @@ extension ExpressionResolver {
     if case .member(let base, let member, _) = callee,
       let value = resolveInstanceCall(
         receiver: base, member: member, calleeSpan: callee.span, arguments: arguments,
-        span: span, expected: expected, context: &context)
+        span: span, context: &context)
     { return value }
     if valueRoot {
       let root = Self.dottedRoot(of: callee) ?? "<value>"
@@ -86,15 +83,14 @@ extension ExpressionResolver {
     }
     return resolveCompilerSelectedCall(
       named: sourceName, target: target, arguments: arguments, calleeSpan: callee.span,
-      span: span, expected: expected, context: &context)
+      span: span, context: &context)
   }
 
   private func singleArgument(
     _ arguments: [ParsedArgument], type: SemanticType, context: inout ExpressionContext
   ) -> TypedExpression? {
     guard arguments.count == 1, arguments[0].label == nil,
-      let value = resolveExpression(arguments[0].value, expected: type, context: &context),
-      types.requireType(value.type, equals: type, span: value.span)
+      let value = resolveExpression(arguments[0].value, expected: type, context: &context)
     else { return nil }
     return value
   }

@@ -12,9 +12,7 @@ extension StatementResolver {
       let typedCondition = expressions.resolveExpression(
         condition,
         expected: .boolean,
-        context: &context
-      ),
-      types.requireType(typedCondition.type, equals: .boolean, span: typedCondition.span)
+        context: &context)
     else { return nil }
     // A binding declared in one branch cannot leak into the other, or past the `if`.
     var thenContext = context

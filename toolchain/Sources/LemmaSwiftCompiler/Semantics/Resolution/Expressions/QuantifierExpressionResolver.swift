@@ -11,7 +11,6 @@ extension ExpressionResolver {
     binderType spelling: String?,
     body: ParsedExpression,
     span: SourceSpan,
-    expected: SemanticType?,
     context: inout ExpressionContext
   ) -> TypedExpression? {
     guard context.inContract else {
@@ -22,8 +21,6 @@ extension ExpressionResolver {
       )
       return nil
     }
-    guard types.requireExpected(.boolean, expected: expected, span: span) else { return nil }
-
     guard let binderType = IntegerVerificationType(rawValue: spelling ?? "int") else {
       sink.diagnostic(
         code: "semantic.quantifier.unsupported-binder-type",

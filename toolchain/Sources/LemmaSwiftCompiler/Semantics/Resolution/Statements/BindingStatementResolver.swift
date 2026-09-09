@@ -21,8 +21,7 @@ extension StatementResolver {
         message: "Type '\(compilerType.spelling)' is outside the verification subset.", span: span)
     }
     guard let initializer = expressions.resolveExpression(
-      initializer, expected: type, context: &context),
-      types.requireType(initializer.type, equals: type, span: initializer.span)
+      initializer, expected: type, context: &context)
     else { return nil }
     context.bindings[name] = LocalBinding(type: type, isMutable: isMutable, span: span)
     return .local(
@@ -45,9 +44,8 @@ extension StatementResolver {
         code: "semantic.assignment.immutable",
         message: "Cannot assign to immutable binding '\(name)'.", span: span)
     }
-    guard let value = expressions.resolveExpression(value, expected: binding.type, context: &context),
-      types.requireType(value.type, equals: binding.type, span: value.span)
-    else { return nil }
+    guard let value = expressions.resolveExpression(
+      value, expected: binding.type, context: &context) else { return nil }
     return .assignment(name: name, value: value, span: span)
   }
 
@@ -66,9 +64,7 @@ extension StatementResolver {
         message: "A non-Void function must return a value.", span: span)
     case (_, .some(let expression)):
       guard let value = expressions.resolveExpression(
-        expression, expected: context.returnType, context: &context),
-        types.requireType(value.type, equals: context.returnType, span: value.span)
-      else { return nil }
+        expression, expected: context.returnType, context: &context) else { return nil }
       return .return(value, span: span)
     }
   }

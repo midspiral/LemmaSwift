@@ -4,7 +4,6 @@ extension ExpressionResolver {
   ) -> TypedExpression? {
     guard admitLiteral(value, span: span) else { return nil }
     if expected == .character { return resolveCharacterLiteral(value, span: span) }
-    guard types.requireExpected(.string, expected: expected, span: span) else { return nil }
     return TypedExpression(kind: .stringLiteral(value), type: .string, span: span)
   }
 
@@ -14,8 +13,7 @@ extension ExpressionResolver {
     let contextual = types.optionalInjectionSourceType(for: expected)
     let type = contextual?.isInteger == true ? contextual! : .swiftInt
     let representable = types.integerIsRepresentable(value, in: type)
-    guard type.isInteger, types.requireExpected(type, expected: expected, span: span), representable
-    else {
+    guard type.isInteger, representable else {
       if !representable {
         sink.diagnostic(
           code: "semantic.integer.out-of-range",
@@ -57,7 +55,6 @@ extension ExpressionResolver {
     guard let resolved = resolveElements(elements, expected: expectedElement, context: &context)
     else { return nil }
     let type = SemanticType.sequence(resolved.type)
-    guard types.requireExpected(type, expected: expected, span: span) else { return nil }
     return TypedExpression(kind: .sequenceLiteral(resolved.values), type: type, span: span)
   }
 
@@ -71,7 +68,6 @@ extension ExpressionResolver {
       guard let value = resolveExpression(expression, expected: elementType, context: &context)
       else { return nil }
       elementType = elementType ?? value.type
-      guard types.requireType(value.type, equals: elementType!, span: value.span) else { return nil }
       values.append(value)
     }
     return elementType.map { (values, $0) }
@@ -116,9 +112,7 @@ extension ExpressionResolver {
           span: entry.key.span)
       }
       guard let key = resolveExpression(entry.key, expected: keyType, context: &context),
-        let value = resolveExpression(entry.value, expected: valueType, context: &context),
-        types.requireType(key.type, equals: keyType, span: key.span),
-        types.requireType(value.type, equals: valueType, span: value.span)
+        let value = resolveExpression(entry.value, expected: valueType, context: &context)
       else { return nil }
       values.append(TypedDictionaryEntry(key: key, value: value))
     }

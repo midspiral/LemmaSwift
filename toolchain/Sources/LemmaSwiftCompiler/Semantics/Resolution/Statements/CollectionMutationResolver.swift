@@ -8,19 +8,17 @@ extension StatementResolver {
     switch binding.type {
     case .sequence(let element):
       guard let index = expressions.resolveExpression(index, expected: .swiftInt, context: &context),
-        let value = expressions.resolveExpression(value, expected: element, context: &context),
-        types.requireType(index.type, equals: .swiftInt, span: index.span),
-        types.requireType(value.type, equals: element, span: value.span) else { return nil }
+        let value = expressions.resolveExpression(value, expected: element, context: &context)
+      else { return nil }
       return .sequenceAssignment(name: name, index: index, value: value, span: span)
     case .dictionary(let keyType, let valueType):
-      guard let key = expressions.resolveExpression(index, expected: keyType, context: &context),
-        types.requireType(key.type, equals: keyType, span: key.span) else { return nil }
+      guard let key = expressions.resolveExpression(
+        index, expected: keyType, context: &context) else { return nil }
       if case .nilLiteral = value {
         return .dictionaryAssignment(name: name, key: key, value: nil, span: span)
       }
       guard let value = expressions.resolveExpression(
-        value, expected: valueType, context: &context),
-        types.requireType(value.type, equals: valueType, span: value.span) else { return nil }
+        value, expected: valueType, context: &context) else { return nil }
       return .dictionaryAssignment(name: name, key: key, value: value, span: span)
     default:
       return sink.reject(
@@ -53,8 +51,7 @@ extension StatementResolver {
         message: "'\(operation)' takes exactly one unlabeled argument.", span: span)
     }
     guard let value = expressions.resolveExpression(
-      arguments[0].value, expected: element, context: &context),
-      types.requireType(value.type, equals: element, span: value.span) else { return nil }
+      arguments[0].value, expected: element, context: &context) else { return nil }
     return operation == "insert" ? .setInsert(name: name, value: value, span: span)
       : .setRemove(name: name, value: value, span: span)
   }

@@ -6,11 +6,11 @@ extension ExpressionResolver {
     let node = ParsedBinaryExpression(operation: operation, left: left, right: right, span: span)
     switch operation {
     case "&&", "||", "==>", "<==>":
-      return resolveLogical(node, expected: expected, context: &context)
+      return resolveLogical(node, context: &context)
     case "==", "!=", "===", "!==":
-      return resolveEquality(node, expected: expected, context: &context)
+      return resolveEquality(node, context: &context)
     case "<", "<=", ">", ">=":
-      return resolveOrdering(node, expected: expected, context: &context)
+      return resolveOrdering(node, context: &context)
     case "+": return resolveAddition(node, expected: expected, context: &context)
     case "-", "*", "/", "%":
       return resolveArithmetic(node, expected: expected, context: &context)
@@ -23,14 +23,14 @@ extension ExpressionResolver {
   }
 
   private func resolveLogical(
-    _ node: ParsedBinaryExpression, expected: SemanticType?, context: inout ExpressionContext
+    _ node: ParsedBinaryExpression, context: inout ExpressionContext
   ) -> TypedExpression? {
     if ["==>", "<==>"].contains(node.operation), !context.inContract {
       return sink.reject(
         code: "semantic.operator.contract-only",
         message: "Operator '\(node.operation)' is available only in contracts.", span: node.span)
     }
-    guard let pair = resolveBooleanPair(node, expected: expected, context: &context) else {
+    guard let pair = resolveBooleanPair(node, context: &context) else {
       return nil
     }
     let operation: TypedBinaryOperator = switch node.operation {
@@ -43,7 +43,7 @@ extension ExpressionResolver {
   }
 
   private func resolveEquality(
-    _ node: ParsedBinaryExpression, expected: SemanticType?, context: inout ExpressionContext
+    _ node: ParsedBinaryExpression, context: inout ExpressionContext
   ) -> TypedExpression? {
     let identity = ["===", "!=="].contains(node.operation)
     if identity, !context.inContract {
@@ -51,8 +51,7 @@ extension ExpressionResolver {
         code: "semantic.operator.identity",
         message: "Identity operators are unsupported in executable scalar bodies.", span: node.span)
     }
-    guard let pair = resolveComparablePair(node.left, node.right, context: &context),
-      types.requireExpected(.boolean, expected: expected, span: node.span) else { return nil }
+    guard let pair = resolveComparablePair(node.left, node.right, context: &context) else { return nil }
     let negated = ["!=", "!=="].contains(node.operation)
     if [.string, .character].contains(pair.left.type),
       textProfile.stringEquality == .canonicalNormalization
@@ -72,10 +71,10 @@ extension ExpressionResolver {
   }
 
   private func resolveOrdering(
-    _ node: ParsedBinaryExpression, expected: SemanticType?, context: inout ExpressionContext
+    _ node: ParsedBinaryExpression, context: inout ExpressionContext
   ) -> TypedExpression? {
-    guard let pair = resolveIntegerPair(node.left, node.right, expected: nil, context: &context),
-      types.requireExpected(.boolean, expected: expected, span: node.span) else { return nil }
+    guard let pair = resolveIntegerPair(
+      node.left, node.right, expected: nil, context: &context) else { return nil }
     let operation: TypedBinaryOperator = switch node.operation {
     case "<": .lessThan
     case "<=": .lessThanOrEqual

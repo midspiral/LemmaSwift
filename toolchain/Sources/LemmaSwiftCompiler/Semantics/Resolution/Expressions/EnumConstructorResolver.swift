@@ -14,20 +14,18 @@ extension ExpressionResolver {
           span: span))
       }
       return .some(resolveEnumConstructor(
-        member, nominal: nominal, arguments: arguments, span: span,
-        expected: type, context: &context))
+        member, nominal: nominal, arguments: arguments, span: span, context: &context))
     }
     guard let target = resolvedTarget, target.kind == .enumCase,
       let ownerID = target.parentSymbolID, let nominal = nominals.type(of: ownerID),
       nominal.isEnumeration else { return nil }
     return .some(resolveEnumConstructor(
-      target.name, nominal: nominal, arguments: arguments, span: span,
-      expected: expected, context: &context))
+      target.name, nominal: nominal, arguments: arguments, span: span, context: &context))
   }
 
   private func resolveEnumConstructor(
     _ member: String, nominal: NominalType, arguments: [ParsedArgument], span: SourceSpan,
-    expected: SemanticType?, context: inout ExpressionContext
+    context: inout ExpressionContext
   ) -> TypedExpression? {
     guard let enumCase = nominals.enumCase(member, of: nominal.symbolID) else {
       return sink.reject(
@@ -61,7 +59,6 @@ extension ExpressionResolver {
       values.append(value)
     }
     let result = SemanticType.nominal(symbolID: nominal.symbolID)
-    guard types.requireExpected(result, expected: expected, span: span) else { return nil }
     return TypedExpression(
       kind: .enumCase(
         datatypeSymbolID: nominal.symbolID,

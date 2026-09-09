@@ -10,7 +10,6 @@ extension ExpressionResolver {
     base: ParsedExpression,
     member: String,
     span: SourceSpan,
-    expected: SemanticType?,
     context: inout ExpressionContext
   ) -> TextViewCountResolution {
     guard member == "count" || member == "length",
@@ -21,9 +20,6 @@ extension ExpressionResolver {
       return .resolved(nil)
     }
     guard receiver.type == .string else { return .notAView }
-    guard types.requireExpected(.swiftInt, expected: expected, span: span) else {
-      return .resolved(nil)
-    }
     return .resolved(
       TypedExpression(kind: .text(operation, operands: [receiver]), type: .swiftInt, span: span))
   }

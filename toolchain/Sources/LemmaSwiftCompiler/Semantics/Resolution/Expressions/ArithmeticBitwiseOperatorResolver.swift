@@ -18,7 +18,7 @@ extension ExpressionResolver {
         node.right,
         expected: expectedInteger,
         context: &context
-      ), types.requireExpected(pair.left.type, expected: expected, span: node.span)
+      )
     else { return nil }
     return TypedExpression(
       kind: .binary(
@@ -64,7 +64,7 @@ extension ExpressionResolver {
         node.right,
         expected: expectedInteger,
         context: &context
-      ), types.requireExpected(pair.left.type, expected: expected, span: node.span)
+      )
     else { return nil }
     return TypedExpression(
       kind: .binary(
@@ -98,11 +98,8 @@ extension ExpressionResolver {
     guard left.type == .string else {
       return resolveArithmetic(node, expected: expected, context: &context)
     }
-    guard
-      let right = resolveExpression(node.right, expected: .string, context: &context),
-      types.requireType(right.type, equals: .string, span: right.span),
-      types.requireExpected(.string, expected: expected, span: node.span)
-    else { return nil }
+    guard let right = resolveExpression(
+      node.right, expected: .string, context: &context) else { return nil }
     return TypedExpression(
       kind: .text(.concat, operands: [left, right]),
       type: .string,

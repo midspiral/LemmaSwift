@@ -24,15 +24,14 @@ struct ExpressionResolver {
   ) -> TypedExpression? {
     switch expression {
     case .boolean(let value, let span):
-      guard types.requireExpected(.boolean, expected: expected, span: span) else { return nil }
       return TypedExpression(kind: .booleanLiteral(value), type: .boolean, span: span)
     case .integer(let value, let span):
       return resolveIntegerLiteral(value, span: span, expected: expected)
     case .nilLiteral(let span): return resolveNilLiteral(span: span, expected: expected)
     case .identifier(let name, let span):
-      return resolveIdentifier(name, span: span, expected: expected, context: &context)
+      return resolveIdentifier(name, span: span, context: &context)
     case .result(let span):
-      return resolveResult(span: span, expected: expected, context: &context)
+      return resolveResult(span: span, context: context)
     case .unsupported(let reason, let span):
       return sink.reject(code: "semantic.expression.unsupported", message: reason, span: span)
     case .sequence(let values, let span):
@@ -45,14 +44,14 @@ struct ExpressionResolver {
         operation, left: left, right: right, span: span, expected: expected, context: &context)
     case .member(let base, let member, let span):
       return resolveMemberAccess(
-        base: base, member: member, span: span, expected: expected, context: &context)
+        base: base, member: member, span: span, context: &context)
     case .subscriptAccess(let base, let index, let span):
       return resolveSubscriptAccess(
-        sequence: base, index: index, span: span, expected: expected, context: &context)
+        sequence: base, index: index, span: span, context: &context)
     case .string(let value, let span):
       return resolveStringLiteral(value, span: span, expected: expected)
     case .interpolation(let segments, let span):
-      return resolveInterpolation(segments, span: span, expected: expected, context: &context)
+      return resolveInterpolation(segments, span: span, context: &context)
     case .implicitMember(let member, let span):
       return resolveImplicitEnumCase(member, span: span, expected: expected)
     case .closure(_, _, let span):
@@ -68,7 +67,7 @@ struct ExpressionResolver {
     case .quantifier(let quantifier, let binder, let binderType, let body, let span):
       return resolveQuantifier(
         quantifier, binder: binder, binderType: binderType, body: body,
-        span: span, expected: expected, context: &context)
+        span: span, context: &context)
     case .call(let callee, let arguments, let span):
       return resolveCall(
         callee: callee, arguments: arguments, span: span,
@@ -77,22 +76,19 @@ struct ExpressionResolver {
   }
 
   private func resolveIdentifier(
-    _ name: String, span: SourceSpan, expected: SemanticType?,
-    context: inout ExpressionContext
+    _ name: String, span: SourceSpan, context: inout ExpressionContext
   ) -> TypedExpression? {
     if let binding = context.bindings[name] {
-      guard types.requireExpected(binding.type, expected: expected, span: span) else { return nil }
       return TypedExpression(kind: .identifier(name), type: binding.type, span: span)
     }
-    if let value = resolveImplicitSelfValue(
-      name, span: span, expected: expected, context: &context) { return value }
+    if let value = resolveImplicitSelfValue(name, span: span, context: &context) { return value }
     return sink.reject(
       code: "semantic.name.unresolved",
       message: "Cannot resolve name '\(name)' in this lexical scope.", span: span)
   }
 
   private func resolveResult(
-    span: SourceSpan, expected: SemanticType?, context: inout ExpressionContext
+    span: SourceSpan, context: ExpressionContext
   ) -> TypedExpression? {
     guard context.permitsResult else {
       return sink.reject(
@@ -104,7 +100,6 @@ struct ExpressionResolver {
         code: "semantic.result.void",
         message: "\\result is unavailable for a Void function.", span: span)
     }
-    guard types.requireExpected(context.returnType, expected: expected, span: span) else { return nil }
     return TypedExpression(kind: .result, type: context.returnType, span: span)
   }
 
@@ -115,8 +110,7 @@ struct ExpressionResolver {
     guard let condition = resolveExpression(condition, expected: .boolean, context: &context),
       let thenValue = resolveExpression(thenValue, expected: expected, context: &context),
       let elseValue = resolveExpression(
-        elseValue, expected: expected ?? thenValue.type, context: &context),
-      types.requireType(elseValue.type, equals: thenValue.type, span: elseValue.span)
+        elseValue, expected: expected ?? thenValue.type, context: &context)
     else { return nil }
     return TypedExpression(
       kind: .conditional(

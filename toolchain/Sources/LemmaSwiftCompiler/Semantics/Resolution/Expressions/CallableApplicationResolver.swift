@@ -1,8 +1,7 @@
 extension ExpressionResolver {
   func applyCallable(
     _ callable: Callable, receiver: TypedExpression?, arguments: [ParsedArgument],
-    calleeSpan: SourceSpan?, span: SourceSpan, expected: SemanticType?,
-    context: inout ExpressionContext
+    calleeSpan: SourceSpan?, span: SourceSpan, context: inout ExpressionContext
   ) -> TypedExpression? {
     let compilerSignature = calleeSpan.flatMap(bindings.expressionType).flatMap {
       types.resolveCompilerCallable($0, genericParameters: context.genericParameters)
@@ -40,7 +39,6 @@ extension ExpressionResolver {
       typedArguments.append(value)
     }
     let result = compilerSignature?.result ?? callable.returnType
-    guard types.requireExpected(result, expected: expected, span: span) else { return nil }
     return typedCall(callable, arguments: typedArguments, returnType: result, span: span)
   }
 

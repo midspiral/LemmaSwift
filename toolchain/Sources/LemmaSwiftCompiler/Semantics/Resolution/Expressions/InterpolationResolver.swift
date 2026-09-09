@@ -1,11 +1,8 @@
 extension ExpressionResolver {
   func resolveInterpolation(
-    _ segments: [ParsedInterpolationSegment],
-    span: SourceSpan,
-    expected: SemanticType?,
+    _ segments: [ParsedInterpolationSegment], span: SourceSpan,
     context: inout ExpressionContext
   ) -> TypedExpression? {
-    guard types.requireExpected(.string, expected: expected, span: span) else { return nil }
     var pieces: [TypedExpression] = []
     for segment in segments {
       switch segment {
