@@ -13,7 +13,7 @@ issue visible beside LemmaSwift's subset and roadmap.
 | LS-04 | Fixed 2026-08-23 | A public custom initializer disqualified structural constructor lowering, while Swift's synthesized memberwise initializer is internal across targets. | LemmaSwift admits hand-written memberwise initializers only when complete initializer-set analysis proves that the field-label call has structural semantics; factories are no longer needed for cross-module construction. |
 | LS-05 | Fixed 2026-08-24 | `helper(value, label: value)` failed specification parsing; omitting the label then failed semantic resolution as a missing Swift argument label. | Specification calls are positional: the resolver reads each argument's label from the Swift declaration, so specification-visible helpers keep idiomatic labels. |
 | LS-06 | Fixed 2026-08-24 | Conditional `?:` expressions were rejected in both annotations and verified Swift bodies. | `condition ? a : b` now lowers in bodies and specifications alike, emitting Dafny's `if condition then a else b`. |
-| LS-07 | Fixed 2026-08-26 at the declaration boundary | Generic `setAt<T>` / `removeAt<T>` helpers from LemmaScript were rejected. | LemmaSwift now admits standalone unconstrained generic verified free functions and emits Dafny `<T>` declarations; imperative pure helpers still need their LS-02 `_pure` slot defined, while calls and constraints remain deferred. |
+| LS-07 | Fixed 2026-08-26 at the declaration boundary | Generic `setAt<T>` / `removeAt<T>` helpers from LemmaScript were rejected. | LemmaSwift admits unconstrained generic verified free functions and emits Dafny `<T>` declarations; SourceKit-bound Swift body calls are supported, while specification calls and constraints remain deferred. |
 | LS-08 | Fixed 2026-09-02 | Verified `String` was ASCII-only for sound Swift/Dafny equality and count semantics, so arbitrary user labels/tags had to be stored as UTF-8 `[UInt8]` with encoding validity as UI-boundary trust. | The text profile is named (`ascii-no-cr-1`), configurable (`textProfile`), header-stamped, and freshness-tracked; Stage 2 admits compiler-decoded literals and `isEmpty`/`+`/`hasPrefix`/`hasSuffix` on that domain. The `utf8Bytes` profile (`utf8-bytes-1`) retires the workaround: every `String` is admitted with no caller premise, and `.utf8.count`/`.unicodeScalars.count` claims are exact and proved additive; `==`, `.count`, affix queries, and String keys stay refused there because a scalar sequence does not decide them. |
 | LS-09 | Partially fixed 2026-08-30 | No `Set`, `Dictionary`, generic collection algorithms, property-path mutation, or general array mutation in the subset. | `Set`/`Dictionary` ride Dafny's native `set`/`map` (Stage 0 of `DESIGN_SWIFT_HASHABLE.md`): literals, `contains`/`count`/`isEmpty`/`.keys`, optional subscript reads, and insert/remove/subscript-assign as value reassignment, with keys limited to `Bool`/`Int`/`UInt8`, `String` under `asciiNoCR`, containers of keys, and — since Stage 2 — local structs and enums whose `Hashable` is the synthesized one. Iteration, algorithms (closures), property-path and general array mutation remain open. |
 | LS-10 | Fixed 2026-08-31 | Annotation errors sometimes had no Swift file/line; empty logical bodies were reported only at generated Dafny closing braces. | Every located diagnostic renders as `file:line:column: code: message` through one formatter, annotation-expression errors are pinpointed at the failing column inside the `//@` line, and pending logical bodies are a named worklist (LS-02). |
@@ -32,9 +32,9 @@ issue visible beside LemmaSwift's subset and roadmap.
    boundary.~~ Done — see Resolved: LS-04.
 4. ~~Attach every annotation and proof-slot diagnostic to the owning Swift source span.~~
    Done — see Resolved: LS-10.
-5. ~~Add conditional expressions~~ (done — see Resolved: LS-06); standalone unconstrained generic
-   sequence-helper declarations are supported, while generic calls and constraints remain
-   deferred — see Resolved: LS-07 and
+5. ~~Add conditional expressions~~ (done — see Resolved: LS-06); unconstrained generic
+   sequence-helper declarations and compiler-bound Swift body calls are supported, while
+   specification calls and constraints remain deferred — see Resolved: LS-07 and
    [DESIGN_GENERIC_FREE_FUNCTIONS.md](../DESIGN_GENERIC_FREE_FUNCTIONS.md).
 6. Stabilize or document the generated proof-config layout used by audit automation.
 
@@ -156,8 +156,8 @@ LS-07 was fixed on 2026-08-24 at the generic declaration boundary. LemmaSwift no
 unconstrained free function's ordered type parameters through Raw, Typed, and Verification IR and
 emits the function and its companion lemma with native Dafny `<T>` parameters. Talk Timer can
 therefore verify one `setAt<T>` and one `removeAt<T>` instead of specializing their proofs for every
-action payload. Swift-source calls to generic verified helpers remain fail-closed until the
-frontend carries compiler-resolved declaration identities.
+action payload. SourceKit-bound Swift body calls use compiler-selected identities and specialized
+types; generic calls in `//@` comments remain fail-closed.
 
 The exact implemented/missing status is maintained in
 [DESIGN_GENERIC_FREE_FUNCTIONS.md](../DESIGN_GENERIC_FREE_FUNCTIONS.md). The broader translation

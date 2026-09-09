@@ -1,6 +1,7 @@
 # Standalone generic free-function verification design
 
-Status: Stage 0 merged in [PR #15](https://github.com/midspiral/LemmaSwift/pull/15); constrained generics are not implemented.
+Status: declarations merged in [PR #15](https://github.com/midspiral/LemmaSwift/pull/15);
+compiler-bound Swift body calls are implemented; constrained generics are not.
 
 This document is the source of truth for the implemented Stage 0 generic declaration boundary in
 LemmaSwift. It records the current proof claim and refusal matrix. The broader design for calls,
@@ -30,9 +31,10 @@ For an admitted generic declaration, successful verification establishes that:
 4. the contract holds for every Dafny type admitted for those parameters; and
 5. generated type-validity obligations do not invent properties of an opaque value.
 
-The current proof does **not** establish Swift call-site dispatch, generic type inference, protocol
-conformance semantics, class/reference semantics, macro-expanded semantics, or behavior introduced
-by imports. Those cases are outside the trust boundary and fail closed.
+For Swift body calls, SourceKit now establishes declaration identity and the specialized parameter
+and result types. The proof does **not** establish generic calls written in `//@` comments,
+protocol conformance semantics, class/reference semantics, macro-expanded semantics, or behavior
+introduced by imports. Those cases are outside the trust boundary and fail closed.
 
 ## 3. Status: implemented and missing
 
@@ -49,6 +51,7 @@ by imports. Those cases are outside the trust boundary and fail closed.
 | Inference boundary | Every type parameter must occur in a value parameter for backend-generated self-application |
 | `swiftChecked` | Arrays retain their `Int` length bound; no element refinement is invented for opaque `T` |
 | Name safety | Shadowing/owner scope are preserved; selected `#if` declarations emit `semantic.eligibility.conditional-compilation`, and relevant conditional competitors remain blockers |
+| Swift body calls | SourceKit selects the declaration and supplies specialized parameter/result types; Dafny verifies concrete and recursive uses |
 | Evidence | Native Dafny tests verify passthrough/singleton and proof-filled `setAt`/`removeAt` fixtures; these are not shipped callable APIs |
 
 ### Still missing or deliberately rejected
@@ -58,8 +61,7 @@ by imports. Those cases are outside the trust boundary and fail closed.
 | `<T: Protocol>` and `where T: Protocol` | `semantic.eligibility.generic-constraints` | Resolved protocol identity and conformance witnesses |
 | Same-type requirements such as `where C.Element == T` | Same constraint diagnostic | Structural generic requirements and type unification |
 | Superclass bounds and parameter packs | Same constraint diagnostic | Class/reference semantics or pack-shaped IR and Dafny encoding |
-| Unqualified calls to resolved generic functions | `semantic.generics.call-unsupported` | Compiler-resolved callee identity, type arguments, and witnesses |
-| Module-like qualified generic spellings | `semantic.call.unknown` | The same binding evidence; textual module qualification is not proof |
+| Generic calls in `//@` specifications | `semantic.generics.call-unsupported` | A specification type checker or explicit type arguments |
 | Explicit specialization such as `identity<Int>` | `semantic.eligibility.syntax.genericSpecializationExpr` | Resolved generic-call representation |
 | Own generic methods and initializers | `semantic.generics.unsupported-declaration` | Receiver, owner, and substitution semantics |
 | Members inheriting generic nominal scope | `semantic.generics.unsupported-owner` | Owner generic environments |
@@ -69,7 +71,6 @@ by imports. Those cases are outside the trust boundary and fail closed.
 | Return-only, duplicate, or reserved parameters | `semantic.generics.not-inferred`, `semantic.generics.duplicate-parameter`, or `semantic.name.reserved` | Explicit semantics or a representable declaration name |
 | Equality or scalar operators on `T` | `semantic.equality.unfaithful`, `semantic.integer.required`, or `semantic.unary.unsupported` | A resolved capability or witness; never assumed structurally |
 | Static/dependent members such as `T.make` or `T.Nested` | `semantic.generics.metatype-unsupported` or `semantic.type.unsupported` | Associated/member lookup through constraints |
-| Callable overload sets | `semantic.callable.overload-unsupported` | Compiler-selected overload identity |
 | Modules with explicit imports | `semantic.generics.imports-unsupported` | Imported declaration and extension binding evidence |
 | Modules with any attribute syntax or declaration macros | `semantic.generics.macro-expansion-uncertain` | Compiler-expanded declarations and bodies |
 | Dafny-reserved or colliding generic names | `DafnyBackendError.unrepresentableName` | A shared source-to-Dafny type-parameter naming policy |
@@ -99,9 +100,9 @@ flowchart LR
     D --> P["Verify for all T"]
 ```
 
-The rejection branch is part of the design. Raw syntax cannot establish imported overloads,
-macro-generated peers, or Swift's selected generic call target, so no successful `TypedModule` or
-Verification IR may be produced in those cases.
+The rejection branch is part of the design. SourceKit establishes selected targets and
+specializations for Swift body calls. Missing call-site facts, imported generic behavior,
+macro-generated peers, and specification calls cannot produce a successful `TypedModule`.
 
 ## 6. Current data model
 
@@ -127,7 +128,7 @@ The following invariants govern every extension:
 - **G1 — ordered scope:** parameter order and lexical shadowing survive every IR layer;
 - **G2 — no erasure:** a requirement is represented explicitly or rejected;
 - **G3 — evidence before capability:** operations on `T` require modeled proof evidence;
-- **G4 — exact binding:** Stage 0 lacks binding evidence and therefore rejects generic source calls;
+- **G4 — exact binding:** Swift body calls use compiler-selected targets and specialized types;
 - **G5 — no invented validity:** opaque values acquire no concrete range or text predicate;
 - **G6 — fail closed:** ambiguity prevents a successful `TypedModule` and Verification IR.
 

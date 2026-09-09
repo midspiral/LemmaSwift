@@ -52,6 +52,7 @@ let package = Package(
       name: "LemmaSwiftSourceKit",
       dependencies: [
         "LemmaSwiftCompiler",
+        "LemmaSwiftSwiftFrontend",
         .product(name: "SourceKittenFramework", package: "SourceKitten"),
       ]
     ),

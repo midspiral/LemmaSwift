@@ -217,7 +217,7 @@ expressions.
 ### 3.3 Raw IR
 
 Swift-shaped, source-accurate, no resolved semantics. `Codable`, versioned
-(`RawSourceFile.schemaVersion == 10`), deterministic under encoding, inspectable via
+(`RawSourceFile.schemaVersion == 12`), deterministic under encoding, inspectable via
 `lemmaswift extract`, and composed of expression nodes rather than opaque strings
 ([IR/Raw/](toolchain/Sources/LemmaSwiftCompiler/IR/Raw/)).
 
@@ -288,16 +288,15 @@ Key semantic commitments:
   semantics and sequencing live in [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md). An
   unconstrained generic is
   admitted only on a verified free function, and every type parameter must occur in a value
-  parameter so generated Dafny companion calls can infer it. Swift-source calls to generic
-  declarations are refused until the frontend carries compiler-resolved identities; syntax-only
-  lookup cannot exclude imported or implicit-standard-library competitors. A source bundle with
+  parameter so generated Dafny companion calls can infer it. Swift body calls use SourceKit's
+  selected declaration and specialized parameter/result types. Generic calls in `//@` comments
+  remain refused because those comments have no compiler expression. A source bundle with
   explicit imports, attributes, or freestanding declaration macros also refuses generic
   verification. Constraints, parameter packs, `where` requirements, generic methods, generic
   externs, and equality on an unconstrained type parameter remain refused.
-- **A callable name has one possible declaration.** If a selected or external callable shares its
-  qualified name with any other extracted callable, the whole overload set is refused before
-  reachability filtering. The verifier never substitutes its own dispatch for Swift's overload
-  ranking.
+- **Swift chooses callable declarations.** SourceKit reference USRs select overloads and preserve
+  shadowing. LemmaSwift admits the selected declaration only if it is verified or explicitly
+  trusted; it does not reproduce Swift's overload ranking.
 - **Calls are classified, never assumed.** `TypedCallClassification` is `verifiedPure` or
   `trustedExternal`. There is no third case and no inference of trust.
 
@@ -610,7 +609,7 @@ including mutual recursion across files; quantifiers in contracts.
 
 Everything else is refused with a distinct code and a source span — classes and actors,
 initializers as proof obligations, effects, closures, `else if` chains, `repeat`, `try`/`throw`,
-`defer`, casts, force-unwrap, generics outside the narrow admission, overload sets, custom `==`
+`defer`, casts, force-unwrap, generics outside the narrow admission, custom `==`
 where structural equality would be assumed, set/dictionary iteration, String keys under the
 normalizing profiles, and so on. The refusal rules and their reasons are SUBSET's; the diagnostic format is
 [Docs/DIAGNOSTICS.md](Docs/DIAGNOSTICS.md).

@@ -50,13 +50,13 @@ Consequently, source spellings never replace required identities; constraints ne
 value predicates; calls never use a second inference engine; and missing or stale required evidence
 prevents a successful Typed module.
 
-The implemented declaration boundary admits only opaque transport and a closed set of modeled
-sequence operations, while barring calls, imports, macros, overloads, ambiguous owners, explicit
-constraints, and ownership features. The target pipeline for binding-dependent support is:
+The implemented boundary admits opaque transport, a closed set of modeled sequence operations,
+and SourceKit-bound Swift body calls, while barring specification calls, imports, macros,
+ambiguous owners, explicit constraints, and ownership features. The target pipeline is:
 
 ```mermaid
 flowchart TD
-  S["Swift source"] --> C["Pinned swiftc binding artifact"]
+  S["Swift source"] --> C["SourceKit binding and type facts"]
   C --> G["Canonical generic environment"]
   G --> T["Typed IR"]
   T --> V["Verification IR: evidence and conversions explicit"]
@@ -66,10 +66,10 @@ flowchart TD
   V -->|"unfaithful Dafny model"| R
 ```
 
-The binding artifact records the compiler and flags, active branches, macro expansion, imports,
-declaration/reference identities, selected overloads and members, substitutions, conversions, and
-conformance evidence. Those inputs become proof-freshness inputs; syntax-only lookup is never a
-fallback for binding-dependent semantics.
+The current artifact records declaration/reference identities and exact-ranged expression and
+variable types, including selected overloads and generic substitutions. Future evidence must add
+compiler flags, macro expansion, imports, conversions, and conformances. Syntax-only lookup is
+never a fallback for binding-dependent semantics.
 
 ## 4. Proposed backend-neutral model
 
@@ -125,14 +125,15 @@ encodings.
 | Carry a generic parameter through Typed/Verification IR | Yes, as a declaration-scoped opaque type | Versioned, canonical generic signatures. |
 | Emit native Dafny `<T>` on source declarations and companion lemmas | Yes | Keep for faithfully parametric declarations. |
 | Verify `setAt<T>` / `removeAt<T>` fixtures | Yes, after additions-only logical bodies and loop proofs | Evidence for declarations, not shipped callable APIs. |
-| Call a verified generic function from Swift source | No; deliberately fail-closed | Requires compiler-bound target identity and substitutions. |
+| Call a verified generic function from a Swift body | Yes, when SourceKit supplies the selected target and specialized types | Extend across imported summaries and constraints. |
+| Call a verified generic function from `//@` | No; deliberately fail-closed | Specification-side type arguments or type checking. |
 | Constraints, `where`, associated types, or protocol evidence | No | Staged after the binding artifact. |
 | Generic methods, structs, enums, extensions, classes, or actors | No | Value-type owners first; reference types later. |
 | Existentials, opaque types, packs, or noncopyable parameters | No | Separate semantic designs. |
 
 PR #15 demonstrates that an opaque parameter can traverse the complete IR and emit as Dafny `<T>`.
-It verifies standalone sequence helpers with real Dafny, but does **not** establish Swift call
-resolution, instantiation, constraints, or call-site use of generic APIs.
+The compiler-bound layer additionally supports Swift body calls with SourceKit-selected identities
+and instantiations. Constraints, specification calls, and imported generic summaries remain open.
 
 ## 6. LemmaScript precedent and the Swift boundary
 
@@ -150,11 +151,11 @@ does not provide.
 
 0. **Parametric declarations — implemented.** Admit only standalone unconstrained free functions,
    with conservative import/macro/owner/call barriers and native Dafny `<T>` emission.
-1. **Compiler-bound source layer.** Produce and hash declaration/reference identities,
-   substitutions, conversions, conformances, imports, flags, and macro-expanded source.
+1. **Compiler-bound source layer — partially implemented.** SourceKit provides local/reference
+   identities and expression/variable types. Conformances, flags, and expanded macros remain open.
 2. **Same-type requirements.** Add canonical `TypeTerm` unification; reject unsupported terms.
-3. **Generic calls.** Use compiler-provided target identity and substitutions, never a second Swift
-   inference engine. Imported callees need matching verified summaries or explicit trust.
+3. **Generic calls — implemented for Swift bodies.** Use compiler-provided target identity and
+   substitutions, never a second Swift inference engine. Specification and imported calls remain.
 4. **Protocol evidence.** Start with small pure protocols, then `Equatable`; prove or record every
    law used by a proof.
 5. **Generic value-type owners.** Parameterize immutable struct and non-indirect enum IR/Dafny
@@ -169,11 +170,11 @@ closed.
 
 ## 8. Open questions
 
-- Which compiler interface should produce the binding artifact: a pinned compiler plugin, SourceKit, SIL, or another serialized form?
+- Which additional evidence requires a compiler plugin or SIL beyond the current SourceKit facts?
 - Which Swift conversions can the first Verification IR model faithfully: exact identity only, optionals, collection upcasts, or function conversions?
 - What is the smallest backend-neutral evidence representation that supports associated types and default implementations without unproved laws?
 - How are verified generic signatures and conformance proofs versioned across module boundaries?
-- Can the declaration-only stage remain useful enough while source generic calls stay rejected?
+- How should specification calls express or infer generic arguments without compiler syntax?
 
 ## 9. Primary references
 

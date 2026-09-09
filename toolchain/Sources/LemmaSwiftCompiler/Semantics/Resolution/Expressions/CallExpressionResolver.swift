@@ -175,6 +175,7 @@ extension ExpressionResolver {
 
     return resolveCompilerSelectedCall(
       named: name, target: resolvedTarget, arguments: arguments,
+      calleeSpan: callee.span,
       span: span, expected: expected, context: &context)
   }
 

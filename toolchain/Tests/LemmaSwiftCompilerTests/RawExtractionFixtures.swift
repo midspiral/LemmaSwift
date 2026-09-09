@@ -18,9 +18,38 @@ func sourceFile(path: String, declarations: [RawDeclaration]) -> RawSourceFile {
     sourceHash: SourceDigest.sha256(path),
     imports: [],
     declarations: declarations,
-    compilerBindings: fixtureCompilerBindings(declarations),
+    compilerBindings: compilerTestBindings(declarations),
     diagnostics: []
   )
+}
+
+private func compilerTestBindings(_ declarations: [RawDeclaration]) -> RawCompilerBindings {
+  let sites = declarations.flatMap { declaration in
+    [declaration.span] + (declaration.callableSignature?.parameters.map(\.span) ?? [])
+  }
+  let standardTypes = [
+    ("Bool", "s:Sb"), ("Int", "s:Si"), ("UInt8", "s:s5UInt8V"),
+    ("String", "s:SS"), ("Character", "s:SJ"), ("Void", "s:s4Voida"),
+  ]
+  let references = sites.flatMap { span in
+    standardTypes.map { name, usr in
+      RawCompilerReference(
+        usr: usr, name: name, kind: "source.lang.swift.ref.struct",
+        line: span.start.line, column: span.start.column)
+    }
+  }
+  let facts = declarations.flatMap { declaration in
+    (declaration.body.statements ?? []).compactMap { statement -> RawCompilerTypeFact? in
+      guard case .local(_, _, _, _, let span) = statement else { return nil }
+      return RawCompilerTypeFact(
+        kind: .variable,
+        utf8Offset: span.start.utf8Offset,
+        utf8Length: span.end.utf8Offset - span.start.utf8Offset,
+        type: namedType("Int"))
+    }
+  }
+  return RawCompilerBindings(
+    references: references, typeFacts: facts)
 }
 
 func makeFunction(

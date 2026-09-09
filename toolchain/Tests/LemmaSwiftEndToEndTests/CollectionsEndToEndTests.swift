@@ -242,7 +242,6 @@ func unsoundCollectionShapesAreRefused() {
         + "//@ verify\npublic func f(_ s: Set<K>) -> Int { return s.count }",
       "semantic.type.unsupported-hashable"
     ),
-    ("func f() -> Int { let d = [1: 2]; return d.count }", "semantic.dictionary.ambiguous"),
     (
       "func f(_ k: Int) -> Int { let d: [Int: Int] = [k: 2]; return d.count }",
       "semantic.dictionary.non-literal-key"

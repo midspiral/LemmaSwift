@@ -1,11 +1,11 @@
-// Generic declarations are verified parametrically, but source calls stay fail-closed until the
-// frontend can carry Swift compiler-resolved declaration identities.
+// Generic declarations are verified parametrically. SourceKit supplies concrete call-site
+// substitutions for Swift bodies; specification comments have no compiler expression to query.
 
 import Testing
 
 @Test
-func rejectsSourceCallsToGenericVerifiedFunctions() {
-  let bodyCall = genericPipeline(
+func usesCompilerSubstitutionsForGenericBodyCalls() throws {
+  let bodyPipeline = genericPipeline(
     """
     //@ pure
     //@ verify
@@ -15,10 +15,12 @@ func rejectsSourceCallsToGenericVerifiedFunctions() {
     //@ verify
     public func useIdentity(_ value: Int) -> Int { identity(value) }
     """
-  ).resolution
-  #expect(
-    Set(bodyCall.diagnostics.map(\.code)) == ["semantic.generics.call-unsupported"]
   )
+  #expect(bodyPipeline.resolution.module != nil)
+  #expect(!bodyPipeline.resolution.diagnostics.contains { $0.severity == .error })
+  let bodyDafny = try #require(bodyPipeline.dafny)
+  let verification = try verifyGenericDafny(bodyDafny)
+  #expect(verification.succeeded, "\(verification.stdout)\n\(verification.stderr)")
 
   let contractCall = genericPipeline(
     """
@@ -43,9 +45,22 @@ func rejectsSourceCallsToGenericVerifiedFunctions() {
     public func recurse<Element>(_ value: Element) -> Element { recurse(value) }
     """
   ).resolution
-  #expect(
-    Set(recursiveCall.diagnostics.map(\.code)) == ["semantic.generics.call-unsupported"]
-  )
+  #expect(recursiveCall.module != nil)
+  #expect(!recursiveCall.diagnostics.contains { $0.severity == .error })
+
+  let forwardedCall = genericPipeline(
+    """
+    //@ pure
+    //@ verify
+    public func identity<Element>(_ value: Element) -> Element { value }
+
+    //@ pure
+    //@ verify
+    public func forward<Input>(_ value: Input) -> Input { identity(value) }
+    """
+  ).resolution
+  #expect(forwardedCall.module != nil)
+  #expect(!forwardedCall.diagnostics.contains { $0.severity == .error })
 }
 
 @Test
@@ -62,7 +77,8 @@ func moduleLikeRootsNeverCanonicalizeToGenericFreeFunctions() {
     """,
     moduleName: "Core"
   ).resolution
-  #expect(Set(moduleQualified.diagnostics.map(\.code)) == ["semantic.generics.call-unsupported"])
+  #expect(moduleQualified.module != nil)
+  #expect(!moduleQualified.diagnostics.contains { $0.severity == .error })
 
   // With `-module-name Optional`, Swift resolves this spelling to its implicit Optional enum case,
   // not to the local free function. Raw must never reinterpret the root as a module qualifier.

@@ -120,10 +120,11 @@ deterministically named `<function>_ensures` companion lemma.
 Unconstrained generic `//@ verify` free functions are supported as standalone declarations when
 every type parameter occurs in a value parameter. They emit native Dafny `<T>` declarations, while
 the parameter stays opaque: constraints, packs, generic `where` clauses, generic methods and
-externs, and equality on the generic value remain refused. Swift-source calls to these helpers are
-also refused until the frontend carries compiler-resolved declaration identities; syntax alone
-cannot exclude imported or implicit-standard-library competitors. Generic verification requires a
-source bundle with no explicit imports, attributes, or freestanding declaration macros. An
+externs, and equality on the generic value remain refused. Swift body calls are supported when
+SourceKit supplies the selected declaration and specialized call-site types. Calls written in
+`//@` specifications remain refused because SourceKit does not type-check comments. Generic
+verification requires a source bundle with no explicit imports, attributes, or freestanding
+declaration macros. An
 imperative generic `//@ pure` helper still needs its `_pure` slot defined in the proof file, like
 every `function by method` above. See
 [DESIGN_GENERIC_FREE_FUNCTIONS.md](DESIGN_GENERIC_FREE_FUNCTIONS.md) for the implemented/missing

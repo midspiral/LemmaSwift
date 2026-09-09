@@ -124,7 +124,7 @@ extension ExpressionResolver {
         let receiver = TypedExpression(
           kind: .identifier(receiverName), type: binding.type, span: base.span)
         return applyCallable(
-          callable, receiver: receiver, arguments: [], span: span,
+          callable, receiver: receiver, arguments: [], calleeSpan: nil, span: span,
           expected: expected, context: &context)
       }
     }

@@ -21,7 +21,8 @@ public struct RawSourceFile: Codable, Equatable, Sendable {
   /// v9 records whether unexpanded syntax could generate declarations or replace a body.
   /// v10 adds set/dictionary types and subscript-assignment statements.
   /// v11 carries SourceKit declaration identities and reference targets.
-  public static let schemaVersion = 11
+  /// v12 adds compiler-inferred expression and variable types.
+  public static let schemaVersion = 12
 
   public let schemaVersion: Int
   public let generatorVersion: String

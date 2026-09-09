@@ -127,8 +127,7 @@ function singleton<Element>(value: Element): seq<Element>
 
 Every type parameter must occur in a value parameter. Dafny can then infer the bare `<Element>`
 parameter in the backend-generated self-application used by a function-by-method companion lemma.
-Swift-source calls do not produce Typed IR in this initial admission. A return-only type parameter
-is refused rather than left to backend guesswork.
+A return-only type parameter is refused rather than left to backend guesswork.
 
 The type variable is opaque. A body can transport its values through admitted operations such as
 array construction, append, indexing, optionals, and return, but it cannot use integer operations
@@ -156,13 +155,11 @@ prove that an unknown target contributes no implicit generic parameters.
 This does not change the explicit trust boundary for a concrete protocol requirement marked
 `//@ extern`; that declaration shape remains supported directly on the protocol.
 
-Swift-source calls to an admitted generic free function are refused with
-`semantic.generics.call-unsupported`. Imports and Swift's implicit standard library are not complete
-Raw declarations, and even a module-qualified spelling can select a static member on an implicitly
-available Swift type rather than the extracted free function. Generic helpers are therefore
-verified as standalone declarations until the frontend carries compiler-resolved declaration
-identities. Backend-generated self-application in a function-by-method companion lemma is not a
-Swift-source call and remains inferable from the helper's value parameters.
+Swift body calls to an admitted generic free function use SourceKit's selected declaration USR and
+specialized function/result types. This is compiler evidence, not a second inference engine.
+Generic calls in `//@` specifications still produce `semantic.generics.call-unsupported`, because
+SourceKit does not parse comments. Backend-generated self-application in a function-by-method
+companion lemma remains inferable from the helper's value parameters.
 
 The generic declaration boundary is module-wide. Any explicit import refuses generic verification
 because imported types, overloads, and extensions can change a signature or body while remaining
@@ -172,15 +169,11 @@ declaration-expansion risk, and semantic resolution refuses every selected gener
 in such a module. Treating all attributes as potential macros is conservative, but it is the only
 syntax-only boundary that does not silently verify the pre-expansion program.
 
-Separately, if any selected or external callable shares its qualified name with another callable
-in the complete extracted module, predeclaration rejects that overload set before reachability can
-discard the unannotated competitor. The verifier never substitutes its own dispatch for Swift's
-overload ranking.
-
-The complete Raw declaration namespace also controls callable and user-type lookup. Resolution
-walks actual Raw parent links, and the first extracted root blocks later scopes even when it is an
-unannotated property, alias, type, or callable absent from the proof model. A member declared in
-`extension Outer.Inner` therefore probes `Outer.Inner.name` and file-scope `name`, but never
+SourceKit reference USRs select overloads, shadowed names, members, and constructors. LemmaSwift
+does not repeat that search: it only checks whether the selected declaration is admitted to the
+proof. Type references in `//@` comments remain the one syntax-only lookup path because SourceKit
+does not parse comments. A member declared in `extension Outer.Inner` therefore probes
+`Outer.Inner.name` and file-scope `name`, but never
 `Outer.name`; the extension is not lexically nested in `Outer`. Qualified calls and receiver-typed
 instance dispatch keep their exact owner. Protocol requirements marked `//@ extern` require an
 explicit qualified reference: a bare-name suffix fallback cannot be sound when imports and the
@@ -755,9 +748,9 @@ arithmetic helpers remain the selected baseline, not merely a compatibility shap
 [design audit](../DESIGN_SWIFT_CHECKED.md) records the permanent validation matrix and the concrete
 coverage and usability issues still to fix before reconsidering that representation.
 
-Standalone, source-unconstrained generic free-function declarations are implemented under the
-fail-closed boundary in
-[DESIGN_GENERIC_FREE_FUNCTIONS.md](../DESIGN_GENERIC_FREE_FUNCTIONS.md). Swift-source generic calls,
+Source-unconstrained generic free-function declarations and compiler-bound Swift body calls are
+implemented under the fail-closed boundary in
+[DESIGN_GENERIC_FREE_FUNCTIONS.md](../DESIGN_GENERIC_FREE_FUNCTIONS.md). Specification calls,
 constraints, generic owners, and conformance-driven operations remain rejected.
 [DESIGN_SWIFT_GENERICS.md](../DESIGN_SWIFT_GENERICS.md) defines the proposed translation for those
 later capabilities and, in particular, why Swift constraints, conformances, equality, and subtyping

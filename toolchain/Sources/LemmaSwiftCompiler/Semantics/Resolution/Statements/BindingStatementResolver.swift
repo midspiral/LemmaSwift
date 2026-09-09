@@ -1,12 +1,11 @@
 // Resolves local bindings, assignments, and returns against the function's lexical context.
 
 extension StatementResolver {
-  /// An annotated type wins over the initializer's; without an annotation the initializer's
-  /// type becomes the local's, and the equality check is then trivially satisfied.
+  /// Swift's type checker owns local inference, including aliases and generic substitutions.
   func resolveLocalDeclaration(
     name: String,
     isMutable: Bool,
-    annotation: RawTypeReference?,
+    annotation _: RawTypeReference?,
     initializer: ParsedExpression,
     span: SourceSpan,
     context: inout ExpressionContext
@@ -19,22 +18,32 @@ extension StatementResolver {
       )
       return nil
     }
-    let annotatedType = annotation.flatMap {
-      types.resolveType(
-        $0,
-        span: span,
-        genericParameters: context.genericParameters,
-        from: context.callableSymbolID
+    guard let compilerType = expressions.bindings.variableType(in: span) else {
+      sink.diagnostic(
+        code: "semantic.compiler-binding.missing-variable-type",
+        message: "SourceKit did not provide the inferred type of local '\(name)'.",
+        span: span
       )
+      return nil
+    }
+    guard
+      let type = types.resolveCompilerType(
+        compilerType, genericParameters: context.genericParameters)
+    else {
+      sink.diagnostic(
+        code: "semantic.type.unsupported",
+        message: "Type '\(compilerType.spelling)' is outside the verification subset.",
+        span: span
+      )
+      return nil
     }
     guard
       let typedInitializer = expressions.resolveExpression(
         initializer,
-        expected: annotatedType,
+        expected: type,
         context: &context
       )
     else { return nil }
-    let type = annotatedType ?? typedInitializer.type
     guard types.requireType(typedInitializer.type, equals: type, span: typedInitializer.span) else {
       return nil
     }

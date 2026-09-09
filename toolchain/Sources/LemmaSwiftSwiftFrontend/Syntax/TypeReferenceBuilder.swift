@@ -58,21 +58,31 @@ struct TypeReferenceBuilder {
       )
     }
 
-    if let identifier = type.as(IdentifierTypeSyntax.self),
-      let arguments = identifier.genericArgumentClause?.arguments
+    if let member = type.as(MemberTypeSyntax.self), member.name.text == "Keys",
+      let (baseName, arguments) = genericType(in: member.baseType), baseName == "Dictionary",
+      let key = typeArguments(arguments).first
     {
+      return RawTypeReference(kind: .set, spelling: spelling, children: [build(key)])
+    }
+
+    if let (name, arguments) = genericType(in: type) {
       // The two standard-library collections are recorded structurally, matching their sugar
       // forms. Any other generic-argument spelling keeps its whole text as a `.named` reference
       // and fails closed at resolution, exactly as it did before.
-      let argumentTypes = arguments.compactMap { argument -> TypeSyntax? in
-        if case .type(let argumentType) = argument.argument { return argumentType }
-        return nil
+      let argumentTypes = typeArguments(arguments)
+      if name == "Array", argumentTypes.count == 1 {
+        return RawTypeReference(
+          kind: .array, spelling: spelling, children: [build(argumentTypes[0])])
       }
-      if identifier.name.text == "Set", argumentTypes.count == 1 {
+      if name == "Optional", argumentTypes.count == 1 {
+        return RawTypeReference(
+          kind: .optional, spelling: spelling, children: [build(argumentTypes[0])])
+      }
+      if name == "Set", argumentTypes.count == 1 {
         return RawTypeReference(
           kind: .set, spelling: spelling, children: [build(argumentTypes[0])])
       }
-      if identifier.name.text == "Dictionary", argumentTypes.count == 2 {
+      if name == "Dictionary", argumentTypes.count == 2 {
         return RawTypeReference(
           kind: .dictionary,
           spelling: spelling,
@@ -104,5 +114,28 @@ struct TypeReferenceBuilder {
   /// resolver reports the missing annotation instead of inheriting a wrong type.
   var inferred: RawTypeReference {
     RawTypeReference(kind: .unsupported, spelling: "<inferred>")
+  }
+
+  private func genericType(
+    in type: TypeSyntax
+  ) -> (String, GenericArgumentListSyntax)? {
+    if let identifier = type.as(IdentifierTypeSyntax.self),
+      let arguments = identifier.genericArgumentClause?.arguments
+    {
+      return (identifier.name.text, arguments)
+    }
+    if let member = type.as(MemberTypeSyntax.self),
+      let arguments = member.genericArgumentClause?.arguments
+    {
+      return (member.name.text, arguments)
+    }
+    return nil
+  }
+
+  private func typeArguments(_ arguments: GenericArgumentListSyntax) -> [TypeSyntax] {
+    arguments.compactMap { argument in
+      if case .type(let argumentType) = argument.argument { return argumentType }
+      return nil
+    }
   }
 }

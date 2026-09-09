@@ -40,6 +40,7 @@ extension ExpressionResolver {
       callable,
       receiver: typedReceiver,
       arguments: arguments,
+      calleeSpan: calleeSpan,
       span: span,
       expected: expected,
       context: &context
@@ -98,6 +99,7 @@ extension ExpressionResolver {
         callable,
         receiver: receiver,
         arguments: [],
+        calleeSpan: nil,
         span: span,
         expected: expected,
         context: &context

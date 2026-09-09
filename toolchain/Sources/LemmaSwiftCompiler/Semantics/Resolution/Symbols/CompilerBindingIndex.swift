@@ -17,8 +17,9 @@ enum CompilerBindingLookup {
 struct CompilerBindingIndex: Sendable {
   private let declarationsBySymbolID: [String: RawDeclaration]
   private let declarationsByQualifiedName: [String: [RawDeclaration]]
-  private let targetSymbolIDsByUSR: [String: String]
   private let referencesByFile: [String: [RawCompilerReference]]
+  let typeFactsByFile: [String: [RawCompilerTypeFact]]
+  let moduleNames: Set<String>
   let specifications: SpecificationNameResolver
 
   init(in bundle: RawExtractionBundle) {
@@ -26,9 +27,6 @@ struct CompilerBindingIndex: Sendable {
     declarationsBySymbolID = Dictionary(
       declarations.map { ($0.symbolID, $0) }, uniquingKeysWith: { first, _ in first })
     declarationsByQualifiedName = Dictionary(grouping: declarations, by: \.qualifiedName)
-    targetSymbolIDsByUSR = bundle.files.reduce(into: [:]) { result, file in
-      result.merge(file.compilerBindings?.targetSymbolIDsByUSR ?? [:]) { first, _ in first }
-    }
     referencesByFile = bundle.files.reduce(into: [:]) { result, file in
       let references = file.compilerBindings?.references ?? []
       result[file.sourcePath, default: []] += references
@@ -36,6 +34,14 @@ struct CompilerBindingIndex: Sendable {
         result[spanFile, default: []] += references
       }
     }
+    typeFactsByFile = bundle.files.reduce(into: [:]) { result, file in
+      let facts = file.compilerBindings?.typeFacts ?? []
+      result[file.sourcePath, default: []] += facts
+      for spanFile in Set(file.declarations.map(\.span.file)) where spanFile != file.sourcePath {
+        result[spanFile, default: []] += facts
+      }
+    }
+    moduleNames = Set(bundle.files.compactMap(\.moduleName))
     specifications = SpecificationNameResolver(in: bundle)
   }
 
@@ -51,12 +57,11 @@ struct CompilerBindingIndex: Sendable {
     guard let reference = preferredReference(in: candidates, purpose: purpose) else {
       return .missing
     }
-    guard let symbolID = targetSymbolIDsByUSR[reference.usr],
+    guard let symbolID = reference.targetSymbolID,
       let declaration = declarationsBySymbolID[symbolID]
     else {
-      // Synthesized conformances such as RawRepresentable may expose a constructor USR whose
-      // declaration is outside this module. SourceKit also emits the compiler-selected nominal
-      // reference at that exact token; use its identity rather than guessing from the spelling.
+      // RawRepresentable constructors may be synthesized outside the indexed declaration tree;
+      // SourceKit also emits their local enum target at the same token.
       if purpose == .callable, reference.kind.contains(".function.constructor"),
         let declaration = declarationAtSamePosition(as: reference, in: candidates)
       {
@@ -99,6 +104,14 @@ struct CompilerBindingIndex: Sendable {
     declarationsBySymbolID[symbolID]
   }
 
+  func declaration(canonicalTypeName: String) -> RawDeclaration? {
+    let unqualified = moduleNames.reduce(canonicalTypeName) { name, module in
+      name.hasPrefix("\(module).") ? String(name.dropFirst(module.count + 1)) : name
+    }
+    let matches = declarationsByQualifiedName[unqualified] ?? []
+    return matches.count == 1 ? matches[0] : nil
+  }
+
   func nominalDeclaration(owning declaration: RawDeclaration) -> RawDeclaration? {
     if let ownerID = declaration.parentSymbolID,
       let owner = declarationsBySymbolID[ownerID],
@@ -122,7 +135,7 @@ struct CompilerBindingIndex: Sendable {
   }
 
   func referencedSymbolIDs(in span: SourceSpan) -> Set<String> {
-    Set(references(in: span).compactMap { targetSymbolIDsByUSR[$0.usr] })
+    Set(references(in: span).compactMap(\.targetSymbolID))
   }
 
   private func references(in span: SourceSpan) -> [RawCompilerReference] {
@@ -137,7 +150,7 @@ struct CompilerBindingIndex: Sendable {
     else { return nil }
     let terminal = references.filter { ($0.line, $0.column) == lastPosition }
     let matching = terminal.filter { matches($0, purpose: purpose) }
-    return matching.first { targetSymbolIDsByUSR[$0.usr] != nil } ?? matching.first
+    return matching.first { $0.targetSymbolID != nil } ?? matching.first
   }
 
   private func matches(
@@ -162,7 +175,7 @@ struct CompilerBindingIndex: Sendable {
   ) -> RawDeclaration? {
     candidates.lazy
       .filter { ($0.line, $0.column) == (reference.line, reference.column) }
-      .compactMap { targetSymbolIDsByUSR[$0.usr] }
+      .compactMap(\.targetSymbolID)
       .compactMap { declarationsBySymbolID[$0] }
       .first { $0.kind == .structure || $0.kind == .enumeration }
   }

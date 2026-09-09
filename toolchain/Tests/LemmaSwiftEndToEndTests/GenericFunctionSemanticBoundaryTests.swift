@@ -45,7 +45,7 @@ func genericParametersShadowSameNamedNominalMetatypes() {
   ).resolution
   #expect(
     constructor.diagnostics.contains {
-      $0.code == "semantic.generics.metatype-unsupported"
+      $0.code == "semantic.compiler-binding.missing-variable-type"
     }
   )
 
@@ -88,7 +88,7 @@ func genericParametersShadowSameNamedNominalMetatypes() {
   ).resolution
   #expect(
     enumConstructor.diagnostics.contains {
-      $0.code == "semantic.generics.metatype-unsupported"
+      $0.code == "semantic.compiler-binding.missing-variable-type"
     }
   )
   // The generic enum is otherwise unreachable. `Element.wrapped(...)` is rooted in the local

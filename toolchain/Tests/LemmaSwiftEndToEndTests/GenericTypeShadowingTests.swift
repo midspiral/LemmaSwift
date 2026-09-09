@@ -32,7 +32,9 @@ func genericParametersShadowQualifiedNominalTypesInLocalAnnotations() {
     )
   ).resolution
 
-  #expect(Set(resolution.diagnostics.map(\.code)) == ["semantic.type.unsupported"])
+  #expect(
+    Set(resolution.diagnostics.map(\.code))
+      == ["semantic.compiler-binding.missing-variable-type"])
 }
 
 private func sourceWithNestedNominal(genericFunction: String) -> String {

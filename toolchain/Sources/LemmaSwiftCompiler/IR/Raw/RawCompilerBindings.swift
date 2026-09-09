@@ -1,19 +1,41 @@
-// Compiler-produced declaration identities and reference targets for one Swift source file.
-// SourceKit USRs stay at the Raw boundary; semantic resolution translates them back to the
-// stable LemmaSwift symbol IDs used by proof artifacts.
+// Compiler-produced reference targets and inferred types for one Swift source file.
 
 public struct RawCompilerBindings: Codable, Equatable, Sendable {
-  /// Every SourceKit USR owned by a Raw declaration in this module. Synthesized constructor
-  /// USRs may point at their nominal declaration because no Raw initializer exists for them.
-  public let targetSymbolIDsByUSR: [String: String]
   public let references: [RawCompilerReference]
+  public let typeFacts: [RawCompilerTypeFact]
 
   public init(
-    targetSymbolIDsByUSR: [String: String],
-    references: [RawCompilerReference]
+    references: [RawCompilerReference],
+    typeFacts: [RawCompilerTypeFact] = []
   ) {
-    self.targetSymbolIDsByUSR = targetSymbolIDsByUSR
     self.references = references
+    self.typeFacts = typeFacts
+  }
+}
+
+public enum RawCompilerTypeFactKind: String, Codable, Equatable, Sendable {
+  case expression
+  case variable
+}
+
+/// A compiler-inferred type attached to an exact UTF-8 source range. Expression facts cover
+/// values and calls; variable facts cover binding identifiers whose type was inferred by Swift.
+public struct RawCompilerTypeFact: Codable, Equatable, Sendable {
+  public let kind: RawCompilerTypeFactKind
+  public let utf8Offset: Int
+  public let utf8Length: Int
+  public let type: RawTypeReference
+
+  public init(
+    kind: RawCompilerTypeFactKind,
+    utf8Offset: Int,
+    utf8Length: Int,
+    type: RawTypeReference
+  ) {
+    self.kind = kind
+    self.utf8Offset = utf8Offset
+    self.utf8Length = utf8Length
+    self.type = type
   }
 }
 
@@ -22,13 +44,22 @@ public struct RawCompilerBindings: Codable, Equatable, Sendable {
 /// evidence when SourceKit reports more than one entity at the same token.
 public struct RawCompilerReference: Codable, Equatable, Sendable {
   public let usr: String
+  public let targetSymbolID: String?
   public let name: String
   public let kind: String
   public let line: Int
   public let column: Int
 
-  public init(usr: String, name: String, kind: String, line: Int, column: Int) {
+  public init(
+    usr: String,
+    targetSymbolID: String? = nil,
+    name: String,
+    kind: String,
+    line: Int,
+    column: Int
+  ) {
     self.usr = usr
+    self.targetSymbolID = targetSymbolID
     self.name = name
     self.kind = kind
     self.line = line

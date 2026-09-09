@@ -34,11 +34,9 @@ such as `Core.Counter` fails closed because `Core` may itself be a same-named no
 static, concrete protocol requirements marked `//@ extern` remain the explicit supported trust
 boundary.
 
-Swift-source calls to admitted generic declarations are refused with
-`semantic.generics.call-unsupported`. Raw syntax cannot prove that Swift selected the extracted
-generic rather than an imported overload or a static member on an implicitly available Swift type;
-module qualification does not remove that ambiguity. Generic helpers are therefore verified as
-standalone declarations until the frontend carries compiler-resolved declaration identities.
+Swift body calls to admitted generic declarations are supported when SourceKit supplies both the
+selected declaration and specialized parameter/result types. Generic calls in `//@` comments are
+refused with `semantic.generics.call-unsupported` because SourceKit does not parse comments.
 
 Generic verification is also refused when any source file in the module contains an explicit
 import. Imported types, overloads, and extensions are absent from Raw extraction and can change the
@@ -51,21 +49,17 @@ accessor, or body macro. Such a macro could replace the generic body or add a sa
 This module-wide rule is intentionally conservative until extraction runs after compiler macro
 expansion.
 
-Callable overload sets are also rejected whenever any selected or external declaration shares its
-qualified name with another Swift callable, even when the competitor is unannotated. LemmaSwift
-does not approximate Swift's type-directed overload ranking; every admitted call name has one
-possible declaration.
+Callable overloads are selected by SourceKit. LemmaSwift never approximates Swift's type-directed
+ranking, and refuses a selected target that is not verified or explicitly trusted.
 
-Callable and user-type lookup follows actual Raw declaration parents and then file scope. The
-complete extracted namespace participates, so an unannotated property, alias, type, or callable in
-the scope Swift selects blocks an unrelated verified declaration instead of being pruned into a
-different call. An extension of `Outer.Inner` searches `Outer.Inner` and file scope; it is not
-lexically nested in `Outer`. Protocol requirements marked `//@ extern` must be explicitly qualified;
-bare suffix fallback is refused because imports are not a complete Raw namespace.
+Source names and user types use SourceKit identities. The small lexical resolver that remains is
+limited to `//@` expressions, which are invisible to SourceKit. Protocol requirements marked
+`//@ extern` must be explicitly qualified there; bare suffix fallback is refused because imports
+are not a complete Raw namespace.
 
 [DESIGN_SWIFT_GENERICS.md](../DESIGN_SWIFT_GENERICS.md) defines the broader semantic target for
-generic calls, constraints, conformance evidence, and generic owners; none of those later
-capabilities is implied by the declaration-only support above.
+specification/imported calls, constraints, conformance evidence, and generic owners; none of those
+later capabilities is implied by compiler-bound body-call support above.
 
 ## Types
 

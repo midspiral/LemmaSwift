@@ -1,5 +1,5 @@
-// Applies a selected callable after lookup has settled its identity. Generic source calls stop at
-// the declaration-identity boundary; monomorphic calls continue through labels and argument types.
+// Applies the declaration SourceKit selected, using its specialized call-site signature when
+// available. Specification calls have no compiler syntax and retain the declared signature.
 
 extension ExpressionResolver {
   /// A receiver, when present, fills the leading `self` parameter and is not a source argument, so
@@ -8,24 +8,31 @@ extension ExpressionResolver {
     _ callable: Callable,
     receiver: TypedExpression?,
     arguments: [ParsedArgument],
+    calleeSpan: SourceSpan?,
     span: SourceSpan,
     expected: SemanticType?,
     context: inout ExpressionContext
   ) -> TypedExpression? {
-    guard callable.genericParameters.isEmpty else {
+    let compilerSignature =
+      calleeSpan
+      .flatMap { bindings.expressionType(at: $0) }
+      .flatMap {
+        types.resolveCompilerCallable(
+          $0, genericParameters: context.genericParameters)
+      }
+    guard callable.genericParameters.isEmpty || compilerSignature != nil else {
       sink.diagnostic(
         code: "semantic.generics.call-unsupported",
         message:
-          "Calls to generic verified function '\(callable.qualifiedName)' are unsupported until "
-          + "LemmaSwift can confirm Swift's resolved declaration. Verify the generic helper as "
-          + "a standalone declaration.",
+          "Generic call '\(callable.qualifiedName)' has no specialized SourceKit type fact.",
         span: span
       )
       return nil
     }
 
     let declared = receiver == nil ? callable.parameters : Array(callable.parameters.dropFirst())
-    guard declared.count == arguments.count else {
+    let parameterTypes = compilerSignature?.parameters ?? declared.map(\.type)
+    guard declared.count == arguments.count, parameterTypes.count == arguments.count else {
       sink.diagnostic(
         code: "semantic.call.arity",
         message:
@@ -57,24 +64,28 @@ extension ExpressionResolver {
     }
 
     var typedArguments: [TypedExpression] = receiver.map { [$0] } ?? []
-    for (parameter, argument) in zip(declared, arguments) {
+    for (parameterType, argument) in zip(parameterTypes, arguments) {
       guard
         let typed = resolveExpression(
           argument.value,
-          expected: parameter.type,
+          expected: parameterType,
           context: &context
         )
       else { return nil }
       typedArguments.append(typed)
     }
 
-    guard types.requireExpected(callable.returnType, expected: expected, span: span) else {
+    let compilerResult = bindings.expressionType(at: span).flatMap {
+      types.resolveCompilerType($0, genericParameters: context.genericParameters)
+    }
+    let returnType = compilerResult ?? compilerSignature?.result ?? callable.returnType
+    guard types.requireExpected(returnType, expected: expected, span: span) else {
       return nil
     }
     return typedCall(
       callable,
       arguments: typedArguments,
-      returnType: callable.returnType,
+      returnType: returnType,
       span: span
     )
   }

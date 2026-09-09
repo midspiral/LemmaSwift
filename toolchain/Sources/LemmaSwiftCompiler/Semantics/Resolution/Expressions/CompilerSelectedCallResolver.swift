@@ -5,6 +5,7 @@ extension ExpressionResolver {
     named name: String,
     target: RawDeclaration?,
     arguments: [ParsedArgument],
+    calleeSpan: SourceSpan,
     span: SourceSpan,
     expected: SemanticType?,
     context: inout ExpressionContext
@@ -29,6 +30,7 @@ extension ExpressionResolver {
     }
     return applyCallable(
       callable, receiver: nil, arguments: arguments,
+      calleeSpan: calleeSpan,
       span: span, expected: expected, context: &context)
   }
 }
