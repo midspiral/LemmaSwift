@@ -1,39 +1,29 @@
 extension ExpressionResolver {
   func resolveInterpolation(
-    _ segments: [ParsedInterpolationSegment], span: SourceSpan,
-    context: inout ExpressionContext
+    _ segments: [ParsedInterpolationSegment], span: SourceSpan, context: inout ExpressionContext
   ) -> TypedExpression? {
     var pieces: [TypedExpression] = []
     for segment in segments {
       switch segment {
       case .text(let value):
-        guard let literal = resolveStringLiteral(value, span: span, expected: .string) else {
-          return nil
-        }
+        guard let literal = resolveStringLiteral(value, span: span, expected: .string) else { return nil }
         pieces.append(literal)
       case .expression(let expression):
-        guard let piece = resolveInterpolatedValue(expression, context: &context) else {
-          return nil
-        }
+        guard let piece = resolveInterpolatedValue(expression, context: &context) else { return nil }
         pieces.append(piece)
       }
     }
-    guard var result = pieces.first else {
-      return TypedExpression(kind: .stringLiteral(""), type: .string, span: span)
-    }
+    guard var result = pieces.first else { return TypedExpression(kind: .stringLiteral(""), type: .string, span: span) }
     for piece in pieces.dropFirst() {
-      result = TypedExpression(
-        kind: .text(.concat, operands: [result, piece]), type: .string, span: span)
+      result = TypedExpression(kind: .text(.concat, operands: [result, piece]), type: .string, span: span)
     }
     return result
   }
 
-  private func resolveInterpolatedValue(
-    _ expression: ParsedExpression, context: inout ExpressionContext
-  ) -> TypedExpression? {
-    guard let value = resolveExpression(expression, expected: nil, context: &context) else {
-      return nil
-    }
+  private func resolveInterpolatedValue(_ expression: ParsedExpression, context: inout ExpressionContext)
+    -> TypedExpression?
+  {
+    guard let value = resolveExpression(expression, expected: nil, context: &context) else { return nil }
     let description: TypedTextOperation
     switch value.type {
     case .string: return value
@@ -43,10 +33,8 @@ extension ExpressionResolver {
     default:
       return sink.reject(
         "semantic.interpolation.unsupported-type",
-          "Only Int, UInt8, Bool, String, and Character values can be interpolated; "
-          + "'\(value.type.displayName)' has no defined rendering here.",
-        at: value.span
-      )
+        "Only Int, UInt8, Bool, String, and Character values can be interpolated; "
+          + "'\(value.type.displayName)' has no defined rendering here.", at: value.span)
     }
     return TypedExpression(kind: .text(description, operands: [value]), type: .string, span: value.span)
   }

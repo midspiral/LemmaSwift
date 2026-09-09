@@ -35,10 +35,7 @@ struct NominalType: Sendable {
   var rawValueCases: [TypedRawEnumCase] {
     enumCases.compactMap { enumCase in
       guard let rawValue = enumCase.rawValue else { return nil }
-      return TypedRawEnumCase(
-        constructorQualifiedName: enumCase.qualifiedName,
-        rawValue: rawValue
-      )
+      return TypedRawEnumCase(constructorQualifiedName: enumCase.qualifiedName, rawValue: rawValue)
     }
   }
 }
@@ -46,27 +43,17 @@ struct NominalType: Sendable {
 final class NominalTable: @unchecked Sendable {
   private var bySymbolID: [String: NominalType] = [:]
 
-  func register(_ types: [NominalType]) {
-    for type in types {
-      bySymbolID[type.symbolID] = type
-    }
-  }
+  func register(_ types: [NominalType]) { for type in types { bySymbolID[type.symbolID] = type } }
 
-  func type(of symbolID: String) -> NominalType? {
-    bySymbolID[symbolID]
-  }
+  func type(of symbolID: String) -> NominalType? { bySymbolID[symbolID] }
 
   func field(_ name: String, of symbolID: String) -> TypedParameter? {
     bySymbolID[symbolID]?.fields.first { $0.localName == name }
   }
 
   func enumCase(_ name: String, of symbolID: String) -> TypedEnumCase? {
-    bySymbolID[symbolID]?.enumCases.first {
-      $0.qualifiedName.split(separator: ".").last.map(String.init) == name
-    }
+    bySymbolID[symbolID]?.enumCases.first { $0.qualifiedName.split(separator: ".").last.map(String.init) == name }
   }
 
-  var all: [NominalType] {
-    bySymbolID.values.filter(\.isComplete).sorted { $0.symbolID < $1.symbolID }
-  }
+  var all: [NominalType] { bySymbolID.values.filter(\.isComplete).sorted { $0.symbolID < $1.symbolID } }
 }

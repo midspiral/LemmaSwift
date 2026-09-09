@@ -19,43 +19,26 @@ struct TypeReferenceBuilder {
     let spelling = type.trimmedDescription
 
     if let optional = type.as(OptionalTypeSyntax.self) {
-      return RawTypeReference(
-        kind: .optional,
-        spelling: spelling,
-        children: [build(optional.wrappedType)]
-      )
+      return RawTypeReference(kind: .optional, spelling: spelling, children: [build(optional.wrappedType)])
     }
 
     if let array = type.as(ArrayTypeSyntax.self) {
-      return RawTypeReference(
-        kind: .array,
-        spelling: spelling,
-        children: [build(array.element)]
-      )
+      return RawTypeReference(kind: .array, spelling: spelling, children: [build(array.element)])
     }
 
     if let dictionary = type.as(DictionaryTypeSyntax.self) {
       return RawTypeReference(
-        kind: .dictionary,
-        spelling: spelling,
-        children: [build(dictionary.key), build(dictionary.value)]
-      )
+        kind: .dictionary, spelling: spelling, children: [build(dictionary.key), build(dictionary.value)])
     }
 
     if let tuple = type.as(TupleTypeSyntax.self) {
-      return RawTypeReference(
-        kind: .tuple,
-        spelling: spelling,
-        children: tuple.elements.map { build($0.type) }
-      )
+      return RawTypeReference(kind: .tuple, spelling: spelling, children: tuple.elements.map { build($0.type) })
     }
 
     if let function = type.as(FunctionTypeSyntax.self) {
       return RawTypeReference(
-        kind: .function,
-        spelling: spelling,
-        children: function.parameters.map { build($0.type) } + [build(function.returnClause.type)]
-      )
+        kind: .function, spelling: spelling,
+        children: function.parameters.map { build($0.type) } + [build(function.returnClause.type)])
     }
 
     if let member = type.as(MemberTypeSyntax.self), member.name.text == "Keys",
@@ -71,62 +54,44 @@ struct TypeReferenceBuilder {
       // and fails closed at resolution, exactly as it did before.
       let argumentTypes = typeArguments(arguments)
       if name == "Array", argumentTypes.count == 1 {
-        return RawTypeReference(
-          kind: .array, spelling: spelling, children: [build(argumentTypes[0])])
+        return RawTypeReference(kind: .array, spelling: spelling, children: [build(argumentTypes[0])])
       }
       if name == "Optional", argumentTypes.count == 1 {
-        return RawTypeReference(
-          kind: .optional, spelling: spelling, children: [build(argumentTypes[0])])
+        return RawTypeReference(kind: .optional, spelling: spelling, children: [build(argumentTypes[0])])
       }
       if name == "Set", argumentTypes.count == 1 {
-        return RawTypeReference(
-          kind: .set, spelling: spelling, children: [build(argumentTypes[0])])
+        return RawTypeReference(kind: .set, spelling: spelling, children: [build(argumentTypes[0])])
       }
       if name == "Dictionary", argumentTypes.count == 2 {
         return RawTypeReference(
-          kind: .dictionary,
-          spelling: spelling,
-          children: [build(argumentTypes[0]), build(argumentTypes[1])]
-        )
+          kind: .dictionary, spelling: spelling, children: [build(argumentTypes[0]), build(argumentTypes[1])])
       }
     }
 
-    if type.is(IdentifierTypeSyntax.self) || type.is(MemberTypeSyntax.self)
-      || type.is(SomeOrAnyTypeSyntax.self)
-    {
+    if type.is(IdentifierTypeSyntax.self) || type.is(MemberTypeSyntax.self) || type.is(SomeOrAnyTypeSyntax.self) {
       return RawTypeReference(kind: .named, spelling: spelling, name: spelling)
     }
 
     if let attributed = type.as(AttributedTypeSyntax.self) {
       let child = build(attributed.baseType)
-      return RawTypeReference(
-        kind: child.kind, spelling: spelling, name: child.name, children: child.children)
+      return RawTypeReference(kind: child.kind, spelling: spelling, name: child.name, children: child.children)
     }
 
     return RawTypeReference(kind: .unsupported, spelling: spelling)
   }
 
-  var void: RawTypeReference {
-    RawTypeReference(kind: .named, spelling: "Void", name: "Void")
-  }
+  var void: RawTypeReference { RawTypeReference(kind: .named, spelling: "Void", name: "Void") }
 
   /// A binding with no type annotation is recorded as unsupported rather than guessed at, so the
   /// resolver reports the missing annotation instead of inheriting a wrong type.
-  var inferred: RawTypeReference {
-    RawTypeReference(kind: .unsupported, spelling: "<inferred>")
-  }
+  var inferred: RawTypeReference { RawTypeReference(kind: .unsupported, spelling: "<inferred>") }
 
-  private func genericType(
-    in type: TypeSyntax
-  ) -> (String, GenericArgumentListSyntax)? {
-    if let identifier = type.as(IdentifierTypeSyntax.self),
-      let arguments = identifier.genericArgumentClause?.arguments
+  private func genericType(in type: TypeSyntax) -> (String, GenericArgumentListSyntax)? {
+    if let identifier = type.as(IdentifierTypeSyntax.self), let arguments = identifier.genericArgumentClause?.arguments
     {
       return (identifier.name.text, arguments)
     }
-    if let member = type.as(MemberTypeSyntax.self),
-      let arguments = member.genericArgumentClause?.arguments
-    {
+    if let member = type.as(MemberTypeSyntax.self), let arguments = member.genericArgumentClause?.arguments {
       return (member.name.text, arguments)
     }
     return nil

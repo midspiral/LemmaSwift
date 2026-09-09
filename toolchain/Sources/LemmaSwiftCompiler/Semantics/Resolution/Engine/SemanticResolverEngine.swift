@@ -10,10 +10,7 @@ struct SemanticResolverEngine {
   private let structs: StructDeclarationResolver
   private let enums: EnumDeclarationResolver
 
-  init(
-    rawBundle: RawExtractionBundle, defaultModuleName: String?,
-    textProfile: VerificationTextProfile
-  ) {
+  init(rawBundle: RawExtractionBundle, defaultModuleName: String?, textProfile: VerificationTextProfile) {
     let sink = DiagnosticSink()
     let nominals = NominalTable()
     let bindings = CompilerBindingIndex(in: rawBundle)
@@ -22,8 +19,7 @@ struct SemanticResolverEngine {
       boundary: HashableBoundary(bundle: rawBundle))
     let callables = CallableTable()
     let expressions = ExpressionResolver(
-      sink: sink, types: types, callables: callables, nominals: nominals,
-      bindings: bindings, textProfile: textProfile)
+      sink: sink, types: types, callables: callables, nominals: nominals, bindings: bindings, textProfile: textProfile)
     self.rawBundle = rawBundle
     self.defaultModuleName = defaultModuleName
     self.sink = sink
@@ -46,22 +42,19 @@ struct SemanticResolverEngine {
     let reachable = VerificationReachability(rawBundle: rawBundle).filteredBundle()
     let declarations = reachable.files.flatMap(\.declarations)
     let witnesses = rawBundle.files.flatMap(\.declarations)
-    nominals.register(NominalDeclarationStubs.make(
-      from: declarations, witnesses: witnesses, bindings: bindings))
+    nominals.register(NominalDeclarationStubs.make(from: declarations, witnesses: witnesses, bindings: bindings))
     nominals.register(
-      structs.resolve(in: declarations, witnesses: witnesses)
-        + enums.resolve(in: declarations, witnesses: witnesses))
+      structs.resolve(in: declarations, witnesses: witnesses) + enums.resolve(in: declarations, witnesses: witnesses))
     let resolvedSignatures = signatures.predeclareSelectedFunctions(
       in: reachable, ownerIssues: CallableOwnerRules.issues(in: rawBundle))
-    callables.register(resolvedSignatures.map(Callable.init))
+    callables.register(resolvedSignatures)
 
-    let duplicateIDs = Set(Dictionary(grouping: resolvedSignatures, by: { $0.declaration.symbolID })
-      .filter { $0.value.count > 1 }.keys)
+    let duplicateIDs = Set(
+      Dictionary(grouping: resolvedSignatures, by: { $0.declaration.symbolID }).filter { $0.value.count > 1 }.keys)
     for id in duplicateIDs.sorted() {
       let duplicates = resolvedSignatures.filter { $0.declaration.symbolID == id }
       sink.diagnostic(
-        code: "semantic.duplicate-symbol",
-        message: "Selected declarations share the stable symbol ID '\(id)'.",
+        code: "semantic.duplicate-symbol", message: "Selected declarations share the stable symbol ID '\(id)'.",
         span: duplicates.dropFirst().first?.declaration.span)
     }
     let typedFunctions = resolvedSignatures.compactMap {
@@ -71,15 +64,12 @@ struct SemanticResolverEngine {
     guard !diagnostics.contains(where: { $0.severity == .error }) else {
       return SemanticResolutionResult(module: nil, diagnostics: diagnostics)
     }
-    let files = rawBundle.files.map {
-      TypedSourceFile(sourcePath: $0.sourcePath, sourceHash: $0.sourceHash)
-    }
+    let files = rawBundle.files.map { TypedSourceFile(sourcePath: $0.sourcePath, sourceHash: $0.sourceHash) }
     let datatypes = nominals.all.map(TypedDatatype.init)
     return SemanticResolutionResult(
       module: TypedModule(
         name: moduleName, sourceFiles: files,
-        declarations: sourceOrderedDeclarations(
-          datatypes: datatypes, functions: typedFunctions, sourceFiles: files)),
+        declarations: sourceOrderedDeclarations(datatypes: datatypes, functions: typedFunctions, sourceFiles: files)),
       diagnostics: diagnostics)
   }
 
@@ -101,8 +91,7 @@ struct SemanticResolverEngine {
         sink.diagnostic(
           code: "semantic.compiler-bindings-unavailable",
           message: "Raw source '\(file.sourcePath)' has no SourceKit bindings; run semantic "
-            + "resolution through the compiler-backed extract stage.",
-          span: file.declarations.first?.span)
+            + "resolution through the compiler-backed extract stage.", span: file.declarations.first?.span)
       }
     }
   }
@@ -119,19 +108,8 @@ struct SemanticResolverEngine {
   }
 }
 
-private extension Callable {
-  init(_ signature: ResolvedFunctionSignature) {
-    let declaration = signature.declaration
-    self.init(
-      symbolID: declaration.symbolID, qualifiedName: declaration.qualifiedName,
-      declarationKind: declaration.kind, genericParameters: signature.genericParameters,
-      parameters: signature.parameters, returnType: signature.returnType,
-      classification: declaration.selection == .external ? .trustedExternal : .verifiedPure)
-  }
-}
-
-private extension TypedDatatype {
-  init(_ nominal: NominalType) {
+extension TypedDatatype {
+  fileprivate init(_ nominal: NominalType) {
     self.init(
       symbolID: nominal.symbolID, qualifiedName: nominal.qualifiedName, fields: nominal.fields,
       enumCases: nominal.enumCases, rawType: nominal.rawType, span: nominal.span)

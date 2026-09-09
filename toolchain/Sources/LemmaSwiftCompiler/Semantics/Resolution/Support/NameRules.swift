@@ -1,9 +1,7 @@
 // Small spelling policies shared across semantic resolution.
 
 enum DottedName {
-  static func root(of name: String) -> String? {
-    name.split(separator: ".", maxSplits: 1).first.map(String.init)
-  }
+  static func root(of name: String) -> String? { name.split(separator: ".", maxSplits: 1).first.map(String.init) }
 }
 
 enum CallableArgumentLabels {
@@ -24,9 +22,7 @@ enum CallableArgumentLabels {
 enum ReservedNames {
   static let generatedPrefix = "lemma"
 
-  static func isReserved(_ name: String) -> Bool {
-    name.hasPrefix(generatedPrefix)
-  }
+  static func isReserved(_ name: String) -> Bool { name.hasPrefix(generatedPrefix) }
 
   static func message(for name: String) -> String {
     "'\(name)' starts with '\(generatedPrefix)', which the verifier reserves for the names it "

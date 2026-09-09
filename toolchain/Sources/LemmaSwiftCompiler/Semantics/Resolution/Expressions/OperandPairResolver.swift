@@ -1,13 +1,11 @@
 extension ExpressionResolver {
-  func resolveBooleanPair(
-    _ node: ParsedBinaryExpression, context: inout ExpressionContext
-  ) -> TypedOperandPair? {
+  func resolveBooleanPair(_ node: ParsedBinaryExpression, context: inout ExpressionContext) -> TypedOperandPair? {
     return resolvePair(node.left, node.right, matching: .boolean, context: &context)
   }
 
-  func resolveComparablePair(
-    _ left: ParsedExpression, _ right: ParsedExpression, context: inout ExpressionContext
-  ) -> TypedOperandPair? {
+  func resolveComparablePair(_ left: ParsedExpression, _ right: ParsedExpression, context: inout ExpressionContext)
+    -> TypedOperandPair?
+  {
     if left.needsExpectedType, !right.needsExpectedType {
       return resolvePairTypedBySecond(left, right, context: &context)
     }
@@ -15,13 +13,11 @@ extension ExpressionResolver {
   }
 
   func resolveIntegerPair(
-    _ left: ParsedExpression, _ right: ParsedExpression, expected: SemanticType?,
-    context: inout ExpressionContext
+    _ left: ParsedExpression, _ right: ParsedExpression, expected: SemanticType?, context: inout ExpressionContext
   ) -> TypedOperandPair? {
     let pair: TypedOperandPair?
     if let expected {
-      pair = expected.isInteger
-        ? resolvePair(left, right, matching: expected, context: &context) : nil
+      pair = expected.isInteger ? resolvePair(left, right, matching: expected, context: &context) : nil
     } else if left.isIntegerLiteral, !right.isIntegerLiteral {
       pair = resolvePairTypedBySecond(left, right, context: &context)
     } else {
@@ -30,16 +26,14 @@ extension ExpressionResolver {
     guard let pair, pair.left.type.isInteger else {
       sink.diagnostic(
         code: "semantic.integer.required",
-        message: "Arithmetic and ordered comparison require matching bounded integer operands.",
-        span: left.span)
+        message: "Arithmetic and ordered comparison require matching bounded integer operands.", span: left.span)
       return nil
     }
     return pair
   }
 
   private func resolvePair(
-    _ left: ParsedExpression, _ right: ParsedExpression, matching type: SemanticType,
-    context: inout ExpressionContext
+    _ left: ParsedExpression, _ right: ParsedExpression, matching type: SemanticType, context: inout ExpressionContext
   ) -> TypedOperandPair? {
     guard let left = resolveExpression(left, expected: type, context: &context),
       let right = resolveExpression(right, expected: type, context: &context)

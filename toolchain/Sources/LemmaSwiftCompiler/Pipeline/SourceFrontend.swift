@@ -23,8 +23,5 @@ public struct CompilerBindingSource: Equatable, Sendable {
 }
 
 public protocol CompilerBindingProvider: Sendable {
-  func bind(
-    _ bundle: RawExtractionBundle,
-    sources: [CompilerBindingSource]
-  ) throws -> RawExtractionBundle
+  func bind(_ bundle: RawExtractionBundle, sources: [CompilerBindingSource]) throws -> RawExtractionBundle
 }

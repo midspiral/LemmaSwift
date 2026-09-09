@@ -6,24 +6,16 @@ extension SemanticTypeResolver {
   /// Applies Swift's optional promotions at the expression boundary. Keeping the
   /// conversion as an expression node distinguishes `Some(value)` from `None` all the way to
   /// Dafny and prevents an already-optional expression from being wrapped twice accidentally.
-  func coerceToExpected(
-    _ expression: TypedExpression,
-    expected: SemanticType?
-  ) -> TypedExpression? {
+  func coerceToExpected(_ expression: TypedExpression, expected: SemanticType?) -> TypedExpression? {
     guard let expected else { return expression }
     guard let depth = optionalInjectionDepth(from: expression.type, to: expected) else {
       return sink.reject(
-        "semantic.type.mismatch",
-        "Expected \(expected.displayName), found \(expression.type.displayName).",
+        "semantic.type.mismatch", "Expected \(expected.displayName), found \(expression.type.displayName).",
         at: expression.span)
     }
     var result = expression
     for _ in 0..<depth {
-      result = TypedExpression(
-        kind: .optionalInjection(result),
-        type: .optional(result.type),
-        span: expression.span
-      )
+      result = TypedExpression(kind: .optionalInjection(result), type: .optional(result.type), span: expression.span)
     }
     return result
   }
@@ -36,13 +28,9 @@ extension SemanticTypeResolver {
     return result
   }
 
-  private func optionalInjectionDepth(
-    from actual: SemanticType,
-    to expected: SemanticType
-  ) -> Int? {
+  private func optionalInjectionDepth(from actual: SemanticType, to expected: SemanticType) -> Int? {
     if actual == expected { return 0 }
-    guard case .optional(let wrapped) = expected,
-      let innerDepth = optionalInjectionDepth(from: actual, to: wrapped)
+    guard case .optional(let wrapped) = expected, let innerDepth = optionalInjectionDepth(from: actual, to: wrapped)
     else { return nil }
     return innerDepth + 1
   }
@@ -55,9 +43,7 @@ extension SemanticTypeResolver {
   /// Widths outside 1...64 are rejected outright, and the 64- and 63-bit cases short-circuit
   /// because computing their bound would overflow Int64 itself.
   func integerIsRepresentable(_ value: Int64, in type: SemanticType) -> Bool {
-    guard case .boundedInteger(let bits, let signed) = type, bits > 0, bits <= 64 else {
-      return false
-    }
+    guard case .boundedInteger(let bits, let signed) = type, bits > 0, bits <= 64 else { return false }
     if signed {
       guard bits < 64 else { return true }
       let limit = Int64(1) << Int64(bits - 1)

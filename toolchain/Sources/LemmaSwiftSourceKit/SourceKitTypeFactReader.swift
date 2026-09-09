@@ -5,42 +5,33 @@ import SourceKittenFramework
 enum SourceKitTypeFactReader {
   static func read(file: String, arguments: [String]) throws -> [RawCompilerTypeFact] {
     try request(
-      "source.request.expression.type", resultKey: "key.expression_type_list",
-      file: file, arguments: arguments).compactMap { fact($0, kind: .expression) }
-      + request(
-        "source.request.variable.type", resultKey: "key.variable_type_list",
-        file: file, arguments: arguments).compactMap { fact($0, kind: .variable) }
+      "source.request.expression.type", resultKey: "key.expression_type_list", file: file, arguments: arguments
+    ).compactMap { fact($0, kind: .expression) }
+      + request("source.request.variable.type", resultKey: "key.variable_type_list", file: file, arguments: arguments)
+      .compactMap { fact($0, kind: .variable) }
   }
 
-  private static func request(
-    _ requestName: String,
-    resultKey: String,
-    file: String,
-    arguments: [String]
-  ) throws -> [[String: SourceKitRepresentable]] {
-    let response = try Request.customRequest(request: [
-      "key.request": UID(requestName),
-      "key.sourcefile": file,
-      "key.compilerargs": arguments,
-      "key.expectedtypes": [String](),
-      "key.fully_qualified": Int64(1),
-    ] as SourceKitObject).send()
+  private static func request(_ requestName: String, resultKey: String, file: String, arguments: [String]) throws
+    -> [[String: SourceKitRepresentable]]
+  {
+    let response = try Request.customRequest(
+      request: [
+        "key.request": UID(requestName), "key.sourcefile": file, "key.compilerargs": arguments,
+        "key.expectedtypes": [String](), "key.fully_qualified": Int64(1),
+      ] as SourceKitObject
+    ).send()
     return (response[resultKey] as? [SourceKitRepresentable] ?? []).compactMap {
       $0 as? [String: SourceKitRepresentable]
     }
   }
 
-  private static func fact(
-    _ result: [String: SourceKitRepresentable],
-    kind: RawCompilerTypeFactKind
-  ) -> RawCompilerTypeFact? {
+  private static func fact(_ result: [String: SourceKitRepresentable], kind: RawCompilerTypeFactKind)
+    -> RawCompilerTypeFact?
+  {
     let prefix = kind == .expression ? "key.expression" : "key.variable"
-    guard let offset = result["\(prefix)_offset"] as? Int64,
-      let length = result["\(prefix)_length"] as? Int64,
-      let spelling = result["\(prefix)_type"] as? String,
-      let type = SwiftTypeReferenceParser.parse(spelling)
+    guard let offset = result["\(prefix)_offset"] as? Int64, let length = result["\(prefix)_length"] as? Int64,
+      let spelling = result["\(prefix)_type"] as? String, let type = SwiftTypeReferenceParser.parse(spelling)
     else { return nil }
-    return RawCompilerTypeFact(
-      kind: kind, utf8Offset: Int(offset), utf8Length: Int(length), type: type)
+    return RawCompilerTypeFact(kind: kind, utf8Offset: Int(offset), utf8Length: Int(length), type: type)
   }
 }

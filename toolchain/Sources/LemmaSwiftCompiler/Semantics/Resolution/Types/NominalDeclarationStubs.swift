@@ -2,23 +2,14 @@
 // resolved so mutually recursive structure references can use the shared nominal table.
 
 enum NominalDeclarationStubs {
-  static func make(
-    from declarations: [RawDeclaration], witnesses: [RawDeclaration],
-    bindings: CompilerBindingIndex
-  ) -> [NominalType] {
+  static func make(from declarations: [RawDeclaration], witnesses: [RawDeclaration], bindings: CompilerBindingIndex)
+    -> [NominalType]
+  {
     declarations.filter { $0.kind == .structure || $0.kind == .enumeration }.map { nominal in
       NominalType(
-        symbolID: nominal.symbolID,
-        qualifiedName: nominal.qualifiedName,
-        fields: [],
-        enumCases: [],
-        rawType: nil,
-        span: nominal.span,
-        isComplete: false,
-        permitsStructuralConstruction: false,
-        customEqualityReason: CustomWitnesses(declarations: witnesses, bindings: bindings)
-          .equalityIssue(for: nominal)
-      )
+        symbolID: nominal.symbolID, qualifiedName: nominal.qualifiedName, fields: [], enumCases: [], rawType: nil,
+        span: nominal.span, isComplete: false, permitsStructuralConstruction: false,
+        customEqualityReason: CustomWitnesses(declarations: witnesses, bindings: bindings).equalityIssue(for: nominal))
     }
   }
 }

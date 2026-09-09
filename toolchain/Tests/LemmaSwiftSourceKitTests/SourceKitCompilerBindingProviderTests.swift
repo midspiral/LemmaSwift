@@ -4,8 +4,7 @@ import LemmaSwiftSourceKit
 import LemmaSwiftSwiftFrontend
 import Testing
 
-@Test
-func bindsACallToTheCompilerSelectedOverload() throws {
+@Test func bindsACallToTheCompilerSelectedOverload() throws {
   let source = """
     func select(_ value: Int) -> Int { value }
     func select(_ value: Bool) -> Bool { value }
@@ -16,10 +15,7 @@ func bindsACallToTheCompilerSelectedOverload() throws {
     """
   let bound = try bind(source)
   let overloads = bound.declarations.filter { $0.name == "select" }
-  let call = try #require(
-    bound.compilerBindings?.references.first {
-      $0.name.hasPrefix("select(") && $0.line == 5
-    })
+  let call = try #require(bound.compilerBindings?.references.first { $0.name.hasPrefix("select(") && $0.line == 5 })
   let target = call.targetSymbolID
 
   #expect(overloads.count == 2)
@@ -27,8 +23,7 @@ func bindsACallToTheCompilerSelectedOverload() throws {
   #expect(target != overloads[0].symbolID)
 }
 
-@Test
-func mapsASynthesizedMemberwiseConstructorToItsNominalDeclaration() throws {
+@Test func mapsASynthesizedMemberwiseConstructorToItsNominalDeclaration() throws {
   let source = """
     struct Pair {
       let value: Int
@@ -41,23 +36,23 @@ func mapsASynthesizedMemberwiseConstructorToItsNominalDeclaration() throws {
   let bound = try bind(source)
   let pair = try #require(bound.declarations.first { $0.name == "Pair" })
   let constructor = try #require(
-    bound.compilerBindings?.references.first {
-      $0.kind.contains(".function.constructor") && $0.line == 6
-    })
+    bound.compilerBindings?.references.first { $0.kind.contains(".function.constructor") && $0.line == 6 })
 
   #expect(constructor.targetSymbolID == pair.symbolID)
 }
 
-@Test
-func bindsFunctionValuedPropertiesInEachSupportedScope() throws {
+@Test func bindsFunctionValuedPropertiesInEachSupportedScope() throws {
   let fixtures = [
-    ("""
+    (
+      """
       struct Host {
         static let identity: (Int) -> Int = { $0 }
         static func use(_ value: Int) -> Int { identity(value) }
       }
-      """, 3),
-    ("""
+      """, 3
+    ),
+    (
+      """
       enum Outer {
         enum Inner {
           case marker
@@ -65,8 +60,10 @@ func bindsFunctionValuedPropertiesInEachSupportedScope() throws {
         }
         static func use(_ value: Int) -> Int { Inner.identity(value) }
       }
-      """, 6),
-    ("""
+      """, 6
+    ),
+    (
+      """
       enum A {
         enum B {
           case marker
@@ -75,20 +72,18 @@ func bindsFunctionValuedPropertiesInEachSupportedScope() throws {
         static func caller(_ value: Int) -> Int { B.identity(value) }
       }
       struct B { static func identity(_ value: Int) -> Int { value } }
-      """, 6),
+      """, 6
+    ),
   ]
   for (source, line) in fixtures {
     let bound = try bind(source)
-    let property = try #require(
-      bound.declarations.first { $0.kind == .storedProperty && $0.name == "identity" })
-    let reference = try #require(
-      bound.compilerBindings?.references.first { $0.name == "identity" && $0.line == line })
+    let property = try #require(bound.declarations.first { $0.kind == .storedProperty && $0.name == "identity" })
+    let reference = try #require(bound.compilerBindings?.references.first { $0.name == "identity" && $0.line == line })
     #expect(reference.targetSymbolID == property.symbolID)
   }
 }
 
-@Test
-func semanticResolutionKeepsACompilerBoundFunctionPropertyOutOfCallableLookup() throws {
+@Test func semanticResolutionKeepsACompilerBoundFunctionPropertyOutOfCallableLookup() throws {
   let bound = try bind(
     """
     public enum A {
@@ -110,18 +105,14 @@ func semanticResolutionKeepsACompilerBoundFunctionPropertyOutOfCallableLookup() 
       public static func identity(_ value: Int) -> Int { value }
     }
     """)
-  let resolution = SemanticResolver(defaultModuleName: "BindingTests")
-    .resolve(RawExtractionBundle(files: [bound]))
+  let resolution = SemanticResolver(defaultModuleName: "BindingTests").resolve(RawExtractionBundle(files: [bound]))
 
   #expect(
     resolution.diagnostics.contains { $0.code == "semantic.call.unverified-lexical-target" },
-    Comment(
-      rawValue: "\(resolution.diagnostics); references: "
-        + "\(bound.compilerBindings?.references ?? [])"))
+    Comment(rawValue: "\(resolution.diagnostics); references: " + "\(bound.compilerBindings?.references ?? [])"))
 }
 
-@Test
-func reportsCompilerInferredLocalAndGenericCallTypes() throws {
+@Test func reportsCompilerInferredLocalAndGenericCallTypes() throws {
   let bound = try bind(
     """
     func identity<Element>(_ value: Element) -> Element { value }
@@ -131,10 +122,8 @@ func reportsCompilerInferredLocalAndGenericCallTypes() throws {
     }
     """)
   let facts = try #require(bound.compilerBindings?.typeFacts)
-  let local = try #require(
-    facts.first { $0.kind == .variable && $0.type.spelling == "Swift.Int" })
-  let callee = try #require(
-    facts.first { $0.kind == .expression && $0.type.kind == .function })
+  let local = try #require(facts.first { $0.kind == .variable && $0.type.spelling == "Swift.Int" })
+  let callee = try #require(facts.first { $0.kind == .expression && $0.type.kind == .function })
 
   #expect(local.type.spelling == "Swift.Int")
   #expect(callee.type.kind == .function)
@@ -142,27 +131,16 @@ func reportsCompilerInferredLocalAndGenericCallTypes() throws {
 }
 
 private func bind(_ source: String) throws -> RawSourceFile {
-  let directory = FileManager.default.temporaryDirectory
-    .appendingPathComponent("LemmaSwift-SourceKit-tests-\(UUID().uuidString)")
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+    "LemmaSwift-SourceKit-tests-\(UUID().uuidString)")
   let file = directory.appendingPathComponent("Input.swift")
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: directory) }
   try source.write(to: file, atomically: true, encoding: .utf8)
 
-  let raw = SwiftSourceFrontend().parse(
-    source: source,
-    sourcePath: "Input.swift",
-    moduleName: "BindingTests"
-  )
+  let raw = SwiftSourceFrontend().parse(source: source, sourcePath: "Input.swift", moduleName: "BindingTests")
   let result = try SourceKitCompilerBindingProvider().bind(
     RawExtractionBundle(files: [raw]),
-    sources: [
-      CompilerBindingSource(
-        absolutePath: file.path,
-        logicalPath: "Input.swift",
-        moduleName: "BindingTests"
-      )
-    ]
-  )
+    sources: [CompilerBindingSource(absolutePath: file.path, logicalPath: "Input.swift", moduleName: "BindingTests")])
   return try #require(result.files.first)
 }

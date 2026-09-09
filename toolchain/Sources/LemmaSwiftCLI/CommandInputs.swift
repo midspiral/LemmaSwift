@@ -21,40 +21,26 @@ struct CommandInputs {
     let workspace = Workspace()
     let configuration = try loadConfiguration(options: options, workspace: workspace)
     let paths = try effectivePaths(options.paths, configuration: configuration)
-    return CommandInputs(
-      options: options,
-      workspace: workspace,
-      configuration: configuration,
-      paths: paths
-    )
+    return CommandInputs(options: options, workspace: workspace, configuration: configuration, paths: paths)
   }
 
   /// Shared by `extract` and `info`, which differ only in how they render the result.
   func extractRawBundle() throws -> RawExtractionBundle {
     try workspace.extract(
-      paths: paths,
-      configuration: configuration,
-      fallbackModuleName: options.moduleName,
-      frontend: SwiftSourceFrontend(),
-      compilerBindings: SourceKitCompilerBindingProvider()
-    )
+      paths: paths, configuration: configuration, fallbackModuleName: options.moduleName,
+      frontend: SwiftSourceFrontend(), compilerBindings: SourceKitCompilerBindingProvider())
   }
 
   /// An explicit `--config` wins; otherwise the nearest lemmaswift.toml above the
   /// working directory is used, and running without one is legal.
-  private static func loadConfiguration(
-    options: Options,
-    workspace: Workspace
-  ) throws -> LemmaSwiftConfiguration? {
+  private static func loadConfiguration(options: Options, workspace: Workspace) throws -> LemmaSwiftConfiguration? {
     let fileManager = FileManager.default
     let workingDirectory = URL(fileURLWithPath: fileManager.currentDirectoryPath)
     let configurationURL: URL?
 
     if let path = options.configurationPath {
       configurationURL =
-        path.hasPrefix("/")
-        ? URL(fileURLWithPath: path)
-        : workingDirectory.appendingPathComponent(path)
+        path.hasPrefix("/") ? URL(fileURLWithPath: path) : workingDirectory.appendingPathComponent(path)
     } else {
       configurationURL = workspace.locateConfiguration(startingAt: workingDirectory)
     }
@@ -65,10 +51,7 @@ struct CommandInputs {
 
   /// Explicit paths win over the configured source roots; with neither there is
   /// nothing to read, which is a usage error rather than an empty result.
-  private static func effectivePaths(
-    _ paths: [String],
-    configuration: LemmaSwiftConfiguration?
-  ) throws -> [String] {
+  private static func effectivePaths(_ paths: [String], configuration: LemmaSwiftConfiguration?) throws -> [String] {
     if !paths.isEmpty { return paths }
     if let configuration {
       // A module with explicit `sources` contributes what its entries name, so the

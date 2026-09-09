@@ -1,11 +1,11 @@
 extension ExpressionResolver {
   /// Source syntax uses SourceKit; only `//@` syntax uses lexical specification lookup.
-  func declarationBinding(
-    for expression: ParsedExpression, purpose: CompilerBindingPurpose, context: ExpressionContext
-  ) -> CompilerBindingLookup {
-    guard bindings.specifications.contains(expression.span),
-      let name = Self.dottedName(of: expression)
-    else { return bindings.lookup(at: expression.span, purpose: purpose) }
+  func declarationBinding(for expression: ParsedExpression, purpose: CompilerBindingPurpose, context: ExpressionContext)
+    -> CompilerBindingLookup
+  {
+    guard bindings.specifications.contains(expression.span), let name = Self.dottedName(of: expression) else {
+      return bindings.lookup(at: expression.span, purpose: purpose)
+    }
     let typeOnly: Bool = { if case .type = purpose { true } else { false } }()
     return bindings.specificationDeclaration(
       named: name, from: context.callableSymbolID, typeOnly: typeOnly, at: expression.span
@@ -28,11 +28,11 @@ extension ExpressionResolver {
     }
   }
 
-  func rejectGenericMetatypeReference(
-    _ expression: ParsedExpression, span: SourceSpan, context: ExpressionContext
-  ) -> Bool {
-    guard let root = Self.dottedRoot(of: expression),
-      context.genericParameters.contains(root), context.bindings[root] == nil
+  func rejectGenericMetatypeReference(_ expression: ParsedExpression, span: SourceSpan, context: ExpressionContext)
+    -> Bool
+  {
+    guard let root = Self.dottedRoot(of: expression), context.genericParameters.contains(root),
+      context.bindings[root] == nil
     else { return false }
     sink.diagnostic(
       code: "semantic.generics.metatype-unsupported",
@@ -41,16 +41,15 @@ extension ExpressionResolver {
     return true
   }
 
-  func isStandardIntegerMetatype(
-    _ name: String, span: SourceSpan, context: ExpressionContext
-  ) -> Bool {
+  func isStandardIntegerMetatype(_ name: String, span: SourceSpan, context: ExpressionContext) -> Bool {
     if bindings.specifications.contains(span) {
       return ["Int", "Swift.Int", "UInt8", "Swift.UInt8"].contains(name)
-        && bindings.specificationDeclaration(
-          named: name, from: context.callableSymbolID, typeOnly: true, at: span) == nil
+        && bindings.specificationDeclaration(named: name, from: context.callableSymbolID, typeOnly: true, at: span)
+          == nil
     }
-    guard case .external(let reference) = bindings.lookup(
-      at: span, purpose: .type, writtenName: name) else { return false }
+    guard case .external(let reference) = bindings.lookup(at: span, purpose: .type, writtenName: name) else {
+      return false
+    }
     return ["s:Si", "s:s5UInt8V"].contains(reference.usr)
   }
 
@@ -59,14 +58,11 @@ extension ExpressionResolver {
     let zero = TypedExpression(kind: .integerLiteral(0), type: .swiftInt, span: span)
     return TypedExpression(
       kind: .binary(
-        operator: .equal, left: count, right: zero,
-        requiresOverflowCheck: false, requiresNonZeroCheck: false),
+        operator: .equal, left: count, right: zero, requiresOverflowCheck: false, requiresNonZeroCheck: false),
       type: .boolean, span: span)
   }
 
-  static func integerBound(
-    typeName: String, member: String
-  ) -> (value: Int64, type: SemanticType)? {
+  static func integerBound(typeName: String, member: String) -> (value: Int64, type: SemanticType)? {
     switch (typeName, member) {
     case ("Int", "min"): (Int64.min, .swiftInt)
     case ("Int", "max"): (Int64.max, .swiftInt)
@@ -77,13 +73,12 @@ extension ExpressionResolver {
   }
 
   func resolveCompilerSelectedCall(
-    named name: String, target: RawDeclaration?, arguments: [ParsedArgument],
-    calleeSpan: SourceSpan, span: SourceSpan, context: inout ExpressionContext
+    named name: String, target: RawDeclaration?, arguments: [ParsedArgument], calleeSpan: SourceSpan, span: SourceSpan,
+    context: inout ExpressionContext
   ) -> TypedExpression? {
     guard let target else {
       return sink.reject(
-        code: "semantic.call.unknown",
-        message: "'\(name)' is not a verified function in this compilation.", span: span)
+        code: "semantic.call.unknown", message: "'\(name)' is not a verified function in this compilation.", span: span)
     }
     guard let callable = callables.lookup(target.symbolID) else {
       return sink.reject(
@@ -92,7 +87,6 @@ extension ExpressionResolver {
           + "verified or trusted callable.", span: span)
     }
     return applyCallable(
-      callable, receiver: nil, arguments: arguments, calleeSpan: calleeSpan,
-      span: span, context: &context)
+      callable, receiver: nil, arguments: arguments, calleeSpan: calleeSpan, span: span, context: &context)
   }
 }

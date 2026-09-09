@@ -15,9 +15,7 @@ public struct Workspace: Sendable {
   /// Directories are searched recursively; a file argument must already be Swift.
   /// Results are de-duplicated and path-sorted so two runs see the same order.
   public func discoverSwiftFiles(at paths: [String]) throws -> [URL] {
-    guard !paths.isEmpty else {
-      throw WorkspaceError.noSwiftSources("No input paths were provided.")
-    }
+    guard !paths.isEmpty else { throw WorkspaceError.noSwiftSources("No input paths were provided.") }
 
     let workingDirectory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
     var files: Set<URL> = []
@@ -27,9 +25,7 @@ public struct Workspace: Sendable {
     }
 
     guard !files.isEmpty else {
-      throw WorkspaceError.noSwiftSources(
-        "No Swift source files were found under the provided paths."
-      )
+      throw WorkspaceError.noSwiftSources("No Swift source files were found under the provided paths.")
     }
     return files.sorted { $0.path < $1.path }
   }
@@ -38,10 +34,7 @@ public struct Workspace: Sendable {
   /// file must belong to a configured module; without one, callers may name the
   /// module themselves.
   public func extract(
-    paths: [String],
-    configuration: LemmaSwiftConfiguration?,
-    fallbackModuleName: String?,
-    frontend: any SourceFrontend,
+    paths: [String], configuration: LemmaSwiftConfiguration?, fallbackModuleName: String?, frontend: any SourceFrontend,
     compilerBindings: (any CompilerBindingProvider)? = nil
   ) throws -> RawExtractionBundle {
     let files = try discoverSwiftFiles(at: paths)
@@ -53,24 +46,11 @@ public struct Workspace: Sendable {
         throw WorkspaceError.unreadableSource(fileURL.path)
       }
       let owningModuleName = try moduleName(
-        of: fileURL,
-        configuration: configuration,
-        fallbackModuleName: fallbackModuleName
-      )
-      let sourcePath = logicalSourcePath(
-        for: fileURL,
-        relativeTo: configuration?.baseDirectory ?? workingDirectory
-      )
-      rawFiles.append(
-        frontend.parse(source: source, sourcePath: sourcePath, moduleName: owningModuleName)
-      )
+        of: fileURL, configuration: configuration, fallbackModuleName: fallbackModuleName)
+      let sourcePath = logicalSourcePath(for: fileURL, relativeTo: configuration?.baseDirectory ?? workingDirectory)
+      rawFiles.append(frontend.parse(source: source, sourcePath: sourcePath, moduleName: owningModuleName))
       bindingSources.append(
-        CompilerBindingSource(
-          absolutePath: fileURL.path,
-          logicalPath: sourcePath,
-          moduleName: owningModuleName
-        )
-      )
+        CompilerBindingSource(absolutePath: fileURL.path, logicalPath: sourcePath, moduleName: owningModuleName))
     }
     let bundle = RawExtractionBundle(files: rawFiles)
     guard let compilerBindings else { return bundle }
@@ -80,10 +60,7 @@ public struct Workspace: Sendable {
   /// Where the proofs for the given paths would live. Every discovered file must
   /// belong to a configured module: there is no default proof root for a source
   /// the configuration does not claim.
-  public func proofPaths(
-    for paths: [String],
-    configuration: LemmaSwiftConfiguration
-  ) throws -> [ProofArtifactPaths] {
+  public func proofPaths(for paths: [String], configuration: LemmaSwiftConfiguration) throws -> [ProofArtifactPaths] {
     let mapper = ProofPathMapper()
     return try discoverSwiftFiles(at: paths).map { sourceURL in
       guard let module = configuration.module(containing: sourceURL) else {
@@ -120,22 +97,16 @@ public struct Workspace: Sendable {
       throw WorkspaceError.pathDoesNotExist(argument)
     }
     if isDirectory.boolValue { return try swiftFiles(under: url) }
-    guard url.pathExtension == "swift" else {
-      throw WorkspaceError.unsupportedSourcePath(argument)
-    }
+    guard url.pathExtension == "swift" else { throw WorkspaceError.unsupportedSourcePath(argument) }
     return [url]
   }
 
   private func swiftFiles(under directory: URL) throws -> Set<URL> {
     guard
       let enumerator = FileManager.default.enumerator(
-        at: directory,
-        includingPropertiesForKeys: [.isRegularFileKey],
-        options: [.skipsHiddenFiles, .skipsPackageDescendants]
-      )
-    else {
-      throw WorkspaceError.unreadableSource(directory.path)
-    }
+        at: directory, includingPropertiesForKeys: [.isRegularFileKey],
+        options: [.skipsHiddenFiles, .skipsPackageDescendants])
+    else { throw WorkspaceError.unreadableSource(directory.path) }
     var files: Set<URL> = []
     for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
       files.insert(fileURL.standardizedFileURL)
@@ -145,11 +116,9 @@ public struct Workspace: Sendable {
 
   /// With a configuration present the module is not optional: a file it does not
   /// claim fails the run rather than falling back to the caller's name.
-  private func moduleName(
-    of fileURL: URL,
-    configuration: LemmaSwiftConfiguration?,
-    fallbackModuleName: String?
-  ) throws -> String? {
+  private func moduleName(of fileURL: URL, configuration: LemmaSwiftConfiguration?, fallbackModuleName: String?) throws
+    -> String?
+  {
     guard let configuration else { return fallbackModuleName }
     guard let module = configuration.module(containing: fileURL) else {
       throw WorkspaceError.sourceOutsideModule(fileURL.path)

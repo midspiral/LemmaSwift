@@ -8,16 +8,14 @@ struct HashableBoundary: Sendable {
 
   init(bundle: RawExtractionBundle) {
     declarations = bundle.files.flatMap(\.declarations)
-    foreignImports = bundle.files.flatMap(\.imports)
-      .map { String($0.path.split(separator: ".").first ?? "") }
-      .filter { !Self.trustedImports.contains($0) }
+    foreignImports = bundle.files.flatMap(\.imports).map { String($0.path.split(separator: ".").first ?? "") }.filter {
+      !Self.trustedImports.contains($0)
+    }
     hasPotentialMacros = bundle.files.contains(where: \.hasPotentialDeclarationMacros)
   }
 }
 
-final class KeyVisit: @unchecked Sendable {
-  var inProgress: Set<String> = []
-}
+final class KeyVisit: @unchecked Sendable { var inProgress: Set<String> = [] }
 
 extension SemanticTypeResolver {
   func nominalKeyIssue(_ symbolID: String) -> String? {
@@ -28,15 +26,10 @@ extension SemanticTypeResolver {
     defer { keyVisit.inProgress.remove(symbolID) }
     if !declaresHashable(nominal) { return "does not declare Hashable" }
     let witnesses = CustomWitnesses(declarations: boundary.declarations, bindings: bindings)
-    if let issue = witnesses.equalityIssue(for: nominal) ?? witnesses.hashingIssue(for: nominal) {
-      return issue
-    }
-    for member in components(of: nominal) {
-      if let issue = componentIssue(member) { return issue }
-    }
+    if let issue = witnesses.equalityIssue(for: nominal) ?? witnesses.hashingIssue(for: nominal) { return issue }
+    for member in components(of: nominal) { if let issue = componentIssue(member) { return issue } }
     if boundary.hasPotentialMacros {
-      return "sits in a module with an attribute or declaration macro that syntax-only "
-        + "extraction cannot expand"
+      return "sits in a module with an attribute or declaration macro that syntax-only " + "extraction cannot expand"
     }
     if let module = boundary.foreignImports.first {
       return "sits in a module importing '\(module)', which could supply an operator witness"
@@ -50,10 +43,7 @@ extension SemanticTypeResolver {
         && (declaration.nominalSignature?.inheritedTypes.contains {
           guard
             case .external(let reference) = bindings.lookup(
-              at: declaration.span,
-              purpose: .type,
-              writtenName: $0.name ?? $0.spelling
-            )
+              at: declaration.span, purpose: .type, writtenName: $0.name ?? $0.spelling)
           else { return false }
           return reference.usr == "s:SH"
         } ?? false)
@@ -73,8 +63,7 @@ extension SemanticTypeResolver {
 
   private func components(of nominal: RawDeclaration) -> [RawDeclaration] {
     boundary.declarations.filter {
-      $0.parentSymbolID == nominal.symbolID
-        && ($0.kind == .storedProperty || $0.kind == .enumCase)
+      $0.parentSymbolID == nominal.symbolID && ($0.kind == .storedProperty || $0.kind == .enumCase)
     }
   }
 
@@ -84,8 +73,7 @@ extension SemanticTypeResolver {
       ? [member.callableSignature?.returnType].compactMap { $0 }
       : (member.callableSignature?.parameters.map(\.type) ?? [])
     for spelling in spellings {
-      guard let type = resolveTypeIfSupported(
-        spelling, from: member.symbolID, span: member.span) else {
+      guard let type = resolveTypeIfSupported(spelling, from: member.symbolID, span: member.span) else {
         return "stores '\(member.name)' of the unsupported type '\(spelling.spelling)'"
       }
       if let issue = hashableIssue(type) {

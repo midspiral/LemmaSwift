@@ -1,23 +1,19 @@
 extension ExpressionResolver {
-  func resolveStringLiteral(
-    _ value: String, span: SourceSpan, expected: SemanticType?
-  ) -> TypedExpression? {
+  func resolveStringLiteral(_ value: String, span: SourceSpan, expected: SemanticType?) -> TypedExpression? {
     guard admitLiteral(value, span: span) else { return nil }
     if expected == .character { return resolveCharacterLiteral(value, span: span) }
     return TypedExpression(kind: .stringLiteral(value), type: .string, span: span)
   }
 
-  func resolveIntegerLiteral(
-    _ value: Int64, span: SourceSpan, expected: SemanticType?
-  ) -> TypedExpression? {
+  func resolveIntegerLiteral(_ value: Int64, span: SourceSpan, expected: SemanticType?) -> TypedExpression? {
     let contextual = types.optionalInjectionSourceType(for: expected)
     let type = contextual?.isInteger == true ? contextual! : .swiftInt
     let representable = types.integerIsRepresentable(value, in: type)
     guard type.isInteger, representable else {
       if !representable {
         sink.diagnostic(
-          code: "semantic.integer.out-of-range",
-          message: "Integer literal \(value) is outside \(type.displayName).", span: span)
+          code: "semantic.integer.out-of-range", message: "Integer literal \(value) is outside \(type.displayName).",
+          span: span)
       }
       return nil
     }
@@ -27,24 +23,20 @@ extension ExpressionResolver {
   func resolveNilLiteral(span: SourceSpan, expected: SemanticType?) -> TypedExpression? {
     guard let expected, case .optional = expected else {
       return sink.reject(
-        code: "semantic.nil.ambiguous",
-        message: "'nil' requires an explicit optional type context.", span: span)
+        code: "semantic.nil.ambiguous", message: "'nil' requires an explicit optional type context.", span: span)
     }
     return TypedExpression(kind: .nilLiteral, type: expected, span: span)
   }
 
   func resolveSequenceLiteral(
-    _ elements: [ParsedExpression], span: SourceSpan, expected: SemanticType?,
-    context: inout ExpressionContext
+    _ elements: [ParsedExpression], span: SourceSpan, expected: SemanticType?, context: inout ExpressionContext
   ) -> TypedExpression? {
-    if let expected = types.optionalInjectionSourceType(for: expected),
-      case .set(let element) = expected
-    {
+    if let expected = types.optionalInjectionSourceType(for: expected), case .set(let element) = expected {
       return resolveSetLiteral(elements, element: element, span: span, context: &context)
     }
     let expectedElement: SemanticType? = {
-      guard let expected = types.optionalInjectionSourceType(for: expected),
-        case .sequence(let element) = expected else { return nil }
+      guard let expected = types.optionalInjectionSourceType(for: expected), case .sequence(let element) = expected
+      else { return nil }
       return element
     }()
     guard !elements.isEmpty || expectedElement != nil else {
@@ -52,21 +44,18 @@ extension ExpressionResolver {
         code: "semantic.sequence.empty-ambiguous",
         message: "An empty array literal requires an explicit sequence type context.", span: span)
     }
-    guard let resolved = resolveElements(elements, expected: expectedElement, context: &context)
-    else { return nil }
+    guard let resolved = resolveElements(elements, expected: expectedElement, context: &context) else { return nil }
     let type = SemanticType.sequence(resolved.type)
     return TypedExpression(kind: .sequenceLiteral(resolved.values), type: type, span: span)
   }
 
   private func resolveElements(
-    _ expressions: [ParsedExpression], expected: SemanticType?,
-    context: inout ExpressionContext
+    _ expressions: [ParsedExpression], expected: SemanticType?, context: inout ExpressionContext
   ) -> (values: [TypedExpression], type: SemanticType)? {
     var values: [TypedExpression] = []
     var elementType = expected
     for expression in expressions {
-      guard let value = resolveExpression(expression, expected: elementType, context: &context)
-      else { return nil }
+      guard let value = resolveExpression(expression, expected: elementType, context: &context) else { return nil }
       elementType = elementType ?? value.type
       values.append(value)
     }
@@ -74,19 +63,14 @@ extension ExpressionResolver {
   }
 
   private func resolveSetLiteral(
-    _ elements: [ParsedExpression], element: SemanticType, span: SourceSpan,
-    context: inout ExpressionContext
+    _ elements: [ParsedExpression], element: SemanticType, span: SourceSpan, context: inout ExpressionContext
   ) -> TypedExpression? {
-    guard let resolved = resolveElements(elements, expected: element, context: &context) else {
-      return nil
-    }
-    return TypedExpression(
-      kind: .setLiteral(resolved.values), type: .set(element: element), span: span)
+    guard let resolved = resolveElements(elements, expected: element, context: &context) else { return nil }
+    return TypedExpression(kind: .setLiteral(resolved.values), type: .set(element: element), span: span)
   }
 
   func resolveDictionaryLiteral(
-    _ entries: [ParsedDictionaryEntry], span: SourceSpan, expected: SemanticType?,
-    context: inout ExpressionContext
+    _ entries: [ParsedDictionaryEntry], span: SourceSpan, expected: SemanticType?, context: inout ExpressionContext
   ) -> TypedExpression? {
     guard let expected = types.optionalInjectionSourceType(for: expected),
       case .dictionary(let keyType, let valueType) = expected
@@ -102,14 +86,12 @@ extension ExpressionResolver {
         return sink.reject(
           code: "semantic.dictionary.non-literal-key",
           message: "Dictionary literal keys must be integer, string, or Bool literals, so their "
-            + "distinctness is checkable; Swift traps on a duplicated key at runtime.",
-          span: entry.key.span)
+            + "distinctness is checkable; Swift traps on a duplicated key at runtime.", span: entry.key.span)
       }
       guard keys.insert(keySpelling).inserted else {
         return sink.reject(
           code: "semantic.dictionary.duplicate-key",
-          message: "Dictionary literal keys must be distinct; Swift traps on a duplicate.",
-          span: entry.key.span)
+          message: "Dictionary literal keys must be distinct; Swift traps on a duplicate.", span: entry.key.span)
       }
       guard let key = resolveExpression(entry.key, expected: keyType, context: &context),
         let value = resolveExpression(entry.value, expected: valueType, context: &context)

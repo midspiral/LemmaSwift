@@ -26,28 +26,16 @@ struct CompilerBindingIndex: Sendable {
     specifications = SpecificationNameResolver(in: bundle)
   }
 
-  func lookup(
-    at span: SourceSpan, purpose: CompilerBindingPurpose, writtenName: String? = nil
-  ) -> CompilerBindingLookup {
-    let candidates = references(in: span).filter {
-      writtenName == nil || leaf($0.name) == leaf(writtenName!)
-    }
-    guard let position = candidates.map({ ($0.line, $0.column) }).max(by: { $0 < $1 }) else {
-      return .missing
-    }
-    let matches = candidates.filter {
-      ($0.line, $0.column) == position && matchesPurpose($0, purpose)
-    }
-    guard let reference = matches.first(where: { $0.targetSymbolID != nil }) ?? matches.first else {
-      return .missing
-    }
-    if let id = reference.targetSymbolID, let declaration = byID[id] {
-      return .declaration(declaration)
-    }
+  func lookup(at span: SourceSpan, purpose: CompilerBindingPurpose, writtenName: String? = nil) -> CompilerBindingLookup
+  {
+    let candidates = references(in: span).filter { writtenName == nil || leaf($0.name) == leaf(writtenName!) }
+    guard let position = candidates.map({ ($0.line, $0.column) }).max(by: { $0 < $1 }) else { return .missing }
+    let matches = candidates.filter { ($0.line, $0.column) == position && matchesPurpose($0, purpose) }
+    guard let reference = matches.first(where: { $0.targetSymbolID != nil }) ?? matches.first else { return .missing }
+    if let id = reference.targetSymbolID, let declaration = byID[id] { return .declaration(declaration) }
     if purpose == .callable, reference.kind.contains(".function.constructor"),
-      let declaration = candidates.filter({ ($0.line, $0.column) == position })
-        .compactMap({ $0.targetSymbolID }).compactMap({ byID[$0] })
-        .first(where: { $0.kind == .structure || $0.kind == .enumeration })
+      let declaration = candidates.filter({ ($0.line, $0.column) == position }).compactMap({ $0.targetSymbolID })
+        .compactMap({ byID[$0] }).first(where: { $0.kind == .structure || $0.kind == .enumeration })
     {
       return .declaration(declaration)
     }
@@ -55,11 +43,11 @@ struct CompilerBindingIndex: Sendable {
   }
 
   func specificationDeclaration(
-    named name: String, from symbolID: String, typeOnly: Bool = false,
-    at span: SourceSpan? = nil
+    named name: String, from symbolID: String, typeOnly: Bool = false, at span: SourceSpan? = nil
   ) -> RawDeclaration? {
     guard span == nil || specifications.contains(span!) else { return nil }
-    let qualified = typeOnly
+    let qualified =
+      typeOnly
       ? specifications.lexicalTypeTarget(for: name, from: symbolID)
       : specifications.lexicalTarget(for: name, from: symbolID)
     guard let qualified, let matches = byName[qualified], matches.count == 1 else { return nil }
@@ -81,9 +69,7 @@ struct CompilerBindingIndex: Sendable {
   }
 
   func nominalDeclaration(owning declaration: RawDeclaration) -> RawDeclaration? {
-    if let parent = declaration.parentSymbolID, let owner = byID[parent], owner.isNominal {
-      return owner
-    }
+    if let parent = declaration.parentSymbolID, let owner = byID[parent], owner.isNominal { return owner }
     let ownerName = declaration.qualifiedName.split(separator: ".").dropLast().joined(separator: ".")
     return byName[ownerName]?.first(where: \.isNominal)
   }
@@ -104,16 +90,14 @@ struct CompilerBindingIndex: Sendable {
     }
   }
 
-  private func matchesPurpose(
-    _ reference: RawCompilerReference, _ purpose: CompilerBindingPurpose
-  ) -> Bool {
+  private func matchesPurpose(_ reference: RawCompilerReference, _ purpose: CompilerBindingPurpose) -> Bool {
     switch purpose {
     case .callable:
       reference.kind.contains(".function.") || reference.kind.contains(".enumelement")
         || reference.kind.contains(".var.")
     case .type:
-      [".struct", ".enum", ".class", ".protocol", ".typealias", ".associatedtype"]
-        .contains(where: reference.kind.hasSuffix)
+      [".struct", ".enum", ".class", ".protocol", ".typealias", ".associatedtype"].contains(
+        where: reference.kind.hasSuffix)
     case .value: reference.kind.contains(".var.") || reference.kind.contains(".enumelement")
     }
   }
@@ -122,9 +106,9 @@ struct CompilerBindingIndex: Sendable {
     String((name.split(separator: ".").last.map(String.init) ?? name).prefix { $0 != "(" })
   }
 
-  private static func fileValues<T: Sendable>(
-    in bundle: RawExtractionBundle, _ values: (RawSourceFile) -> [T]
-  ) -> [String: [T]] {
+  private static func fileValues<T: Sendable>(in bundle: RawExtractionBundle, _ values: (RawSourceFile) -> [T])
+    -> [String: [T]]
+  {
     bundle.files.reduce(into: [:]) { result, file in
       for path in Set([file.sourcePath] + file.declarations.map(\.span.file)) {
         result[path, default: []] += values(file)
@@ -133,6 +117,4 @@ struct CompilerBindingIndex: Sendable {
   }
 }
 
-private extension RawDeclaration {
-  var isNominal: Bool { kind == .structure || kind == .enumeration }
-}
+extension RawDeclaration { fileprivate var isNominal: Bool { kind == .structure || kind == .enumeration } }

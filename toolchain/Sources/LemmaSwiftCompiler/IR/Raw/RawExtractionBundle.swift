@@ -29,16 +29,9 @@ public struct RawSourceFile: Codable, Equatable, Sendable {
   public let diagnostics: [CompilerDiagnostic]
 
   public init(
-    generatorVersion: String,
-    specificationLanguageVersion: String,
-    moduleName: String?,
-    sourcePath: String,
-    sourceHash: String,
-    hasPotentialDeclarationMacros: Bool = false,
-    imports: [RawImport],
-    declarations: [RawDeclaration],
-    compilerBindings: RawCompilerBindings? = nil,
-    diagnostics: [CompilerDiagnostic]
+    generatorVersion: String, specificationLanguageVersion: String, moduleName: String?, sourcePath: String,
+    sourceHash: String, hasPotentialDeclarationMacros: Bool = false, imports: [RawImport],
+    declarations: [RawDeclaration], compilerBindings: RawCompilerBindings? = nil, diagnostics: [CompilerDiagnostic]
   ) {
     schemaVersion = Self.schemaVersion
     self.generatorVersion = generatorVersion
@@ -53,9 +46,7 @@ public struct RawSourceFile: Codable, Equatable, Sendable {
     self.diagnostics = diagnostics
   }
 
-  public var hasErrors: Bool {
-    diagnostics.contains { $0.severity == .error }
-  }
+  public var hasErrors: Bool { diagnostics.contains { $0.severity == .error } }
 }
 
 public struct RawImport: Codable, Equatable, Sendable {
@@ -73,10 +64,7 @@ public struct RawCompilerBindings: Codable, Equatable, Sendable {
   public let references: [RawCompilerReference]
   public let typeFacts: [RawCompilerTypeFact]
 
-  public init(
-    references: [RawCompilerReference],
-    typeFacts: [RawCompilerTypeFact] = []
-  ) {
+  public init(references: [RawCompilerReference], typeFacts: [RawCompilerTypeFact] = []) {
     self.references = references
     self.typeFacts = typeFacts
   }
@@ -94,12 +82,7 @@ public struct RawCompilerTypeFact: Codable, Equatable, Sendable {
   public let utf8Length: Int
   public let type: RawTypeReference
 
-  public init(
-    kind: RawCompilerTypeFactKind,
-    utf8Offset: Int,
-    utf8Length: Int,
-    type: RawTypeReference
-  ) {
+  public init(kind: RawCompilerTypeFactKind, utf8Offset: Int, utf8Length: Int, type: RawTypeReference) {
     self.kind = kind
     self.utf8Offset = utf8Offset
     self.utf8Length = utf8Length
@@ -116,14 +99,7 @@ public struct RawCompilerReference: Codable, Equatable, Sendable {
   public let line: Int
   public let column: Int
 
-  public init(
-    usr: String,
-    targetSymbolID: String? = nil,
-    name: String,
-    kind: String,
-    line: Int,
-    column: Int
-  ) {
+  public init(usr: String, targetSymbolID: String? = nil, name: String, kind: String, line: Int, column: Int) {
     self.usr = usr
     self.targetSymbolID = targetSymbolID
     self.name = name

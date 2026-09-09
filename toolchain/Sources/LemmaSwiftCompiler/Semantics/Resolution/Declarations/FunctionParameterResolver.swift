@@ -3,9 +3,7 @@ struct FunctionParameterResolver {
   let types: SemanticTypeResolver
 
   func resolve(
-    _ parameters: [RawParameter],
-    refinements: [String: RawTypeRefinement],
-    genericParameters: Set<String>,
+    _ parameters: [RawParameter], refinements: [String: RawTypeRefinement], genericParameters: Set<String>,
     declarationSymbolID: String
   ) -> ResolvedParameterList {
     var result = ResolvedParameterList()
@@ -17,31 +15,22 @@ struct FunctionParameterResolver {
       }
       guard names.insert(parameter.localName).inserted else {
         _ = sink.fail(
-          "semantic.parameter.duplicate-name",
-          "Parameter '\(parameter.localName)' appears more than once.", at: parameter.span)
+          "semantic.parameter.duplicate-name", "Parameter '\(parameter.localName)' appears more than once.",
+          at: parameter.span)
         result.isComplete = false
         continue
       }
       guard
         let type = types.resolveType(
-          parameter.type,
-          span: parameter.span,
-          genericParameters: genericParameters,
-          from: declarationSymbolID
-        )
+          parameter.type, span: parameter.span, genericParameters: genericParameters, from: declarationSymbolID)
       else {
         result.isComplete = false
         continue
       }
       result.resolved.append(
         TypedParameter(
-          externalName: parameter.externalName,
-          localName: parameter.localName,
-          type: type,
-          integerType: refinements[parameter.localName]?.type,
-          span: parameter.span
-        )
-      )
+          externalName: parameter.externalName, localName: parameter.localName, type: type,
+          integerType: refinements[parameter.localName]?.type, span: parameter.span))
     }
     return result
   }

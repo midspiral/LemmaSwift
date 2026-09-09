@@ -4,13 +4,11 @@ struct FunctionSignatureResolver {
   let nominals: NominalTable
   let types: SemanticTypeResolver
 
-  func predeclareSelectedFunctions(
-    in bundle: RawExtractionBundle, ownerIssues: [String: CallableOwnerIssue]
-  ) -> [ResolvedFunctionSignature] {
+  func predeclareSelectedFunctions(in bundle: RawExtractionBundle, ownerIssues: [String: CallableOwnerIssue])
+    -> [ResolvedFunctionSignature]
+  {
     orderedFiles(bundle).flatMap { file in
-      orderedDeclarations(file).compactMap {
-        predeclare($0, in: file, ownerIssues: ownerIssues)
-      }
+      orderedDeclarations(file).compactMap { predeclare($0, in: file, ownerIssues: ownerIssues) }
     }
   }
 
@@ -29,8 +27,7 @@ struct FunctionSignatureResolver {
   }
 
   private func predeclare(
-    _ declaration: RawDeclaration, in file: RawSourceFile,
-    ownerIssues: [String: CallableOwnerIssue]
+    _ declaration: RawDeclaration, in file: RawSourceFile, ownerIssues: [String: CallableOwnerIssue]
   ) -> ResolvedFunctionSignature? {
     guard let signature = verifiableSignature(of: declaration) else { return nil }
     let declarationValid = validateDeclaration(declaration, signature: signature)
@@ -41,9 +38,9 @@ struct FunctionSignatureResolver {
     let parameters = FunctionParameterResolver(sink: sink, types: types).resolve(
       signature.parameters, refinements: refinements, genericParameters: generics,
       declarationSymbolID: declaration.symbolID)
-    guard let returnType = types.resolveType(
-      signature.returnType, span: declaration.span, genericParameters: generics,
-      from: declaration.symbolID),
+    guard
+      let returnType = types.resolveType(
+        signature.returnType, span: declaration.span, genericParameters: generics, from: declaration.symbolID),
       parameters.isComplete, let receiver = receiverParameter(for: declaration)
     else { return nil }
     return ResolvedFunctionSignature(
@@ -54,27 +51,26 @@ struct FunctionSignatureResolver {
 
   private func receiverParameter(for declaration: RawDeclaration) -> [TypedParameter]? {
     if declaration.kind == .protocolRequirement { return [] }
-    let hasReceiver = declaration.kind == .instanceMethod
-      || declaration.kind == .computedProperty
-        && declaration.callableSignature?.effects.isStatic == false
+    let hasReceiver =
+      declaration.kind == .instanceMethod
+      || declaration.kind == .computedProperty && declaration.callableSignature?.effects.isStatic == false
     guard hasReceiver else { return [] }
     guard let ownerID = declaration.parentSymbolID, let nominal = nominals.type(of: ownerID) else {
       let owner = declaration.qualifiedName.split(separator: ".").dropLast().joined(separator: ".")
       return sink.reject(
         code: "semantic.receiver.unsupported-type",
-        message: "'\(owner)' is not a verified struct or enum, so 'self' cannot be typed.",
-        span: declaration.span)
+        message: "'\(owner)' is not a verified struct or enum, so 'self' cannot be typed.", span: declaration.span)
     }
     return [
       TypedParameter(
-        externalName: nil, localName: "self", type: .nominal(symbolID: nominal.symbolID),
-        span: declaration.span)
+        externalName: nil, localName: "self", type: .nominal(symbolID: nominal.symbolID), span: declaration.span)
     ]
   }
 
   private func verifiableSignature(of declaration: RawDeclaration) -> RawCallableSignature? {
-    guard [.freeFunction, .staticMethod, .instanceMethod, .computedProperty, .protocolRequirement]
-      .contains(declaration.kind)
+    guard
+      [.freeFunction, .staticMethod, .instanceMethod, .computedProperty, .protocolRequirement].contains(
+        declaration.kind)
     else {
       return sink.reject(
         code: "semantic.declaration.unsupported-kind",
@@ -90,9 +86,7 @@ struct FunctionSignatureResolver {
     return signature
   }
 
-  private func integerRefinements(
-    in declaration: RawDeclaration
-  ) -> [String: RawTypeRefinement] {
+  private func integerRefinements(in declaration: RawDeclaration) -> [String: RawTypeRefinement] {
     declaration.annotations.compactMap(\.typeRefinement).reduce(into: [:]) {
       if $0[$1.target] == nil { $0[$1.target] = $1 }
     }
