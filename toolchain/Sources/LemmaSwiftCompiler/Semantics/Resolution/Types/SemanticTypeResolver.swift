@@ -22,43 +22,9 @@ struct SemanticTypeResolver {
     from symbolID: String? = nil,
     span: SourceSpan? = nil
   ) -> SemanticType? {
-    switch rawType.kind {
-    case .named:
-      return supportedNamedType(
-        rawType, genericParameters: genericParameters, from: symbolID, span: span)
-    case .optional:
-      guard rawType.children.count == 1,
-        let wrapped = resolveTypeIfSupported(
-          rawType.children[0], genericParameters: genericParameters, from: symbolID, span: span),
-        wrapped != .void
-      else { return nil }
-      return .optional(wrapped)
-    case .array:
-      guard rawType.children.count == 1,
-        let element = resolveTypeIfSupported(
-          rawType.children[0], genericParameters: genericParameters, from: symbolID, span: span),
-        element != .void
-      else { return nil }
-      return .sequence(element)
-    case .set:
-      guard rawType.children.count == 1,
-        let element = resolveTypeIfSupported(
-          rawType.children[0], genericParameters: genericParameters, from: symbolID, span: span),
-        isHashableModeled(element)
-      else { return nil }
-      return .set(element: element)
-    case .dictionary:
-      guard rawType.children.count == 2,
-        let key = resolveTypeIfSupported(
-          rawType.children[0], genericParameters: genericParameters, from: symbolID, span: span),
-        isHashableModeled(key),
-        let value = resolveTypeIfSupported(
-          rawType.children[1], genericParameters: genericParameters, from: symbolID, span: span),
-        value != .void
-      else { return nil }
-      return .dictionary(key: key, value: value)
-    case .tuple, .function, .unsupported:
-      return nil
+    resolveSupportedShape(rawType) {
+      supportedNamedType(
+        $0, genericParameters: genericParameters, from: symbolID, span: span)
     }
   }
 
