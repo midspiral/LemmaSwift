@@ -1,19 +1,20 @@
-// Resolves Swift source references from compiler-produced USRs. No lexical search happens here:
-// SourceKit has already selected overloads, applied shadowing, and distinguished value/type use.
+// Maps compiler-produced USRs to LemmaSwift's stable declaration IDs. No Swift lexical search
+// happens here: SourceKit has already selected overloads, applied shadowing, and distinguished
+// value/type use.
 
-enum CompilerReferencePurpose {
+enum CompilerBindingPurpose {
   case callable
   case type
   case value
 }
 
-enum CompilerNameLookup {
+enum CompilerBindingLookup {
   case declaration(RawDeclaration)
   case external(RawCompilerReference)
   case missing
 }
 
-struct CompilerNameResolver: Sendable {
+struct CompilerBindingIndex: Sendable {
   private let declarationsBySymbolID: [String: RawDeclaration]
   private let declarationsByQualifiedName: [String: [RawDeclaration]]
   private let targetSymbolIDsByUSR: [String: String]
@@ -40,9 +41,9 @@ struct CompilerNameResolver: Sendable {
 
   func lookup(
     at span: SourceSpan,
-    purpose: CompilerReferencePurpose,
+    purpose: CompilerBindingPurpose,
     writtenName: String? = nil
-  ) -> CompilerNameLookup {
+  ) -> CompilerBindingLookup {
     let candidates = references(in: span).filter { reference in
       guard let writtenName else { return true }
       return referenceLeaf(reference.name) == referenceLeaf(writtenName)
@@ -130,7 +131,7 @@ struct CompilerNameResolver: Sendable {
 
   private func preferredReference(
     in references: [RawCompilerReference],
-    purpose: CompilerReferencePurpose
+    purpose: CompilerBindingPurpose
   ) -> RawCompilerReference? {
     guard let lastPosition = references.map({ ($0.line, $0.column) }).max(by: { $0 < $1 })
     else { return nil }
@@ -141,7 +142,7 @@ struct CompilerNameResolver: Sendable {
 
   private func matches(
     _ reference: RawCompilerReference,
-    purpose: CompilerReferencePurpose
+    purpose: CompilerBindingPurpose
   ) -> Bool {
     switch purpose {
     case .callable:

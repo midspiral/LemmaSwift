@@ -15,9 +15,10 @@ extension ExpressionResolver {
     if rejectGenericMetatypeReference(callee, span: span, context: context) { return nil }
 
     let sourceName = Self.dottedName(of: callee)
-    let targetLookup = rootedInValue
-      ? CompilerNameLookup.missing
-      : declarationLookup(for: callee, purpose: .callable, context: context)
+    let targetLookup =
+      rootedInValue
+      ? CompilerBindingLookup.missing
+      : declarationBinding(for: callee, purpose: .callable, context: context)
     let resolvedTarget: RawDeclaration? = {
       guard case .declaration(let declaration) = targetLookup else { return nil }
       return declaration
@@ -180,7 +181,7 @@ extension ExpressionResolver {
   private func nominalConstructionTarget(for target: RawDeclaration) -> NominalType? {
     if let nominal = nominals.type(of: target.symbolID) { return nominal }
     guard target.kind == .initializer else { return nil }
-    guard let owner = names.nominalDeclaration(owning: target) else { return nil }
+    guard let owner = bindings.nominalDeclaration(owning: target) else { return nil }
     return nominals.type(of: owner.symbolID)
   }
 }

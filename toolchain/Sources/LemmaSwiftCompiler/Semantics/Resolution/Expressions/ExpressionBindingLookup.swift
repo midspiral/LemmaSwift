@@ -1,26 +1,28 @@
-// Plain dotted names have two consumers: qualified declaration lookup and lexical-root
-// classification. The latter must run first so a value or generic parameter cannot be re-read as
-// an unrelated module metatype.
+// Routes Swift expressions to compiler bindings and `//@` expressions to the specification
+// resolver. Lexical-root classification remains verifier policy for local values and unsupported
+// generic metatype operations; it is not a replacement for Swift declaration lookup.
 
 extension ExpressionResolver {
-  func declarationLookup(
+  func declarationBinding(
     for expression: ParsedExpression,
-    purpose: CompilerReferencePurpose,
+    purpose: CompilerBindingPurpose,
     context: ExpressionContext
-  ) -> CompilerNameLookup {
-    if names.specifications.contains(expression.span), let writtenName = Self.dottedName(of: expression) {
+  ) -> CompilerBindingLookup {
+    if bindings.specifications.contains(expression.span),
+      let writtenName = Self.dottedName(of: expression)
+    {
       let typeOnly: Bool = {
         if case .type = purpose { return true }
         return false
       }()
-      return names.specificationDeclaration(
+      return bindings.specificationDeclaration(
         named: writtenName,
         from: context.callableSymbolID,
         typeOnly: typeOnly,
         at: expression.span
-      ).map(CompilerNameLookup.declaration) ?? .missing
+      ).map(CompilerBindingLookup.declaration) ?? .missing
     }
-    return names.lookup(at: expression.span, purpose: purpose)
+    return bindings.lookup(at: expression.span, purpose: purpose)
   }
 
   /// `WordRules.attemptNumber` from nested member access; nil for anything that is not a plain

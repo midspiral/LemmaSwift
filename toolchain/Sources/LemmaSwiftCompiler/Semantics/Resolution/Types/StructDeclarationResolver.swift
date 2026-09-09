@@ -53,8 +53,10 @@ struct StructDeclarationResolver {
           declarations: declarations,
           types: types
         ).permitsStructuralConstruction(),
-        customEqualityReason: CustomWitnesses(declarations: witnesses, names: types.names)
-          .equalityIssue(for: structure)
+        customEqualityReason: CustomWitnesses(
+          declarations: witnesses, bindings: types.bindings
+        )
+        .equalityIssue(for: structure)
       )
     }
   }

@@ -109,7 +109,8 @@ extension ExpressionResolver {
       )
       return nil
     }
-    let constructionIsStructural = names.specifications.contains(span)
+    let constructionIsStructural =
+      bindings.specifications.contains(span)
       ? nominal.permitsStructuralConstruction
       : compilerSelectedInitializerIsStructural(selectedTarget, nominal: nominal)
     guard constructionIsStructural else {
@@ -182,7 +183,7 @@ extension ExpressionResolver {
   ) -> Bool {
     if target.symbolID == nominal.symbolID { return true }
     guard target.kind == .initializer,
-      let structure = names.nominalDeclaration(owning: target),
+      let structure = bindings.nominalDeclaration(owning: target),
       structure.symbolID == nominal.symbolID
     else { return false }
     let fields = nominal.fields.map {

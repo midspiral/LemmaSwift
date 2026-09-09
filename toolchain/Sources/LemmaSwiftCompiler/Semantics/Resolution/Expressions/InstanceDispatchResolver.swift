@@ -19,11 +19,12 @@ extension ExpressionResolver {
       case .nominal(let symbolID) = typedReceiver.type
     else { return nil }
     let target: RawDeclaration? = {
-      if names.specifications.contains(calleeSpan) {
-        return names.memberDeclaration(named: member, of: symbolID)
+      if bindings.specifications.contains(calleeSpan) {
+        return bindings.memberDeclaration(named: member, of: symbolID)
       }
-      guard case .declaration(let declaration) = names.lookup(
-        at: calleeSpan, purpose: .callable)
+      guard
+        case .declaration(let declaration) = bindings.lookup(
+          at: calleeSpan, purpose: .callable)
       else { return nil }
       return declaration
     }()
@@ -59,13 +60,14 @@ extension ExpressionResolver {
     else { return nil }
 
     let target: RawDeclaration? = {
-      if let specification = names.specificationDeclaration(
+      if let specification = bindings.specificationDeclaration(
         named: member, from: context.callableSymbolID, at: span)
       {
         return specification
       }
-      guard case .declaration(let declaration) = names.lookup(
-        at: span, purpose: .value, writtenName: member)
+      guard
+        case .declaration(let declaration) = bindings.lookup(
+          at: span, purpose: .value, writtenName: member)
       else { return nil }
       return declaration
     }()

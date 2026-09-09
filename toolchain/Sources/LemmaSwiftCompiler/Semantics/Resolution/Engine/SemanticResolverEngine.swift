@@ -6,7 +6,7 @@ struct SemanticResolverEngine {
   let rawBundle: RawExtractionBundle
   private let defaultModuleName: String?
   let sink: DiagnosticSink
-  private let names: CompilerNameResolver
+  private let bindings: CompilerBindingIndex
   private let signatureResolver: FunctionSignatureResolver
   private let functionResolver: FunctionResolver
   private let callables: CallableTable
@@ -21,19 +21,19 @@ struct SemanticResolverEngine {
   ) {
     let sink = DiagnosticSink()
     let nominals = NominalTable()
-    let names = CompilerNameResolver(in: rawBundle)
+    let bindings = CompilerBindingIndex(in: rawBundle)
     let types = SemanticTypeResolver(
-      sink: sink, nominals: nominals, names: names, textProfile: textProfile,
+      sink: sink, nominals: nominals, bindings: bindings, textProfile: textProfile,
       boundary: HashableBoundary(bundle: rawBundle))
     let callables = CallableTable()
     let expressions = ExpressionResolver(
       sink: sink, types: types, callables: callables, nominals: nominals,
-      names: names,
+      bindings: bindings,
       textProfile: textProfile)
     self.rawBundle = rawBundle
     self.defaultModuleName = defaultModuleName
     self.sink = sink
-    self.names = names
+    self.bindings = bindings
     self.callables = callables
     self.nominals = nominals
     self.structDeclarations = StructDeclarationResolver(types: types)
@@ -62,7 +62,8 @@ struct SemanticResolverEngine {
     // recursive container such as `[Node]` is a valid Swift value type even though neither type
     // can be completed if name lookup waits for the other's fields.
     nominals.register(
-      NominalDeclarationStubs.make(from: declarations, witnesses: witnesses, names: names))
+      NominalDeclarationStubs.make(
+        from: declarations, witnesses: witnesses, bindings: bindings))
     // Completed user-defined types are registered before signatures, because a signature may
     // name one and field access needs the finished shape.
     nominals.register(

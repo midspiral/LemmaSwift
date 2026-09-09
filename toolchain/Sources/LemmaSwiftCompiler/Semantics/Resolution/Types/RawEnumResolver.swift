@@ -20,7 +20,7 @@ struct RawEnumResolver {
   ])
 
   let sink: DiagnosticSink
-  let names: CompilerNameResolver
+  let bindings: CompilerBindingIndex
   /// A String raw type is admitted only where the profile models Swift's `==`: the synthesized
   /// initializer compares raw values, and comparing them by scalar sequence would be wrong.
   let textProfile: VerificationTextProfile
@@ -108,8 +108,9 @@ struct RawEnumResolver {
   private func standardLibraryName(
     _ name: String, from symbolID: String, span: SourceSpan
   ) -> String? {
-    guard case .external(let reference) = names.lookup(
-      at: span, purpose: .type, writtenName: name)
+    guard
+      case .external(let reference) = bindings.lookup(
+        at: span, purpose: .type, writtenName: name)
     else { return nil }
     return Self.standardLibraryNamesByUSR[reference.usr]
   }

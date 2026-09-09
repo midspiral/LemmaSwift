@@ -5,7 +5,7 @@
 struct SemanticTypeResolver {
   let sink: DiagnosticSink
   let nominals: NominalTable
-  let names: CompilerNameResolver
+  let bindings: CompilerBindingIndex
   /// Whether `String` keys hash the way Dafny compares them is a profile question — Swift
   /// hashes by canonical equivalence, which only an ASCII domain makes scalar equality.
   let textProfile: VerificationTextProfile

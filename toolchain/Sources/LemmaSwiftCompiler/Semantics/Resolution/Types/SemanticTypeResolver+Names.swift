@@ -34,16 +34,16 @@ extension SemanticTypeResolver {
       return nil
     }
     if let symbolID, let span {
-      if names.specifications.contains(span) {
-        if let specification = names.specificationDeclaration(
+      if bindings.specifications.contains(span) {
+        if let specification = bindings.specificationDeclaration(
           named: name, from: symbolID, typeOnly: true, at: span)
         {
           return nominals.type(of: specification.symbolID).map { .nominal(symbolID: $0.symbolID) }
         }
-        guard !names.specificationHasTypeTarget(named: name, from: symbolID) else { return nil }
+        guard !bindings.specificationHasTypeTarget(named: name, from: symbolID) else { return nil }
         return standardLibraryType(spelling: name)
       }
-      switch names.lookup(at: span, purpose: .type, writtenName: name) {
+      switch bindings.lookup(at: span, purpose: .type, writtenName: name) {
       case .declaration(let declaration):
         return nominals.type(of: declaration.symbolID).map { .nominal(symbolID: $0.symbolID) }
       case .external(let reference): return standardLibraryType(usr: reference.usr)
@@ -80,13 +80,13 @@ extension SemanticTypeResolver {
   }
 
   func resolveNominal(named name: String, from symbolID: String, span: SourceSpan) -> NominalType? {
-    if let target = names.specificationDeclaration(
+    if let target = bindings.specificationDeclaration(
       named: name, from: symbolID, typeOnly: true, at: span)
     {
       return nominals.type(of: target.symbolID)
     }
     guard
-      case .declaration(let target) = names.lookup(
+      case .declaration(let target) = bindings.lookup(
         at: span, purpose: .type, writtenName: name)
     else { return nil }
     return nominals.type(of: target.symbolID)

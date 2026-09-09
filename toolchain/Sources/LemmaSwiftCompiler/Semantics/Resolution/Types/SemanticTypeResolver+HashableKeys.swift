@@ -43,7 +43,7 @@ extension SemanticTypeResolver {
     guard keyVisit.inProgress.insert(symbolID).inserted else { return nil }
     defer { keyVisit.inProgress.remove(symbolID) }
     if !declaresHashable(nominal) { return "does not declare Hashable" }
-    let witnesses = CustomWitnesses(declarations: boundary.declarations, names: names)
+    let witnesses = CustomWitnesses(declarations: boundary.declarations, bindings: bindings)
     if let issue = witnesses.equalityIssue(for: nominal) ?? witnesses.hashingIssue(for: nominal) {
       return issue
     }
@@ -66,11 +66,13 @@ extension SemanticTypeResolver {
     let declared = boundary.declarations.contains { declaration in
       (declaration.symbolID == nominal.symbolID || extends(declaration, nominal))
         && (declaration.nominalSignature?.inheritedTypes.contains {
-          guard case .external(let reference) = names.lookup(
-            at: declaration.span,
-            purpose: .type,
-            writtenName: $0.name ?? $0.spelling
-          ) else { return false }
+          guard
+            case .external(let reference) = bindings.lookup(
+              at: declaration.span,
+              purpose: .type,
+              writtenName: $0.name ?? $0.spelling
+            )
+          else { return false }
           return reference.usr == "s:SH"
         } ?? false)
     }
@@ -81,7 +83,7 @@ extension SemanticTypeResolver {
 
   private func extends(_ declaration: RawDeclaration, _ nominal: RawDeclaration) -> Bool {
     guard declaration.kind == .extension,
-      case .declaration(let target) = names.lookup(
+      case .declaration(let target) = bindings.lookup(
         at: declaration.span, purpose: .type, writtenName: declaration.name)
     else { return false }
     return target.symbolID == nominal.symbolID
@@ -102,8 +104,9 @@ extension SemanticTypeResolver {
       ? [member.callableSignature?.returnType].compactMap { $0 }
       : (member.callableSignature?.parameters.map(\.type) ?? [])
     for spelling in spellings {
-      guard let type = resolveTypeIfSupported(
-        spelling, from: member.symbolID, span: member.span)
+      guard
+        let type = resolveTypeIfSupported(
+          spelling, from: member.symbolID, span: member.span)
       else {
         return "stores '\(member.name)' of the unsupported type '\(spelling.spelling)'"
       }

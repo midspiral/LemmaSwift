@@ -11,11 +11,11 @@ struct VerificationReachability {
 
   let rawBundle: RawExtractionBundle
   private let declarations: [LocatedDeclaration]
-  private let names: CompilerNameResolver
+  private let bindings: CompilerBindingIndex
 
   init(rawBundle: RawExtractionBundle) {
     self.rawBundle = rawBundle
-    self.names = CompilerNameResolver(in: rawBundle)
+    self.bindings = CompilerBindingIndex(in: rawBundle)
     self.declarations = rawBundle.files.enumerated().flatMap { fileIndex, file in
       file.declarations.enumerated().map { declarationIndex, declaration in
         LocatedDeclaration(
@@ -97,7 +97,7 @@ struct VerificationReachability {
         return
       }
       if target.kind == .initializer,
-        let ownerDeclaration = names.nominalDeclaration(owning: target),
+        let ownerDeclaration = bindings.nominalDeclaration(owning: target),
         let owner = declarations.first(where: {
           $0.declaration.symbolID == ownerDeclaration.symbolID
         })
@@ -106,7 +106,7 @@ struct VerificationReachability {
         return
       }
       if target.kind == .storedProperty,
-        let ownerDeclaration = names.nominalDeclaration(owning: target),
+        let ownerDeclaration = bindings.nominalDeclaration(owning: target),
         let owner = declarations.first(where: {
           $0.declaration.symbolID == ownerDeclaration.symbolID
         })
@@ -115,7 +115,7 @@ struct VerificationReachability {
         return
       }
       if carriesReceiver(target),
-        let ownerDeclaration = names.nominalDeclaration(owning: target),
+        let ownerDeclaration = bindings.nominalDeclaration(owning: target),
         let owner = declarations.first(where: {
           $0.declaration.symbolID == ownerDeclaration.symbolID
         })
@@ -130,7 +130,7 @@ struct VerificationReachability {
     for root in callableCandidates where root.declaration.selection == .selected {
       include(locationKey(root.fileIndex, root.declarationIndex))
       if carriesReceiver(root.declaration),
-        let ownerDeclaration = names.nominalDeclaration(owning: root.declaration),
+        let ownerDeclaration = bindings.nominalDeclaration(owning: root.declaration),
         let owner = declarations.first(where: {
           $0.declaration.symbolID == ownerDeclaration.symbolID
         })
@@ -146,20 +146,20 @@ struct VerificationReachability {
       guard let located = declaration(at: index) else { continue }
       let declaration = located.declaration
 
-      for symbolID in names.referencedSymbolIDs(in: declaration.span).sorted() {
-        if let target = names.declaration(symbolID: symbolID) { includeTarget(target) }
+      for symbolID in bindings.referencedSymbolIDs(in: declaration.span).sorted() {
+        if let target = bindings.declaration(symbolID: symbolID) { includeTarget(target) }
       }
 
       let references = VerificationReferenceCollector.references(in: declaration)
       for name in references.specificationCallableNames.sorted() {
-        if let target = names.specificationDeclaration(
+        if let target = bindings.specificationDeclaration(
           named: name, from: declaration.symbolID)
         {
           includeTarget(target)
         }
       }
       for name in references.specificationTypeNames.sorted() {
-        if let target = names.specificationDeclaration(
+        if let target = bindings.specificationDeclaration(
           named: name, from: declaration.symbolID, typeOnly: true)
         {
           includeTarget(target)

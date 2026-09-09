@@ -60,14 +60,15 @@ extension ExpressionResolver {
       case .nominal(let symbolID) = typedBase.type
     {
       let sourceTarget: RawDeclaration? = {
-        if names.specifications.contains(span) { return nil }
-        guard case .declaration(let declaration) = names.lookup(
-          at: span, purpose: .value, writtenName: member)
+        if bindings.specifications.contains(span) { return nil }
+        guard
+          case .declaration(let declaration) = bindings.lookup(
+            at: span, purpose: .value, writtenName: member)
         else { return nil }
         return declaration
       }()
-      if (names.specifications.contains(span)
-        || (sourceTarget?.kind == .storedProperty && sourceTarget?.parentSymbolID == symbolID)),
+      if bindings.specifications.contains(span)
+        || (sourceTarget?.kind == .storedProperty && sourceTarget?.parentSymbolID == symbolID),
         let field = nominals.field(member, of: symbolID)
       {
         guard types.requireExpected(field.type, expected: expected, span: span) else { return nil }
@@ -105,19 +106,20 @@ extension ExpressionResolver {
       case .nominal(let ownerID) = binding.type
     {
       let target: RawDeclaration? = {
-        if names.specifications.contains(span) {
-          return names.memberDeclaration(named: member, of: ownerID)
+        if bindings.specifications.contains(span) {
+          return bindings.memberDeclaration(named: member, of: ownerID)
         }
-        guard case .declaration(let declaration) = names.lookup(
-          at: span, purpose: .value, writtenName: member)
+        guard
+          case .declaration(let declaration) = bindings.lookup(
+            at: span, purpose: .value, writtenName: member)
         else { return nil }
         return declaration
       }()
       if let target,
-      target.parentSymbolID == ownerID,
-      case .found(let callable) = callables.lookup(target.symbolID),
-      callable.declarationKind == .computedProperty,
-      callable.hasReceiver
+        target.parentSymbolID == ownerID,
+        case .found(let callable) = callables.lookup(target.symbolID),
+        callable.declarationKind == .computedProperty,
+        callable.hasReceiver
       {
         let receiver = TypedExpression(
           kind: .identifier(receiverName), type: binding.type, span: base.span)

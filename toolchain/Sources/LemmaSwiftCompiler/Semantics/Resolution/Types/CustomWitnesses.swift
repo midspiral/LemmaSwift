@@ -22,7 +22,7 @@ struct CustomWitnesses {
   private static let enumRawTypes: Set<String> = ["Int", "UInt8", "String"]
 
   let declarations: [RawDeclaration]
-  let names: CompilerNameResolver
+  let bindings: CompilerBindingIndex
 
   /// Why the type's `==` may not be structural, or nil when nothing in the module could make
   /// it so.
@@ -48,7 +48,8 @@ struct CustomWitnesses {
   private func foreignConformance(of nominal: RawDeclaration) -> String? {
     let allowed =
       Self.markerConformances.union(nominal.kind == .enumeration ? Self.enumRawTypes : [])
-    for clause in declarations where clause.symbolID == nominal.symbolID || extends(clause, nominal) {
+    for clause in declarations where clause.symbolID == nominal.symbolID || extends(clause, nominal)
+    {
       for inherited in clause.nominalSignature?.inheritedTypes ?? [] {
         let spelling = inherited.name ?? inherited.spelling
         let bare = spelling.hasPrefix("Swift.") ? String(spelling.dropFirst(6)) : spelling
@@ -84,8 +85,9 @@ struct CustomWitnesses {
   /// nominal — or is nothing local at all, which fails closed.
   private func extends(_ declaration: RawDeclaration, _ nominal: RawDeclaration) -> Bool {
     guard declaration.kind == .extension else { return false }
-    guard let target = resolvedType(
-      named: declaration.name, from: declaration.symbolID, span: declaration.span)
+    guard
+      let target = resolvedType(
+        named: declaration.name, from: declaration.symbolID, span: declaration.span)
     else {
       return true
     }
@@ -102,11 +104,11 @@ struct CustomWitnesses {
     var location = span
     for _ in 0..<8 {
       let target: RawDeclaration?
-      if let specification = names.specificationDeclaration(
+      if let specification = bindings.specificationDeclaration(
         named: name, from: symbolID, typeOnly: true, at: location)
       {
         target = specification
-      } else if case .declaration(let compilerTarget) = names.lookup(
+      } else if case .declaration(let compilerTarget) = bindings.lookup(
         at: location, purpose: .type, writtenName: name)
       {
         target = compilerTarget

@@ -56,8 +56,9 @@ extension ExpressionResolver {
     context: ExpressionContext
   ) -> TypedExpression?? {
     let expression = ParsedExpression.member(base, member, span)
-    guard case .declaration(let target) = declarationLookup(
-      for: expression, purpose: .value, context: context),
+    guard
+      case .declaration(let target) = declarationBinding(
+        for: expression, purpose: .value, context: context),
       target.kind == .enumCase,
       let ownerID = target.parentSymbolID,
       let nominal = nominals.type(of: ownerID), nominal.isEnumeration

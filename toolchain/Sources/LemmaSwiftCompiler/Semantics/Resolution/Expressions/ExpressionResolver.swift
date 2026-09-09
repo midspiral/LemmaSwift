@@ -7,7 +7,7 @@ struct ExpressionResolver {
   let types: SemanticTypeResolver
   let callables: CallableTable
   let nominals: NominalTable
-  let names: CompilerNameResolver
+  let bindings: CompilerBindingIndex
   /// The text model every string rule answers to: which literals are admitted, and whether
   /// `==`, `.count`, and the affix queries mean in Dafny what they mean in Swift.
   let textProfile: VerificationTextProfile

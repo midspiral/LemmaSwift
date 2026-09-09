@@ -5,13 +5,13 @@ extension ExpressionResolver {
   func isStandardIntegerMetatype(
     _ name: String, span: SourceSpan, context: ExpressionContext
   ) -> Bool {
-    if names.specifications.contains(span) {
+    if bindings.specifications.contains(span) {
       guard ["Int", "Swift.Int", "UInt8", "Swift.UInt8"].contains(name) else { return false }
-      return names.specificationDeclaration(
+      return bindings.specificationDeclaration(
         named: name, from: context.callableSymbolID, typeOnly: true, at: span) == nil
     }
     guard
-      case .external(let reference) = names.lookup(
+      case .external(let reference) = bindings.lookup(
         at: span, purpose: .type, writtenName: name)
     else { return false }
     return ["s:Si", "s:s5UInt8V"].contains(reference.usr)

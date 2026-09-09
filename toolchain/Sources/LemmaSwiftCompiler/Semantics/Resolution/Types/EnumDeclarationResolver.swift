@@ -5,14 +5,14 @@ struct EnumDeclarationResolver {
   private let sink: DiagnosticSink
   private let caseDeclarations: EnumCaseDeclarationResolver
   private let rawEnums: RawEnumResolver
-  private let names: CompilerNameResolver
+  private let bindings: CompilerBindingIndex
 
   init(sink: DiagnosticSink, types: SemanticTypeResolver) {
     self.sink = sink
     self.caseDeclarations = EnumCaseDeclarationResolver(sink: sink, types: types)
     self.rawEnums = RawEnumResolver(
-      sink: sink, names: types.names, textProfile: types.textProfile)
-    self.names = types.names
+      sink: sink, bindings: types.bindings, textProfile: types.textProfile)
+    self.bindings = types.bindings
   }
 
   func resolve(in declarations: [RawDeclaration], witnesses: [RawDeclaration]) -> [NominalType] {
@@ -81,7 +81,7 @@ struct EnumDeclarationResolver {
           span: enumeration.span,
           isComplete: true,
           permitsStructuralConstruction: false,
-          customEqualityReason: CustomWitnesses(declarations: witnesses, names: names)
+          customEqualityReason: CustomWitnesses(declarations: witnesses, bindings: bindings)
             .equalityIssue(for: enumeration)
         )
       )

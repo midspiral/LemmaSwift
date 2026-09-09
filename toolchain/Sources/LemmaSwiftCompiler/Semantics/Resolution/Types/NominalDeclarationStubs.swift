@@ -4,7 +4,7 @@
 enum NominalDeclarationStubs {
   static func make(
     from declarations: [RawDeclaration], witnesses: [RawDeclaration],
-    names: CompilerNameResolver
+    bindings: CompilerBindingIndex
   ) -> [NominalType] {
     declarations.filter { $0.kind == .structure || $0.kind == .enumeration }.map { nominal in
       NominalType(
@@ -16,7 +16,7 @@ enum NominalDeclarationStubs {
         span: nominal.span,
         isComplete: false,
         permitsStructuralConstruction: false,
-        customEqualityReason: CustomWitnesses(declarations: witnesses, names: names)
+        customEqualityReason: CustomWitnesses(declarations: witnesses, bindings: bindings)
           .equalityIssue(for: nominal)
       )
     }
