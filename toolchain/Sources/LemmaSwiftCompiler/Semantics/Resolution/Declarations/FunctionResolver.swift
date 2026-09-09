@@ -2,6 +2,16 @@
 // resolve its statements, then resolve the contract against the same parameter scope.
 // It also defines the lexical scope both of those passes read and extend.
 
+struct ResolvedFunctionSignature: Sendable {
+  let file: RawSourceFile
+  let declaration: RawDeclaration
+  let genericParameters: [String]
+  let parameters: [TypedParameter]
+  let returnType: SemanticType
+  let returnIntegerType: IntegerVerificationType?
+  let integerRefinements: [String: RawTypeRefinement]
+}
+
 struct FunctionResolver {
   let sink: DiagnosticSink
   let statements: StatementResolver

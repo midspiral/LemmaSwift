@@ -7,3 +7,24 @@
 public protocol SourceFrontend: Sendable {
   func parse(source: String, sourcePath: String, moduleName: String?) -> RawSourceFile
 }
+
+/// The absolute path lets a compiler provider read the file; the logical path keeps Raw IR
+/// reproducible across workspaces.
+public struct CompilerBindingSource: Equatable, Sendable {
+  public let absolutePath: String
+  public let logicalPath: String
+  public let moduleName: String?
+
+  public init(absolutePath: String, logicalPath: String, moduleName: String?) {
+    self.absolutePath = absolutePath
+    self.logicalPath = logicalPath
+    self.moduleName = moduleName
+  }
+}
+
+public protocol CompilerBindingProvider: Sendable {
+  func bind(
+    _ bundle: RawExtractionBundle,
+    sources: [CompilerBindingSource]
+  ) throws -> RawExtractionBundle
+}

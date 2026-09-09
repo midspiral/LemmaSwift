@@ -20,7 +20,7 @@ func bindsACallToTheCompilerSelectedOverload() throws {
     bound.compilerBindings?.references.first {
       $0.name.hasPrefix("select(") && $0.line == 5
     })
-  let target = bound.compilerBindings?.targetSymbolIDsByUSR[call.usr]
+  let target = call.targetSymbolID
 
   #expect(overloads.count == 2)
   #expect(target == overloads[1].symbolID)
@@ -45,7 +45,7 @@ func mapsASynthesizedMemberwiseConstructorToItsNominalDeclaration() throws {
       $0.kind.contains(".function.constructor") && $0.line == 6
     })
 
-  #expect(bound.compilerBindings?.targetSymbolIDsByUSR[constructor.usr] == pair.symbolID)
+  #expect(constructor.targetSymbolID == pair.symbolID)
 }
 
 @Test
@@ -64,8 +64,8 @@ func bindsAFunctionValuedStaticPropertyReference() throws {
     "\(bound.compilerBindings?.references ?? [])")
 
   #expect(
-    bound.compilerBindings?.targetSymbolIDsByUSR[reference.usr] == property.symbolID,
-    "\(bound.compilerBindings?.targetSymbolIDsByUSR ?? [:])")
+    reference.targetSymbolID == property.symbolID,
+    "\(bound.compilerBindings?.references ?? [])")
 }
 
 @Test
@@ -87,10 +87,10 @@ func bindsANestedFunctionValuedStaticPropertyReference() throws {
     "\(bound.compilerBindings?.references ?? [])")
 
   #expect(
-    bound.compilerBindings?.targetSymbolIDsByUSR[reference.usr] == property.symbolID,
+    reference.targetSymbolID == property.symbolID,
     Comment(
-      rawValue: "declarations: \(bound.declarations); targets: "
-        + "\(bound.compilerBindings?.targetSymbolIDsByUSR ?? [:])"))
+      rawValue: "declarations: \(bound.declarations); references: "
+        + "\(bound.compilerBindings?.references ?? [])"))
 }
 
 @Test
@@ -111,7 +111,7 @@ func bindsANestedPropertyDespiteASameNamedTopLevelType() throws {
   let reference = try #require(
     bound.compilerBindings?.references.first { $0.name == "identity" && $0.line == 6 })
 
-  #expect(bound.compilerBindings?.targetSymbolIDsByUSR[reference.usr] == property.symbolID)
+  #expect(reference.targetSymbolID == property.symbolID)
 }
 
 @Test
@@ -144,8 +144,7 @@ func semanticResolutionKeepsACompilerBoundFunctionPropertyOutOfCallableLookup() 
     resolution.diagnostics.contains { $0.code == "semantic.call.unverified-lexical-target" },
     Comment(
       rawValue: "\(resolution.diagnostics); references: "
-        + "\(bound.compilerBindings?.references ?? []); targets: "
-        + "\(bound.compilerBindings?.targetSymbolIDsByUSR ?? [:])"))
+        + "\(bound.compilerBindings?.references ?? [])"))
 }
 
 private func bind(_ source: String) throws -> RawSourceFile {

@@ -1,6 +1,5 @@
-// Maps compiler-produced USRs to LemmaSwift's stable declaration IDs. No Swift lexical search
-// happens here: SourceKit has already selected overloads, applied shadowing, and distinguished
-// value/type use.
+// Reads compiler-selected references by source location. No Swift lexical search happens here:
+// SourceKit has already selected overloads, applied shadowing, and distinguished value/type use.
 
 enum CompilerBindingPurpose {
   case callable
@@ -17,7 +16,6 @@ enum CompilerBindingLookup {
 struct CompilerBindingIndex: Sendable {
   private let declarationsBySymbolID: [String: RawDeclaration]
   private let declarationsByQualifiedName: [String: [RawDeclaration]]
-  private let targetSymbolIDsByUSR: [String: String]
   private let referencesByFile: [String: [RawCompilerReference]]
   let specifications: SpecificationNameResolver
 
@@ -26,9 +24,6 @@ struct CompilerBindingIndex: Sendable {
     declarationsBySymbolID = Dictionary(
       declarations.map { ($0.symbolID, $0) }, uniquingKeysWith: { first, _ in first })
     declarationsByQualifiedName = Dictionary(grouping: declarations, by: \.qualifiedName)
-    targetSymbolIDsByUSR = bundle.files.reduce(into: [:]) { result, file in
-      result.merge(file.compilerBindings?.targetSymbolIDsByUSR ?? [:]) { first, _ in first }
-    }
     referencesByFile = bundle.files.reduce(into: [:]) { result, file in
       let references = file.compilerBindings?.references ?? []
       result[file.sourcePath, default: []] += references
@@ -51,7 +46,7 @@ struct CompilerBindingIndex: Sendable {
     guard let reference = preferredReference(in: candidates, purpose: purpose) else {
       return .missing
     }
-    guard let symbolID = targetSymbolIDsByUSR[reference.usr],
+    guard let symbolID = reference.targetSymbolID,
       let declaration = declarationsBySymbolID[symbolID]
     else {
       // Synthesized conformances such as RawRepresentable may expose a constructor USR whose
@@ -122,7 +117,7 @@ struct CompilerBindingIndex: Sendable {
   }
 
   func referencedSymbolIDs(in span: SourceSpan) -> Set<String> {
-    Set(references(in: span).compactMap { targetSymbolIDsByUSR[$0.usr] })
+    Set(references(in: span).compactMap(\.targetSymbolID))
   }
 
   private func references(in span: SourceSpan) -> [RawCompilerReference] {
@@ -137,7 +132,7 @@ struct CompilerBindingIndex: Sendable {
     else { return nil }
     let terminal = references.filter { ($0.line, $0.column) == lastPosition }
     let matching = terminal.filter { matches($0, purpose: purpose) }
-    return matching.first { targetSymbolIDsByUSR[$0.usr] != nil } ?? matching.first
+    return matching.first { $0.targetSymbolID != nil } ?? matching.first
   }
 
   private func matches(
@@ -162,7 +157,7 @@ struct CompilerBindingIndex: Sendable {
   ) -> RawDeclaration? {
     candidates.lazy
       .filter { ($0.line, $0.column) == (reference.line, reference.column) }
-      .compactMap { targetSymbolIDsByUSR[$0.usr] }
+      .compactMap(\.targetSymbolID)
       .compactMap { declarationsBySymbolID[$0] }
       .first { $0.kind == .structure || $0.kind == .enumeration }
   }

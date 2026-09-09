@@ -1,10 +1,6 @@
 import LemmaSwiftCompiler
 
 func fixtureCompilerBindings(_ declarations: [RawDeclaration]) -> RawCompilerBindings {
-  let targets = Dictionary(
-    uniqueKeysWithValues: declarations.map {
-      (fixtureUSR($0.symbolID), $0.symbolID)
-    })
   var references: [RawCompilerReference] = []
   for declaration in declarations {
     if let signature = declaration.callableSignature {
@@ -17,7 +13,7 @@ func fixtureCompilerBindings(_ declarations: [RawDeclaration]) -> RawCompilerBin
       collectStatement(statement, declarations: declarations, into: &references)
     }
   }
-  return RawCompilerBindings(targetSymbolIDsByUSR: targets, references: references)
+  return RawCompilerBindings(references: references)
 }
 
 private func collectType(
@@ -102,7 +98,8 @@ private func collectExpression(
     {
       references.append(
         reference(
-          usr: fixtureUSR(target.symbolID), name: target.name, kind: "ref.function.free",
+          usr: fixtureUSR(target.symbolID), targetSymbolID: target.symbolID,
+          name: target.name, kind: "ref.function.free",
           at: callee.span))
     }
     collectExpression(callee, declarations: declarations, into: &references)
@@ -174,9 +171,10 @@ private func standardLibraryUSR(_ name: String) -> String? {
 }
 
 private func reference(
-  usr: String, name: String, kind: String, at span: SourceSpan
+  usr: String, targetSymbolID: String? = nil, name: String, kind: String, at span: SourceSpan
 ) -> RawCompilerReference {
   RawCompilerReference(
-    usr: usr, name: name, kind: "source.lang.swift.\(kind)",
+    usr: usr, targetSymbolID: targetSymbolID,
+    name: name, kind: "source.lang.swift.\(kind)",
     line: span.start.line, column: span.start.column)
 }
