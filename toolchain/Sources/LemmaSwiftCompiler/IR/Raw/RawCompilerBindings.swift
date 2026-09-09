@@ -7,13 +7,48 @@ public struct RawCompilerBindings: Codable, Equatable, Sendable {
   /// USRs may point at their nominal declaration because no Raw initializer exists for them.
   public let targetSymbolIDsByUSR: [String: String]
   public let references: [RawCompilerReference]
+  /// Types produced by SourceKit after Swift has type-checked each source expression and
+  /// variable declaration. These are compiler facts, not types inferred by LemmaSwift.
+  public let types: [RawCompilerType]
 
   public init(
     targetSymbolIDsByUSR: [String: String],
-    references: [RawCompilerReference]
+    references: [RawCompilerReference],
+    types: [RawCompilerType] = []
   ) {
     self.targetSymbolIDsByUSR = targetSymbolIDsByUSR
     self.references = references
+    self.types = types
+  }
+}
+
+/// One type-checker result, located by the same zero-based UTF-8 offsets SwiftSyntax records.
+/// `spelling` is SourceKit's fully-qualified printed type; LemmaSwift may map it into its
+/// verification subset, but must not reinterpret it as a different Swift type.
+public struct RawCompilerType: Codable, Equatable, Sendable {
+  public enum Role: String, Codable, Equatable, Sendable {
+    case expression
+    case variable
+  }
+
+  public let role: Role
+  public let spelling: String
+  public let utf8Offset: Int
+  public let utf8Length: Int
+  public let isExplicit: Bool?
+
+  public init(
+    role: Role,
+    spelling: String,
+    utf8Offset: Int,
+    utf8Length: Int,
+    isExplicit: Bool? = nil
+  ) {
+    self.role = role
+    self.spelling = spelling
+    self.utf8Offset = utf8Offset
+    self.utf8Length = utf8Length
+    self.isExplicit = isExplicit
   }
 }
 

@@ -1,8 +1,5 @@
-import Foundation
 import LemmaSwiftCompiler
 import SourceKittenFramework
-
-private let sourceKitRequestLock = NSLock()
 
 public struct SourceKitCompilerBindingProvider: CompilerBindingProvider {
   public init() {}
@@ -13,17 +10,19 @@ public struct SourceKitCompilerBindingProvider: CompilerBindingProvider {
   ) throws -> RawExtractionBundle {
     let rawByPath = Dictionary(uniqueKeysWithValues: bundle.files.map { ($0.sourcePath, $0) })
     var entitiesByPath: [String: [SourceKitIndexEntity]] = [:]
+    var typesByPath: [String: [RawCompilerType]] = [:]
 
     for group in Dictionary(grouping: sources, by: \.moduleName).values {
       let arguments = compilerArguments(for: group)
       for source in group {
         let response: [String: SourceKitRepresentable]
         do {
-          sourceKitRequestLock.lock()
-          defer { sourceKitRequestLock.unlock() }
-          response = try Request.index(file: source.absolutePath, arguments: arguments).send()
+          response = try SourceKitRequestGate.send(
+            .index(file: source.absolutePath, arguments: arguments))
+          typesByPath[source.logicalPath] = try SourceKitTypeCollector.collect(
+            file: source.absolutePath, arguments: arguments)
         } catch {
-          throw SourceKitBindingError.indexFailed(path: source.absolutePath, reason: "\(error)")
+          throw SourceKitBindingError.analysisFailed(path: source.absolutePath, reason: "\(error)")
         }
         entitiesByPath[source.logicalPath] = SourceKitIndexEntityReader.entities(in: response)
       }
@@ -59,7 +58,8 @@ public struct SourceKitCompilerBindingProvider: CompilerBindingProvider {
         declarations: raw.declarations,
         compilerBindings: RawCompilerBindings(
           targetSymbolIDsByUSR: targetsByUSR,
-          references: references
+          references: references,
+          types: typesByPath[raw.sourcePath, default: []].sorted(by: typePrecedes)
         ),
         diagnostics: raw.diagnostics
       )
@@ -120,16 +120,21 @@ public struct SourceKitCompilerBindingProvider: CompilerBindingProvider {
     (left.line, left.column, left.kind, left.usr)
       < (right.line, right.column, right.kind, right.usr)
   }
+
+  private func typePrecedes(_ left: RawCompilerType, _ right: RawCompilerType) -> Bool {
+    (left.utf8Offset, left.utf8Length, left.role.rawValue, left.spelling)
+      < (right.utf8Offset, right.utf8Length, right.role.rawValue, right.spelling)
+  }
 }
 
 public enum SourceKitBindingError: Error, CustomStringConvertible {
-  case indexFailed(path: String, reason: String)
+  case analysisFailed(path: String, reason: String)
   case missingRawSource(String)
 
   public var description: String {
     switch self {
-    case .indexFailed(let path, let reason):
-      "SourceKit could not index '\(path)': \(reason)"
+    case .analysisFailed(let path, let reason):
+      "SourceKit could not analyze '\(path)': \(reason)"
     case .missingRawSource(let path):
       "SourceKit binding input '\(path)' has no matching Raw source file."
     }
