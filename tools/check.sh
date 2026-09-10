@@ -13,3 +13,5 @@ done
 swift build --package-path "$tools_dir"
 bin_dir="$(swift build --package-path "$tools_dir" --show-bin-path)"
 LEMMASWIFT="$bin_dir/lemmaswift" "$tools_dir/test-fixtures.sh"
+LEMMASWIFT="$bin_dir/lemmaswift" "$tools_dir/test-verification.sh"
+LEMMASWIFT="$bin_dir/lemmaswift" "$tools_dir/test-pairs.sh"

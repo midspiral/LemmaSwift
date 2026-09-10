@@ -2,15 +2,10 @@ import Foundation
 
 public enum CompilerBindings {
   public static func load(sourcePath: String, moduleName: String) throws -> BindingReport {
-    let source = URL(fileURLWithPath: sourcePath).standardizedFileURL.path
-    var isDirectory: ObjCBool = false
-    guard FileManager.default.fileExists(atPath: source, isDirectory: &isDirectory),
-      !isDirectory.boolValue else {
-      throw CompilerBindingError.sourceNotFound(source)
-    }
+    try CompilerSession(sourcePath: sourcePath, moduleName: moduleName).report
+  }
 
-    let arguments = try SwiftCompiler.arguments(sourcePath: source, moduleName: moduleName)
-    try SwiftCompiler.typecheck(arguments: arguments)
+  static func collect(source: String, moduleName: String, arguments: [String]) throws -> BindingReport {
     do {
       let entities = try SourceKitBridge.entities(sourcePath: source, arguments: arguments)
       let types = try SourceKitBridge.types(sourcePath: source, arguments: arguments)

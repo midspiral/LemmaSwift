@@ -89,8 +89,8 @@ expect_failure "empty module" "--module cannot be empty" bindings "$source_path"
 expect_failure "missing module value" "optional --module" bindings "$source_path" --module
 expect_failure "option as module" "requires a module name" bindings "$source_path" --module --help
 expect_failure "extra source" "optional --module" bindings "$source_path" "$source_path"
-expect_failure "unknown command" "unknown command" check
+expect_failure "unknown command" "unknown command" unsupported-command
 
 run_cli --help | grep -Fq "Usage:" || fail "help is missing"
-run_cli --version | grep -Fq "0.1.0-flat-spike" || fail "version is missing"
+run_cli --version | grep -Fq "0.1.0-flat-tools" || fail "version is missing"
 echo "Fixture bindings passed."

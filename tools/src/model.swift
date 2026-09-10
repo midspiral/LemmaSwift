@@ -49,3 +49,11 @@ public enum CompilerTypeFactKind: String, Codable, Sendable {
   case expression
   case variable
 }
+
+public struct CompilerSymbol: Codable, Equatable, Sendable {
+  public let usr: String
+  public let name: String
+  public let type: String
+  public let kind: String
+  public let declarationOffset: Int?
+}

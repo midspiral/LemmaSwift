@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+tools_dir="$(cd "$(dirname "$0")" && pwd)"
+command -v dafny >/dev/null || { echo "ERROR: verification fixtures require Dafny" >&2; exit 1; }
+if [[ -n "${LEMMASWIFT:-}" ]]; then
+  cli=("$LEMMASWIFT")
+else
+  cli=(swift run --package-path "$tools_dir" --quiet lemmaswift)
+fi
+test_dir="$(mktemp -d "${TMPDIR:-/tmp}/lemmaswift-verification.XXXXXX")"
+trap 'rm -r "$test_dir"' EXIT
+
+fail() {
+  echo "ERROR: $1" >&2
+  exit 1
+}
+
+verified() {
+  local fixture="$1"
+  if ! "${cli[@]}" check "$tools_dir/fixtures/$fixture.swift" >"$test_dir/stdout" 2>"$test_dir/stderr"; then
+    sed -n '1,100p' "$test_dir/stderr" >&2
+    fail "$fixture did not verify"
+  fi
+  grep -Fq "0 errors" "$test_dir/stdout" || fail "$fixture did not report successful proof"
+}
+
+rejected() {
+  local fixture="$1" diagnostic="$2"
+  if "${cli[@]}" check "$tools_dir/fixtures/$fixture.swift" --output "$test_dir/rejected.dfy" \
+    >"$test_dir/stdout" 2>"$test_dir/stderr"; then
+    fail "$fixture unexpectedly verified"
+  fi
+  [[ ! -e "$test_dir/rejected.dfy" ]] || fail "$fixture published an unverified artifact"
+  [[ ! -s "$test_dir/stdout" ]] || fail "$fixture published partial success output"
+  if ! grep -Fiq "$diagnostic" "$test_dir/stderr"; then
+    sed -n '1,100p' "$test_dir/stderr" >&2
+    fail "$fixture failed for an unexpected reason (expected $diagnostic)"
+  fi
+}
+
+verified contracts
+verified generic-collections
+verified generic-forwarding
+verified generic-name-shadowing
+verified escaped-generic-names
+verified short-circuit
+verified shadowing
+verified int-min
+
+rejected bad-postcondition postcondition
+rejected overflow assertion
+rejected bounds-failure assertion
+rejected precondition-failure precondition
+rejected ignored-value "Unsupported expression statement"
+rejected invalid-spec "invalid Swift syntax"
+rejected orphan-spec "orphan specification"
+rejected division-unsupported "No verification model for operator"
+rejected unsupported-string "type"
+rejected reserved-escaped-parameter "result is reserved"
+rejected reserved-escaped-local "reserved for postconditions"
+
+# Emission is reproducible even though each compiler session uses a fresh file.
+"${cli[@]}" gen "$tools_dir/fixtures/contracts.swift" >"$test_dir/first.dfy"
+"${cli[@]}" gen "$tools_dir/fixtures/contracts.swift" >"$test_dir/second.dfy"
+cmp -s "$test_dir/first.dfy" "$test_dir/second.dfy" || fail "Dafny output is nondeterministic"
+dafny verify --verification-time-limit 30 "$test_dir/first.dfy" >"$test_dir/direct-proof"
+grep -Fq "0 errors" "$test_dir/direct-proof" || fail "standalone generated Dafny failed"
+
+# Successful check publishes an artifact; an existing proof file is preserved.
+"${cli[@]}" check "$tools_dir/fixtures/contracts.swift" --output "$test_dir/checked.dfy" >"$test_dir/stdout"
+cmp -s "$test_dir/first.dfy" "$test_dir/checked.dfy" || fail "checked artifact differs from gen"
+cp "$tools_dir/fixtures/contracts.swift" "$test_dir/existing.dfy"
+for action in gen check; do
+  if "${cli[@]}" "$action" "$tools_dir/fixtures/contracts.swift" --output "$test_dir/existing.dfy" \
+    >"$test_dir/stdout" 2>"$test_dir/stderr"; then
+    fail "existing proof file was overwritten"
+  fi
+  [[ ! -s "$test_dir/stdout" ]] || fail "$action published partial success output"
+  grep -Fq "Output already exists" "$test_dir/stderr" || fail "overwrite protection lost its diagnostic"
+done
+cmp -s "$tools_dir/fixtures/contracts.swift" "$test_dir/existing.dfy" || fail "proof additions were lost"
+
+echo "Verification fixtures passed: 8 positive, 11 negative, reproducible emission and proof-file preservation."

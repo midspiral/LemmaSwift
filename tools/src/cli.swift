@@ -18,6 +18,8 @@ enum LemmaSwiftCLI {
     }
 
     switch command {
+    case "extract", "gen", "check":
+      try runTranslation(command: command, arguments: Array(arguments.dropFirst()))
     case "bindings":
       let input = try BindingArguments(Array(arguments.dropFirst()))
       let report = try CompilerBindings.load(
@@ -29,7 +31,7 @@ enum LemmaSwiftCLI {
       FileHandle.standardOutput.write(try encoder.encode(report))
       FileHandle.standardOutput.write(Data("\n".utf8))
     case "version", "--version":
-      print("lemmaswift 0.1.0-flat-spike")
+      print("lemmaswift 0.1.0-flat-tools")
     case "help", "--help", "-h":
       print(usage)
     default:
@@ -44,10 +46,12 @@ enum LemmaSwiftCLI {
   private static let usage = """
     Usage:
       lemmaswift bindings <source.swift> [--module <name>]
+      lemmaswift extract <source.swift>
+      lemmaswift gen <source.swift> [--output <generated.dfy>]
+      lemmaswift check <source.swift> [--output <generated.dfy>]
       lemmaswift version
 
-    `bindings` asks the Swift compiler which declarations and types source
-    occurrences denote. It does not perform Dafny verification yet.
+    `check` translates selected functions and verifies their contracts with Dafny.
     """
 }
 

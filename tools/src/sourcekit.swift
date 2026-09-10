@@ -1,5 +1,4 @@
 import Foundation
-import SourceKittenFramework
 
 struct IndexedEntity: Sendable {
   enum Role: Sendable {
@@ -17,11 +16,13 @@ struct IndexedEntity: Sendable {
 
 enum SourceKitBridge {
   static func entities(sourcePath: String, arguments: [String]) throws -> [IndexedEntity] {
-    let response = try Request.index(file: sourcePath, arguments: arguments).send()
-    guard let roots = response["key.entities"] as? [SourceKitRepresentable] else {
+    let response = try SourceKitRequest.send(
+      "source.request.indexsource", strings: ["key.sourcefile": sourcePath],
+      arrays: ["key.compilerargs": arguments])
+    guard let roots = response["key.entities"] as? [[String: Any]] else {
       return []
     }
-    return roots.compactMap(dictionary).flatMap(flatten)
+    return roots.flatMap(flatten)
   }
 
   static func types(sourcePath: String, arguments: [String]) throws -> [CompilerTypeFact] {
@@ -44,33 +45,27 @@ enum SourceKitBridge {
     resultKey: String,
     sourcePath: String,
     arguments: [String]
-  ) throws -> [[String: SourceKitRepresentable]] {
-    let response = try Request.customRequest(
-      request: [
-        "key.request": UID(request),
-        "key.sourcefile": sourcePath,
-        "key.compilerargs": arguments,
-        "key.expectedtypes": [String](),
-        "key.fully_qualified": Int64(1),
-      ] as SourceKitObject
-    ).send()
-    return (response[resultKey] as? [SourceKitRepresentable] ?? []).compactMap(dictionary)
+  ) throws -> [[String: Any]] {
+    let response = try SourceKitRequest.send(request,
+      strings: ["key.sourcefile": sourcePath],
+      integers: ["key.fully_qualified": 1],
+      arrays: ["key.compilerargs": arguments, "key.expectedtypes": []])
+    return response[resultKey] as? [[String: Any]] ?? []
   }
 
-  private static func flatten(_ item: [String: SourceKitRepresentable]) -> [IndexedEntity] {
+  private static func flatten(_ item: [String: Any]) -> [IndexedEntity] {
     let current = entity(item).map { [$0] } ?? []
-    let children = (item["key.entities"] as? [SourceKitRepresentable] ?? [])
-      .compactMap(dictionary)
+    let children = (item["key.entities"] as? [[String: Any]] ?? [])
       .flatMap(flatten)
     return current + children
   }
 
-  private static func entity(_ item: [String: SourceKitRepresentable]) -> IndexedEntity? {
+  private static func entity(_ item: [String: Any]) -> IndexedEntity? {
     guard
       let usr = item["key.usr"] as? String,
       let kind = item["key.kind"] as? String,
-      let line = item["key.line"] as? Int64,
-      let column = item["key.column"] as? Int64,
+      let line = item["key.line"] as? Int,
+      let column = item["key.column"] as? Int,
       let role = role(kind)
     else { return nil }
 
@@ -91,13 +86,13 @@ enum SourceKitBridge {
   }
 
   private static func typeFact(
-    _ item: [String: SourceKitRepresentable],
+    _ item: [String: Any],
     kind: CompilerTypeFactKind
   ) -> CompilerTypeFact? {
     let prefix = kind == .expression ? "key.expression" : "key.variable"
     guard
-      let offset = item["\(prefix)_offset"] as? Int64,
-      let length = item["\(prefix)_length"] as? Int64,
+      let offset = item["\(prefix)_offset"] as? Int,
+      let length = item["\(prefix)_length"] as? Int,
       let type = item["\(prefix)_type"] as? String
     else { return nil }
     return CompilerTypeFact(
@@ -108,9 +103,4 @@ enum SourceKitBridge {
     )
   }
 
-  private static func dictionary(
-    _ value: SourceKitRepresentable
-  ) -> [String: SourceKitRepresentable]? {
-    value as? [String: SourceKitRepresentable]
-  }
 }
