@@ -5,21 +5,39 @@ extension ExpressionTranslator {
     implicitReturn: Bool = false) throws -> [VerificationStatement] {
     var output: [VerificationStatement] = []
     for item in items {
+      if let proofs {
+        for annotation in proofs.source.annotations.statement(item) {
+          let value = try proofs.value(annotation, translator: self)
+          output.append(annotation.kind == "assert" ? .asserted(value) : .assumed(value))
+        }
+      }
       if let declaration = item.item.as(VariableDeclSyntax.self) {
         guard declaration.attributes.isEmpty, declaration.modifiers.isEmpty, declaration.bindings.count == 1,
           let binding = declaration.bindings.first, binding.accessorBlock == nil,
           let pattern = binding.pattern.as(IdentifierPatternSyntax.self), let initializer = binding.initializer else {
           throw TranslationError("Only initialized single local bindings are supported")
         }
-        guard try swiftIdentifier(pattern.identifier) != "result" else {
-          throw TranslationError("'result' is reserved for postconditions")
-        }
         let value = try expression(initializer.value)
         let symbol = try session.symbol(at: pattern.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
         let type = try verificationType(symbol.type, generics: generics)
         guard value.type == type else { throw TranslationError("Compiler binding type does not match initializer") }
         variables[symbol.usr] = type
-        output.append(.bind(symbol.usr, type, value))
+        if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, value)) }
+        else { output.append(.bind(symbol.usr, type, value)) }
+      } else if let loop = item.item.as(WhileStmtSyntax.self) {
+        output.append(try whileStatement(loop, resultType: resultType))
+      } else if let guarded = item.item.as(GuardStmtSyntax.self) {
+        guard guarded.conditions.count == 1, let condition = guarded.conditions.first?.condition.as(ExprSyntax.self) else {
+          throw TranslationError("Only Boolean guard conditions are supported")
+        }
+        let test = try expression(condition)
+        guard test.type == .bool else { throw TranslationError("Guard condition must be Bool") }
+        var branch = self
+        output.append(.branch(test, [], try branch.statements(guarded.body.statements, resultType: resultType)))
+      } else if let statement = item.item.as(BreakStmtSyntax.self), statement.label == nil {
+        output.append(.broken)
+      } else if let statement = item.item.as(ContinueStmtSyntax.self), statement.label == nil {
+        output.append(.continued)
       } else if let returned = item.item.as(ReturnStmtSyntax.self), let value = returned.expression {
         let expression = try expression(value)
         guard expression.type == resultType else { throw TranslationError("Return type does not match compiler signature") }
@@ -43,6 +61,19 @@ extension ExpressionTranslator {
       }
     }
     return output
+  }
+
+  private func whileStatement(_ syntax: WhileStmtSyntax, resultType: VerificationType) throws -> VerificationStatement {
+    guard syntax.conditions.count == 1, let condition = syntax.conditions.first?.condition.as(ExprSyntax.self) else {
+      throw TranslationError("Only Boolean while conditions are supported")
+    }
+    let test = try expression(condition)
+    guard test.type == .bool else { throw TranslationError("While condition must be Bool") }
+    let invariants = try proofs?.loop(syntax, kind: "invariant", translator: self) ?? []
+    let decreases = try proofs?.loop(syntax, kind: "decreases", translator: self) ?? []
+    var context = self
+    return .loop(test, invariants: invariants, decreases: decreases,
+      body: try context.statements(syntax.body.statements, resultType: resultType))
   }
 
   private func conditional(_ syntax: IfExprSyntax, resultType: VerificationType,
@@ -92,15 +123,20 @@ extension ExpressionTranslator {
 
   private func mutationStatement(_ call: FunctionCallExprSyntax) throws -> VerificationStatement {
     guard let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base,
-      member.declName.baseName.text == "remove", call.arguments.count == 1,
-      let argument = call.arguments.first, argument.label?.text == "at", call.trailingClosure == nil,
-      call.additionalTrailingClosures.isEmpty else { throw TranslationError("Only Array.remove(at:) mutation is supported") }
+      call.arguments.count == 1, let argument = call.arguments.first, call.trailingClosure == nil,
+      call.additionalTrailingClosures.isEmpty else { throw TranslationError("Unsupported collection mutation") }
     let (id, type) = try local(base)
     let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-    let index = try expression(argument.expression)
-    guard case .sequence = type, index.type == .int, binding.usr.hasPrefix("s:Sa") else {
-      throw TranslationError("Mutation is not Swift.Array.remove(at:)")
+    let value = try expression(argument.expression)
+    guard case .sequence(let element) = type, binding.usr.hasPrefix("s:Sa") else {
+      throw TranslationError("Mutation is not a modeled Swift.Array operation")
     }
-    return .remove(id, index)
+    if member.declName.baseName.identifier?.name == "append", argument.label == nil, value.type == element {
+      return .append(id, value)
+    }
+    guard member.declName.baseName.identifier?.name == "remove", argument.label?.identifier?.name == "at", value.type == .int else {
+      throw TranslationError("Unsupported Swift.Array mutation")
+    }
+    return .remove(id, value)
   }
 }

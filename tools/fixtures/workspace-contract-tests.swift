@@ -1,0 +1,86 @@
+// Workspace glue tests use a deterministic renderer stub, never a proof claim.
+import Foundation
+
+struct TranslationError: Error, CustomStringConvertible {
+  let description: String
+  init(_ description: String) { self.description = description }
+}
+struct TranslationInput { let path: String; let source: String }
+func translateModule(sources: [TranslationInput], moduleName: String,
+  integerModel: String, textProfile: String) throws -> [String: String] {
+  if sources.contains(where: { $0.source.contains("FAIL_RENDER") }) { throw TranslationError("deliberate render failure") }
+  var result = ["__LemmaSwiftSupport.dfy": "// deterministic support\n"]
+  for (index, input) in sources.enumerated() {
+    let path = URL(fileURLWithPath: input.path).deletingPathExtension().appendingPathExtension("dfy").lastPathComponent
+    result[path] = "// \(input.source)\nmethod fixture\(index)()\n{\n  assert true;\n}\n"
+  }
+  return result
+}
+
+@main struct WorkspaceContractTests {
+  static func main() throws {
+    let root = URL(fileURLWithPath: CommandLine.arguments[1])
+    func write(_ path: String, _ text: String) throws {
+      let file = root.appendingPathComponent(path)
+      try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data(text.utf8).write(to: file)
+    }
+    func fails(_ body: () throws -> Void) throws {
+      do { try body() } catch { return }
+      throw TranslationError("Expected a fail-closed result")
+    }
+    func expect(_ condition: @autoclosure () throws -> Bool) throws {
+      guard try condition() else { throw TranslationError("Workspace test expectation failed") }
+    }
+    let configText = """
+      version = 1
+      [[modules]]
+      name = "Core"
+      sourceRoot = "Sources"
+      proofRoot = "Proofs/Core"
+      sources = ["Selected"]
+      """
+    try write("lemmaswift.toml", configText)
+    try write("Sources/Selected/First.swift", "first")
+    try write("Sources/Selected/Second.swift", "second")
+    try write("Sources/Excluded.swift", "FAIL_RENDER")
+    let config = try WorkspaceConfiguration(url: root.appendingPathComponent("lemmaswift.toml"))
+    precondition(config.modules[0].integerModel == "mathematical")
+    precondition(config.modules[0].textProfile == "asciiNoCR")
+    try expect(try config.sourceURLs(for: config.modules[0]).count == 2)
+    let initial = try planWorkspace(config)
+    precondition(!FileManager.default.fileExists(atPath: config.manifestURL.path))
+    try commitWorkspace(initial.writes, sourceSnapshots: initial.snapshots)
+    try expect(try planWorkspace(config).stalePaths.isEmpty)
+    let proof = root.appendingPathComponent("Proofs/Core/First.dfy")
+    let original = try String(contentsOf: proof, encoding: .utf8)
+    try write("Proofs/Core/First.dfy", original + "// authored proof addition\n")
+    try expect(try !planWorkspace(config).stalePaths.isEmpty)
+    let authored = try planWorkspace(config)
+    try commitWorkspace(authored.writes, sourceSnapshots: authored.snapshots)
+    try write("Sources/Selected/First.swift", "first changed")
+    let changed = try planWorkspace(config)
+    precondition(!changed.stalePaths.isEmpty)
+    try commitWorkspace(changed.writes, sourceSnapshots: changed.snapshots)
+    try expect(try String(contentsOf: proof, encoding: .utf8).hasSuffix("// authored proof addition\n"))
+    let manifestBefore = try Data(contentsOf: config.manifestURL)
+    try write("Sources/Selected/Second.swift", "FAIL_RENDER")
+    try fails { _ = try planWorkspace(config) }
+    try expect(try Data(contentsOf: config.manifestURL) == manifestBefore)
+    try write("Sources/Selected/Second.swift", "second")
+    let planned = try planWorkspace(config)
+    try write("Sources/Selected/First.swift", "concurrent source edit")
+    try fails { try commitWorkspace(planned.writes, sourceSnapshots: planned.snapshots) }
+    try write("Proofs/Core/First.dfy", "// deleted generated obligations\n")
+    try fails { _ = try planWorkspace(config) }
+    let slot = "lemma proof()\n{\n}\n"
+    let supplied = "lemma proof()\n{\n  assert true;\n}\n"
+    let merged = try ProofMerge.merge(generated: slot, proof: supplied, replacing: "// new header\n" + slot)
+    precondition(merged.contains("  assert true;\n"))
+    try fails { _ = try ProofMerge.merge(generated: slot, proof: "/*\n" + slot + "*/\n", replacing: slot) }
+    try fails { _ = try parseWorkspaceConfiguration(configText + "\nunknown = \"x\"\n") }
+    try fails { _ = try parseWorkspaceConfiguration(configText + "\nname = \"Duplicate\"\n") }
+    try fails { _ = try parseWorkspaceConfiguration(configText.replacingOccurrences(of: "[\"Selected\"]", with: "[\"../escape\"]")) }
+    print("Workspace contract tests passed: selection, defaults, fresh rendering, merge, freshness, atomic planning, concurrent edit guards.")
+  }
+}

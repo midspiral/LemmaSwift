@@ -15,31 +15,19 @@ concurrency:
 
 jobs:
   verify:
-    name: Verify (${{ matrix.platform }})
-    runs-on: ${{ matrix.os }}
+    name: Verify (macOS, Swift 6.3.2)
+    # Official macos-26 is arm64 and includes Xcode 26.5 (checked 2026-09-09):
+    # https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md
+    # Linux remains unvalidated for the direct SourceKit/CryptoKit integration.
+    runs-on: macos-26
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: Linux
-            os: ubuntu-24.04
-          - platform: macOS
-            os: macos-15
 
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Install Swift 6.1.2
-        if: runner.os == 'Linux'
-        uses: swift-actions/setup-swift@7ca6abe6b3b0e8b5421b88be48feee39cbf52c6a # v2.4.0
-        with:
-          swift-version: "6.1.2"
-
-      - name: Select Xcode 16.4
-        if: runner.os == 'macOS'
-        run: sudo xcode-select --switch /Applications/Xcode_16.4.app/Contents/Developer
+      - name: Select Xcode 26.5
+        run: sudo xcode-select --switch /Applications/Xcode_26.5.app/Contents/Developer
 
       - name: Install Dafny 4.11.0
         run: |
@@ -52,7 +40,10 @@ jobs:
           swift --version
           dafny --version
           "$(dirname "$LEMMASWIFT_DAFNY")/../dafny/z3/bin/z3-4.14.1" --version
-          swift --version | head -1 | grep -F "Swift version 6.1.2"
+          case "$(swift --version)" in
+            *"Swift version 6.3.2 "*) ;;
+            *) echo "Expected Swift 6.3.2 to match the tested compiler/SourceKit installation." >&2; exit 1 ;;
+          esac
           case "$(dafny --version | head -1 | tr -d '[:space:]')" in
             4.11.0|4.11.0+*) ;;
             *) echo "Expected Dafny 4.11.0." >&2; exit 1 ;;
@@ -62,16 +53,7 @@ jobs:
         run: ./scripts/swift-toolchain-build.sh
 
       - name: Test Swift toolchain
-        if: runner.os == 'macOS'
         run: ./scripts/swift-toolchain-test.sh
-
-      # The exhaustive end-to-end target starts Dafny once per fixture. macOS runs that complete
-      # matrix; Linux gets every other test target here and exercises the real prover against all
-      # checked-in workspaces below. This keeps cross-platform coverage without dozens of cold
-      # .NET process launches on the smaller Linux runner.
-      - name: Test Swift components
-        if: runner.os == 'Linux'
-        run: ./scripts/swift-toolchain-test.sh --skip LemmaSwiftEndToEndTests
 
       - name: Build verifier examples
         run: ./scripts/swift-examples-build.sh
@@ -83,12 +65,10 @@ jobs:
         run: ./scripts/dafny-audit.sh
 
       - name: Ensure XcodeGen is available
-        if: runner.os == 'macOS'
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
             brew install xcodegen
           fi
 
       - name: Build example app
-        if: runner.os == 'macOS'
         run: ./scripts/build-example.sh

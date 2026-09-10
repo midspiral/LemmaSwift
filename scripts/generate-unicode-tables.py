@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Generate the Unicode tables LemmaSwiftUnicode compiles in.
+"""Legacy generator for the pre-migration LemmaSwiftUnicode Swift tables.
+
+This is retained as the original UCD-to-table generation algorithm. It cannot
+write on the flat-tools branch, where the legacy toolchain package was removed.
+tools/generate-unicode-resources.mjs migrates the already pinned historical data
+to JSON, but does not replace this script's ability to ingest a new UCD release.
+New Unicode-version generation still needs an explicitly reviewed JSON generator.
 
     scripts/generate-unicode-tables.py <ucd-directory> <unicode-version> [--segmentation-only]
 
@@ -53,6 +59,7 @@ def digest_lines(sources):
 
 
 def write(path, text, summary):
+    require_legacy_package()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(text)
@@ -219,6 +226,7 @@ enum {name} {{
 
 
 def main(arguments):
+    require_legacy_package()
     flags = {argument for argument in arguments if argument.startswith("--")}
     positional = [argument for argument in arguments if not argument.startswith("--")]
     if len(positional) != 2 or flags - {"--segmentation-only"}:
@@ -227,6 +235,16 @@ def main(arguments):
     if "--segmentation-only" not in flags:
         write_normalization_tables(ucd, version)
     write_segmentation_tables(ucd, version)
+
+
+def require_legacy_package():
+    if not os.path.isfile(os.path.join(ROOT, "toolchain", "Package.swift")):
+        sys.exit(
+            "Legacy Unicode generation is disabled: toolchain/Package.swift was removed. "
+            "No files were written. The flat tools use tools/resources/*.json; "
+            "tools/generate-unicode-resources.mjs only migrates pinned historical tables, "
+            "and new UCD releases require a reviewed JSON-generation path."
+        )
 
 
 if __name__ == "__main__":

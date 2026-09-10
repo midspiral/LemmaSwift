@@ -18,8 +18,15 @@ enum LemmaSwiftCLI {
     }
 
     switch command {
+    case "regen", "freshness", "proof-paths":
+      try runWorkspace(command: command, arguments: Array(arguments.dropFirst()))
     case "extract", "gen", "check":
-      try runTranslation(command: command, arguments: Array(arguments.dropFirst()))
+      let inputs = Array(arguments.dropFirst())
+      if command != "extract", try shouldUseWorkspace(command: command, arguments: inputs) {
+        try runWorkspace(command: command, arguments: inputs)
+      } else {
+        try runTranslation(command: command, arguments: inputs)
+      }
     case "bindings":
       let input = try BindingArguments(Array(arguments.dropFirst()))
       let report = try CompilerBindings.load(
@@ -49,6 +56,10 @@ enum LemmaSwiftCLI {
       lemmaswift extract <source.swift>
       lemmaswift gen <source.swift> [--output <generated.dfy>]
       lemmaswift check <source.swift> [--output <generated.dfy>]
+      lemmaswift check [--config <lemmaswift.toml>] [--emit-only] [source-or-directory ...]
+      lemmaswift regen [--config <lemmaswift.toml>] [source-or-directory ...]
+      lemmaswift freshness [--config <lemmaswift.toml>]
+      lemmaswift proof-paths [--config <lemmaswift.toml>] [source-or-directory ...]
       lemmaswift version
 
     `check` translates selected functions and verifies their contracts with Dafny.
@@ -82,4 +93,44 @@ private struct CLIError: Error, CustomStringConvertible {
   init(_ description: String) {
     self.description = description
   }
+}
+
+func runTranslation(command: String, arguments: [String]) throws {
+  guard let file = arguments.first, !file.hasPrefix("-"),
+    arguments.count == 1 || (arguments.count == 3 && arguments[1] == "--output" && command != "extract") else {
+    throw TranslationError("Expected a source path followed by optional --output <generated.dfy>")
+  }
+  let sourceURL = URL(fileURLWithPath: file).standardizedFileURL
+  let output = arguments.count == 3 ? URL(fileURLWithPath: arguments[2]).standardizedFileURL : nil
+  if let output {
+    guard output.pathExtension == "dfy", output != sourceURL,
+      output.resolvingSymlinksInPath() != sourceURL.resolvingSymlinksInPath() else {
+      throw TranslationError("Output must be a separate .dfy file")
+    }
+    guard !FileManager.default.fileExists(atPath: output.path) else {
+      throw TranslationError("Output already exists; choose a new .dfy path to preserve proof additions")
+    }
+  }
+  let source = try String(contentsOf: sourceURL, encoding: .utf8)
+  if command == "extract" {
+    let module = try extractModule(source: source)
+    let declarations = module.functions.map { function -> [String: Any] in
+      ["name": function.syntax.name.text, "syntax": function.syntax.trimmedDescription,
+       "contracts": function.contracts.map { ["kind": $0.kind, "expression": $0.text] }]
+    }
+    let data = try JSONSerialization.data(withJSONObject: ["functions": declarations], options: [.prettyPrinted, .sortedKeys])
+    FileHandle.standardOutput.write(data)
+    print("")
+    return
+  }
+  let functions = try translateSource(source, moduleName: "LemmaSwiftInput")
+  let dafny = try emitDafny(functions)
+  let proof = command == "check" ? try verifyDafny(dafny) : nil
+  if let output {
+    // Exclusive creation also protects a proof file created after preflight.
+    try Data(dafny.utf8).write(to: output, options: .withoutOverwriting)
+  } else if command == "gen" {
+    print(dafny, terminator: "")
+  }
+  if let proof { print(proof) }
 }

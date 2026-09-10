@@ -1,5 +1,2 @@
-//@ verify
-func orphanSpecification(_ value: Int) -> Int {
-  //@ ensures false
-  return value
-}
+//@ ensures false
+let orphanSpecification = 0

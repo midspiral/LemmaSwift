@@ -1,5 +1,14 @@
 # LemmaSwift
 
+> Migration status: this branch is rebuilding the verifier as a flat, official
+> Swift-toolchain-backed implementation in `tools/`. Start with the current
+> [tools guide](tools/README.md) and [codebase map](Docs/CODEBASE_MAP.md).
+> The architecture, package paths, environment notes, example output, and coverage
+> descriptions below document the previous implementation and the migration
+> target, not full parity in the rebuilt verifier. The supported CI environment is
+> currently macOS with Xcode 26.5 / Swift 6.3.2; Linux integration is unvalidated.
+> The documented verification subset is not being reduced by this migration.
+
 A verification toolchain for Swift. You write contracts as `//@` comments; `lemmaswift check`
 proves them with [Dafny](https://dafny.org), or tells you which obligation it could not discharge.
 

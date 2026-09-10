@@ -1,7 +1,17 @@
 # LemmaSwift Toolchain — Design
 
+> Historical architecture: the detailed design below describes the pre-migration
+> implementation, including its removed `toolchain/` package and custom resolver.
+> It is retained as design context and a record of the behavior to migrate, not
+> as a description of this branch's implementation or current test coverage.
+> The current flat architecture and compiler-owned semantics are documented in
+> [tools/README.md](tools/README.md) and [Docs/CODEBASE_MAP.md](Docs/CODEBASE_MAP.md).
+> Full documented-subset parity is still incomplete; these migration notes do
+> not weaken the historical subset's requirements.
+
 How the toolchain is built and why it is built that way. This describes the design as
-implemented on the current tree, with `file` citations you can follow. The forward-looking
+implemented on the historical tree identified below; its `file` citations may no
+longer exist on this branch. The forward-looking
 generation roadmap lives in [GEN.md](GEN.md), the checked-integer design audit lives in
 [DESIGN_SWIFT_CHECKED.md](DESIGN_SWIFT_CHECKED.md), and the generic declaration boundary lives in
 [DESIGN_GENERIC_FREE_FUNCTIONS.md](DESIGN_GENERIC_FREE_FUNCTIONS.md). The broader design for
@@ -704,9 +714,8 @@ in `IsSorted.dfy`: its upstream path and block digest are pinned, the generated 
 contain it, and the ordinary Dafny workspace verification proves it. No upstream hand-written
 `.dfy` snapshot is added.
 
-`scripts/check-modularity.sh` reports proposed structural budgets of 200 lines per file and 20 per
-function. The current tree predates enforcement and exceeds both limits, so the script is a debt
-report rather than a passing CI gate; §12 records that gap.
+The flat-tools branch groups related implementation code into a small set of stage-oriented
+files. Responsibility boundaries, readability, reuse, and extensibility guide the organization.
 
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) builds and tests the toolchain, builds
 the standalone examples, checks generated-project drift, builds the example app, asserts
@@ -798,7 +807,6 @@ Deliberately recorded rather than papered over. Each is a design commitment not 
 | Gap | Consequence | Where |
 |---|---|---|
 | **`genCheck()` has no CLI caller.** `freshness` is exposed and `check` regenerates before proving, but there is no non-mutating `gen-check` command | Users cannot ask the CLI to render and compare without writing; CI instead runs `check` and then rejects a proof-tree diff | CLI |
-| **Structural budgets are not yet enforced.** `check-modularity.sh` reports existing files and functions over its limits | The intended module boundaries can continue to erode while CI stays green | throughout |
 | **The audit allowlist has no attribution metadata, and `check` reports no assumption count.** CI pins every trusted declaration by path and name, while generated headers explain the trust boundary, but there is no machine-readable manifest with an author and reason; `check` prints a bare `verified by Dafny` | Review prevents an unnoticed new assumption, but cannot enforce ownership or rationale fields or report the count through the primary CLI | `scripts/dafny-audit-allowlist.txt`, `CheckCommand` |
 | **The `grapheme` host-compatibility policy is undecided.** The profile is faithful to Unicode 16.0.0 and 17.0.0; the test suite checks the host Swift segments like one of them, and on Swift 6.3.3 it fails (neither matches on the whole corpus). Production `check` accepts `textProfile = "grapheme"` on any host | A `grapheme` proof made on an unmatched host is a claim about runtimes in the carried range, not that host; nothing enforces that at the CLI. Either a segmentation model matching every supported runtime is added and named in freshness, or `grapheme` fails closed outside an enforced supported set — see [DESIGN_SWIFT_STRINGS.md §12](DESIGN_SWIFT_STRINGS.md) | `LemmaSwiftUnicode`, `VerificationTextProfile` |
 | **Verification failures have no Swift source map.** Spans survive Verification IR but are not emitted; Dafny reports the generated call and support precondition | Users must manually trace an obligation back to the source operator; see SWC-004 and I4′ | Dafny emission and runner |

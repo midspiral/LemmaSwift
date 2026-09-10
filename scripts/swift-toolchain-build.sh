@@ -3,7 +3,7 @@
 set -eu
 
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-cd "$repo_root/toolchain"
+cd "$repo_root/tools"
 
 cache_root="$repo_root/.cache/clang"
 mkdir -p "$cache_root"

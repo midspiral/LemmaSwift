@@ -55,7 +55,10 @@ let package = Package(
         .product(name: "SwiftOperators", package: "swift-syntax"),
         .product(name: "SwiftParserDiagnostics", package: "swift-syntax"),
       ],
-      path: "src",
+      path: ".",
+      exclude: ["fixtures", "sourcekit", "README.md", "check.sh", "test-fixtures.sh", "test-verification.sh", "test-pairs.sh", "test-annotations.sh", "test-workspace.sh", "test-nominals.sh", "test-text.sh", "generate-unicode-resources.mjs"],
+      sources: ["src"],
+      resources: [.copy("resources")],
       linkerSettings: [.unsafeFlags(sourceKitLinkerFlags)]
     )
   ],

@@ -7,6 +7,10 @@ struct ExpressionTranslator {
   var variables: [String: VerificationType]
   var aliases: [String: String] = [:]
   var inSpecification = false
+  var proofs: ProofContext?
+  var pureFunctions: Set<String> = []
+  var quantifiers: [String: (kind: String, domain: VerificationType)] = [:]
+  var refinements: [String: VerificationType] = [:]
 
   func compilerType(_ expression: ExprSyntax) throws -> VerificationType {
     let start = expression.positionAfterSkippingLeadingTrivia.utf8Offset
@@ -39,6 +43,15 @@ struct ExpressionTranslator {
       return try expression(element.expression)
     }
     if let binary = syntax.as(InfixOperatorExprSyntax.self) { return try binaryExpression(binary, type: type) }
+    if let conditional = syntax.as(TernaryExprSyntax.self) {
+      let condition = try expression(conditional.condition)
+      let yes = try expression(conditional.thenExpression)
+      let no = try expression(conditional.elseExpression)
+      guard condition.type == .bool, yes.type == type, no.type == type else {
+        throw TranslationError("Invalid conditional expression types")
+      }
+      return .conditional(condition, yes, no, type)
+    }
     if let prefix = syntax.as(PrefixOperatorExprSyntax.self) {
       // Swift reports a signed literal as one typed constant; its unsigned
       // SwiftSyntax child need not have an independent compiler type fact.
@@ -59,13 +72,19 @@ struct ExpressionTranslator {
       return .unary(prefix.operator.text, operand, type)
     }
     if let call = syntax.as(FunctionCallExprSyntax.self) {
-      guard !inSpecification, call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
         let callee = call.calledExpression.as(DeclReferenceExprSyntax.self) else {
         throw TranslationError("Only compiler-bound free-function calls in Swift bodies are supported")
       }
       let binding = try session.symbol(at: callee.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      if let quantifier = quantifiers[binding.usr], inSpecification {
+        return try quantifiedExpression(call, kind: quantifier.kind, domain: quantifier.domain)
+      }
       guard functions.contains(binding.usr) else {
         throw TranslationError("Call target must be a selected verified function: \(callee.baseName.text)")
+      }
+      guard !inSpecification || pureFunctions.contains(binding.usr) else {
+        throw TranslationError("Only verified pure functions are callable in specifications")
       }
       return .call(binding.usr, try call.arguments.map { try expression($0.expression) }, type)
     }
@@ -104,7 +123,7 @@ struct ExpressionTranslator {
     let spelling = op.operator.text
     let accepted: Bool
     switch spelling {
-    case "+", "-", "*": accepted = lhs.type == .int && rhs.type == .int && type == .int
+    case "+", "-", "*", "/", "%": accepted = lhs.type == .int && rhs.type == .int && type == .int
     case "<", "<=", ">", ">=": accepted = lhs.type == .int && rhs.type == .int && type == .bool
     case "==", "!=": accepted = lhs.type == rhs.type && supportsEquality(lhs.type) && type == .bool
     case "&&", "||": accepted = lhs.type == .bool && rhs.type == .bool && type == .bool
@@ -120,5 +139,27 @@ struct ExpressionTranslator {
     guard binding.usr.hasPrefix("s:S") || binding.usr.hasPrefix("s:s") else {
       throw TranslationError("Operator is not a supported Swift standard-library operation")
     }
+  }
+}
+
+extension ExpressionTranslator {
+  func quantifiedExpression(_ call: FunctionCallExprSyntax, kind: String,
+    domain: VerificationType) throws -> VerificationExpression {
+    guard call.arguments.count == 1,
+      let closure = call.arguments.first?.expression.as(ClosureExprSyntax.self),
+      let parameters = closure.signature?.parameterClause?.as(ClosureParameterClauseSyntax.self),
+      parameters.parameters.count == 1, let parameter = parameters.parameters.first,
+      closure.statements.count == 1,
+      let returned = closure.statements.first?.item.as(ReturnStmtSyntax.self),
+      let expression = returned.expression else {
+      throw TranslationError("Malformed compiler-bound quantifier helper")
+    }
+    let identifier = parameter.secondName ?? parameter.firstName
+    let symbol = try session.symbol(at: identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
+    var scope = self
+    scope.variables[symbol.usr] = .int
+    let body = try scope.expression(expression)
+    guard body.type == .bool else { throw TranslationError("Quantifier body must be Bool") }
+    return .quantified(kind, [VerificationParameter(id: symbol.usr, type: domain)], body)
   }
 }

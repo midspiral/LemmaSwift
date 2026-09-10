@@ -47,6 +47,10 @@ verified escaped-generic-names
 verified short-circuit
 verified shadowing
 verified int-min
+verified division
+verified escaped-result-parameter
+verified escaped-result-local
+verified specification-dialect
 
 rejected bad-postcondition postcondition
 rejected overflow assertion
@@ -55,15 +59,16 @@ rejected precondition-failure precondition
 rejected ignored-value "Unsupported expression statement"
 rejected invalid-spec "invalid Swift syntax"
 rejected orphan-spec "orphan specification"
-rejected division-unsupported "No verification model for operator"
-rejected unsupported-string "type"
-rejected reserved-escaped-parameter "result is reserved"
-rejected reserved-escaped-local "reserved for postconditions"
+rejected body-postcondition-failure postcondition
+rejected string-frontend-unsupported "No verification model for type 'String'"
 
 # Emission is reproducible even though each compiler session uses a fresh file.
 "${cli[@]}" gen "$tools_dir/fixtures/contracts.swift" >"$test_dir/first.dfy"
 "${cli[@]}" gen "$tools_dir/fixtures/contracts.swift" >"$test_dir/second.dfy"
 cmp -s "$test_dir/first.dfy" "$test_dir/second.dfy" || fail "Dafny output is nondeterministic"
+"${cli[@]}" gen "$tools_dir/fixtures/specification-dialect.swift" >"$test_dir/quantified-first.dfy"
+"${cli[@]}" gen "$tools_dir/fixtures/specification-dialect.swift" >"$test_dir/quantified-second.dfy"
+cmp -s "$test_dir/quantified-first.dfy" "$test_dir/quantified-second.dfy" || fail "Quantified Dafny output is nondeterministic"
 dafny verify --verification-time-limit 30 "$test_dir/first.dfy" >"$test_dir/direct-proof"
 grep -Fq "0 errors" "$test_dir/direct-proof" || fail "standalone generated Dafny failed"
 
@@ -81,4 +86,4 @@ for action in gen check; do
 done
 cmp -s "$tools_dir/fixtures/contracts.swift" "$test_dir/existing.dfy" || fail "proof additions were lost"
 
-echo "Verification fixtures passed: 8 positive, 11 negative, reproducible emission and proof-file preservation."
+echo "Verification fixtures passed: 12 positive, 9 negative, reproducible emission and proof-file preservation."

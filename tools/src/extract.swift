@@ -1,47 +1,18 @@
 import Foundation
 import SwiftSyntax
 
-private struct Directive {
-  let offset: Int
-  let kind: String
-  let text: String
-}
-
-private func directives(in trivia: Trivia, at start: AbsolutePosition) throws -> [Directive] {
-  var offset = start.utf8Offset
-  var result: [Directive] = []
-  for piece in trivia {
-    defer { offset += piece.sourceLength.utf8Length }
-    guard case .lineComment(let comment) = piece, comment.hasPrefix("//@") else { continue }
-    let components = comment.dropFirst(3).split(maxSplits: 1, whereSeparator: \.isWhitespace)
-    let kind = components.first.map(String.init) ?? ""
-    let text = components.dropFirst().first.map(String.init)?
-      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    guard ["verify", "pure", "requires", "ensures"].contains(kind) else {
-      throw TranslationError("unsupported specification directive: //@ \(kind)")
-    }
-    if ["verify", "pure"].contains(kind), !text.isEmpty {
-      throw TranslationError("//@ \(kind) does not accept arguments")
-    }
-    if ["requires", "ensures"].contains(kind), text.isEmpty {
-      throw TranslationError("//@ \(kind) needs an expression")
-    }
-    result.append(Directive(offset: offset, kind: kind, text: text))
-  }
-  return result
-}
-
 private func validateDeclaration(_ function: FunctionDeclSyntax, selected: Bool) throws {
+  guard selected else { return }
   guard case .identifier = function.name.tokenKind else {
     throw TranslationError("custom operator functions are unsupported")
   }
-  let access = ["private", "fileprivate", "internal", "public", "package"]
+  let access = ["private", "fileprivate", "internal", "public", "package", "static"]
   guard function.attributes.isEmpty,
     function.modifiers.allSatisfy({ access.contains($0.name.text) && $0.detail == nil })
   else {
     throw TranslationError("function attributes and non-access modifiers are unsupported")
   }
-  guard selected else { return }
+  try validateFunctionOwner(function)
   guard function.body != nil, function.signature.effectSpecifiers == nil,
     function.genericWhereClause == nil
   else {
@@ -81,51 +52,85 @@ private final class UnsupportedSyntax: SyntaxVisitor {
 
 func extractModule(source: String) throws -> RawModule {
   let parsed = try parseSwiftSyntax(source)
-  let unsupported = UnsupportedSyntax()
-  unsupported.walk(parsed)
-  if let reason = unsupported.reason { throw TranslationError(reason) }
   var functions: [RawFunction] = []
-  var consumed = Set<Int>()
-  for item in parsed.statements {
-    if let imported = item.item.as(ImportDeclSyntax.self) {
-      guard imported.path.trimmedDescription == "Swift", imported.attributes.isEmpty,
-        imported.modifiers.isEmpty, imported.importKindSpecifier == nil
-      else { throw TranslationError("only plain import Swift is supported") }
-      continue
-    }
-    guard let function = item.item.as(FunctionDeclSyntax.self) else {
-      throw TranslationError("only free functions and import Swift are supported at file scope")
-    }
-    let annotations = try directives(in: function.leadingTrivia, at: function.position)
+  let attachment = try SourceAnnotations(source: source, tree: parsed)
+  let declarations = FunctionSyntaxCollector()
+  declarations.walk(parsed)
+  for function in declarations.functions {
+    let annotations = attachment.declaration(function)
     let selected = annotations.contains { $0.kind == "verify" }
     try validateDeclaration(function, selected: selected)
-    guard annotations.isEmpty || selected else {
-      throw TranslationError("specifications require an explicit //@ verify on their function")
-    }
-    for marker in ["verify", "pure"] where annotations.filter({ $0.kind == marker }).count > 1 {
-      throw TranslationError("duplicate //@ \(marker) directive")
-    }
-    consumed.formUnion(annotations.map(\.offset))
     if selected {
+      let unsupported = UnsupportedSyntax()
+      unsupported.walk(function)
+      if let reason = unsupported.reason { throw TranslationError(reason) }
       functions.append(RawFunction(syntax: function,
         contracts: annotations.map { (kind: $0.kind, text: $0.text) }))
     }
   }
-  // Inspect every trivia position so misplaced or nested contracts cannot vanish.
-  for token in parsed.tokens(viewMode: .sourceAccurate) {
-    let annotations = try directives(in: token.leadingTrivia, at: token.position)
-      + directives(in: token.trailingTrivia, at: token.endPositionBeforeTrailingTrivia)
-    for annotation in annotations {
-      guard consumed.contains(annotation.offset) else {
-        throw TranslationError("orphan specification: //@ \(annotation.kind) must precede a free function")
-      }
-      let before = source.utf8.prefix(annotation.offset)
-      let line = before.reversed().prefix(while: { $0 != 10 && $0 != 13 })
-      guard line.allSatisfy({ $0 == 32 || $0 == 9 }) else {
-        throw TranslationError("specifications must appear on their own lines")
-      }
+  let selectedOffsets = Set(functions.map { $0.syntax.positionAfterSkippingLeadingTrivia.utf8Offset })
+  for (offset, annotations) in attachment.declarations {
+    if annotations.contains(where: { $0.kind == "verify" }), !selectedOffsets.contains(offset) {
+      throw TranslationError("Selected declaration is not yet supported; only functions can be verified")
     }
   }
-  guard !functions.isEmpty else { throw TranslationError("no //@ verify functions found") }
   return RawModule(source: source, functions: functions)
+}
+
+private func validateFunctionOwner(_ function: FunctionDeclSyntax) throws {
+  var parent = function.parent
+  while let node = parent {
+    if node.is(ClassDeclSyntax.self) || node.is(ActorDeclSyntax.self) || node.is(ProtocolDeclSyntax.self)
+      || node.is(FunctionDeclSyntax.self) || node.is(IfConfigDeclSyntax.self) {
+      throw TranslationError("Selected callable has an unsupported owner or conditional declaration")
+    }
+    if let type = node.as(StructDeclSyntax.self), type.genericParameterClause != nil {
+      throw TranslationError("Generic nominal owners are unsupported")
+    }
+    if let type = node.as(EnumDeclSyntax.self), type.genericParameterClause != nil {
+      throw TranslationError("Generic nominal owners are unsupported")
+    }
+    if let type = node.as(ExtensionDeclSyntax.self), type.genericWhereClause != nil {
+      throw TranslationError("Constrained extensions are unsupported")
+    }
+    parent = node.parent
+  }
+}
+
+// This is a source owner spelling for placing compiler-checked helpers, not type lookup.
+func sourceOwner(_ function: FunctionDeclSyntax) -> String? {
+  var parts: [String] = []
+  var parent = function.parent
+  while let node = parent {
+    if let type = node.as(StructDeclSyntax.self) { parts.insert(type.name.text, at: 0) }
+    if let type = node.as(EnumDeclSyntax.self) { parts.insert(type.name.text, at: 0) }
+    if let extended = node.as(ExtensionDeclSyntax.self) {
+      parts.insert(extended.extendedType.trimmedDescription, at: 0)
+    }
+    parent = node.parent
+  }
+  return parts.isEmpty ? nil : parts.joined(separator: ".")
+}
+
+final class FunctionSyntaxCollector: SyntaxVisitor {
+  var functions: [FunctionDeclSyntax] = []
+  init() { super.init(viewMode: .sourceAccurate) }
+  override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
+    functions.append(node)
+    return .visitChildren
+  }
+}
+
+final class LocalSyntaxCollector: SyntaxVisitor {
+  var identifiers: [TokenSyntax] = []
+  init(function: FunctionDeclSyntax, includeBody: Bool = true) {
+    super.init(viewMode: .sourceAccurate)
+    identifiers = function.signature.parameterClause.parameters.map { $0.secondName ?? $0.firstName }
+    if includeBody, let body = function.body { walk(body) }
+  }
+  override func visit(_ node: IdentifierPatternSyntax) -> SyntaxVisitorContinueKind {
+    identifiers.append(node.identifier)
+    return .visitChildren
+  }
+  override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
 }

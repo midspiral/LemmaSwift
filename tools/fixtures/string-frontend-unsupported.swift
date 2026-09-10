@@ -1,4 +1,4 @@
-// String equality needs a separate Swift/Dafny model and must fail translation.
+// Text backend models exist, but source String translation is not integrated yet.
 //@ verify
 //@ pure
 //@ ensures \result == value

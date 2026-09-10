@@ -1,8 +1,24 @@
 import SwiftSyntax
 
 indirect enum VerificationType: Equatable {
-  case int, bool, sequence(VerificationType), parameter(String)
+  case int, natural, bool, sequence(VerificationType), parameter(String)
+  case uint8, text, character, optional(VerificationType), set(VerificationType)
+  case dictionary(key: VerificationType, value: VerificationType), nominal(String)
 }
+
+struct VerificationConstructor {
+  let id: String
+  let name: String
+  let fields: [VerificationParameter]
+}
+
+struct VerificationDatatype {
+  let id: String
+  let name: String
+  let constructors: [VerificationConstructor]
+}
+
+enum VerificationIntegerModel: String { case mathematical, swiftChecked }
 
 struct RawFunction {
   let syntax: FunctionDeclSyntax
@@ -28,11 +44,17 @@ struct VerificationFunction {
   let requires: [VerificationExpression]
   let ensures: [VerificationExpression]
   let body: [VerificationStatement]
+  var isPure = false
+  var decreases: [VerificationExpression] = []
+  var refinements: [String: VerificationType] = [:]
+  var names: [String: String] = [:]
 }
 
 indirect enum VerificationExpression {
   case variable(String, VerificationType)
   case integer(String)
+  case typedInteger(String, VerificationType)
+  case text(String)
   case boolean(Bool)
   case unary(String, VerificationExpression, VerificationType)
   case binary(String, VerificationExpression, VerificationExpression, VerificationType)
@@ -40,13 +62,23 @@ indirect enum VerificationExpression {
   case count(VerificationExpression)
   case index(VerificationExpression, VerificationExpression, VerificationType)
   case array([VerificationExpression], VerificationType)
+  case conditional(VerificationExpression, VerificationExpression, VerificationExpression, VerificationType)
+  case quantified(String, [VerificationParameter], VerificationExpression)
+  case slice(VerificationExpression, VerificationExpression?, VerificationExpression?, VerificationType)
+  case construct(String, [VerificationExpression], VerificationType)
+  case project(VerificationExpression, String, VerificationType)
+  case caseTest(VerificationExpression, String)
+  case builtin(String, [VerificationExpression], VerificationType)
 
   var type: VerificationType {
     switch self {
     case .variable(_, let type), .unary(_, _, let type), .binary(_, _, _, let type),
-      .call(_, _, let type), .index(_, _, let type), .array(_, let type): type
+      .call(_, _, let type), .index(_, _, let type), .array(_, let type),
+      .conditional(_, _, _, let type), .slice(_, _, _, let type), .typedInteger(_, let type),
+      .construct(_, _, let type), .project(_, _, let type), .builtin(_, _, let type): type
     case .integer, .count: .int
-    case .boolean: .bool
+    case .boolean, .quantified, .caseTest: .bool
+    case .text: .text
     }
   }
 }
@@ -58,6 +90,21 @@ indirect enum VerificationStatement {
   case remove(String, VerificationExpression)
   case branch(VerificationExpression, [VerificationStatement], [VerificationStatement])
   case returned(VerificationExpression)
+  case append(String, VerificationExpression)
+  case refinedBind(String, VerificationType, VerificationExpression)
+  case loop(VerificationExpression, invariants: [VerificationExpression],
+    decreases: [VerificationExpression], body: [VerificationStatement])
+  case asserted(VerificationExpression)
+  case assumed(VerificationExpression)
+  case broken, continued
+  case forRange(String, lower: VerificationExpression, upper: VerificationExpression,
+    inclusive: Bool, invariants: [VerificationExpression], body: [VerificationStatement])
+  case forSequence(String, type: VerificationType, sequence: VerificationExpression,
+    invariants: [VerificationExpression], body: [VerificationStatement])
+  case setInsert(String, VerificationExpression)
+  case setRemove(String, VerificationExpression)
+  case dictionaryUpdate(String, VerificationExpression, VerificationExpression)
+  case dictionaryRemove(String, VerificationExpression)
 }
 
 struct TranslationError: Error, CustomStringConvertible {

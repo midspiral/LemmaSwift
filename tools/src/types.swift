@@ -18,17 +18,6 @@ func verificationType(_ spelling: String, generics: Set<String>) throws -> Verif
   return try mapType(declaration.initializer.value, generics: generics)
 }
 
-func functionResultType(_ function: FunctionDeclSyntax, generics: Set<String>) throws -> VerificationType {
-  // SourceKit's generic signature display (<T> (...) -> T) is not Swift type
-  // grammar. Use the already parsed, compiler-checked declaration instead.
-  // The file subset excludes aliases/nominal declarations and imports except
-  // Swift; its unconstrained generic parameters are the only type-name shadows.
-  guard let result = function.signature.returnClause?.type else {
-    throw TranslationError("Verified functions require an explicit non-Void result type")
-  }
-  return try mapType(result, generics: generics)
-}
-
 private func mapType(_ syntax: TypeSyntax, generics: Set<String>) throws -> VerificationType {
   if let array = syntax.as(ArrayTypeSyntax.self) {
     return .sequence(try mapType(array.element, generics: generics))
@@ -70,8 +59,10 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>) throws -> Veri
 
 func supportsEquality(_ type: VerificationType) -> Bool {
   switch type {
-  case .int, .bool: true
-  case .sequence(let element): supportsEquality(element)
-  case .parameter: false
+  case .int, .natural, .bool, .uint8: true
+  case .sequence(let element), .optional(let element), .set(let element): supportsEquality(element)
+  case .dictionary(let key, let value): supportsEquality(key) && supportsEquality(value)
+  // These need profile/conformance evidence before using structural equality.
+  case .text, .character, .nominal, .parameter: false
   }
 }

@@ -1,69 +1,61 @@
 # Flat LemmaSwift tools
 
-These tools translate a supported Swift function and its contracts into Dafny,
-then run Dafny to prove the contracts and execution-safety obligations. This is
-an end-to-end implementation of the subset below, not feature parity with the
-previous `toolchain/` implementation or with every LemmaScript feature.
+One executable, flat Swift source files, flat fixtures, and shell test entry
+points, following [LemmaScript's tools](https://github.com/midspiral/LemmaScript/tree/main/tools).
+Related code stays together. There is no file-length limit, file-count budget,
+or modularity gate.
 
-The structure follows [LemmaScript's tools](https://github.com/midspiral/LemmaScript/tree/main/tools):
-one executable, flat implementation files, flat fixture inputs, and explicit
-shell entry points. Each implementation file has at most 200 lines.
+## Where the code lives
+
+| File | Responsibility |
+| --- | --- |
+| src/cli.swift | Commands, arguments, output, and direct-file checks |
+| src/annotations.swift | Read and attach `//@` directives using SwiftSyntax trivia |
+| src/extract.swift | Select declarations and reject unsupported source syntax |
+| src/spec.swift | Rewrite specification-only notation into Swift expressions |
+| src/sourcekit.swift | Invoke the toolchain, query SourceKit, and preserve compiler evidence |
+| src/resolve.swift | Translate a file or module; bind compiler-checked contracts to source |
+| src/types.swift | Map compiler types into supported verification types |
+| src/nominals.swift | Inspect compiler-identified nominal declarations and constructors |
+| src/expressions.swift, src/statements.swift | Translate supported Swift expressions and bodies |
+| src/ir.swift | Verification expressions, statements, types, and functions |
+| src/transform.swift | Lower executable bodies and proof obligations |
+| src/dafny.swift | Emit Dafny declarations, support operations, and run the verifier |
+| src/text.swift, src/unicode.swift | Text profiles, pinned Unicode evidence, and text emission |
+| src/config.swift, src/workspace.swift | Project configuration, proof merging, freshness, and file writes |
+
+All these files are directly inside `tools/src`; they are not separate modules.
+`tools/sourcekit` contains only the C interoperability header and module map.
+`tools/resources` holds pinned Unicode data. Tests and source fixtures live in
+`tools/test-*.sh` and the flat `tools/fixtures` directory.
+
+## Who decides what Swift means?
 
 ```text
-tools/
-  Package.swift
-  Package.resolved
-  check.sh
-  test-fixtures.sh
-  test-verification.sh
-  test-pairs.sh
-  src/                  all Swift implementation files, directly in this folder
-  fixtures/             individual Swift/TypeScript fixtures and the LS manifest
-  sourcekit/            C module map and header for the official SourceKit API
-```
-
-`sourcekit/` is only a SwiftPM interoperability boundary. It contains no parser,
-resolver, or alternative semantic model. There are no nested implementation
-modules or generated directory trees.
-
-## Translation and ownership
-
-```text
-Swift source + //@ contracts
+Swift source + //@ annotations
   -> SwiftParser / SwiftSyntax / SwiftOperators
-  -> selected declarations and parsed contract expressions
-  -> swiftc typecheck + SourceKit identities/types
+  -> swiftc typecheck + SourceKit identities and types
   -> supported verification IR
-  -> checked Dafny operations and contracts
+  -> Dafny obligations
   -> dafny verify
 ```
 
-| Responsibility | Owner | Flat implementation |
-| --- | --- | --- |
-| Swift lexing, grammar, and syntax diagnostics | Official SwiftParser / SwiftParserDiagnostics | extract.swift, spec.swift |
-| Syntax traversal and operator precedence | Official SwiftSyntax / SwiftOperators | extract.swift, spec.swift |
-| Source acceptance, overloads, local bindings, and inferred types | Swift compiler and official sourcekitd API | compiler.swift, compiler-session.swift, sourcekit*.swift |
-| Selecting declarations and binding specifications | LemmaSwift glue using those compiler APIs | pipeline.swift, contracts.swift |
-| Swift-type-to-verification-type mapping and subset rejection | LemmaSwift | types.swift, expressions.swift, statements.swift, ir.swift |
-| Swift execution semantics translated to Dafny | LemmaSwift | transform.swift, dafny-expressions.swift, dafny-emit.swift |
-| Proving generated obligations | Dafny | dafny-commands.swift |
+The Swift toolchain owns parsing, operator precedence, overload selection,
+shadowing, name binding, and inferred types. Compiler USRs identify declarations
+and references; LemmaSwift has no replacement name-search fallback. Missing or
+conflicting compiler evidence is an error.
 
-This corresponds to LemmaScript's extract -> resolve -> narrow -> transform ->
-peephole -> emit pipeline by responsibility. There are no empty narrow or
-peephole stages: optional/union narrowing and optimizations are not needed by
-this subset. Swift remains responsible for deciding what Swift source means.
+LemmaSwift still owns the verification subset, Swift-to-Dafny semantic models,
+annotation interpretation, IR construction, and proof-file handling. A successful
+Swift typecheck is necessary, but does not by itself establish a faithful Dafny
+translation.
 
-Compiler USRs identify declarations and references, including shadowed locals;
-there is no second symbol identity or fallback name search. The translation
-stores supported types by compiler identity because Dafny still needs types.
-SourceKit does not expose a complete typed AST. Missing or conflicting required
-facts cause an error instead of guessed inference. The compiler and loaded
-SourceKit library come from the same Swift installation, and requests validate
-that their source snapshot has not changed.
+## Annotations and contracts
 
-## Contracts
-
-Place directives on their own lines immediately before a free function:
+`annotations.swift` reads directives from SwiftSyntax trivia and validates their
+placement. Function directives can appear immediately before a function or at
+the start of its body. Statement assertions/assumptions and loop
+invariants/decreases attach to their corresponding syntax.
 
 ```swift
 //@ verify
@@ -75,63 +67,43 @@ func increment(_ value: Int) -> Int {
 }
 ```
 
-`verify` explicitly selects each function; calls must target another selected
-function in the same file. `pure` is accepted as an optional marker, but cannot
-permit extra effects. Unknown directives, duplicate markers, nested annotations,
-and orphan directives are errors. LemmaScript places its verify/contracts inside the function body;
-the paired fixtures intentionally preserve each tool's annotation convention.
+`spec.swift` rewrites `\result`, implication/equivalence, and supported typed
+quantifiers into compiler-checkable expressions. `resolve.swift` places those
+expressions in temporary helpers, obtains compiler bindings, and maps the facts
+back to the original parameters, locals, and result. Temporary helper identities
+are not trusted implementations. Source variables named `result` remain legal.
 
-Contracts use ordinary supported Swift expressions. SwiftParser tokenization
-recognizes the sole additional spelling, `\result`, which becomes the reserved
-`result` reference. Source parameters and local variables cannot use that name.
-LemmaSwift appends temporary helper functions containing the expressions,
-runs the Swift compiler on the combined source, and uses SourceKit to resolve
-the helper parameters and every contract reference. It maps their identities
-back to the verified function's parameters and result. There is no separate
-handwritten specification expression parser or name resolver.
+Contracts use mathematical integer arithmetic. Direct-file checks model
+executable Swift arithmetic as checked 64-bit Int operations. Configured modules
+select their integer model explicitly. Preconditions and assumptions are proof
+premises, not runtime checks inserted into the source.
 
-Contract arithmetic is mathematical integer arithmetic. Executable Swift
-arithmetic is checked separately against the signed 64-bit Int domain; the
-proof must show that every executed addition, subtraction, multiplication, and
-unary negation avoids overflow. Contracts describe proof conditions, not runtime
-checks inserted into the Swift program. Callers must meet preconditions.
+## Migration status
 
-## Implemented and missing
+This branch is not yet a replacement for every feature promised by
+[SUBSET.md](../Docs/SUBSET.md). The currently connected frontend supports selected
+functions, unconstrained generic parameters, Int/Bool/arrays, arithmetic including
+division/remainder, conditional expressions, local mutation, Boolean guards,
+while loops, and the supported specification dialect. Generic constraints and
+reference-type semantics remain unsupported.
 
-| Area | Implemented | Still unsupported |
-| --- | --- | --- |
-| Declarations | Standalone selected free functions; unconstrained generics; compiler-selected call targets | Protocol constraints, where, generic nominal types/methods, extensions, classes, actors, macros, conditional compilation |
-| Types | 64-bit Int, Bool, generic parameters, arrays of supported elements | String, floating point, other integer widths, tuples, optionals, dictionaries, sets, reference types |
-| Expressions | Decimal literals, locals/parameters, arithmetic, comparisons, Boolean short circuit, array literals/count/indexing | Division, remainder, wrapping arithmetic, casts, closures, arbitrary members or built-ins |
-| Statements | Initialized let/var, assignment, if/else, return, selected function calls | Loops/invariants, switch, async/throws, inout, ownership modifiers, destructuring |
-| Array mutation | Local value copies, indexed replacement, discarded-result remove(at:) | General collection algorithms, nested property mutation, arbitrary mutating methods |
-| Contracts | requires, ensures, result; compiler-checked Bool expressions | Function calls inside contracts, quantifiers, ghost code, assumptions, proof-file merging |
+Nominal, collection, and Unicode backend support is being migrated, but the
+presence of an IR case or support file does **not** mean the complete
+source-to-proof path is implemented. Character operations also require compatible
+pinned Unicode evidence. Unsupported paths must fail rather than guess semantics.
 
-Unconstrained generic values can be passed, stored, and selected. They cannot be
-compared for equality without a separately supported constraint model. Arrays
-are Dafny sequences with an Int-sized count. Swift's local array copy/update
-becomes sequence assignment/update; removal becomes concatenated slices. Every
-executed index operation produces a bounds obligation. Boolean AND and OR retain
-short-circuit evaluation, including the reachability of trapping operations.
+Configured workspaces collect complete modules and preserve authored proof
+additions. Old generated proof layouts may require an explicit port; a merge
+conflict does not authorize discarding additions or weakening contracts.
+Passing the focused fixture suite is not evidence that all historical examples
+and case studies pass. Their full migration remains unfinished.
 
-The `setAt<T>` and `removeAt<T>` fixtures prove index safety, result length,
-and composition through concrete callers. Their current contracts do not prove
-element-by-element preservation; that requires a richer specification model.
-
-The accepted input is one standalone library source file, with optional plain
-`import Swift`. Package dependency resolution, multiple source files, custom
-compiler flags, and target selection have not been added. General out-of-memory
-behavior and reference-element semantics are outside this value-level model.
-
-## Build, run, and verify
+## Build and check
 
 The exercised environment is Apple Swift 6.3.2 on 64-bit macOS and Dafny 4.11.0.
-The package requires macOS 14 or later, and translation requires a 64-bit host.
-SwiftSyntax is pinned to 603.0.2. Select a matching Xcode toolchain with
-`xcode-select`; the macOS SDK is supplied to Swift and SourceKit. The package
-also contains Linux linking support, but that platform has not been validated.
-The shell tools require Bash and jq; proof checks require dafny on PATH.
-The default paired reference installation also requires Node.js and npm.
+SwiftSyntax is pinned to 603.0.2. Select the matching Xcode toolchain with
+`xcode-select`; SourceKit and the compiler must come from that installation.
+Linux linking support exists but has not been validated.
 
 ```sh
 ./tools/check.sh
@@ -139,39 +111,25 @@ swift run --package-path tools lemmaswift extract tools/fixtures/contracts.swift
 swift run --package-path tools lemmaswift gen tools/fixtures/contracts.swift
 swift run --package-path tools lemmaswift check tools/fixtures/contracts.swift
 swift run --package-path tools lemmaswift bindings tools/fixtures/bindings.swift
-./tools/test-pairs.sh
+swift run --package-path tools lemmaswift check --config examples/lemmaswift.toml
 ```
 
-extract shows selected syntax/contracts as JSON; it is not a proof result.
-bindings reports compiler evidence, including overloads and local type facts.
-gen translates to Dafny without proving it. check translates and runs Dafny;
-both translation errors and proof failures exit unsuccessfully. gen and check
-accept `--output new-file.dfy`. Existing output files are rejected to preserve
-proof additions. check writes requested output only after successful verification.
-Without --output, verification artifacts live in a temporary directory and are
-removed after the run.
+`extract` and `bindings` report syntax/compiler evidence, not proof results.
+`gen` translates; `check` also verifies. For unconfigured source files,
+`--output new-file.dfy` refuses an existing file and publishes checked output
+only after proof succeeds. Paths belonging to a configured module select that
+module. `regen`, `freshness`, and `proof-paths` operate on configured workspaces.
 
-check.sh builds the executable, enforces the source-file limit, and runs all
-three test scripts. test-fixtures.sh checks compiler evidence and CLI behavior;
-test-verification.sh checks Swift translation, successful proofs, and rejected
-unsupported or unsafe programs. The paired gate test-pairs.sh verifies
-corresponding Swift and TypeScript magnitude, generic
-head/length, and bounded increment functions. It also changes increment's body
-while keeping its postcondition and requires both verifiers to reject it.
-The TypeScript project uses LemmaScript-files.txt and runs lsc check with no
-file argument. Generated proof artifacts stay in disposable test projects.
+`check.sh` builds and runs compiler-binding, verification, annotation, workspace,
+nominal-catalog, text-model, and paired LemmaScript tests. Workspace filesystem tests use a stub renderer;
+they are not complete-module proof tests. The shell tools require Bash and jq;
+proofs require Dafny; the default paired reference also requires Node and npm.
 
-The default reference is the published **LemmaScript 0.6.1** package, installed
-locally into the test's temporary directory with lifecycle scripts disabled.
-No global package is installed or patched. `LSC=/absolute/path/to/lsc` explicitly
-overrides the reference; `LEMMASWIFT=/absolute/path/to/lemmaswift` selects an
-already-built Swift executable. The script reports which reference it used.
+The paired reference is **LemmaScript 0.6.1**, installed in an isolated temporary
+project with lifecycle scripts disabled. No global installation is changed.
+`LSC=/absolute/path/to/lsc` overrides the reference;
+`LEMMASWIFT=/absolute/path/to/lemmaswift` selects an existing executable.
 
-Paired tests compare proof outcomes within a common domain: integer-valued
-JavaScript numbers in the stated small ranges and dense arrays. They do not
-establish equivalence for JavaScript floating point, sparse arrays, strings,
-or every generic program; neither do they require identical generated Dafny.
-
-Root documentation, scripts, CI, and examples may still refer to the former
-toolchain/ project. Their full migration and the previous verifier's broader
-feature set are separate work from this flat implementation.
+Paired tests compare proof outcomes for small-range integer-valued JavaScript
+numbers and dense arrays. They do not establish equivalence for floating point,
+sparse arrays, Unicode strings, or all generic programs.
