@@ -1,0 +1,284 @@
+struct DafnyLowering {
+  var context = DafnyContext(options: DafnyOptions())
+  var directReturns = false
+  private(set) var lines: [String] = []
+  var indentation = 1
+  var nextTemporary = 0
+  var localTypes: [String: VerificationType] = [:]
+
+  mutating func write(_ line: String) {
+    lines.append(String(repeating: "  ", count: indentation) + line)
+  }
+
+  mutating func temporary() -> String {
+    defer { nextTemporary += 1 }
+    return context.fresh("lemmaTemporary\(nextTemporary)")
+  }
+
+  mutating func statements(_ body: [VerificationStatement]) throws {
+    for statement in body {
+      switch statement {
+      case .bind(let id, let type, let value):
+        let lowered = try expression(value)
+        localTypes[id] = type
+        write("var \(context.variable(id)): \(context.type(type)) := \(lowered);")
+      case .refinedBind(let id, let type, let value):
+        let lowered = try expression(value)
+        localTypes[id] = type
+        write("var \(context.variable(id)): \(context.type(type)) := \(lowered);")
+      case .assign(let id, let value):
+        let lowered = try expression(value)
+        write("\(context.variable(id)) := \(lowered);")
+      case .update(let id, let index, let value):
+        let position = try expression(index)
+        let replacement = try expression(value)
+        let sequence = context.variable(id)
+        write("assert 0 <= \(position) < |\(sequence)|;")
+        write("\(sequence) := \(sequence)[\(position) := \(replacement)];")
+      case .remove(let id, let index):
+        let position = try expression(index)
+        let sequence = context.variable(id)
+        write("assert 0 <= \(position) < |\(sequence)|;")
+        write("\(sequence) := \(sequence)[..\(position)] + \(sequence)[\(position) + 1..];")
+      case .branch(let condition, let yes, let no):
+        let lowered = try expression(condition)
+        write("if \(lowered) {")
+        indentation += 1
+        try statements(yes)
+        indentation -= 1
+        write("} else {")
+        indentation += 1
+        try statements(no)
+        indentation -= 1
+        write("}")
+      case .returned(let value):
+        let lowered = try expression(value)
+        if directReturns { write("return \(lowered);") }
+        else { write("\(context.result) := \(lowered);"); write("return;") }
+      case .append(let id, let value):
+        let lowered = try expression(value)
+        let sequence = context.variable(id)
+        if context.checked { write("assert |\(sequence)| < \(swiftIntMaximum);") }
+        write("\(sequence) := \(sequence) + [\(lowered)];")
+      case .setInsert(let id, let value):
+        let lowered = try expression(value)
+        write("\(context.variable(id)) := \(context.variable(id)) + {\(lowered)};")
+      case .setRemove(let id, let value):
+        let lowered = try expression(value)
+        write("\(context.variable(id)) := \(context.variable(id)) - {\(lowered)};")
+      case .dictionaryUpdate(let id, let key, let value):
+        let loweredKey = try expression(key)
+        let loweredValue = try expression(value)
+        write("\(context.variable(id)) := \(context.variable(id))[\(loweredKey) := \(loweredValue)];")
+      case .dictionaryRemove(let id, let key):
+        let loweredKey = try expression(key)
+        write("\(context.variable(id)) := \(context.variable(id)) - {\(loweredKey)};")
+      case .asserted(let value): write("assert \(try context.expression(value));")
+      case .assumed(let value): write("assume {:axiom} \(try context.expression(value));")
+      case .broken: write("break;")
+      case .continued: write("continue;")
+      case .loop(let condition, let invariants, let decreases, let body):
+        try loop(condition, invariants: invariants, decreases: decreases, body: body)
+      case .forRange(let id, let lower, let upper, let inclusive, let invariants, let body):
+        try forRange(id, lower: lower, upper: upper, inclusive: inclusive, invariants: invariants, body: body)
+      case .forSequence(let id, let type, let sequence, let invariants, let body):
+        try forSequence(id, type: type, sequence: sequence, invariants: invariants, body: body)
+      }
+    }
+  }
+
+  mutating func expression(_ value: VerificationExpression) throws -> String {
+    switch value {
+    case .variable(let id, _):
+      return context.variable(id)
+    case .integer(let digits):
+      return try checkedInteger(dafnyInteger(digits))
+    case .typedInteger(let digits, let type):
+      return try checkedInteger(dafnyInteger(digits), type: type)
+    case .text: return try context.expression(value, execution: true)
+    case .boolean(let value):
+      return value ? "true" : "false"
+    case .unary(let operation, let operand, _):
+      // A signed literal is one Swift constant: Int.min does not evaluate an
+      // out-of-range positive Int before applying unary minus.
+      if operation == "-", case .integer(let digits) = operand {
+        return try checkedInteger("(-\(dafnyInteger(digits)))")
+      }
+      let lowered = try expression(operand)
+      if operation == "-" { return checkedInteger("(-\(lowered))") }
+      guard operation == "!" else {
+        throw TranslationError("unsupported unary operator '\(operation)'")
+      }
+      return "(!\(lowered))"
+    case .binary(let operation, let lhs, let rhs, let type):
+      let left = try expression(lhs)
+      if operation == "&&" || operation == "||" {
+        return try shortCircuit(operation, left, rhs)
+      }
+      let right = try expression(rhs)
+      if operation == "/" || operation == "%" {
+        write("assert \(right) != 0;")
+        if context.checked { write("assert !(\(left) == \(swiftIntMinimum) && \(right) == -1);") }
+        return checkedInteger("\(operation == "/" ? "JSTruncDiv" : "JSRem")(\(left), \(right))", type: type)
+      }
+      let term = "(\(left) \(try dafnyOperator(operation)) \(right))"
+      if ["+", "-", "*"].contains(operation) && (type == .int || type == .uint8) { return checkedInteger(term, type: type) }
+      return term
+    case .call(let id, let arguments, let resultType):
+      var lowered: [String] = []
+      for argument in arguments { lowered.append(try expression(argument)) }
+      let result = temporary()
+      write("var \(result): \(context.type(resultType)) := \(context.callable(id))(\(lowered.joined(separator: ", ")));")
+      return result
+    case .count(let sequence):
+      let lowered = try expression(sequence)
+      return checkedInteger("|\(lowered)|")
+    case .index(let sequence, let index, let type):
+      let base = try expression(sequence)
+      let position = try expression(index)
+      write("assert 0 <= \(position) < |\(base)|;")
+      let result = temporary()
+      write("var \(result): \(context.type(type)) := \(base)[\(position)];")
+      return result
+    case .array(let values, let type):
+      var lowered: [String] = []
+      for value in values { lowered.append(try expression(value)) }
+      let result = temporary()
+      write("var \(result): \(context.type(type)) := [\(lowered.joined(separator: ", "))];")
+      return result
+    case .conditional(let condition, let yes, let no, let type):
+      let test = try expression(condition)
+      let result = temporary()
+      write("var \(result): \(context.type(type));")
+      write("if \(test) {")
+      indentation += 1
+      write("\(result) := \(try expression(yes));")
+      indentation -= 1
+      write("} else {")
+      indentation += 1
+      write("\(result) := \(try expression(no));")
+      indentation -= 1
+      write("}")
+      return result
+    case .slice, .quantified:
+      return try context.expression(value, execution: true)
+    case .construct(let id, let values, let type):
+      var arguments: [String] = []
+      for value in values { arguments.append(try expression(value)) }
+      let result = temporary()
+      write("var \(result): \(context.type(type)) := \(context.constructor(id))(\(arguments.joined(separator: ", ")));")
+      return result
+    case .project(let base, let id, let type):
+      let lowered = try expression(base)
+      let result = temporary()
+      write("var \(result): \(context.type(type)) := (\(lowered)).\(context.variable(id));")
+      return result
+    case .caseTest(let base, let id):
+      return "(\(try expression(base))).\(context.constructor(id))?"
+    case .builtin(let operation, let values, let type):
+      var arguments: [String] = []
+      for value in values { arguments.append(try expression(value)) }
+      let result = temporary()
+      let term = try context.builtin(operation, arguments: arguments, type: type, execution: true)
+      write("var \(result): \(context.type(type)) := \(term);")
+      return result
+    }
+  }
+
+  mutating func checkedInteger(_ term: String, type: VerificationType = .int) -> String {
+    let result = temporary()
+    write("var \(result): int := \(term);")
+    if context.checked {
+      write(type == .uint8 ? "assert 0 <= \(result) <= 255;"
+        : "assert \(swiftIntMinimum) <= \(result) <= \(swiftIntMaximum);")
+    }
+    return result
+  }
+
+  private mutating func shortCircuit(
+    _ operation: String, _ left: String, _ right: VerificationExpression
+  ) throws -> String {
+    let result = temporary()
+    write("var \(result): bool := \(left);")
+    write("if \(operation == "&&" ? result : "!" + result) {")
+    indentation += 1
+    let lowered = try expression(right)
+    write("\(result) := \(lowered);")
+    indentation -= 1
+    write("}")
+    return result
+  }
+}
+
+extension DafnyLowering {
+  mutating func forRange(_ id: String, lower: VerificationExpression, upper: VerificationExpression,
+    inclusive: Bool, invariants: [VerificationExpression], body: [VerificationStatement]) throws {
+    let start = try expression(lower)
+    let finish = try expression(upper)
+    write("assert \(start) <= \(finish);")
+    let end = temporary()
+    // Swift's ClosedRange does not compute an Int upper + 1. This is an
+    // unbounded mathematical iterator limit, including when upper is Int.max.
+    write("var \(end): int := \(finish)\(inclusive ? " + 1" : "");")
+    let savedTypes = localTypes
+    let iterator = context.variable(id)
+    write("for \(iterator): int := \(start) to \(end)")
+    for invariant in invariants { write("  invariant \(try context.expression(invariant))") }
+    write("{")
+    indentation += 1
+    if context.checked { write("assert \(swiftIntMinimum) <= \(iterator) <= \(swiftIntMaximum);") }
+    localTypes[id] = .int
+    try statements(body)
+    indentation -= 1
+    write("}")
+    localTypes = savedTypes
+  }
+
+  mutating func forSequence(_ id: String, type: VerificationType, sequence: VerificationExpression,
+    invariants: [VerificationExpression], body: [VerificationStatement]) throws {
+    let value = try expression(sequence)
+    let snapshot = temporary()
+    write("var \(snapshot): \(context.type(sequence.type)) := \(value);")
+    let iterator = temporary()
+    let savedTypes = localTypes
+    write("for \(iterator): int := 0 to |\(snapshot)|")
+    for invariant in invariants { write("  invariant \(try context.expression(invariant))") }
+    write("{")
+    indentation += 1
+    write("var \(context.variable(id)): \(context.type(type)) := \(snapshot)[\(iterator)];")
+    localTypes[id] = type
+    try statements(body)
+    indentation -= 1
+    write("}")
+    localTypes = savedTypes
+  }
+
+  mutating func loop(_ condition: VerificationExpression, invariants: [VerificationExpression],
+    decreases: [VerificationExpression], body: [VerificationStatement]) throws {
+    let savedTypes = localTypes
+    let directCondition = try? context.expression(condition, execution: true)
+    if directCondition == nil && decreases.isEmpty {
+      throw TranslationError("a loop with a method-call condition requires an explicit decreases measure")
+    }
+    write("while \(directCondition ?? "true")")
+    for invariant in invariants { write("  invariant \(try context.expression(invariant))") }
+    for id in localTypes.keys.sorted() {
+      if let type = localTypes[id], let validity = context.validity(context.variable(id), type: type) {
+        write("  invariant \(validity)")
+      }
+    }
+    if !decreases.isEmpty {
+      write("  decreases \(try decreases.map { try context.expression($0) }.joined(separator: ", "))")
+    }
+    write("{")
+    indentation += 1
+    if directCondition == nil {
+      let test = try expression(condition)
+      write("if !(\(test)) { break; }")
+    }
+    try statements(body)
+    indentation -= 1
+    write("}")
+    localTypes = savedTypes
+  }
+}

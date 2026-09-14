@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+tools_dir="$(cd "$(dirname "$0")" && pwd)"
+
+swift build --package-path "$tools_dir"
+bin_dir="$(swift build --package-path "$tools_dir" --show-bin-path)"
+LEMMASWIFT="$bin_dir/lemmaswift" "$tools_dir/test-fixtures.sh"
+LEMMASWIFT="$bin_dir/lemmaswift" "$tools_dir/test-verification.sh"
+LEMMASWIFT="$bin_dir/lemmaswift" "$tools_dir/test-annotations.sh"
+"$tools_dir/test-workspace.sh"
+"$tools_dir/test-nominals.sh"
+"$tools_dir/test-text.sh"
+LEMMASWIFT="$bin_dir/lemmaswift" "$tools_dir/test-pairs.sh"

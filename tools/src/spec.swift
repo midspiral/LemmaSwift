@@ -1,0 +1,213 @@
+import SwiftOperators
+import SwiftParser
+import SwiftParserDiagnostics
+import SwiftSyntax
+
+// Swift owns tokenization, grammar, diagnostics, and operator precedence.
+func parseSwiftSyntax(_ source: String) throws -> SourceFileSyntax {
+  try foldSyntax(Parser.parse(source: source), operators: .standardOperators)
+}
+
+private func foldSyntax(_ parsed: SourceFileSyntax, operators: OperatorTable) throws -> SourceFileSyntax {
+  let errors = ParseDiagnosticsGenerator.diagnostics(for: parsed)
+    .filter { $0.diagMessage.severity == .error }
+  guard errors.isEmpty, !parsed.hasError else {
+    throw TranslationError("invalid Swift syntax: " + errors.map(\.message).joined(separator: "; "))
+  }
+  do {
+    guard let folded = try operators.foldAll(parsed).as(SourceFileSyntax.self) else {
+      throw TranslationError("operator folding did not produce a Swift source file")
+    }
+    return folded
+  } catch {
+    throw TranslationError("unsupported operator syntax: \(error)")
+  }
+}
+
+func parseSpecification(_ text: String, resultName: String = "__lemma_result",
+  helperPrefix: String = "__lemma_spec") throws -> ExprSyntax {
+  let normalized = SpecificationTokens(resultName: resultName).rewrite(Parser.parse(source: text)).description
+  var operators = OperatorTable()
+  // Insert the two proof groups below ternary into the official precedence
+  // graph. SwiftOperators still performs every grouping and associativity step.
+  let standard = Parser.parse(source: OperatorTable.standardOperators.description)
+  let extended = SpecificationPrecedences().rewrite(standard).cast(SourceFileSyntax.self)
+  try operators.addSourceFile(extended)
+  try operators.addSourceFile(Parser.parse(source: """
+    precedencegroup LemmaImplies {
+      associativity: right
+      higherThan: LemmaIff
+    }
+    precedencegroup LemmaIff {
+      associativity: right
+      higherThan: FunctionArrowPrecedence
+    }
+    infix operator ==>: LemmaImplies
+    infix operator <==>: LemmaIff
+    """))
+  let parsed = try foldSyntax(Parser.parse(source: normalized), operators: operators)
+  let expression = try specificationExpression(in: parsed)
+  let validator = SpecificationValidation()
+  validator.walk(expression)
+  if let reason = validator.reason { throw TranslationError(reason) }
+  let rewriter = SpecificationRewriter(helperPrefix: helperPrefix)
+  let rewritten = rewriter.rewrite(expression)
+  if let error = rewriter.error { throw error }
+  return try specificationExpression(in: parseSwiftSyntax(rewritten.description))
+}
+
+private final class SpecificationPrecedences: SyntaxRewriter {
+  override func visit(_ node: PrecedenceGroupNameSyntax) -> PrecedenceGroupNameSyntax {
+    node.name.text == "FunctionArrowPrecedence" ? node.with(\.name, .identifier("LemmaImplies")) : node
+  }
+}
+
+func specificationExpression(in parsed: SourceFileSyntax) throws -> ExprSyntax {
+  guard parsed.statements.count == 1, let item = parsed.statements.first,
+    item.semicolon == nil, let expression = item.item.as(ExprSyntax.self) else {
+    throw TranslationError("a specification must contain exactly one expression")
+  }
+  return expression
+}
+
+private final class SpecificationTokens: SyntaxRewriter {
+  let resultName: String
+  init(resultName: String) { self.resultName = resultName; super.init(viewMode: .sourceAccurate) }
+
+  override func visit(_ token: TokenSyntax) -> TokenSyntax {
+    if token.tokenKind == .backslash,
+      let next = token.nextToken(viewMode: .sourceAccurate),
+      next.tokenKind == .identifier("result"),
+      token.endPositionBeforeTrailingTrivia == next.positionAfterSkippingLeadingTrivia {
+      return token.with(\.tokenKind, .identifier(""))
+    }
+    if token.tokenKind == .identifier("result"),
+      let previous = token.previousToken(viewMode: .sourceAccurate),
+      previous.tokenKind == .backslash,
+      previous.endPositionBeforeTrailingTrivia == token.positionAfterSkippingLeadingTrivia {
+      return token.with(\.tokenKind, .identifier(resultName))
+    }
+    if token.tokenKind == .binaryOperator("===") { return token.with(\.tokenKind, .binaryOperator("==")) }
+    if token.tokenKind == .binaryOperator("!==") { return token.with(\.tokenKind, .binaryOperator("!=")) }
+    return token
+  }
+}
+
+// Only proof-dialect constructs are rewritten. SwiftParser supplies all syntax,
+// and the compiler subsequently binds closure parameters and ordinary names.
+final class SpecificationRewriter: SyntaxRewriter {
+  let helperPrefix: String
+  var error: Error?
+  init(helperPrefix: String) { self.helperPrefix = helperPrefix; super.init(viewMode: .sourceAccurate) }
+
+  override func visit(_ node: InfixOperatorExprSyntax) -> ExprSyntax {
+    let rewritten = super.visit(node)
+    guard let binary = rewritten.as(InfixOperatorExprSyntax.self),
+      let operation = binary.operator.as(BinaryOperatorExprSyntax.self) else { return rewritten }
+    let lhs = binary.leftOperand.trimmedDescription
+    let rhs = binary.rightOperand.trimmedDescription
+    switch operation.operator.text {
+    case "==>": return expression("(!\(parenthesized(lhs))) || \(parenthesized(rhs))", fallback: rewritten)
+    case "<==>":
+      // Double negation preserves iff's Bool requirement; plain == would also
+      // accept integers and silently change the specification language.
+      return expression("(!(!\(parenthesized(lhs)))) == (!(!\(parenthesized(rhs))))", fallback: rewritten)
+    default: return rewritten
+    }
+  }
+
+  override func visit(_ node: DeclReferenceExprSyntax) -> ExprSyntax {
+    if node.baseName.text == "undefined" { return expression("nil", fallback: ExprSyntax(node)) }
+    return super.visit(node)
+  }
+
+  override func visit(_ node: MemberAccessExprSyntax) -> ExprSyntax {
+    guard let member = super.visit(node).as(MemberAccessExprSyntax.self) else { return ExprSyntax(node) }
+    if member.declName.baseName.text == "length" {
+      return ExprSyntax(member.with(\.declName.baseName,
+        member.declName.baseName.with(\.tokenKind, .identifier("count"))))
+    }
+    return ExprSyntax(member)
+  }
+
+  override func visit(_ node: FunctionCallExprSyntax) -> ExprSyntax {
+    let rewritten = super.visit(node)
+    guard let call = rewritten.as(FunctionCallExprSyntax.self),
+      let name = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text,
+      ["forall", "exists"].contains(name) else { return rewritten }
+    guard call.arguments.count == 2, call.trailingClosure == nil,
+      let binder = call.arguments.first, let body = call.arguments.last,
+      body.label == nil,
+      let binding = binder.expression.as(DeclReferenceExprSyntax.self) else {
+      error = TranslationError("\(name) requires a binder and one predicate expression")
+      return rewritten
+    }
+    let binderName = binder.label?.text ?? binding.baseName.text
+    let domain = binder.label == nil ? "int" : binding.baseName.text
+    guard ["int", "nat"].contains(domain), binderName != "_" else {
+      error = TranslationError("quantifier binders must be named and use int or nat")
+      return rewritten
+    }
+    let closure = "{ (\(binderName): Swift.Int) -> Swift.Bool in return \(body.expression.trimmedDescription) }"
+    return expression("\(helperPrefix)_\(name)_\(domain)(\(closure))", fallback: rewritten)
+  }
+
+  private func parenthesized(_ text: String) -> String { "(\(text))" }
+
+  private func expression(_ text: String, fallback: ExprSyntax) -> ExprSyntax {
+    do {
+      return try specificationExpression(in: parseSwiftSyntax(text))
+        .with(\.leadingTrivia, fallback.leadingTrivia).with(\.trailingTrivia, fallback.trailingTrivia)
+    }
+    catch { self.error = error; return fallback }
+  }
+}
+
+final class SpecificationValidation: SyntaxVisitor {
+  var reason: String?
+  init() { super.init(viewMode: .sourceAccurate) }
+
+  override func visit(_ node: KeyPathExprSyntax) -> SyntaxVisitorContinueKind {
+    reason = "key paths and proof escapes other than \\result are unsupported"
+    return .skipChildren
+  }
+  override func visit(_ node: RegexLiteralExprSyntax) -> SyntaxVisitorContinueKind {
+    reason = "regular-expression specifications are unsupported"
+    return .skipChildren
+  }
+  override func visit(_ node: ClosureExprSyntax) -> SyntaxVisitorContinueKind {
+    reason = "write forall/exists binders instead of Swift closures in specifications"
+    return .skipChildren
+  }
+  override func visit(_ node: AssignmentExprSyntax) -> SyntaxVisitorContinueKind {
+    reason = "assignments are not specification expressions"
+    return .skipChildren
+  }
+  override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+    let name = node.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text
+    if name != "forall", name != "exists", node.arguments.contains(where: { $0.label != nil }) {
+      reason = "specification calls are positional; argument labels come from the Swift declaration"
+    }
+    return .visitChildren
+  }
+  override func visit(_ node: StringLiteralExprSyntax) -> SyntaxVisitorContinueKind {
+    guard node.openingPounds == nil, node.openingQuote.tokenKind == .stringQuote,
+      node.segments.allSatisfy({ $0.is(StringSegmentSyntax.self) }) else {
+      reason = "specifications require ordinary single-line strings without interpolation"
+      return .skipChildren
+    }
+    for segment in node.segments {
+      guard let segment = segment.as(StringSegmentSyntax.self) else { continue }
+      var escaped = false
+      for character in segment.content.text {
+        if escaped {
+          if !["n", "r", "t", "\"", "\\", "u"].contains(character) {
+            reason = "unsupported string escape in specification"
+          }
+          escaped = false
+        } else if character == "\\" { escaped = true }
+      }
+    }
+    return .skipChildren
+  }
+}

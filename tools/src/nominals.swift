@@ -1,0 +1,418 @@
+import SwiftSyntax
+import SwiftParser
+
+enum NominalKind { case structure, enumeration }
+
+struct NominalDeclaration {
+  let id: String
+  let name: String
+  let canonicalName: String
+  let kind: NominalKind
+  let syntax: DeclSyntax
+  let session: CompilerSession
+  let parent: String?
+  let generic: Bool
+  let members: MemberBlockItemListSyntax
+  let inheritance: InheritanceClauseSyntax?
+}
+
+struct NominalField {
+  let id: String
+  let name: String
+  let type: TypeSyntax?
+  let compilerType: String
+  let initializer: ExprSyntax?
+  let isMutable: Bool
+}
+
+struct NominalPayload {
+  let label: String?
+  let type: TypeSyntax
+  let compilerType: String?
+}
+
+struct NominalCase {
+  let id: String
+  let name: String
+  let payloads: [NominalPayload]
+  let rawValue: ExprSyntax?
+}
+
+struct NominalMember {
+  let id: String
+  let name: String
+  let owner: String
+  let syntax: DeclSyntax
+  let session: CompilerSession
+  let isStatic: Bool
+}
+
+struct NominalShape {
+  let declaration: NominalDeclaration
+  let fields: [NominalField]
+  let cases: [NominalCase]
+  let inheritedIdentities: Set<String>
+  let rawType: TypeSyntax?
+  let hasPrimaryInitializer: Bool
+  let equalityReason: String?
+  let hashabilityReason: String?
+}
+
+/// The Swift compiler selects the initializer; this record only validates that
+/// its effects are exactly construction of the stored value represented in IR.
+struct NominalConstruction {
+  let owner: String
+  let selectedInitializer: String
+  let argumentFields: [String]
+}
+
+func typeIdentity(_ syntax: TypeSyntax, session: CompilerSession) throws -> String {
+  let token: TokenSyntax
+  if let identifier = syntax.as(IdentifierTypeSyntax.self) { token = identifier.name }
+  else if let member = syntax.as(MemberTypeSyntax.self) { token = member.name }
+  else { throw TranslationError("Type identity requires a nominal reference: \(syntax.trimmedDescription)") }
+  let symbol = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+  guard [".struct", ".enum", ".protocol", ".class", ".actor"].contains(where: symbol.kind.hasSuffix) else {
+    throw TranslationError("Type reference is not a compiler-bound nominal: \(syntax.trimmedDescription)")
+  }
+  return symbol.usr
+}
+
+
+final class NominalCatalog {
+  private(set) var types: [String: NominalDeclaration] = [:]
+  private(set) var members: [String: NominalMember] = [:]
+  private(set) var owners: [String: String] = [:]
+  private(set) var unsupportedOwners: [String: String] = [:]
+  var extensions: [String: [(ExtensionDeclSyntax, CompilerSession)]] = [:]
+  var equalityBoundaryReason: String?
+  var shapeBoundaryReason: String?
+  private var canonicalIdentities: [String: Set<String>] = [:]
+  private var cachedShapes: [String: NominalShape] = [:]
+
+  init(sessions: [CompilerSession]) throws {
+    let files = try sessions.map { ($0, try parseSwiftSyntax($0.sourceText)) }
+    for (session, file) in files {
+      let boundary = NominalBoundaryVisitor()
+      boundary.walk(file)
+      if let reason = boundary.reason { equalityBoundaryReason = reason }
+      if let reason = boundary.shapeReason { shapeBoundaryReason = reason }
+      for item in file.statements {
+        if let declaration = item.item.as(DeclSyntax.self), !declaration.is(ExtensionDeclSyntax.self) {
+          try collect(declaration, session: session, parent: nil, genericParent: false)
+        }
+      }
+    }
+    for (session, file) in files {
+      for item in file.statements {
+        guard let ext = item.item.as(ExtensionDeclSyntax.self) else { continue }
+        guard let target = try? typeIdentity(ext.extendedType, session: session) else {
+          equalityBoundaryReason = "an extension target has no compiler-bound local nominal identity"
+          continue
+        }
+        extensions[target, default: []].append((ext, session))
+        if types[target] == nil { equalityBoundaryReason = "the module extends a nonlocal type or protocol" }
+        if ext.genericWhereClause != nil { unsupportedOwners[target] = "conditional extensions are unsupported" }
+        for member in ext.memberBlock.members {
+          try collect(member.decl, session: session, parent: target, genericParent: types[target]?.generic ?? true)
+        }
+      }
+    }
+  }
+
+  func identity(forCompilerSpelling spelling: String) throws -> String? {
+    guard let identities = canonicalIdentities[spelling] else { return nil }
+    guard identities.count == 1 else {
+      throw TranslationError("Compiler type spelling '\(spelling)' has multiple local identities; a bound type reference is required")
+    }
+    return identities.first
+  }
+
+  func shape(for identity: String) throws -> NominalShape {
+    if let cached = cachedShapes[identity] { return cached }
+    guard let declaration = types[identity] else {
+      throw TranslationError(unsupportedOwners[identity] ?? "Nominal type has no local structural declaration: \(identity)")
+    }
+    let shape = try nominalShape(declaration, catalog: self)
+    cachedShapes[identity] = shape
+    return shape
+  }
+
+  private func collect(_ syntax: DeclSyntax, session: CompilerSession, parent: String?, genericParent: Bool) throws {
+    if let structure = syntax.as(StructDeclSyntax.self) {
+      try add(syntax, name: structure.name, kind: .structure, members: structure.memberBlock.members,
+        inherited: structure.inheritanceClause, generic: genericParent || structure.genericParameterClause != nil,
+        session: session, parent: parent)
+    } else if let enumeration = syntax.as(EnumDeclSyntax.self) {
+      try add(syntax, name: enumeration.name, kind: .enumeration, members: enumeration.memberBlock.members,
+        inherited: enumeration.inheritanceClause, generic: genericParent || enumeration.genericParameterClause != nil,
+        session: session, parent: parent)
+    } else if let owner = syntax.as(ClassDeclSyntax.self) {
+      try unsupported(syntax, name: owner.name, members: owner.memberBlock.members,
+        generic: genericParent || owner.genericParameterClause != nil, session: session)
+    } else if let owner = syntax.as(ActorDeclSyntax.self) {
+      try unsupported(syntax, name: owner.name, members: owner.memberBlock.members,
+        generic: genericParent || owner.genericParameterClause != nil, session: session)
+    } else if let owner = syntax.as(ProtocolDeclSyntax.self) {
+      try unsupported(syntax, name: owner.name, members: owner.memberBlock.members, generic: true, session: session)
+    } else if let parent {
+      if let function = syntax.as(FunctionDeclSyntax.self) {
+        try register(syntax, token: function.name, modifiers: function.modifiers, owner: parent, session: session)
+      } else if let initializer = syntax.as(InitializerDeclSyntax.self) {
+        try register(syntax, token: initializer.initKeyword, modifiers: initializer.modifiers, owner: parent, session: session)
+      } else if let property = syntax.as(VariableDeclSyntax.self) {
+        for binding in property.bindings {
+          if let pattern = binding.pattern.as(IdentifierPatternSyntax.self) {
+            try register(syntax, token: pattern.identifier, modifiers: property.modifiers, owner: parent, session: session)
+          }
+        }
+      } else if let cases = syntax.as(EnumCaseDeclSyntax.self) {
+        for element in cases.elements {
+          try register(syntax, token: element.name, modifiers: cases.modifiers, owner: parent, session: session)
+        }
+      }
+    }
+  }
+
+  private func add(_ syntax: DeclSyntax, name: TokenSyntax, kind: NominalKind, members: MemberBlockItemListSyntax,
+    inherited: InheritanceClauseSyntax?, generic: Bool, session: CompilerSession, parent: String?) throws {
+    let symbol = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
+    let parsed = Parser.parse(source: "typealias __Nominal = \(symbol.type)")
+    guard let alias = parsed.statements.first?.item.as(TypeAliasDeclSyntax.self),
+      let metatype = alias.initializer.value.as(MetatypeTypeSyntax.self),
+      let module = symbol.moduleName else {
+      throw TranslationError("SourceKit did not provide a canonical nominal metatype: \(symbol.name)")
+    }
+    let canonical = module + "." + metatype.baseType.trimmedDescription
+    types[symbol.usr] = NominalDeclaration(id: symbol.usr, name: symbol.name, canonicalName: canonical, kind: kind,
+      syntax: syntax, session: session, parent: parent, generic: generic, members: members, inheritance: inherited)
+    canonicalIdentities[canonical, default: []].insert(symbol.usr)
+    for member in members { try collect(member.decl, session: session, parent: symbol.usr, genericParent: generic) }
+  }
+
+  private func unsupported(_ syntax: DeclSyntax, name: TokenSyntax, members: MemberBlockItemListSyntax,
+    generic: Bool, session: CompilerSession) throws {
+    let symbol = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
+    unsupportedOwners[symbol.usr] = "class-, actor-, and protocol-owned verification requires a separate model"
+    for member in members { try collect(member.decl, session: session, parent: symbol.usr, genericParent: generic) }
+  }
+
+  private func register(_ syntax: DeclSyntax, token: TokenSyntax, modifiers: DeclModifierListSyntax,
+    owner: String, session: CompilerSession) throws {
+    // Unrelated declarations are catalogued lazily: a selected unsupported member
+    // will fail when its compiler binding is requested, not hide behind a fallback.
+    guard let symbol = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset) else { return }
+    members[symbol.usr] = NominalMember(id: symbol.usr, name: symbol.name, owner: owner, syntax: syntax,
+      session: session, isStatic: modifiers.contains(where: { $0.name.text == "static" || $0.name.text == "class" }))
+    owners[symbol.usr] = owner
+  }
+}
+
+
+// Declaration-boundary evidence, not a claim to expose compiler witness tables.
+// External extensions, macros, and custom global equality can change witnesses.
+final class NominalBoundaryVisitor: SyntaxVisitor {
+  var reason: String?
+  var shapeReason: String?
+  init() { super.init(viewMode: .sourceAccurate) }
+  override func visit(_ node: AttributeSyntax) -> SyntaxVisitorContinueKind {
+    reason = "attribute syntax may alter stored shape or provide a custom witness"
+    shapeReason = reason
+    return .skipChildren
+  }
+  override func visit(_ node: MacroExpansionDeclSyntax) -> SyntaxVisitorContinueKind {
+    reason = "declaration macro expansion is not part of the stored-shape model"
+    shapeReason = reason
+    return .skipChildren
+  }
+  override func visit(_ node: IfConfigDeclSyntax) -> SyntaxVisitorContinueKind {
+    reason = "conditional declarations prevent a complete stored-shape witness check"
+    shapeReason = reason
+    return .skipChildren
+  }
+  override func visit(_ node: ImportDeclSyntax) -> SyntaxVisitorContinueKind {
+    if !["Swift", "Foundation"].contains(node.path.trimmedDescription) {
+      reason = "imports outside Swift/Foundation can supply unmodeled equality witnesses"
+    }
+    return .skipChildren
+  }
+  override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
+    if node.name.text == "==" { reason = "a custom equality declaration may replace synthesized equality" }
+    return .visitChildren
+  }
+}
+
+
+func nominalShape(_ declaration: NominalDeclaration, catalog: NominalCatalog) throws -> NominalShape {
+  if let reason = catalog.shapeBoundaryReason { throw TranslationError("Cannot model \(declaration.name): \(reason)") }
+  guard !declaration.generic else { throw TranslationError("Generic nominal types are unsupported: \(declaration.name)") }
+  if let reason = catalog.unsupportedOwners[declaration.id] { throw TranslationError(reason) }
+  let session = declaration.session
+  var fields: [NominalField] = []
+  var cases: [NominalCase] = []
+  var primaryInitializer = false
+  var witnessReason = catalog.equalityBoundaryReason
+  var inherited = Set<String>()
+  var markers = Set<String>()
+  var rawType: TypeSyntax?
+  let inheritance = [(declaration.inheritance, session)]
+    + (catalog.extensions[declaration.id] ?? []).map { ($0.0.inheritanceClause, $0.1) }
+  for (clause, ownerSession) in inheritance {
+    for item in clause?.inheritedTypes ?? [] {
+      let token = nominalReferenceToken(item.type)
+      guard let token else { throw TranslationError("Unsupported nominal conformance composition") }
+      let symbol = try ownerSession.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+      inherited.insert(symbol.usr)
+      if symbol.moduleName == "Swift", ["Equatable", "Hashable", "Sendable", "Codable", "Encodable", "Decodable", "CaseIterable"].contains(symbol.name) {
+        markers.insert(symbol.name)
+      } else if declaration.kind == .enumeration, symbol.moduleName == "Swift", ["Int", "UInt8", "String"].contains(symbol.name) {
+        guard rawType == nil else { throw TranslationError("Multiple enum raw types") }
+        rawType = item.type
+      } else {
+        witnessReason = "conformance '\(symbol.name)' can supply a nonstructural equality or hash witness"
+      }
+    }
+  }
+  for item in declaration.members {
+    if let property = item.decl.as(VariableDeclSyntax.self) {
+      if property.modifiers.contains(where: { $0.name.text == "static" || $0.name.text == "class" }) { continue }
+      guard property.attributes.isEmpty, !property.modifiers.contains(where: { $0.name.text == "lazy" }) else {
+        throw TranslationError("Stored-property wrappers and lazy storage are unsupported")
+      }
+      for binding in property.bindings {
+        if let accessors = binding.accessorBlock {
+          if case .accessors(let list) = accessors.accessors,
+            list.contains(where: { ["willSet", "didSet"].contains($0.accessorSpecifier.text) }) {
+            throw TranslationError("Stored-property observers are unsupported")
+          }
+          continue
+        }
+        guard let pattern = binding.pattern.as(IdentifierPatternSyntax.self) else {
+          throw TranslationError("Stored properties require simple identifier patterns")
+        }
+        let token = pattern.identifier
+        let offset = token.positionAfterSkippingLeadingTrivia.utf8Offset
+        let symbol = try session.symbol(at: offset)
+        guard let type = session.type(at: offset, length: token.trimmedLength.utf8Length) else {
+          throw TranslationError("Stored property has no exact compiler type: \(token.text)")
+        }
+        fields.append(NominalField(id: symbol.usr, name: symbol.name, type: binding.typeAnnotation?.type,
+          compilerType: type, initializer: binding.initializer?.value, isMutable: property.bindingSpecifier.text == "var"))
+      }
+    } else if let values = item.decl.as(EnumCaseDeclSyntax.self) {
+      guard values.attributes.isEmpty, !values.modifiers.contains(where: { $0.name.text == "indirect" }) else {
+        throw TranslationError("Attributed and indirect enum cases are unsupported")
+      }
+      for element in values.elements {
+        let symbol = try session.symbol(at: element.name.positionAfterSkippingLeadingTrivia.utf8Offset)
+        let payloads = try (element.parameterClause?.parameters ?? []).map { parameter -> NominalPayload in
+          guard parameter.defaultValue == nil, parameter.modifiers.isEmpty else {
+            throw TranslationError("Defaulted and ownership-qualified enum payloads are unsupported")
+          }
+          let label = parameter.firstName?.identifier?.name
+          return NominalPayload(label: label == "_" ? nil : label, type: parameter.type, compilerType: nil)
+        }
+        cases.append(NominalCase(id: symbol.usr, name: try swiftIdentifier(element.name), payloads: payloads,
+          rawValue: element.rawValue?.value))
+      }
+    } else if item.decl.is(InitializerDeclSyntax.self) { primaryInitializer = true }
+  }
+  if let enumeration = declaration.syntax.as(EnumDeclSyntax.self), enumeration.modifiers.contains(where: { $0.name.text == "indirect" }) {
+    throw TranslationError("Indirect enums are unsupported")
+  }
+  let allMembers = declaration.members.map(\.decl)
+    + (catalog.extensions[declaration.id] ?? []).flatMap { $0.0.memberBlock.members.map(\.decl) }
+  for member in allMembers {
+    if let function = member.as(FunctionDeclSyntax.self),
+      function.name.text == "==" || function.name.identifier?.name == "hash" {
+      witnessReason = "a declared equality or hash witness prevents structural synthesis evidence"
+    }
+    if let property = member.as(VariableDeclSyntax.self), property.bindings.contains(where: {
+      $0.pattern.as(IdentifierPatternSyntax.self)?.identifier.identifier?.name == "hashValue"
+    }) { witnessReason = "a declared hashValue may replace synthesized hashing" }
+  }
+  let simpleEnum = declaration.kind == .enumeration && cases.allSatisfy { $0.payloads.isEmpty }
+  let equality = witnessReason ?? (markers.contains("Equatable") || markers.contains("Hashable") || simpleEnum
+    ? nil : "the nominal has no synthesized Equatable conformance")
+  let hashing = witnessReason ?? (markers.contains("Hashable") || simpleEnum
+    ? nil : "the nominal has no synthesized Hashable conformance")
+  return NominalShape(declaration: declaration, fields: fields, cases: cases, inheritedIdentities: inherited,
+    rawType: rawType, hasPrimaryInitializer: primaryInitializer, equalityReason: equality, hashabilityReason: hashing)
+}
+
+func nominalReferenceToken(_ syntax: TypeSyntax) -> TokenSyntax? {
+  syntax.as(IdentifierTypeSyntax.self)?.name ?? syntax.as(MemberTypeSyntax.self)?.name
+}
+
+extension NominalCatalog {
+  func construction(at offset: Int, session: CompilerSession, argumentCount: Int) throws -> NominalConstruction {
+    let reference = try session.symbol(at: offset)
+    let candidates = ([reference] + reference.secondarySymbols).filter { $0.kind.hasSuffix(".function.constructor") }
+    guard candidates.count == 1, let initializer = candidates.first else {
+      throw TranslationError("Construction requires the compiler-selected initializer identity")
+    }
+    let owner = owners[initializer.usr] ?? (types[reference.usr] == nil ? nil : reference.usr)
+    guard let owner else { throw TranslationError("Selected initializer has no local nominal owner") }
+    let shape = try shape(for: owner)
+    guard shape.declaration.kind == .structure else {
+      throw TranslationError("Enum construction requires a bound case or raw-value operation")
+    }
+    guard shape.fields.count == argumentCount else {
+      throw TranslationError("A structural initializer must explicitly supply every stored field")
+    }
+    guard shape.fields.allSatisfy({ $0.initializer == nil }) else {
+      throw TranslationError("Stored default initializers need explicit evaluation semantics before structural construction")
+    }
+    if initializer.isSynthesized {
+      return NominalConstruction(owner: owner, selectedInitializer: initializer.usr, argumentFields: shape.fields.map(\.id))
+    }
+    guard let member = members[initializer.usr], let syntax = member.syntax.as(InitializerDeclSyntax.self) else {
+      throw TranslationError("Selected initializer is neither compiler-synthesized nor a local source declaration")
+    }
+    let argumentFields = try memberwiseFields(syntax, session: member.session, fields: shape.fields)
+    return NominalConstruction(owner: owner, selectedInitializer: initializer.usr, argumentFields: argumentFields)
+  }
+}
+
+private func memberwiseFields(_ syntax: InitializerDeclSyntax, session: CompilerSession,
+  fields: [NominalField]) throws -> [String] {
+  guard syntax.attributes.isEmpty, syntax.optionalMark == nil, syntax.genericParameterClause == nil,
+    syntax.genericWhereClause == nil, syntax.signature.effectSpecifiers == nil,
+    let body = syntax.body, body.statements.count == fields.count,
+    syntax.signature.parameterClause.parameters.count == fields.count else {
+    throw TranslationError("An authored initializer must be an unconditional, total memberwise assignment")
+  }
+  var parameters: [CompilerSymbol] = []
+  for parameter in syntax.signature.parameterClause.parameters {
+    guard parameter.attributes.isEmpty, parameter.modifiers.isEmpty, parameter.defaultValue == nil,
+      parameter.ellipsis == nil else {
+      throw TranslationError("Structural initializer parameters cannot have defaults or ownership modifiers")
+    }
+    let name = parameter.secondName ?? parameter.firstName
+    parameters.append(try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset))
+  }
+  let fieldByID = Dictionary(uniqueKeysWithValues: fields.map { ($0.id, $0) })
+  let parameterByID = Dictionary(uniqueKeysWithValues: parameters.map { ($0.usr, $0) })
+  var assigned = Set<String>()
+  var parameterFields: [String: String] = [:]
+  for statement in body.statements {
+    guard let expression = statement.item.as(ExprSyntax.self) ?? statement.item.as(ExpressionStmtSyntax.self)?.expression,
+      let assignment = expression.as(InfixOperatorExprSyntax.self), assignment.operator.is(AssignmentExprSyntax.self),
+      let member = assignment.leftOperand.as(MemberAccessExprSyntax.self),
+      let base = member.base?.as(DeclReferenceExprSyntax.self), base.baseName.text == "self",
+      let value = assignment.rightOperand.as(DeclReferenceExprSyntax.self) else {
+      throw TranslationError("Authored structural initializers may only assign self.field = parameter")
+    }
+    let fieldSymbol = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    let parameterSymbol = try session.symbol(at: value.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard let field = fieldByID[fieldSymbol.usr], let parameter = parameterByID[parameterSymbol.usr],
+      field.compilerType == parameter.type, assigned.insert(field.id).inserted,
+      parameterFields.updateValue(field.id, forKey: parameter.usr) == nil else {
+      throw TranslationError("Initializer assignments must preserve each compiler-bound field and parameter exactly once")
+    }
+  }
+  return try parameters.map {
+    guard let field = parameterFields[$0.usr] else { throw TranslationError("Initializer omitted a stored field") }
+    return field
+  }
+}

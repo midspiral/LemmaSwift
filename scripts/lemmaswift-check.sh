@@ -9,7 +9,7 @@ set -eu
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repo_root"
 
-lemmaswift="$repo_root/toolchain/.build/debug/lemmaswift"
+lemmaswift="$repo_root/tools/.build/debug/lemmaswift"
 if [ ! -x "$lemmaswift" ]; then
   printf '%s\n' "Missing $lemmaswift. Run scripts/swift-toolchain-build.sh first." >&2
   exit 1
