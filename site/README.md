@@ -1,6 +1,6 @@
 # LemmaSwift website
 
-The `docs.lemmaswift.org` site — Astro + Starlight, deployed to GitHub Pages.
+The LemmaSwift documentation site — Astro + Starlight.
 
 ## Canonical docs stay in the repository
 
@@ -35,8 +35,8 @@ npm run dev        # http://localhost:4321
 npm run build      # static site → dist/
 ```
 
-## Deploy
+## CI
 
-Pushing to `main` triggers `.github/workflows/site.yml`, which builds and deploys the site to GitHub
-Pages. `public/CNAME` declares the custom domain; GitHub Pages and DNS still require their one-time
-repository configuration.
+Pushes to `main` and pull requests run `.github/workflows/site.yml`, which builds the site and
+validates its links. Publishing is not configured. `public/CNAME` records the intended custom
+domain, `docs.lemmaswift.org`; hosting and DNS require separate setup.
