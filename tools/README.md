@@ -125,6 +125,10 @@ nominal-catalog, text-model, and paired LemmaScript tests. Workspace filesystem 
 they are not complete-module proof tests. The shell tools require Bash and jq;
 proofs require Dafny; the default paired reference also requires Node and npm.
 
+CI runs this suite and builds the Swift examples and Wordle app. The historical
+`example/Proofs` and `examples/Proofs` workspaces have not been ported to the flat
+generator, so their regeneration and trusted-declaration audit are not CI gates.
+
 The paired reference is **LemmaScript 0.6.1**, installed in an isolated temporary
 project with lifecycle scripts disabled. No global installation is changed.
 `LSC=/absolute/path/to/lsc` overrides the reference;

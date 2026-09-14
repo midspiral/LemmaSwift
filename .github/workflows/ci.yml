@@ -49,20 +49,13 @@ jobs:
             *) echo "Expected Dafny 4.11.0." >&2; exit 1 ;;
           esac
 
-      - name: Build Swift toolchain
-        run: ./scripts/swift-toolchain-build.sh
-
+      # check.sh builds the current tools and runs the fixture/proof suites.
+      # Historical proof workspaces still use the pre-migration generator.
       - name: Test Swift toolchain
         run: ./scripts/swift-toolchain-test.sh
 
       - name: Build verifier examples
         run: ./scripts/swift-examples-build.sh
-
-      - name: Check generated proofs
-        run: ./scripts/lemmaswift-check.sh
-
-      - name: Audit trusted Dafny declarations
-        run: ./scripts/dafny-audit.sh
 
       - name: Ensure XcodeGen is available
         run: |

@@ -12,6 +12,9 @@ const ROOT = join(here, "..", "..")
 const OUT = join(here, "..", "src", "content", "docs")
 const GH = "https://github.com/midspiral/LemmaSwift"
 const BRANCH = "main"
+// Design documents still cite the removed toolchain/ tree. Resolve those links
+// against its last main revision, keeping historical URLs out of the Markdown.
+const HISTORICAL_TOOLCHAIN_REF = "852fa67725d9f0c65521977f2da3fae2ba1a18f6"
 
 // `title` overrides the source H1 when a shorter reader-facing label is useful.
 const DOCS = [
@@ -82,15 +85,6 @@ const LINK_NAMES = new Map([
   ["/case-studies/talk-timer/", "Talk Timer findings"],
 ])
 
-// Temporary render-only compatibility for a stale canonical link. Remove this entry when the
-// source document points at the hashing target directly.
-const REPO_LINK_REDIRECTS = new Map([
-  [
-    "toolchain/Sources/LemmaSwiftCompiler/Hashing/SourceDigest.swift",
-    "toolchain/Sources/LemmaSwiftHashing/SourceDigest.swift",
-  ],
-])
-
 function titleAndBody(markdown) {
   const lines = markdown.split("\n")
   for (let index = 0; index < lines.length; index++) {
@@ -108,25 +102,23 @@ function titleAndBody(markdown) {
 const REPO_LINK = /\]\((?!https?:|mailto:|tel:|#|\/)([^)\s]+)\)/g
 const ROUTED_BARE_LINK = /\[((?:Docs\/)?[A-Za-z0-9_]+\.md)\]\((\/[^)]+)\)/g
 const broken = []
-let redirected = 0
 
 function rewriteLinks(sourcePath, markdown) {
   const links = markdown.replace(REPO_LINK, (match, raw) => {
     const hash = raw.indexOf("#")
     const rawPath = hash === -1 ? raw : raw.slice(0, hash)
     const anchor = hash === -1 ? "" : raw.slice(hash)
-    let resolved = posix.normalize(posix.join(posix.dirname(sourcePath), rawPath))
-    const replacement = REPO_LINK_REDIRECTS.get(resolved)
-    if (replacement) {
-      resolved = replacement
-      redirected++
-    }
+    const resolved = posix.normalize(posix.join(posix.dirname(sourcePath), rawPath))
 
     const route = ROUTES.get(resolved)
     if (route) return `](${route}${anchor})`
 
     const absolute = join(ROOT, resolved)
     if (!existsSync(absolute)) {
+      if (resolved.startsWith("toolchain/")) {
+        const kind = resolved.endsWith("/") ? "tree" : "blob"
+        return `](${GH}/${kind}/${HISTORICAL_TOOLCHAIN_REF}/${resolved}${anchor})`
+      }
       broken.push(`${sourcePath} → ${rawPath}`)
       return match
     }
@@ -154,10 +146,6 @@ for (const doc of DOCS) {
   const target = join(OUT, doc.out)
   mkdirSync(dirname(target), { recursive: true })
   writeFileSync(target, `---\ntitle: "${escapeTitle(doc.title ?? title)}"\n---\n\n${rewritten}`)
-}
-
-if (redirected) {
-  console.warn(`[sync-docs] redirected ${redirected} catalogued stale repository link(s)`)
 }
 
 if (broken.length) {

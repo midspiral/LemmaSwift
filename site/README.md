@@ -10,6 +10,9 @@ production builds, copies the selected documents into Starlight's content direct
 page title from its first H1, resolves links relative to the source document, and rewrites links
 between surfaced documents to their site routes.
 
+Links into the removed `toolchain/` tree use the single historical revision declared
+in the sync script. Other missing repository targets fail the site build in CI.
+
 Generated pages under `src/content/docs/` are git-ignored. The homepage, installation guide,
 workflow overview, CLI reference, and first tutorial are site-owned pages and remain tracked.
 
