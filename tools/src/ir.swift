@@ -20,6 +20,10 @@ struct VerificationDatatype {
 
 enum VerificationIntegerModel: String { case mathematical, swiftChecked }
 
+enum QuantifierKind: String, CaseIterable {
+  case forall, exists
+}
+
 struct RawFunction {
   let syntax: FunctionDeclSyntax
   let contracts: [(kind: String, text: String)]
@@ -63,7 +67,7 @@ indirect enum VerificationExpression {
   case index(VerificationExpression, VerificationExpression, VerificationType)
   case array([VerificationExpression], VerificationType)
   case conditional(VerificationExpression, VerificationExpression, VerificationExpression, VerificationType)
-  case quantified(String, [VerificationParameter], VerificationExpression)
+  case quantified(QuantifierKind, [VerificationParameter], VerificationExpression)
   case slice(VerificationExpression, VerificationExpression?, VerificationExpression?, VerificationType)
   case construct(String, [VerificationExpression], VerificationType)
   case project(VerificationExpression, String, VerificationType)
