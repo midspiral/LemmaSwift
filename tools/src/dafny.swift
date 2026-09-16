@@ -197,7 +197,6 @@ extension DafnyContext {
     case .conditional(let condition, let yes, let no, _):
       return "(if \(try self.expression(condition, execution: execution)) then \(try self.expression(yes, execution: execution)) else \(try self.expression(no, execution: execution)))"
     case .quantified(let kind, let parameters, let body):
-      guard ["forall", "exists"].contains(kind) else { throw TranslationError("unsupported quantifier '\(kind)'") }
       var scope = self
       // Compiler binder identities include the temporary checking file. Alpha-
       // rename only their emitted spelling; identity and nested scope stay intact.
@@ -209,7 +208,7 @@ extension DafnyContext {
       }.joined(separator: ", ")
       // Some valid source formulas have no useful SMT trigger (e.g. exists i ::
       // i == 0). Suppress that advisory locally, not axiom warnings or proof errors.
-      return "(\(kind) \(bindings) {:nowarn} :: \(try scope.expression(body)))"
+      return "(\(kind.rawValue) \(bindings) {:nowarn} :: \(try scope.expression(body)))"
     case .slice(let sequence, let lower, let upper, _):
       return "\(try self.expression(sequence, execution: execution))[\(try lower.map { try self.expression($0, execution: execution) } ?? "")..\(try upper.map { try self.expression($0, execution: execution) } ?? "")]"
     case .construct(let id, let arguments, _):

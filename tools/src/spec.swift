@@ -3,6 +3,22 @@ import SwiftParser
 import SwiftParserDiagnostics
 import SwiftSyntax
 
+enum QuantifierDomain: String, CaseIterable {
+  case int, nat
+
+  var verificationType: VerificationType {
+    switch self {
+    case .int: .int
+    case .nat: .natural
+    }
+  }
+}
+
+// Generation and specification rewriting share one spelling for each helper.
+func quantifierHelperName(prefix: String, kind: QuantifierKind, domain: QuantifierDomain) -> String {
+  "\(prefix)_\(kind.rawValue)_\(domain.rawValue)"
+}
+
 // Swift owns tokenization, grammar, diagnostics, and operator precedence.
 func parseSwiftSyntax(_ source: String) throws -> SourceFileSyntax {
   try foldSyntax(Parser.parse(source: source), operators: .standardOperators)
@@ -134,7 +150,7 @@ final class SpecificationRewriter: SyntaxRewriter {
     let rewritten = super.visit(node)
     guard let call = rewritten.as(FunctionCallExprSyntax.self),
       let name = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text,
-      ["forall", "exists"].contains(name) else { return rewritten }
+      let kind = QuantifierKind(rawValue: name) else { return rewritten }
     guard call.arguments.count == 2, call.trailingClosure == nil,
       let binder = call.arguments.first, let body = call.arguments.last,
       body.label == nil,
@@ -143,13 +159,14 @@ final class SpecificationRewriter: SyntaxRewriter {
       return rewritten
     }
     let binderName = binder.label?.text ?? binding.baseName.text
-    let domain = binder.label == nil ? "int" : binding.baseName.text
-    guard ["int", "nat"].contains(domain), binderName != "_" else {
+    let domainName = binder.label == nil ? QuantifierDomain.int.rawValue : binding.baseName.text
+    guard let domain = QuantifierDomain(rawValue: domainName), binderName != "_" else {
       error = TranslationError("quantifier binders must be named and use int or nat")
       return rewritten
     }
     let closure = "{ (\(binderName): Swift.Int) -> Swift.Bool in return \(body.expression.trimmedDescription) }"
-    return expression("\(helperPrefix)_\(name)_\(domain)(\(closure))", fallback: rewritten)
+    let helper = quantifierHelperName(prefix: helperPrefix, kind: kind, domain: domain)
+    return expression("\(helper)(\(closure))", fallback: rewritten)
   }
 
   private func parenthesized(_ text: String) -> String { "(\(text))" }
@@ -185,7 +202,8 @@ final class SpecificationValidation: SyntaxVisitor {
   }
   override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
     let name = node.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text
-    if name != "forall", name != "exists", node.arguments.contains(where: { $0.label != nil }) {
+    let isQuantifier = name.flatMap { QuantifierKind(rawValue: $0) } != nil
+    if !isQuantifier, node.arguments.contains(where: { $0.label != nil }) {
       reason = "specification calls are positional; argument labels come from the Swift declaration"
     }
     return .visitChildren

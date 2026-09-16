@@ -31,22 +31,18 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
   let tree = try parseSwiftSyntax(specifications.source)
   let collector = FunctionSyntaxCollector()
   collector.walk(tree)
-  let helperFunctions = collector.functions
-  var quantifiers: [String: (kind: String, domain: VerificationType)] = [:]
-  for helper in helperFunctions {
-    for kind in ["forall", "exists"] {
-      for domain in ["int", "nat"] where helper.name.text == "\(specifications.prefix)_\(kind)_\(domain)" {
-        let symbol = try session.symbol(at: helper.name.positionAfterSkippingLeadingTrivia.utf8Offset)
-        quantifiers[symbol.usr] = (kind, domain == "nat" ? .natural : .int)
-      }
-    }
+  let functionDeclarations = collector.functions
+  var quantifiers: [String: GeneratedQuantifier] = [:]
+  for helper in specifications.quantifierHelpers {
+    let symbol = try session.symbol(at: helper.nameOffset)
+    quantifiers[symbol.usr] = helper
   }
   let names = sourceFunctionNames(allSignatures)
   let result = try signatures.enumerated().map { index, function in
     let generics = Set(function.generics)
     let variables = Dictionary(uniqueKeysWithValues: function.parameters.map { ($0.id, $0.type) })
     var translator = ExpressionTranslator(session: session, generics: generics, functions: ids, variables: variables)
-    let proof = ProofContext(source: specifications, owner: index, function: function, declarations: helperFunctions)
+    let proof = ProofContext(source: specifications, owner: index, function: function, declarations: functionDeclarations)
     translator.proofs = proof
     translator.quantifiers = quantifiers
     translator.pureFunctions = Set(allSignatures.filter { $0.raw.contracts.contains { $0.kind == "pure" } }.map(\.id))
@@ -154,6 +150,12 @@ func translateModule(sources: [TranslationInput], moduleName: String,
 
 // MARK: - Compiler-checked specification helpers
 
+struct GeneratedQuantifier {
+  let kind: QuantifierKind
+  let domain: VerificationType
+  let nameOffset: Int
+}
+
 struct SpecificationSource {
   struct Helper {
     let annotation: SourceAnnotation
@@ -166,6 +168,7 @@ struct SpecificationSource {
   }
   let source: String
   let helpers: [Helper]
+  let quantifierHelpers: [GeneratedQuantifier]
   let annotations: SourceAnnotations
   let prefix: String
 
@@ -175,9 +178,19 @@ struct SpecificationSource {
     prefix = "__lemma_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
     var source = raw.source
     var helpers: [Helper] = []
-    for kind in ["forall", "exists"] {
-      for domain in ["int", "nat"] {
-        source += "\nfunc \(prefix)_\(kind)_\(domain)(_ predicate: (Swift.Int) -> Swift.Bool) -> Swift.Bool { true }\n"
+    var quantifierHelpers: [GeneratedQuantifier] = []
+    for kind in QuantifierKind.allCases {
+      for domain in QuantifierDomain.allCases {
+        let name = quantifierHelperName(prefix: prefix, kind: kind, domain: domain)
+        let declaration = "\nfunc \(name)(_ predicate: (Swift.Int) -> Swift.Bool) -> Swift.Bool { true }\n"
+        let tree = try parseSwiftSyntax(declaration)
+        guard let function = tree.statements.first?.item.as(FunctionDeclSyntax.self) else {
+          throw TranslationError("Invalid generated quantifier declaration")
+        }
+        // Record the compiler-query position at generation, not by later name matching.
+        let nameOffset = source.utf8.count + function.name.positionAfterSkippingLeadingTrivia.utf8Offset
+        quantifierHelpers.append(GeneratedQuantifier(kind: kind, domain: domain.verificationType, nameOffset: nameOffset))
+        source += declaration
       }
     }
     for (owner, function) in raw.functions.enumerated() {
@@ -202,6 +215,7 @@ struct SpecificationSource {
     }
     self.source = source
     self.helpers = helpers
+    self.quantifierHelpers = quantifierHelpers
   }
 
   private static func clone(_ function: FunctionDeclSyntax, name: String, resultName: String,

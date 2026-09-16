@@ -9,7 +9,7 @@ struct ExpressionTranslator {
   var inSpecification = false
   var proofs: ProofContext?
   var pureFunctions: Set<String> = []
-  var quantifiers: [String: (kind: String, domain: VerificationType)] = [:]
+  var quantifiers: [String: GeneratedQuantifier] = [:]
   var refinements: [String: VerificationType] = [:]
 
   func compilerType(_ expression: ExprSyntax) throws -> VerificationType {
@@ -143,7 +143,7 @@ struct ExpressionTranslator {
 }
 
 extension ExpressionTranslator {
-  func quantifiedExpression(_ call: FunctionCallExprSyntax, kind: String,
+  func quantifiedExpression(_ call: FunctionCallExprSyntax, kind: QuantifierKind,
     domain: VerificationType) throws -> VerificationExpression {
     guard call.arguments.count == 1,
       let closure = call.arguments.first?.expression.as(ClosureExprSyntax.self),

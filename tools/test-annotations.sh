@@ -29,4 +29,16 @@ expect_failure "duplicate //@ pure" extract "$tools_dir/fixtures/annotation-dupl
 expect_failure "Selected declaration is not yet supported" extract "$tools_dir/fixtures/annotation-unsupported-selection.swift"
 expect_failure "error:" gen "$tools_dir/fixtures/specification-invalid-iff.swift"
 "${cli[@]}" check "$tools_dir/fixtures/specification-dialect.swift"
+"${cli[@]}" check "$tools_dir/fixtures/quantifier-helpers.swift" --output "$fixture_dir/quantifiers.dfy"
+# Every generated helper keeps its distinct logical kind and domain. The Swift
+# fixture also covers non-ASCII source, nested shadowing, and a lookalike name.
+for kind in forall exists; do
+  for domain in int nat; do
+    grep -Fq "$kind lemmaQuantifier0: $domain" "$fixture_dir/quantifiers.dfy" || {
+      echo "ERROR: lost $kind/$domain quantifier semantics" >&2
+      exit 1
+    }
+  done
+done
+expect_failure "postcondition" check "$tools_dir/fixtures/quantifier-false.swift"
 echo "Annotation placement and specification dialect fixtures passed."
