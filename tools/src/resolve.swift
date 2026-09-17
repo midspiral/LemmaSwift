@@ -373,23 +373,21 @@ struct EditedSource {
 }
 
 func sourceFunctionNames(_ signatures: [FunctionSignature]) -> [String: String] {
-  var counts: [String: Int] = [:]
   return Dictionary(uniqueKeysWithValues: signatures.map { function in
     let prefix = sourceOwner(function.raw.syntax).map { $0.replacingOccurrences(of: ".", with: "_") + "_" } ?? ""
     let base = prefix + (function.raw.syntax.name.identifier?.name ?? function.raw.syntax.name.text)
-    counts[base, default: 0] += 1
-    return (function.id, counts[base] == 1 ? base : "\(base)_\(counts[base]!)")
+    return (function.id, base)
   })
 }
 
 func bindingNames(_ function: FunctionSignature, session: CompilerSession) throws -> [String: String] {
-  var counts: [String: Int] = [:]
   var names: [String: String] = [:]
   for token in LocalSyntaxCollector(function: function.raw.syntax).identifiers {
     guard let base = token.identifier?.name else { continue }
     let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
-    counts[base, default: 0] += 1
-    names[binding.usr] = counts[base] == 1 ? base : "\(base)_\(counts[base]!)"
+    // These are preferences, not allocated names. Only the backend knows the
+    // complete emitted scope, including escaped names and generated bindings.
+    names[binding.usr] = base
   }
   return names
 }

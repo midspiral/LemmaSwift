@@ -14,27 +14,25 @@ struct DafnyOptions {
 
 struct DafnyContext {
   var options: DafnyOptions
+  var names: DafnyNameAllocator
   var result = "res"
   var substitutions: [String: String] = [:]
   var checked: Bool { options.integerModel == .swiftChecked }
 
-  func variable(_ id: String) -> String {
-    if let replacement = substitutions[id] { return replacement }
-    return id == "result" ? result : options.names[id] ?? dafnyName(id)
+  init(options: DafnyOptions, names: DafnyNameAllocator? = nil) {
+    self.options = options
+    self.names = names ?? dafnyGlobalNames(options.functions, options: options)
   }
 
-  func callable(_ id: String) -> String { options.names[id] ?? dafnyName(id, prefix: "f") }
+  func variable(_ id: String) -> String {
+    if let replacement = substitutions[id] { return replacement }
+    return id == "result" ? result : names.name(.declaration(id))
+  }
+
+  func callable(_ id: String) -> String { names.name(.declaration(id)) }
   func isPure(_ id: String) -> Bool { options.functions.contains { $0.id == id && $0.isPure } }
-  func datatype(_ id: String) -> String {
-    options.names[id] ?? options.datatypes.first(where: { $0.id == id }).map {
-      dafnySourceName($0.name, id: id)
-    } ?? dafnyName(id, prefix: "Type")
-  }
-  func constructor(_ id: String) -> String {
-    options.names[id] ?? options.datatypes.flatMap(\.constructors).first(where: { $0.id == id }).map {
-      dafnySourceName($0.name, id: id)
-    } ?? dafnyName(id, prefix: "Case")
-  }
+  func datatype(_ id: String) -> String { names.name(.declaration(id)) }
+  func constructor(_ id: String) -> String { names.name(.declaration(id)) }
 
   func type(_ type: VerificationType) -> String {
     switch type {
@@ -48,14 +46,12 @@ struct DafnyContext {
     case .set(let element): "\(checked ? "SwiftSet" : "set")<\(self.type(element))>"
     case .dictionary(let key, let value): "\(checked ? "SwiftMap" : "map")<\(self.type(key)), \(self.type(value))>"
     case .nominal(let id): datatype(id)
-    case .parameter(let name):
-      name.utf8.allSatisfy { (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 95 }
-        ? name : dafnyName(name, prefix: "T")
+    case .parameter(let name): names.name(.typeParameter(name))
     case .sequence(let element): "\(checked ? "SwiftArray" : "seq")<\(self.type(element))>"
     }
   }
 
-  func validity(_ value: String, type: VerificationType, depth: Int = 0) -> String? {
+  func validity(_ value: String, type: VerificationType) -> String? {
     if type == .text || type == .character {
       return dafnyTextValidity(value, isCharacter: type == .character, profile: options.textProfile)
     }
@@ -68,18 +64,98 @@ struct DafnyContext {
     case .set, .dictionary: return "(|\(value)| <= \(swiftIntMaximum))"
     case .sequence(let element):
       let length = "(|\(value)| <= \(swiftIntMaximum))"
-      let index = "lemmaDomainIndex\(depth)"
-      guard let domain = validity("\(value)[\(index)]", type: element, depth: depth + 1) else { return length }
+      var scope = self
+      let index = scope.fresh("i")
+      guard let domain = scope.validity("\(value)[\(index)]", type: element) else { return length }
       return "(\(length) && (forall \(index): int :: 0 <= \(index) < |\(value)| ==> \(domain)))"
     }
   }
 
-  func fresh(_ preferred: String) -> String {
-    let unavailable = Set(options.names.values).union(substitutions.values).union([result])
-    var name = preferred
-    while unavailable.contains(name) { name += "_" }
+  mutating func fresh(_ prefix: String = "tmp") -> String { names.fresh(prefix) }
+
+  mutating func prepare(_ function: VerificationFunction) {
+    for generic in function.generics { names.allocate(.typeParameter(generic), preferred: generic) }
+    for parameter in function.parameters { bind(parameter.id) }
+    bind(function.body)
+    result = fresh("res")
+  }
+
+  private mutating func bind(_ id: String) {
+    names.allocate(.declaration(id), preferred: options.names[id] ?? "v")
+  }
+
+  // Allocate in IR declaration order, never dictionary/USR order: local USRs
+  // can contain a fresh temporary checking path. Reserve nested bindings too.
+  private mutating func bind(_ body: [VerificationStatement]) {
+    for statement in body {
+      switch statement {
+      case .bind(let id, _, _), .refinedBind(let id, _, _): bind(id)
+      case .branch(_, let yes, let no): bind(yes); bind(no)
+      case .loop(_, _, _, let body): bind(body)
+      case .forRange(let id, _, _, _, _, let body), .forSequence(let id, _, _, _, let body):
+        bind(id); bind(body)
+      default: break
+      }
+    }
+  }
+}
+
+// Generated companions and generic parameters cannot alias a source identity.
+enum DafnyNameID: Hashable {
+  case declaration(String), typeParameter(String), pure(String), ensures(String)
+}
+
+struct DafnyNameAllocator {
+  private var assigned: [DafnyNameID: String] = [:]
+  private var occupied = dafnyKeywords
+  private var counter = 0
+
+  @discardableResult
+  mutating func allocate(_ id: DafnyNameID, preferred: String) -> String {
+    if let existing = assigned[id] { return existing }
+    let base = dafnySourceName(preferred)
+    let name = occupied.insert(base).inserted ? base : fresh(base)
+    assigned[id] = name
     return name
   }
+
+  // One counter for every generated name in this scope, regardless of prefix.
+  // Checking the whole occupied set also catches authored names such as tmp0.
+  mutating func fresh(_ prefix: String = "tmp") -> String {
+    let base = dafnySourceName(prefix)
+    while true {
+      let candidate = "\(base)\(counter)"
+      counter += 1
+      if occupied.insert(candidate).inserted { return candidate }
+    }
+  }
+
+  func name(_ id: DafnyNameID) -> String {
+    guard let name = assigned[id] else { preconditionFailure("Unallocated Dafny identity: \(id)") }
+    return name
+  }
+}
+
+func dafnyGlobalNames(_ functions: [VerificationFunction], options: DafnyOptions) -> DafnyNameAllocator {
+  var names = DafnyNameAllocator()
+  for shape in options.datatypes {
+    names.allocate(.declaration(shape.id), preferred: options.names[shape.id] ?? shape.name)
+    for constructor in shape.constructors {
+      names.allocate(.declaration(constructor.id), preferred: options.names[constructor.id] ?? constructor.name)
+      for field in constructor.fields {
+        names.allocate(.declaration(field.id), preferred: options.names[field.id] ?? "field")
+      }
+    }
+  }
+  for function in functions {
+    names.allocate(.declaration(function.id), preferred: options.names[function.id] ?? function.sourceName)
+  }
+  for function in functions where function.isPure {
+    let name = names.name(.declaration(function.id))
+    names.allocate(.pure(function.id), preferred: name + "_pure")
+    names.allocate(.ensures(function.id), preferred: name + "_ensures")
+  }
+  return names
 }
 
 private let dafnyKeywords: Set<String> = [
@@ -103,28 +179,14 @@ private let dafnyKeywords: Set<String> = [
   "ContainsIn", "ContainsInIff", "ContainsCluster",
 ]
 
-func dafnySourceName(_ source: String, id: String) -> String {
+func dafnySourceName(_ source: String) -> String {
   guard !source.isEmpty, source.utf8.allSatisfy({
     (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 95
-  }) else { return dafnyName(id) }
+  }) else { return "v" }
   if source.first == "_" || source.first?.isNumber == true || dafnyKeywords.contains(source) {
     return "swift_" + source
   }
   return source
-}
-
-func dafnySourceNames(_ names: [String: String]) -> [String: String] {
-  var result = names.mapValues { $0 }
-  for (id, name) in names { result[id] = dafnySourceName(name, id: id) }
-  let grouped = Dictionary(grouping: names.keys, by: { result[$0]! })
-  for ids in grouped.values where Set(ids.compactMap { names[$0] }).count > 1 {
-    for id in ids { result[id] = result[id]! + "_" + dafnyName(id) }
-  }
-  return result
-}
-
-func dafnyName(_ id: String, prefix: String = "v") -> String {
-  prefix + "_" + id.utf8.map { String(format: "%02x", $0) }.joined()
 }
 
 let swiftIntMinimum = "-9223372036854775808"
@@ -200,8 +262,8 @@ extension DafnyContext {
       var scope = self
       // Compiler binder identities include the temporary checking file. Alpha-
       // rename only their emitted spelling; identity and nested scope stay intact.
-      for (index, parameter) in parameters.enumerated() {
-        scope.substitutions[parameter.id] = scope.fresh("lemmaQuantifier\(index)")
+      for parameter in parameters {
+        scope.substitutions[parameter.id] = scope.fresh("q")
       }
       let bindings = parameters.map {
         "\(scope.variable($0.id)): \($0.type == .int ? "int" : scope.type($0.type))"
@@ -293,7 +355,7 @@ func derivedLogicalBody(_ body: [VerificationStatement], context: DafnyContext) 
 
 // The truncating definitions retain LemmaScript's names for portable proof additions.
 // They are the proven, nonnegative-quotient definitions from the previous backend.
-func emitDafnySupport(options: DafnyOptions = .init()) throws -> String {
+func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator? = nil) throws -> String {
   var result = """
     function JSTruncDiv(a: int, b: int): int
       requires b != 0
@@ -316,7 +378,7 @@ func emitDafnySupport(options: DafnyOptions = .init()) throws -> String {
   result += try dafnyTextSupport(profile: options.textProfile, literals: options.textLiterals)
   result += "type SwiftUInt8 = value: int | 0 <= value <= 255 witness 0\n"
   result += "function AsUInt8(value: int): SwiftUInt8 requires 0 <= value <= 255 { value }\n\n"
-  let context = DafnyContext(options: options)
+  let context = DafnyContext(options: options, names: names)
   for shape in options.datatypes {
     guard !shape.constructors.isEmpty else { continue }
     let constructors = shape.constructors.map { constructor in
@@ -359,12 +421,15 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
   var names: [String: String] = [:]
   for function in functions + requested.functions { names.merge(function.names) { _, new in new } }
   names.merge(requested.names) { _, new in new }
-  options.names = dafnySourceNames(names)
+  options.names = names
   if options.functions.isEmpty { options.functions = functions }
+  // A configured module supplies a canonical declaration order. Each emitted
+  // file must use that same order, not put its own declarations first.
+  let globalNames = dafnyGlobalNames(requested.functions + functions, options: options)
   var declarations: [String] = []
   for function in functions {
-    var context = DafnyContext(options: options)
-    context.result = context.fresh("res")
+    var context = DafnyContext(options: options, names: globalNames)
+    context.prepare(function)
     let parameters = function.parameters.map {
       "\(context.variable($0.id)): \(context.type(function.refinements[$0.id] ?? $0.type))"
     }.joined(separator: ", ")
@@ -401,7 +466,7 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
     let derived = function.isPure ? try? derivedLogicalBody(function.body, context: context) : nil
     let usesSlot = function.isPure && (derived == nil || options.logicalBodies[function.id] != nil)
     if function.isPure {
-      let body = usesSlot ? "\(name)_pure(\(function.parameters.map { context.variable($0.id) }.joined(separator: ", ")))" : derived!
+      let body = usesSlot ? "\(context.names.name(.pure(function.id)))(\(function.parameters.map { context.variable($0.id) }.joined(separator: ", ")))" : derived!
       lines += ["{", "  \(body)", "}", "by method {"]
     } else {
       lines += postconditions + ["{"]
@@ -415,16 +480,16 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
     lines += lowering.lines
     lines.append("}")
     if usesSlot {
-      lines += ["", "function \(name)_pure\(generics)(\(parameters)): \(outputType)"] + requirements
+      lines += ["", "function \(context.names.name(.pure(function.id)))\(generics)(\(parameters)): \(outputType)"] + requirements
       if let body = options.logicalBodies[function.id] { lines += ["{", body, "}"] }
     }
     if function.isPure && !postconditions.isEmpty {
-      lines += ["", "lemma \(name)_ensures\(generics)(\(parameters))"] + requirements + postconditions + ["{", "}"]
+      lines += ["", "lemma \(context.names.name(.ensures(function.id)))\(generics)(\(parameters))"] + requirements + postconditions + ["{", "}"]
     }
     declarations.append(lines.joined(separator: "\n"))
   }
   return "// Generated by LemmaSwift. Integer model: \(options.integerModel.rawValue).\n\n"
-    + (options.includeSupport ? try emitDafnySupport(options: options) + "\n\n" : "")
+    + (options.includeSupport ? try emitDafnySupport(options: options, names: globalNames) + "\n\n" : "")
     + options.extraDeclarations + "\n"
     + declarations.joined(separator: "\n\n") + "\n"
 }

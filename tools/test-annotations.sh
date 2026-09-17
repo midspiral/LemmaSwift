@@ -34,7 +34,7 @@ expect_failure "error:" gen "$tools_dir/fixtures/specification-invalid-iff.swift
 # fixture also covers non-ASCII source, nested shadowing, and a lookalike name.
 for kind in forall exists; do
   for domain in int nat; do
-    grep -Fq "$kind lemmaQuantifier0: $domain" "$fixture_dir/quantifiers.dfy" || {
+    grep -Eq "$kind q[0-9]+: $domain" "$fixture_dir/quantifiers.dfy" || {
       echo "ERROR: lost $kind/$domain quantifier semantics" >&2
       exit 1
     }
