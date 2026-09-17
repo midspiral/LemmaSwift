@@ -78,6 +78,24 @@ executable Swift arithmetic as checked 64-bit Int operations. Configured modules
 select their integer model explicitly. Preconditions and assumptions are proof
 premises, not runtime checks inserted into the source.
 
+## Dafny names
+
+Compiler identities remain the keys for declarations and references. Source
+spellings are only preferred output names: the backend escapes them, then uses
+one collision-checking allocator for visible globals and a separate copy for
+each function's parameters, locals, and generated bindings. A configured module
+uses the same global declaration order in every emitted file. Unicode fallback
+names and numeric suffixes do not include temporary compiler paths.
+
+This preserves shadowing without capture: outer `x`, outer `x_2`, and inner `x`
+can become `x`, `x_2`, and `x0`. One increasing counter serves all generated names
+in a scope, checking every candidate against names already allocated. Temporaries
+use `tmp`, results use `res`, and quantifier binders use `q` or `i`, followed by
+the counter. Source names stay readable when available. Pure companions also
+participate in allocation. Fresh names can change generated proof text;
+use `regen` and explicitly port additions if a merge conflicts. Do not
+delete authored proofs to refresh them.
+
 ## Migration status
 
 This branch is not yet a replacement for every feature promised by
@@ -120,7 +138,7 @@ swift run --package-path tools lemmaswift check --config examples/lemmaswift.tom
 only after proof succeeds. Paths belonging to a configured module select that
 module. `regen`, `freshness`, and `proof-paths` operate on configured workspaces.
 
-`check.sh` builds and runs compiler-binding, verification, annotation, workspace,
+`check.sh` builds and runs compiler-binding, verification, backend-naming, annotation, workspace,
 nominal-catalog, text-model, and paired LemmaScript tests. Workspace filesystem tests use a stub renderer;
 they are not complete-module proof tests. The shell tools require Bash and jq;
 proofs require Dafny; the default paired reference also requires Node and npm.

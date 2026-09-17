@@ -3,7 +3,6 @@ struct DafnyLowering {
   var directReturns = false
   private(set) var lines: [String] = []
   var indentation = 1
-  var nextTemporary = 0
   var localTypes: [String: VerificationType] = [:]
 
   mutating func write(_ line: String) {
@@ -11,8 +10,7 @@ struct DafnyLowering {
   }
 
   mutating func temporary() -> String {
-    defer { nextTemporary += 1 }
-    return context.fresh("lemmaTemporary\(nextTemporary)")
+    context.fresh()
   }
 
   mutating func statements(_ body: [VerificationStatement]) throws {
