@@ -9,7 +9,13 @@ struct FunctionSignature {
   let resultType: VerificationType
 }
 
-func translateSource(_ source: String, moduleName: String) throws -> [VerificationFunction] {
+struct TranslationResult {
+  let functions: [VerificationFunction]
+  let datatypes: [VerificationDatatype]
+  let names: [String: String]
+}
+
+func translateSource(_ source: String, moduleName: String) throws -> TranslationResult {
   let raw = try extractModule(source: source)
   let specifications = try SpecificationSource(raw: raw)
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent("LemmaSwift-\(UUID().uuidString)")
@@ -18,15 +24,17 @@ func translateSource(_ source: String, moduleName: String) throws -> [Verificati
   let input = directory.appendingPathComponent("Input.swift")
   try specifications.source.write(to: input, atomically: true, encoding: .utf8)
   let session = try CompilerSession(sourcePath: input.path, moduleName: moduleName)
+  let structs = try StructModels(sessions: [session])
   let signatures = try raw.functions.enumerated().map {
-    try signature($0.element, owner: $0.offset, specifications: specifications, session: session)
+    try signature($0.element, owner: $0.offset, specifications: specifications, session: session, structs: structs)
   }
-  return try translateFunctions(raw: raw, specifications: specifications, session: session,
-    signatures: signatures, allSignatures: signatures)
+  let functions = try translateFunctions(raw: raw, specifications: specifications, session: session,
+    signatures: signatures, allSignatures: signatures, structs: structs)
+  return TranslationResult(functions: functions, datatypes: structs.declarations, names: structs.names)
 }
 
 func translateFunctions(raw: RawModule, specifications: SpecificationSource, session: CompilerSession,
-  signatures: [FunctionSignature], allSignatures: [FunctionSignature]) throws -> [VerificationFunction] {
+  signatures: [FunctionSignature], allSignatures: [FunctionSignature], structs: StructModels) throws -> [VerificationFunction] {
   let ids = Set(allSignatures.map(\.id))
   let tree = try parseSwiftSyntax(specifications.source)
   let collector = FunctionSyntaxCollector()
@@ -41,12 +49,12 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
   let result = try signatures.enumerated().map { index, function in
     let generics = Set(function.generics)
     let variables = Dictionary(uniqueKeysWithValues: function.parameters.map { ($0.id, $0.type) })
-    var translator = ExpressionTranslator(session: session, generics: generics, functions: ids, variables: variables)
+    var translator = ExpressionTranslator(session: session, generics: generics, functions: ids, variables: variables, structs: structs)
     let proof = ProofContext(source: specifications, owner: index, function: function, declarations: functionDeclarations)
     translator.proofs = proof
     translator.quantifiers = quantifiers
     translator.pureFunctions = Set(allSignatures.filter { $0.raw.contracts.contains { $0.kind == "pure" } }.map(\.id))
-    translator.refinements = try functionRefinements(function, session: session)
+    translator.refinements = try functionRefinements(function, session: session, structs: structs)
     let requires = try proof.declaration("requires", translator: translator)
     let ensures = try proof.declaration("ensures", translator: translator)
     let decreases = try proof.declaration("decreases", translator: translator)
@@ -67,7 +75,7 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
 }
 
 func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSource,
-  session: CompilerSession) throws -> FunctionSignature {
+  session: CompilerSession, structs: StructModels) throws -> FunctionSignature {
   let syntax = raw.syntax
   let generics = try syntax.genericParameterClause?.parameters.map { try swiftIdentifier($0.name) } ?? []
   let scope = Set(generics)
@@ -76,7 +84,7 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
     let name = parameter.secondName ?? parameter.firstName
     guard name.identifier != nil else { throw TranslationError("Parameters must be named") }
     let binding = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
-    return VerificationParameter(id: binding.usr, type: try verificationType(binding.type, generics: scope))
+    return VerificationParameter(id: binding.usr, type: try verificationType(binding.type, generics: scope, structs: structs))
   }
   let collector = FunctionSyntaxCollector()
   collector.walk(try parseSwiftSyntax(specifications.source))
@@ -88,7 +96,7 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
   let resultName = result.secondName ?? result.firstName
   let resultSymbol = try session.symbol(at: resultName.positionAfterSkippingLeadingTrivia.utf8Offset)
   return FunctionSignature(raw: raw, id: function.usr, generics: generics, parameters: parameters,
-    resultType: try verificationType(resultSymbol.type, generics: scope))
+    resultType: try verificationType(resultSymbol.type, generics: scope, structs: structs))
 }
 
 // MARK: - Complete-module translation
@@ -120,11 +128,17 @@ func translateModule(sources: [TranslationInput], moduleName: String,
   }
   var sessions: [Int: CompilerSession] = [:]
   var signatures: [Int: [FunctionSignature]] = [:]
-  for index in inputs.indices where !raw[index].functions.isEmpty {
+  // Types may live in files without any selected functions. Collect the whole
+  // compiler-checked module before mapping any function boundary.
+  for index in inputs.indices {
     let session = try CompilerSession(sourcePath: paths[index], moduleName: moduleName, sourcePaths: paths)
     sessions[index] = session
+  }
+  let structs = try StructModels(sessions: inputs.indices.compactMap { sessions[$0] })
+  for index in inputs.indices {
+    guard let session = sessions[index] else { continue }
     signatures[index] = try raw[index].functions.enumerated().map {
-      try signature($0.element, owner: $0.offset, specifications: specifications[index], session: session)
+      try signature($0.element, owner: $0.offset, specifications: specifications[index], session: session, structs: structs)
     }
   }
   let allSignatures = inputs.indices.flatMap { signatures[$0] ?? [] }
@@ -132,12 +146,14 @@ func translateModule(sources: [TranslationInput], moduleName: String,
   for index in inputs.indices {
     guard let session = sessions[index], let own = signatures[index] else { continue }
     functions[index] = try translateFunctions(raw: raw[index], specifications: specifications[index],
-      session: session, signatures: own, allSignatures: allSignatures)
+      session: session, signatures: own, allSignatures: allSignatures, structs: structs)
   }
   var options = DafnyOptions()
   options.integerModel = integer
   options.includeSupport = false
   options.functions = inputs.indices.flatMap { functions[$0] ?? [] }
+  options.datatypes = structs.declarations
+  options.names = structs.names
   var artifacts = ["__LemmaSwiftSupport.dfy": try emitDafnySupport(options: options)]
   for index in inputs.indices {
     guard let declarations = functions[index], !declarations.isEmpty else { continue }
@@ -392,7 +408,7 @@ func bindingNames(_ function: FunctionSignature, session: CompilerSession) throw
   return names
 }
 
-func functionRefinements(_ function: FunctionSignature, session: CompilerSession) throws -> [String: VerificationType] {
+func functionRefinements(_ function: FunctionSignature, session: CompilerSession, structs: StructModels) throws -> [String: VerificationType] {
   let targets = LocalSyntaxCollector(function: function.raw.syntax).identifiers
   var result: [String: VerificationType] = [:]
   for clause in function.raw.contracts where clause.kind == "type" {
@@ -408,7 +424,7 @@ func functionRefinements(_ function: FunctionSignature, session: CompilerSession
         throw TranslationError("Unknown or ambiguous refinement target '\(words[0])'")
       }
       let symbol = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
-      guard try verificationType(symbol.type, generics: Set(function.generics)) == .int else {
+      guard try verificationType(symbol.type, generics: Set(function.generics), structs: structs) == .int else {
         throw TranslationError("Only Swift Int can be refined")
       }
       id = symbol.usr

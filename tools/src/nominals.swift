@@ -345,14 +345,22 @@ func nominalReferenceToken(_ syntax: TypeSyntax) -> TokenSyntax? {
 }
 
 extension NominalCatalog {
-  func construction(at offset: Int, session: CompilerSession, argumentCount: Int) throws -> NominalConstruction {
+  func construction(at offset: Int, session: CompilerSession, argumentCount: Int,
+    resultOwner: String? = nil) throws -> NominalConstruction {
     let reference = try session.symbol(at: offset)
     let candidates = ([reference] + reference.secondarySymbols).filter { $0.kind.hasSuffix(".function.constructor") }
     guard candidates.count == 1, let initializer = candidates.first else {
       throw TranslationError("Construction requires the compiler-selected initializer identity")
     }
-    let owner = owners[initializer.usr] ?? (types[reference.usr] == nil ? nil : reference.usr)
-    guard let owner else { throw TranslationError("Selected initializer has no local nominal owner") }
+    let boundOwner = owners[initializer.usr] ?? (types[reference.usr] == nil ? nil : reference.usr)
+    if let boundOwner, let resultOwner, boundOwner != resultOwner {
+      throw TranslationError("Constructor owner differs from compiler result type")
+    }
+    // For `.init(...)`, SourceKit returns the constructor, not a type reference.
+    // Its owner is the call's compiler-resolved result type, never a name guess.
+    guard let owner = boundOwner ?? resultOwner else {
+      throw TranslationError("Selected initializer has no local nominal owner")
+    }
     let shape = try shape(for: owner)
     guard shape.declaration.kind == .structure else {
       throw TranslationError("Enum construction requires a bound case or raw-value operation")

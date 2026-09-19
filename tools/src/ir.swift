@@ -69,7 +69,9 @@ indirect enum VerificationExpression {
   case conditional(VerificationExpression, VerificationExpression, VerificationExpression, VerificationType)
   case quantified(QuantifierKind, [VerificationParameter], VerificationExpression)
   case slice(VerificationExpression, VerificationExpression?, VerificationExpression?, VerificationType)
-  case construct(String, [VerificationExpression], VerificationType)
+  // Arguments stay in source evaluation order. fieldOrder maps each datatype
+  // field to its argument position for supported reordered memberwise inits.
+  case construct(String, [VerificationExpression], VerificationType, fieldOrder: [Int]? = nil)
   case project(VerificationExpression, String, VerificationType)
   case caseTest(VerificationExpression, String)
   case builtin(String, [VerificationExpression], VerificationType)
@@ -79,7 +81,7 @@ indirect enum VerificationExpression {
     case .variable(_, let type), .unary(_, _, let type), .binary(_, _, _, let type),
       .call(_, _, let type), .index(_, _, let type), .array(_, let type),
       .conditional(_, _, _, let type), .slice(_, _, _, let type), .typedInteger(_, let type),
-      .construct(_, _, let type), .project(_, _, let type), .builtin(_, _, let type): type
+      .construct(_, _, let type, _), .project(_, _, let type), .builtin(_, _, let type): type
     case .integer, .count: .int
     case .boolean, .quantified, .caseTest: .bool
     case .text: .text

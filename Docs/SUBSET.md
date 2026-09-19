@@ -1,5 +1,10 @@
 # The verified subset
 
+> Flat-frontend migration: the tables below describe the historical subset and
+> migration target, not complete coverage in `tools/`. See the current
+> [tools guide](../tools/README.md#basic-stored-structs) for the implemented basic
+> struct subset and its explicit exclusions.
+
 What `lemmaswift check` can prove today, and what it refuses. For *why* each translation is sound —
 and where Swift and Dafny disagree — see [SEMANTIC_TRANSLATION.md](SEMANTIC_TRANSLATION.md). Everything outside this list is
 rejected with a source location and a reason — the toolchain never approximates.

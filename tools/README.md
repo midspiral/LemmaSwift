@@ -96,11 +96,56 @@ participate in allocation. Fresh names can change generated proof text;
 use `regen` and explicitly port additions if a merge conflicts. Do not
 delete authored proofs to refresh them.
 
+## Basic stored structs
+
+The frontend now connects local, non-generic structs to the existing Dafny
+datatype backend. This is a small subset, not general Swift struct support:
+
+- Stored fields may be `Int`, `Bool`, other supported structs, or arrays of those
+  types. Nested type declarations and type-only files in a configured module work.
+- Parameters, results, local copies, and stored-field reads retain compiler
+  identities. Contracts can refer to fields, including `\result.duration`.
+- Construction accepts compiler-synthesized memberwise initializers and authored
+  initializers that only assign every parameter to one stored field exactly once.
+  `.init(...)` is supported. Arguments are evaluated in source order even when an
+  authored initializer lists fields in a different order.
+- Replacing an entire local record or a local array element is supported. Writing
+  `record.field = value`, mutating methods, and property-path updates are not.
+
+```swift
+struct LapRecord { let duration: Int }
+
+//@ verify
+//@ ensures \result == lap.duration
+func readDuration(_ lap: LapRecord) -> Int {
+  return lap.duration
+}
+```
+
+This becomes a Dafny value datatype with a `duration: SwiftInt` field under the
+checked integer model. Swift storage is not flattened into separate arrays or
+replaced by a trusted function. Field types retain their integer/array bounds;
+domain-specific invariants still need explicit contracts.
+
+Computed-property access, property observers/wrappers, lazy storage, defaulted or
+behavioral construction, generic or recursive structs, and reference-valued
+fields remain rejected. Record equality is deliberately still rejected, even
+for synthesized `Equatable`; structural Dafny equality is not evidence of the
+Swift equality operation. Enums, protocol behavior, and custom initializer
+verification are separate work.
+
+`fixtures/structs.swift` includes a reconstruction of the reported Talk Timer
+`LapRecord` failure, nested records, arrays, construction, and copy semantics.
+The original report's repro file was unavailable; this is not an application-wide
+Talk Timer verification claim. `test-structs.sh` exercises refusal cases and real
+cross-file translation followed by Dafny verification.
+
 ## Migration status
 
 This branch is not yet a replacement for every feature promised by
 [SUBSET.md](../Docs/SUBSET.md). The currently connected frontend supports selected
-functions, unconstrained generic parameters, Int/Bool/arrays, arithmetic including
+functions, unconstrained generic parameters, Int/Bool/arrays, the basic stored
+struct subset above, arithmetic including
 division/remainder, conditional expressions, local mutation, Boolean guards,
 while loops, and the supported specification dialect. Generic constraints and
 reference-type semantics remain unsupported.
@@ -139,8 +184,9 @@ only after proof succeeds. Paths belonging to a configured module select that
 module. `regen`, `freshness`, and `proof-paths` operate on configured workspaces.
 
 `check.sh` builds and runs compiler-binding, verification, backend-naming, annotation, workspace,
-nominal-catalog, text-model, and paired LemmaScript tests. Workspace filesystem tests use a stub renderer;
-they are not complete-module proof tests. The shell tools require Bash and jq;
+nominal-catalog, struct-integration, text-model, and paired LemmaScript tests.
+Workspace filesystem tests use a stub renderer; struct-integration tests use the
+real complete-module renderer and Dafny. The shell tools require Bash and jq;
 proofs require Dafny; the default paired reference also requires Node and npm.
 
 CI runs this suite and builds the Swift examples and Wordle app. The historical

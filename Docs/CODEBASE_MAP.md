@@ -24,7 +24,7 @@ file-count limits.
 | [extract.swift](../tools/src/extract.swift) | Select declarations and check source syntax against the verification boundary. |
 | [resolve.swift](../tools/src/resolve.swift) | Coordinate module sessions, source-backed declaration/signature facts, contract helpers, and translation into verification IR. |
 | [nominals.swift](../tools/src/nominals.swift) | Catalog compiler-bound local structs/enums, members, cases, and extensions; validate structural shape and selected initializer behavior. |
-| [types.swift](../tools/src/types.swift) | Map compiler type facts to supported verification models; this is not Swift type inference. |
+| [types.swift](../tools/src/types.swift) | Map compiler type facts to verification types; `StructModels` admits reachable stored records and supplies their Dafny datatype shapes. This is not Swift type inference. |
 | [expressions.swift](../tools/src/expressions.swift) | Translate supported, compiler-typed expressions into IR. |
 | [statements.swift](../tools/src/statements.swift) | Translate statements, local state, control flow, mutations, and attached proof obligations. |
 | [ir.swift](../tools/src/ir.swift) | Verification types, declarations, expressions, statements, and diagnostics. |
@@ -82,6 +82,9 @@ accepting a program does not establish that its behavior is modeled in Dafny.
 For example, `NominalCatalog` stores source shape under compiler USRs. It does
 not choose an initializer by matching names or argument labels: SourceKit supplies
 the selected initializer, then LemmaSwift checks whether its behavior is supported.
+`StructModels` connects the catalog to the current basic struct subset: stored
+fields, nested records, arrays, value construction, and field reads. It does not
+enable the catalog's enum or equality capabilities automatically.
 Likewise, a structural `Hashable` admission check is evidence about the
 verification boundary, not a replacement Swift conformance solver. Its declaration
 checks still require recursive component checks before equality or hashing can
@@ -101,6 +104,10 @@ Two focused checks intentionally run independently of the complete translator:
 - [test-nominals.sh](../tools/test-nominals.sh) tests real SourceKit identities,
   structural constructors, nested types, extensions, and refusal boundaries.
   This runner currently uses the macOS Xcode toolchain.
+
+[test-structs.sh](../tools/test-structs.sh) additionally exercises real translation
+and Dafny verification for cross-file records and constructor argument order,
+plus unsupported-operation and ambiguous-identity refusals.
 
 Passing either isolated check is not full documented-subset parity. A migrated
 feature also needs its real source-to-Dafny positive and negative tests and any

@@ -273,8 +273,10 @@ extension DafnyContext {
       return "(\(kind.rawValue) \(bindings) {:nowarn} :: \(try scope.expression(body)))"
     case .slice(let sequence, let lower, let upper, _):
       return "\(try self.expression(sequence, execution: execution))[\(try lower.map { try self.expression($0, execution: execution) } ?? "")..\(try upper.map { try self.expression($0, execution: execution) } ?? "")]"
-    case .construct(let id, let arguments, _):
-      return "\(constructor(id))(\(try arguments.map { try self.expression($0, execution: execution) }.joined(separator: ", ")))"
+    case .construct(let id, let arguments, _, let fieldOrder):
+      let values = try arguments.map { try self.expression($0, execution: execution) }
+      let ordered = fieldOrder.map { order in order.map { values[$0] } } ?? values
+      return "\(constructor(id))(\(ordered.joined(separator: ", ")))"
     case .project(let base, let id, _):
       return "(\(try self.expression(base, execution: execution))).\(variable(id))"
     case .caseTest(let base, let id):
