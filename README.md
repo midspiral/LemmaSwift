@@ -7,7 +7,8 @@
 > descriptions below document the previous implementation and the migration
 > target, not full parity in the rebuilt verifier. The supported CI environment is
 > currently macOS with Xcode 26.5 / Swift 6.3.2; Linux integration is unvalidated.
-> The documented verification subset is not being reduced by this migration.
+> [SUBSET.md](Docs/SUBSET.md) describes the current frontend, separately from
+> historical behavior and future work. The broader migration is not complete.
 
 A verification toolchain for Swift. You write contracts as `//@` comments; `lemmaswift check`
 proves them with [Dafny](https://dafny.org), or tells you which obligation it could not discharge.

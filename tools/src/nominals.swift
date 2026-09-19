@@ -60,10 +60,11 @@ struct NominalShape {
 
 /// The Swift compiler selects the initializer; this record only validates that
 /// its effects are exactly construction of the stored value represented in IR.
+/// IDs are Swift declaration USRs; argumentFieldIDs follows initializer parameter order.
 struct NominalConstruction {
-  let owner: String
-  let selectedInitializer: String
-  let argumentFields: [String]
+  let typeID: String
+  let initializerID: String
+  let argumentFieldIDs: [String]
 }
 
 func typeIdentity(_ syntax: TypeSyntax, session: CompilerSession) throws -> String {
@@ -345,15 +346,23 @@ func nominalReferenceToken(_ syntax: TypeSyntax) -> TokenSyntax? {
 }
 
 extension NominalCatalog {
-  func construction(at offset: Int, session: CompilerSession, argumentCount: Int) throws -> NominalConstruction {
+  func construction(at offset: Int, session: CompilerSession, argumentCount: Int,
+    resultTypeID: String? = nil) throws -> NominalConstruction {
     let reference = try session.symbol(at: offset)
     let candidates = ([reference] + reference.secondarySymbols).filter { $0.kind.hasSuffix(".function.constructor") }
     guard candidates.count == 1, let initializer = candidates.first else {
       throw TranslationError("Construction requires the compiler-selected initializer identity")
     }
-    let owner = owners[initializer.usr] ?? (types[reference.usr] == nil ? nil : reference.usr)
-    guard let owner else { throw TranslationError("Selected initializer has no local nominal owner") }
-    let shape = try shape(for: owner)
+    let boundTypeID = owners[initializer.usr] ?? (types[reference.usr] == nil ? nil : reference.usr)
+    if let boundTypeID, let resultTypeID, boundTypeID != resultTypeID {
+      throw TranslationError("Constructor owner differs from compiler result type")
+    }
+    // For `.init(...)`, SourceKit returns the constructor, not a type reference.
+    // Its owner is the call's compiler-resolved result type, never a name guess.
+    guard let typeID = boundTypeID ?? resultTypeID else {
+      throw TranslationError("Selected initializer has no local nominal owner")
+    }
+    let shape = try shape(for: typeID)
     guard shape.declaration.kind == .structure else {
       throw TranslationError("Enum construction requires a bound case or raw-value operation")
     }
@@ -364,13 +373,13 @@ extension NominalCatalog {
       throw TranslationError("Stored default initializers need explicit evaluation semantics before structural construction")
     }
     if initializer.isSynthesized {
-      return NominalConstruction(owner: owner, selectedInitializer: initializer.usr, argumentFields: shape.fields.map(\.id))
+      return NominalConstruction(typeID: typeID, initializerID: initializer.usr, argumentFieldIDs: shape.fields.map(\.id))
     }
     guard let member = members[initializer.usr], let syntax = member.syntax.as(InitializerDeclSyntax.self) else {
       throw TranslationError("Selected initializer is neither compiler-synthesized nor a local source declaration")
     }
-    let argumentFields = try memberwiseFields(syntax, session: member.session, fields: shape.fields)
-    return NominalConstruction(owner: owner, selectedInitializer: initializer.usr, argumentFields: argumentFields)
+    let argumentFieldIDs = try memberwiseFields(syntax, session: member.session, fields: shape.fields)
+    return NominalConstruction(typeID: typeID, initializerID: initializer.usr, argumentFieldIDs: argumentFieldIDs)
   }
 }
 

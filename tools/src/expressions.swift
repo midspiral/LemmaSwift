@@ -5,6 +5,7 @@ struct ExpressionTranslator {
   let generics: Set<String>
   let functions: Set<String>
   var variables: [String: VerificationType]
+  let structs: StructModels
   var aliases: [String: String] = [:]
   var inSpecification = false
   var proofs: ProofContext?
@@ -18,7 +19,7 @@ struct ExpressionTranslator {
     guard let spelling = session.type(at: start, length: length) else {
       throw TranslationError("Missing compiler type at byte \(start): \(expression.trimmedDescription)")
     }
-    return try verificationType(spelling, generics: generics)
+    return try verificationType(spelling, generics: generics, structs: structs)
   }
 
   func expression(_ syntax: ExprSyntax) throws -> VerificationExpression {
@@ -72,6 +73,9 @@ struct ExpressionTranslator {
       return .unary(prefix.operator.text, operand, type)
     }
     if let call = syntax.as(FunctionCallExprSyntax.self) {
+      if case .nominal(let typeID) = type, let construction = try recordConstruction(call, typeID: typeID) {
+        return construction
+      }
       guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
         let callee = call.calledExpression.as(DeclReferenceExprSyntax.self) else {
         throw TranslationError("Only compiler-bound free-function calls in Swift bodies are supported")
@@ -88,13 +92,22 @@ struct ExpressionTranslator {
       }
       return .call(binding.usr, try call.arguments.map { try expression($0.expression) }, type)
     }
-    if let member = syntax.as(MemberAccessExprSyntax.self), let base = member.base,
-      member.declName.baseName.text == "count" {
+    if let member = syntax.as(MemberAccessExprSyntax.self), let base = member.base {
       let value = try expression(base)
-      guard case .sequence = value.type, type == .int else { throw TranslationError("Only Array.count is supported") }
-      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-      guard binding.usr.hasPrefix("s:Sa") else { throw TranslationError("count is not Swift.Array.count") }
-      return .count(value)
+      if case .nominal(let typeID) = value.type {
+        let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+        let model = try structs.model(typeID)
+        guard let field = model.constructors[0].fields.first(where: { $0.id == binding.usr }), field.type == type else {
+          throw TranslationError("Record access requires a compiler-bound stored field; computed properties are unsupported")
+        }
+        return .project(value, field.id, field.type)
+      }
+      if member.declName.baseName.text == "count" {
+        guard case .sequence = value.type, type == .int else { throw TranslationError("Only Array.count is supported") }
+        let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+        guard binding.usr.hasPrefix("s:Sa") else { throw TranslationError("count is not Swift.Array.count") }
+        return .count(value)
+      }
     }
     if let subscriptCall = syntax.as(SubscriptCallExprSyntax.self), subscriptCall.arguments.count == 1,
       let argument = subscriptCall.arguments.first, argument.label == nil,
@@ -112,6 +125,31 @@ struct ExpressionTranslator {
       return .array(values, type)
     }
     throw TranslationError("Unsupported expression: \(syntax.trimmedDescription)")
+  }
+
+  private func recordConstruction(_ call: FunctionCallExprSyntax, typeID: String) throws -> VerificationExpression? {
+    let token = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName
+      ?? call.calledExpression.as(MemberAccessExprSyntax.self)?.declName.baseName
+    guard let token else { return nil }
+    let offset = token.positionAfterSkippingLeadingTrivia.utf8Offset
+    let binding = try session.symbol(at: offset)
+    guard ([binding] + binding.secondarySymbols).contains(where: { $0.kind.hasSuffix(".function.constructor") }) else {
+      return nil // A verified free function returning a record is still a call.
+    }
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else {
+      throw TranslationError("Structural construction does not accept trailing closures")
+    }
+    let construction = try structs.catalog.construction(at: offset, session: session,
+      argumentCount: call.arguments.count, resultTypeID: typeID)
+    let constructor = try structs.model(typeID).constructors[0]
+    let arguments = try call.arguments.map { try expression($0.expression) }
+    let order = try constructor.fields.map { field in
+      guard let index = construction.argumentFieldIDs.firstIndex(of: field.id), arguments[index].type == field.type else {
+        throw TranslationError("Constructor arguments do not match compiler-bound stored fields")
+      }
+      return index
+    }
+    return .construct(constructor.id, arguments, .nominal(typeID), fieldOrder: order)
   }
 
   private func binaryExpression(_ syntax: InfixOperatorExprSyntax, type: VerificationType) throws -> VerificationExpression {

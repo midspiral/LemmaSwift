@@ -19,7 +19,7 @@ extension ExpressionTranslator {
         }
         let value = try expression(initializer.value)
         let symbol = try session.symbol(at: pattern.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
-        let type = try verificationType(symbol.type, generics: generics)
+        let type = try verificationType(symbol.type, generics: generics, structs: structs)
         guard value.type == type else { throw TranslationError("Compiler binding type does not match initializer") }
         variables[symbol.usr] = type
         if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, value)) }
@@ -47,12 +47,12 @@ extension ExpressionTranslator {
           output.append(try conditional(branch, resultType: resultType, implicitReturn: implicitReturn && items.count == 1))
         } else if let assignment = syntax.as(InfixOperatorExprSyntax.self), assignment.operator.is(AssignmentExprSyntax.self) {
           output.append(try assignmentStatement(assignment))
-        } else if let call = syntax.as(FunctionCallExprSyntax.self), call.calledExpression.is(MemberAccessExprSyntax.self) {
-          output.append(try mutationStatement(call))
         } else if implicitReturn && items.count == 1 {
           let value = try expression(syntax)
           guard value.type == resultType else { throw TranslationError("Implicit return type mismatch") }
           output.append(.returned(value))
+        } else if let call = syntax.as(FunctionCallExprSyntax.self), call.calledExpression.is(MemberAccessExprSyntax.self) {
+          output.append(try mutationStatement(call))
         } else {
           throw TranslationError("Unsupported expression statement: \(syntax.trimmedDescription)")
         }

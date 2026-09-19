@@ -123,8 +123,11 @@ func runTranslation(command: String, arguments: [String]) throws {
     print("")
     return
   }
-  let functions = try translateSource(source, moduleName: "LemmaSwiftInput")
-  let dafny = try emitDafny(functions)
+  let translated = try translateSource(source, moduleName: "LemmaSwiftInput")
+  var options = DafnyOptions()
+  options.datatypes = translated.datatypes
+  options.names = translated.names
+  let dafny = try emitDafny(translated.functions, options: options)
   let proof = command == "check" ? try verifyDafny(dafny) : nil
   if let output {
     // Exclusive creation also protects a proof file created after preflight.

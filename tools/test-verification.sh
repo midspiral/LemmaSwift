@@ -52,6 +52,7 @@ verified escaped-result-parameter
 verified escaped-result-local
 verified specification-dialect
 verified naming-collisions
+verified structs
 
 rejected bad-postcondition postcondition
 rejected overflow assertion
@@ -63,6 +64,7 @@ rejected orphan-spec "orphan specification"
 rejected body-postcondition-failure postcondition
 rejected string-frontend-unsupported "No verification model for type 'String'"
 rejected naming-collision postcondition
+rejected struct-false-contract postcondition
 
 # Emission is reproducible even though each compiler session uses a fresh file.
 "${cli[@]}" gen "$tools_dir/fixtures/contracts.swift" >"$test_dir/first.dfy"
@@ -74,6 +76,9 @@ cmp -s "$test_dir/quantified-first.dfy" "$test_dir/quantified-second.dfy" || fai
 "${cli[@]}" gen "$tools_dir/fixtures/naming-collisions.swift" >"$test_dir/names-first.dfy"
 "${cli[@]}" gen "$tools_dir/fixtures/naming-collisions.swift" >"$test_dir/names-second.dfy"
 cmp -s "$test_dir/names-first.dfy" "$test_dir/names-second.dfy" || fail "Collision-safe names depend on compiler temporary paths"
+"${cli[@]}" gen "$tools_dir/fixtures/structs.swift" >"$test_dir/structs-first.dfy"
+"${cli[@]}" gen "$tools_dir/fixtures/structs.swift" >"$test_dir/structs-second.dfy"
+cmp -s "$test_dir/structs-first.dfy" "$test_dir/structs-second.dfy" || fail "Record emission depends on compiler temporary paths"
 dafny verify --verification-time-limit 30 "$test_dir/first.dfy" >"$test_dir/direct-proof"
 grep -Fq "0 errors" "$test_dir/direct-proof" || fail "standalone generated Dafny failed"
 
@@ -91,4 +96,4 @@ for action in gen check; do
 done
 cmp -s "$tools_dir/fixtures/contracts.swift" "$test_dir/existing.dfy" || fail "proof additions were lost"
 
-echo "Verification fixtures passed: 13 positive, 10 negative, reproducible emission and proof-file preservation."
+echo "Verification fixtures passed: 14 positive, 11 negative, reproducible emission and proof-file preservation."

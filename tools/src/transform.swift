@@ -160,11 +160,12 @@ struct DafnyLowering {
       return result
     case .slice, .quantified:
       return try context.expression(value, execution: true)
-    case .construct(let id, let values, let type):
+    case .construct(let id, let values, let type, let fieldOrder):
       var arguments: [String] = []
       for value in values { arguments.append(try expression(value)) }
+      let ordered = fieldOrder.map { order in order.map { arguments[$0] } } ?? arguments
       let result = temporary()
-      write("var \(result): \(context.type(type)) := \(context.constructor(id))(\(arguments.joined(separator: ", ")));")
+      write("var \(result): \(context.type(type)) := \(context.constructor(id))(\(ordered.joined(separator: ", ")));")
       return result
     case .project(let base, let id, let type):
       let lowered = try expression(base)
