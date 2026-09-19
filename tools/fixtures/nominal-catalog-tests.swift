@@ -54,12 +54,12 @@ func parseSwiftSyntax(_ source: String) throws -> SourceFileSyntax {
     precondition(sku.fields.map(\.compilerType) == ["Swift.Int", "Swift.Int"])
     precondition(sku.equalityReason == nil && sku.hashabilityReason == nil)
     let synthesized = try catalog.construction(at: offset("Sku(vendor:", in: positive), session: positive, argumentCount: 2)
-    precondition(synthesized.owner == skuID && synthesized.argumentFields == sku.fields.map(\.id))
+    precondition(synthesized.typeID == skuID && synthesized.argumentFieldIDs == sku.fields.map(\.id))
     try fails { _ = try catalog.construction(at: offset("Sku(vendor:", in: positive), session: positive, argumentCount: 1) }
     let pairID = try catalog.identity(forCompilerSpelling: "NominalPositive.Pair")!
     let pair = try catalog.shape(for: pairID)
     let authored = try catalog.construction(at: offset("Pair(second: 1", in: positive), session: positive, argumentCount: 2)
-    precondition(authored.argumentFields == [pair.fields[1].id, pair.fields[0].id])
+    precondition(authored.argumentFieldIDs == [pair.fields[1].id, pair.fields[0].id])
     let nested = try catalog.identity(forCompilerSpelling: "NominalPositive.Namespace.Item")
     precondition(nested != nil)
     let namespaceID = try catalog.identity(forCompilerSpelling: "NominalPositive.Namespace")!

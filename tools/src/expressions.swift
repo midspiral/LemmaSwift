@@ -73,7 +73,7 @@ struct ExpressionTranslator {
       return .unary(prefix.operator.text, operand, type)
     }
     if let call = syntax.as(FunctionCallExprSyntax.self) {
-      if case .nominal(let owner) = type, let construction = try recordConstruction(call, owner: owner) {
+      if case .nominal(let typeID) = type, let construction = try recordConstruction(call, typeID: typeID) {
         return construction
       }
       guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
@@ -94,9 +94,9 @@ struct ExpressionTranslator {
     }
     if let member = syntax.as(MemberAccessExprSyntax.self), let base = member.base {
       let value = try expression(base)
-      if case .nominal(let owner) = value.type {
+      if case .nominal(let typeID) = value.type {
         let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-        let model = try structs.model(owner)
+        let model = try structs.model(typeID)
         guard let field = model.constructors[0].fields.first(where: { $0.id == binding.usr }), field.type == type else {
           throw TranslationError("Record access requires a compiler-bound stored field; computed properties are unsupported")
         }
@@ -127,7 +127,7 @@ struct ExpressionTranslator {
     throw TranslationError("Unsupported expression: \(syntax.trimmedDescription)")
   }
 
-  private func recordConstruction(_ call: FunctionCallExprSyntax, owner: String) throws -> VerificationExpression? {
+  private func recordConstruction(_ call: FunctionCallExprSyntax, typeID: String) throws -> VerificationExpression? {
     let token = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName
       ?? call.calledExpression.as(MemberAccessExprSyntax.self)?.declName.baseName
     guard let token else { return nil }
@@ -140,16 +140,16 @@ struct ExpressionTranslator {
       throw TranslationError("Structural construction does not accept trailing closures")
     }
     let construction = try structs.catalog.construction(at: offset, session: session,
-      argumentCount: call.arguments.count, resultOwner: owner)
-    let constructor = try structs.model(owner).constructors[0]
+      argumentCount: call.arguments.count, resultTypeID: typeID)
+    let constructor = try structs.model(typeID).constructors[0]
     let arguments = try call.arguments.map { try expression($0.expression) }
     let order = try constructor.fields.map { field in
-      guard let index = construction.argumentFields.firstIndex(of: field.id), arguments[index].type == field.type else {
+      guard let index = construction.argumentFieldIDs.firstIndex(of: field.id), arguments[index].type == field.type else {
         throw TranslationError("Constructor arguments do not match compiler-bound stored fields")
       }
       return index
     }
-    return .construct(constructor.id, arguments, .nominal(owner), fieldOrder: order)
+    return .construct(constructor.id, arguments, .nominal(typeID), fieldOrder: order)
   }
 
   private func binaryExpression(_ syntax: InfixOperatorExprSyntax, type: VerificationType) throws -> VerificationExpression {
