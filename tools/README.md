@@ -142,18 +142,19 @@ cross-file translation followed by Dafny verification.
 
 ## Migration status
 
-This branch is not yet a replacement for every feature promised by
-[SUBSET.md](../Docs/SUBSET.md). The currently connected frontend supports selected
+The current acceptance boundary is documented in
+[SUBSET.md](../Docs/SUBSET.md). The connected frontend supports selected
 functions, unconstrained generic parameters, Int/Bool/arrays, the basic stored
 struct subset above, arithmetic including
 division/remainder, conditional expressions, local mutation, Boolean guards,
 while loops, and the supported specification dialect. Generic constraints and
 reference-type semantics remain unsupported.
 
-Nominal, collection, and Unicode backend support is being migrated, but the
-presence of an IR case or support file does **not** mean the complete
-source-to-proof path is implemented. Character operations also require compatible
-pinned Unicode evidence. Unsupported paths must fail rather than guess semantics.
+Enum, optional, set/dictionary, and text backend support is not yet connected to
+the corresponding Swift source forms. In particular, neither Swift `String` nor
+`Character` is supported by the current type mapper, even with `asciiNoCR` in
+the configuration. An IR case, text-profile setting, or component test does
+**not** establish a complete source-to-proof path.
 
 Configured workspaces collect complete modules and preserve authored proof
 additions. Old generated proof layouts may require an explicit port; a merge

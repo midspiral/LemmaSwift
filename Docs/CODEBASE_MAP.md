@@ -1,10 +1,9 @@
 # LemmaSwift codebase map
 
-This map describes the flat `tools/` implementation on the migration branch,
-checked on 2026-09-09. The broader subset migration is still incomplete:
-having a model, catalog, or unit test does not establish end-to-end support.
-The historical [subset documentation](SUBSET.md) remains the migration target;
-do not read it as a claim that every feature already passes the rebuilt pipeline.
+This map describes the flat `tools/` implementation, reviewed on 2026-09-19.
+[SUBSET.md](SUBSET.md) lists its current source-to-proof support and exclusions.
+Migration of the older verifier's broader features is still incomplete: having
+a model, catalog, or unit test does not establish end-to-end support.
 
 ## Where the code lives
 
@@ -24,7 +23,7 @@ file-count limits.
 | [extract.swift](../tools/src/extract.swift) | Select declarations and check source syntax against the verification boundary. |
 | [resolve.swift](../tools/src/resolve.swift) | Coordinate module sessions, source-backed declaration/signature facts, contract helpers, and translation into verification IR. |
 | [nominals.swift](../tools/src/nominals.swift) | Catalog compiler-bound local structs/enums, members, cases, and extensions; validate structural shape and selected initializer behavior. |
-| [types.swift](../tools/src/types.swift) | Map compiler type facts to verification types; `StructModels` admits reachable stored records and supplies their Dafny datatype shapes. This is not Swift type inference. |
+| [types.swift](../tools/src/types.swift) | Convert types reported by the Swift compiler into verification types. For structs used by selected functions, `StructModels` checks that their definitions are supported and describes their fields and value constructors for Dafny generation. |
 | [expressions.swift](../tools/src/expressions.swift) | Translate supported, compiler-typed expressions into IR. |
 | [statements.swift](../tools/src/statements.swift) | Translate statements, local state, control flow, mutations, and attached proof obligations. |
 | [ir.swift](../tools/src/ir.swift) | Verification types, declarations, expressions, statements, and diagnostics. |
@@ -82,13 +81,13 @@ accepting a program does not establish that its behavior is modeled in Dafny.
 For example, `NominalCatalog` stores source shape under compiler USRs. It does
 not choose an initializer by matching names or argument labels: SourceKit supplies
 the selected initializer, then LemmaSwift checks whether its behavior is supported.
-`StructModels` connects the catalog to the current basic struct subset: stored
-fields, nested records, arrays, value construction, and field reads. It does not
-enable the catalog's enum or equality capabilities automatically.
-Likewise, a structural `Hashable` admission check is evidence about the
-verification boundary, not a replacement Swift conformance solver. Its declaration
-checks still require recursive component checks before equality or hashing can
-be used in a proof.
+Similarly, Swift determines that a parameter has type `LapRecord`.
+`StructModels` then checks whether its stored fields can be modeled and builds
+the datatype description used by the Dafny generator. Models are built as types
+are used, including types needed by their fields; this is not Swift type inference.
+The current source path does not enable enum values, record equality, or
+`Hashable`-based collections merely because the catalog can inspect their
+declarations.
 
 ## Useful checks
 
