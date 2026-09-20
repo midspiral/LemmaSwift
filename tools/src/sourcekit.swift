@@ -166,11 +166,10 @@ final class CompilerSession {
   private let snapshots: [String: Data]
   private var symbols: [Int: CompilerSymbol] = [:]
 
-  // Translation disables the explicit swiftc pass only for generated helper
-  // sources, after checking the original program. SourceKit still performs
-  // semantic analysis; missing types and bindings are not synthesized here.
-  public init(sourcePath: String, moduleName: String, sourcePaths: [String]? = nil,
-    performTypecheck: Bool = true) throws {
+  // Query-only: callers own the standalone swiftc check of original sources.
+  // SourceKit still performs semantic analysis; missing types and bindings are
+  // not synthesized here, including for generated specification helpers.
+  public init(sourcePath: String, moduleName: String, sourcePaths: [String]? = nil) throws {
     let source = URL(fileURLWithPath: sourcePath).standardizedFileURL.path
     var isDirectory: ObjCBool = false
     guard FileManager.default.fileExists(atPath: source, isDirectory: &isDirectory),
@@ -183,7 +182,6 @@ final class CompilerSession {
       ($0, try Data(contentsOf: URL(fileURLWithPath: $0)))
     })
     let compilerArguments = try SwiftCompiler.arguments(sourcePath: source, moduleName: moduleName, sourcePaths: sourcePaths)
-    if performTypecheck { try SwiftCompiler.typecheck(arguments: compilerArguments) }
     guard try Data(contentsOf: URL(fileURLWithPath: source)) == data else {
       throw SwiftCompilerError("Swift source changed while preparing compiler queries: \(source)")
     }
@@ -270,7 +268,7 @@ final class CompilerSession {
   public func validateSnapshot() throws {
     for (path, data) in snapshots {
       guard try Data(contentsOf: URL(fileURLWithPath: path)) == data else {
-        throw SwiftCompilerError("Swift source changed after typechecking: \(path)")
+        throw SwiftCompilerError("Swift source changed after opening compiler session: \(path)")
       }
     }
   }
@@ -341,7 +339,11 @@ enum SourceKitRequest {
 
 public enum CompilerBindings {
   public static func load(sourcePath: String, moduleName: String) throws -> BindingReport {
-    try CompilerSession(sourcePath: sourcePath, moduleName: moduleName).report
+    let session = try CompilerSession(sourcePath: sourcePath, moduleName: moduleName)
+    // Publish only facts from the same source snapshot accepted by swiftc.
+    try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: session.sourcePath, moduleName: moduleName))
+    try session.validateSnapshot()
+    return session.report
   }
 
   static func collect(source: String, moduleName: String, arguments: [String]) throws -> BindingReport {

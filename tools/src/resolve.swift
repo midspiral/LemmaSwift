@@ -25,7 +25,7 @@ func translateSource(_ source: String, moduleName: String) throws -> Translation
   try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: input.path, moduleName: moduleName))
   let specifications = try SpecificationSource(raw: raw)
   try specifications.source.write(to: input, atomically: true, encoding: .utf8)
-  let session = try CompilerSession(sourcePath: input.path, moduleName: moduleName, performTypecheck: false)
+  let session = try CompilerSession(sourcePath: input.path, moduleName: moduleName)
   let nominals = try NominalModels(sessions: [session])
   let signatures = try raw.functions.enumerated().map {
     try signature($0.element, owner: $0.offset, specifications: specifications, session: session, nominals: nominals)
@@ -141,8 +141,7 @@ func translateModule(sources: [TranslationInput], moduleName: String,
   // Types may live in files without any selected functions. Collect the whole
   // compiler-checked module before mapping any function boundary.
   for index in inputs.indices {
-    let session = try CompilerSession(sourcePath: paths[index], moduleName: moduleName,
-      sourcePaths: paths, performTypecheck: false)
+    let session = try CompilerSession(sourcePath: paths[index], moduleName: moduleName, sourcePaths: paths)
     sessions[index] = session
   }
   let nominals = try NominalModels(sessions: inputs.indices.compactMap { sessions[$0] })

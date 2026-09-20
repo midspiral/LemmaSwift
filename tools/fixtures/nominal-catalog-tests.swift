@@ -23,6 +23,7 @@ func parseSwiftSyntax(_ source: String) throws -> SourceFileSyntax {
     func session(_ name: String, _ text: String) throws -> CompilerSession {
       let path = root.appendingPathComponent(name + ".swift")
       try Data(text.utf8).write(to: path)
+      try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: path.path, moduleName: name))
       return try CompilerSession(sourcePath: path.path, moduleName: name)
     }
     func offset(_ text: String, in session: CompilerSession) throws -> Int {
@@ -96,6 +97,8 @@ func parseSwiftSyntax(_ source: String) throws -> SourceFileSyntax {
     precondition(key.equalityReason != nil && key.hashabilityReason != nil)
     let duplicates = ["First", "Second"].map { root.appendingPathComponent($0 + ".swift") }
     for path in duplicates { try Data("fileprivate struct Token { let value: Int }\n".utf8).write(to: path) }
+    try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: duplicates[0].path,
+      moduleName: "Duplicates", sourcePaths: duplicates.map(\.path)))
     let duplicateSessions = try duplicates.map {
       try CompilerSession(sourcePath: $0.path, moduleName: "Duplicates", sourcePaths: duplicates.map(\.path))
     }
@@ -103,8 +106,8 @@ func parseSwiftSyntax(_ source: String) throws -> SourceFileSyntax {
     precondition(ambiguous.types.count == 2)
     try fails { _ = try ambiguous.identity(forCompilerSpelling: "Duplicates.Token") }
 
-    // Skipping the explicit swiftc pass is opt-in for helper-query input only.
-    // SourceKit may return partial facts; missing facts must still be errors.
+    // Callers check originals explicitly; query-only sessions need no flag for
+    // helper input. SourceKit may return partial facts, but cannot invent them.
     let helperPath = root.appendingPathComponent("HelperQueries.swift")
     let original = "func original(_ value: Int) -> Int { value }\n"
     try original.write(to: helperPath, atomically: true, encoding: .utf8)
@@ -112,12 +115,12 @@ func parseSwiftSyntax(_ source: String) throws -> SourceFileSyntax {
     let augmented = original + "func helper() -> Bool { missingName }\n"
     try augmented.write(to: helperPath, atomically: true, encoding: .utf8)
     do {
-      _ = try CompilerSession(sourcePath: helperPath.path, moduleName: "HelperQueries")
-      throw TranslationError("Default session skipped Swift typechecking")
+      _ = try CompilerBindings.load(sourcePath: helperPath.path, moduleName: "HelperQueries")
+      throw TranslationError("Binding report skipped Swift typechecking")
     } catch let error as SwiftCompilerError {
       precondition(error.description.contains("cannot find 'missingName'"))
     }
-    let helperSession = try CompilerSession(sourcePath: helperPath.path, moduleName: "HelperQueries", performTypecheck: false)
+    let helperSession = try CompilerSession(sourcePath: helperPath.path, moduleName: "HelperQueries")
     let originalSymbol = try helperSession.symbol(at: offset("original(", in: helperSession))
     precondition(originalSymbol.name == "original(_:)")
     do {
@@ -129,11 +132,11 @@ func parseSwiftSyntax(_ source: String) throws -> SourceFileSyntax {
     try (augmented + "// changed\n").write(to: helperPath, atomically: true, encoding: .utf8)
     do {
       try helperSession.validateSnapshot()
-      throw TranslationError("Helper mode disabled snapshot validation")
+      throw TranslationError("Query-only session disabled snapshot validation")
     } catch let error as SwiftCompilerError {
       precondition(error.description.contains("source changed"))
     }
-    print("Compiler session checks passed: default typecheck, helper opt-out, missing binding, and snapshot validation.")
+    print("Compiler session checks passed: explicit source check, checked binding reports, query-only helpers, missing binding, and snapshot validation.")
     print("Nominal catalog checks passed: compiler identities, nested types, extensions, enum cases, synthesized/memberwise constructors, custom witness and mutation rejection.")
   }
 }

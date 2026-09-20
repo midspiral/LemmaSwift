@@ -76,10 +76,11 @@ fact is not permission to infer the Swift meaning from spelling.
 `translateSource` and `translateModule` run `swiftc -typecheck` on the original
 program before adding specification helpers. Module input is checked together,
 once, including unselected files. They then open the augmented temporary sources
-with `CompilerSession(performTypecheck: false)`. This skips only the standalone
-compiler pass: SourceKit still performs semantic analysis, and the existing
-snapshot/type/binding checks remain. Ordinary sessions, including `bindings`,
-keep the default `performTypecheck: true`.
+with a query-only `CompilerSession`, which never invokes standalone `swiftc`.
+There is no typecheck flag. SourceKit still performs semantic analysis, and the
+existing snapshot/type/binding checks remain. `CompilerBindings.load` explicitly
+typechecks the session's source and validates its snapshot before publishing a
+`bindings` report.
 
 LemmaSwift owns the translation contract: which compiler-checked Swift behaviors
 have a faithful verification model, mutation/purity restrictions, numeric and

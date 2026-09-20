@@ -74,9 +74,10 @@ back to the original parameters, locals, and result. Temporary helper identities
 are not trusted implementations. Source variables named `result` remain legal.
 
 The standalone `swiftc -typecheck` pass checks the original program, once per
-module, before these helpers are added. Helper-augmented sessions use the internal
-`performTypecheck: false` option; ordinary compiler sessions still default to
-checking their input. SourceKit semantic analysis and required type/binding facts
+module, before these helpers are added. `CompilerSession` only queries SourceKit;
+it has no typecheck flag. Callers own the explicit check: translation checks the
+original program, and `CompilerBindings.load` checks its source before publishing
+a binding report. SourceKit semantic analysis and required type/binding facts
 remain in use. This is not a new specification language, a CLI bypass of source
 checking, or removal of the temporary files. Invalid original Swift, unusable
 specification facts, and false Dafny contracts still fail at their respective stages.
