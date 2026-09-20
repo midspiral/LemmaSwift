@@ -32,7 +32,11 @@ struct DafnyContext {
   func callable(_ id: String) -> String { names.name(.declaration(id)) }
   func isPure(_ id: String) -> Bool { options.functions.contains { $0.id == id && $0.isPure } }
   func datatype(_ id: String) -> String { names.name(.declaration(id)) }
-  func constructor(_ id: String) -> String { names.name(.declaration(id)) }
+  func constructor(_ id: String) -> String {
+    if id == "optional.some" { return "Some" }
+    if id == "optional.none" { return "None" }
+    return names.name(.declaration(id))
+  }
 
   func type(_ type: VerificationType) -> String {
     switch type {
@@ -263,6 +267,11 @@ extension DafnyContext {
       return "\(callable(id))(\(try arguments.map { try self.expression($0, execution: execution) }.joined(separator: ", ")))"
     case .conditional(let condition, let yes, let no, _):
       return "(if \(try self.expression(condition, execution: execution)) then \(try self.expression(yes, execution: execution)) else \(try self.expression(no, execution: execution)))"
+    case .coalesced(let optional, let fallback, let type):
+      var scope = self
+      let value = scope.fresh()
+      let present = type == optional.type ? value : value + ".value"
+      return "(var \(value) := \(try scope.expression(optional, execution: execution)); if \(value).Some? then \(present) else \(try scope.expression(fallback, execution: execution)))"
     case .quantified(let kind, let parameters, let body):
       var scope = self
       // Compiler binder identities include the temporary checking file. Alpha-

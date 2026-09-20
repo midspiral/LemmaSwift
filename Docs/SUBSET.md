@@ -1,7 +1,7 @@
 # The verified subset
 
 This page describes the current source-to-Dafny path in `tools/`, reviewed on
-2026-09-19. It is an implementation status document, not a list of migration
+2026-09-20. It is an implementation status document, not a list of migration
 targets. A feature is not supported merely because the annotation reader,
 nominal catalog, verification IR, or Dafny backend recognizes it.
 
@@ -46,11 +46,12 @@ support for calling it as a Swift method.
 | `Int` | Integer representation selected by the integer model below; the exercised Swift target is 64-bit. |
 | Unconstrained function type parameter `T` | Dafny type parameter. Values can be passed, stored, and returned; equality and arithmetic on `T` are not supported. |
 | `[T]` / `Array<T>` | Dafny sequence of a supported element type, including nested arrays. |
+| `T?` / `Swift.Optional<T>` | `Option<T> = None \| Some(value: T)` for a supported wrapped type, including nested optionals. |
 | Local, non-generic stored struct | Named Dafny value datatype, subject to the checks below. |
 | Local, non-generic enum | Dafny datatype with one constructor per case and one field per associated value; see limits below. |
 
 The source type mapper does **not** currently connect `String`, `Character`,
-`UInt8` or other integer widths, floating point, optionals, tuples, closures,
+`UInt8` or other integer widths, floating point, tuples, closures,
 `Set`, `Dictionary`, classes, actors, or generic nominal types.
 Some have backend implementations or historical designs; they are not current
 source-to-proof support.
@@ -58,7 +59,7 @@ source-to-proof support.
 ### Basic stored structs
 
 A struct used by a selected function can contain stored `Int`, `Bool`, other
-supported structs/enums, and arrays of these types. Nested type declarations and
+supported structs/enums, and arrays/optionals of these types. Nested type declarations and
 type-only files in a configured module are supported. Recursion through arrays
 or supported enums is allowed; Swift checks storage legality. See
 [Recursive value types](#recursive-value-types) below.
@@ -208,8 +209,7 @@ Existing construction, field reads, copying, and enum switches work unchanged.
 Datatype recursion does not establish function termination. Dafny can infer
 structural descent for a call on a smaller payload; a call with the same value
 fails its termination check. Explicit `//@ decreases` expressions currently
-require `Int`; broader termination annotations are separate work. Optional
-syntax (`if let`, `guard let`, `??`), generic nominal types, reference types,
+require `Int`; broader termination annotations are separate work. Generic nominal types, reference types,
 nominal equality, and property-path mutation remain outside this subset.
 
 [recursive-nominals.swift](../tools/fixtures/recursive-nominals.swift) exercises
@@ -223,14 +223,15 @@ an ungrounded datatype, a non-decreasing recursive function, and a false contrac
 | Decimal integer and Boolean literals; parameter/local references | Integer separators and the direct signed `Int.min` literal spelling are supported. |
 | `+ - * / %`, unary `-`, integer comparisons | Standard-library integer operations; see the integer model below. |
 | `&&`, `||`, `!`, `condition ? a : b` | Boolean conditions; short-circuit evaluation is preserved. |
-| `==` / `!=` | `Int`, `Bool`, and arrays whose elements support equality; not records, enums, or unconstrained generic elements. |
+| `==` / `!=` | `Int`, `Bool`, and arrays/optionals whose elements support equality; not records, enums, or unconstrained generic elements. Comparing an optional with `nil` only tests presence and does not require payload equality. |
 | Selected free-function calls | Compiler-bound targets, including the generic calls described above. |
 | Array literals, `.count`, integer subscripts | Bounds are proof obligations, not assumed valid. |
 | Stored-record construction and field reads | Only the basic struct subset above. |
-| Enum construction and `switch` | Only the enum subset above; no general pattern matching. |
-| Initialized single `let` / `var` bindings and local reassignment | No tuple destructuring or uninitialized locals. |
+| Enum construction and `switch` | The enum subset above and optional `.none` / `.some(binding)` cases; no general pattern matching. |
+| Initialized single `let` / `var` bindings and local reassignment | Optional `var` declarations can use Swift's default `nil`; other uninitialized locals and tuple destructuring are unsupported. |
 | `return` and supported implicit returns | The returned value must match the function's modeled result type. |
-| `if`, `else if`, `else`, `guard` | One Boolean condition; no optional binding or pattern conditions. |
+| `if`, `else if`, `else`, `guard` | Boolean conditions and named optional `let` / `var` bindings, including shorthand and comma-separated conditions. |
+| `nil`, `.none`, `.some(value)`, `??` | Standard Swift.Optional operations; fallback evaluation is lazy. See the optional subset below. |
 | `while`, unlabelled loop `break` / `continue` | Supported bodies; invariants/decreases can supply the loop proof. Switch-targeted `break` is rejected. |
 | Local-array `append(value)`, `remove(at: index)`, and `array[index] = value` | Plain mutable local arrays; the removal form is a statement, not an expression returning the removed value. |
 
@@ -243,6 +244,47 @@ bitwise operations, shifts, and general collection APIs are not connected in the
 current statement/expression translators. In particular, annotation attachment
 to a `for` loop and backend support for a range loop do not make Swift `for`
 verification available.
+
+### Optional values
+
+`T?` uses the existing `Option<T> = None | Some(value: T)` datatype. Supported
+payloads include modeled primitive types, generic parameters, records/enums,
+arrays, and other optionals. This is a value model, not nullable object identity.
+The standard-library Optional is built in; this does not enable user-defined
+generic nominal types.
+
+- `nil`, `.none`, `.some(value)`, and statically qualified Optional cases work.
+  Compiler-accepted value-to-optional wrapping is preserved at assignments,
+  returns, call arguments, and collection/constructor payloads. Nested wrapping
+  is not flattened: `nil` and `.some(nil)` are different `Int??` values.
+- `if let` / `if var` bind in the successful branch. `guard let` / `guard var`
+  bind in the following code; translation places that continuation in the
+  successful branch. Shorthand bindings use SourceKit's original-variable
+  identity. Comma-separated conditions evaluate left to right and short-circuit.
+- `??` evaluates its optional input once and evaluates the fallback only on
+  absence. Both standard overloads (nonoptional and optional fallback) are
+  modeled using the compiler-selected input and result types.
+- Optional switches accept `.none`, `nil`, `.some(let value)`, payload wildcards,
+  and `default`, within the existing one-pattern-per-arm switch subset.
+- Nil comparisons are presence tests, including for payloads without modeled
+  equality. Comparing two optional values requires modeled payload equality.
+  User-defined optional operators are not substituted with standard semantics.
+- Contracts use the same operations. Assertions can refer to bindings inside
+  `if let` branches and after `guard let`.
+
+No non-nil precondition is added for optional handling. Payload access is emitted
+on the present branch, and Dafny checks it there. The translator does not try to
+prove presence itself, and does not assume it. A fallback's arithmetic safety
+obligations apply only when that fallback executes.
+
+For example, `value ?? 0` becomes the equivalent of
+`if value.Some? then value.value else 0`. An effectful supported operand is
+stored in a fresh temporary before testing it, so it is not called twice.
+
+Forced/implicit unwrapping, optional chaining, `while let`, optional pattern
+sugar such as `case value?`, `Optional(value)` initializers, and `map` / `flatMap`
+are not supported by this subset. These require their own translation, not a
+global assumption that optional values are present.
 
 ### Integer model
 
@@ -286,8 +328,9 @@ Supported proof expressions include:
 
 Calls in specifications are positional and must also typecheck as Swift after
 the supported rewrites. Do not assume that parsing a contract supplies missing
-Swift argument labels or an unsupported operation. Similarly, the parser's
-`undefined`-to-`nil` rewrite does not enable optional types.
+Swift argument labels or an unsupported operation. The parser's legacy
+`undefined` spelling rewrites to Swift `nil`; it does not introduce a separate
+JavaScript-style undefined value.
 
 `//@ type binding int` or `//@ type binding nat` refines a supported `Int`
 parameter/local; `//@ type \result nat` refines an `Int` result. These are
@@ -316,7 +359,7 @@ The following are separate from the current source subset:
 | Existing component or design | What it does not establish |
 | --- | --- |
 | Nominal catalog tests for equality and hashability | Record/enum equality or `Hashable`-based collections in the full translator. |
-| Set/map, optional, range-loop, and text IR/backend cases | Acceptance of the corresponding Swift source forms. |
+| Set/map, range-loop, and text IR/backend cases | Acceptance of the corresponding Swift source forms. |
 | Unicode resources and text-model tests | Swift `String` / `Character` verification, or compatibility with every host's grapheme segmentation. |
 | Annotation tests for additional declaration/loop placements | Support for translating all of those declarations or loops. |
 
@@ -341,6 +384,10 @@ The current gate is [tools/check.sh](../tools/check.sh):
 - [test-enums.sh](../tools/test-enums.sh) checks Swift execution, unsupported
   enum/pattern operations, false payload assertions/refinements, and real
   cross-file Dafny proofs.
+- [test-optionals.sh](../tools/test-optionals.sh) checks Swift execution,
+  unsupported operations, compiler-selected identities, cross-file proofs, and
+  one-time operand evaluation. [optionals.swift](../tools/fixtures/optionals.swift)
+  and the optional failure fixtures also run through the CLI verification gate.
 - [test-annotations.sh](../tools/test-annotations.sh) checks attachment,
   specification rewrites, and quantifier proofs.
 - [test-nominals.sh](../tools/test-nominals.sh) and

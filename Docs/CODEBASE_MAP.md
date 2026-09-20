@@ -95,6 +95,15 @@ does not implement its own inhabitability solver.
 its pure logical expression. Record/enum equality and `Hashable`-based
 collections remain unsupported merely because the catalog can inspect them.
 
+For Swift.Optional, `types.swift` maps the compiler type to the existing
+`.optional` IR type. `expressions.swift` recognizes the standard-library cases,
+nil comparisons, compiler-required wrapping, and nil coalescing. The
+`.coalesced` IR case keeps its fallback lazy in both executable and logical
+Dafny emission. `statements.swift` lowers optional bindings to a stored input,
+a presence-test branch, and a payload binding. A guard's remaining statements
+stay in its successful branch, retaining both scope and original source offsets.
+There is no frontend non-nil proof checker; Dafny checks access on that branch.
+
 ## Useful checks
 
 [tools/check.sh](../tools/check.sh) is the flat tool gate; see
@@ -115,6 +124,8 @@ and Dafny verification for cross-file records and constructor argument order,
 plus unsupported-operation and ambiguous-identity refusals.
 [test-enums.sh](../tools/test-enums.sh) checks enum execution, rejected patterns
 and operations, payload proof failures, and cross-file recursive enum/record proofs.
+[test-optionals.sh](../tools/test-optionals.sh) checks optional runtime behavior,
+overload/identity refusals, cross-file proofs, and one-time operand evaluation.
 [test-verification.sh](../tools/test-verification.sh) also checks recursive-value
 proofs and requires Dafny rejection of ungrounded types, non-decreasing recursion,
 and false contracts.

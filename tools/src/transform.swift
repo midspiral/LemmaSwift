@@ -178,6 +178,22 @@ struct DafnyLowering {
       indentation -= 1
       write("}")
       return result
+    case .coalesced(let optional, let fallback, let type):
+      let lowered = try expression(optional)
+      let value = temporary()
+      write("var \(value): \(context.type(optional.type)) := \(lowered);")
+      let result = temporary()
+      write("var \(result): \(context.type(type));")
+      write("if \(value).Some? {")
+      indentation += 1
+      write("\(result) := \(type == optional.type ? value : value + ".value");")
+      indentation -= 1
+      write("} else {")
+      indentation += 1
+      write("\(result) := \(try expression(fallback));")
+      indentation -= 1
+      write("}")
+      return result
     case .slice, .quantified:
       return try context.expression(value, execution: true)
     case .construct(let id, let values, let type, let fieldOrder):

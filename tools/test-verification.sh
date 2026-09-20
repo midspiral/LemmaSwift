@@ -55,6 +55,7 @@ verified naming-collisions
 verified structs
 verified enums
 verified recursive-nominals
+verified optionals
 
 rejected bad-postcondition postcondition
 rejected overflow assertion
@@ -71,10 +72,12 @@ rejected enum-false-contract postcondition
 rejected recursive-no-base "no instances of datatype"
 rejected recursive-nondecreasing "cannot prove termination"
 rejected recursive-false-contract postcondition
+rejected optional-false-contract postcondition
+rejected optional-fallback-failure assertion
 
 # These are translatable Swift programs, not frontend refusals. `gen` emits
 # them; only `check` invokes Dafny and rejects the datatype/proof obligations.
-for fixture in recursive-no-base recursive-nondecreasing recursive-false-contract; do
+for fixture in recursive-no-base recursive-nondecreasing recursive-false-contract optional-false-contract optional-fallback-failure; do
   "${cli[@]}" gen "$tools_dir/fixtures/$fixture.swift" --output "$test_dir/$fixture.dfy"
 done
 
@@ -97,6 +100,9 @@ cmp -s "$test_dir/enums-first.dfy" "$test_dir/enums-second.dfy" || fail "Enum em
 "${cli[@]}" gen "$tools_dir/fixtures/recursive-nominals.swift" >"$test_dir/recursive-first.dfy"
 "${cli[@]}" gen "$tools_dir/fixtures/recursive-nominals.swift" >"$test_dir/recursive-second.dfy"
 cmp -s "$test_dir/recursive-first.dfy" "$test_dir/recursive-second.dfy" || fail "Recursive datatype emission depends on compiler temporary paths"
+"${cli[@]}" gen "$tools_dir/fixtures/optionals.swift" >"$test_dir/optional-first.dfy"
+"${cli[@]}" gen "$tools_dir/fixtures/optionals.swift" >"$test_dir/optional-second.dfy"
+cmp -s "$test_dir/optional-first.dfy" "$test_dir/optional-second.dfy" || fail "Optional emission depends on compiler temporary paths"
 dafny verify --verification-time-limit 30 "$test_dir/first.dfy" >"$test_dir/direct-proof"
 grep -Fq "0 errors" "$test_dir/direct-proof" || fail "standalone generated Dafny failed"
 
@@ -114,4 +120,4 @@ for action in gen check; do
 done
 cmp -s "$tools_dir/fixtures/contracts.swift" "$test_dir/existing.dfy" || fail "proof additions were lost"
 
-echo "Verification fixtures passed: 16 positive, 15 negative, reproducible emission and proof-file preservation."
+echo "Verification fixtures passed: 17 positive, 17 negative, reproducible emission and proof-file preservation."

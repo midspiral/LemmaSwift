@@ -67,6 +67,7 @@ indirect enum VerificationExpression {
   case index(VerificationExpression, VerificationExpression, VerificationType)
   case array([VerificationExpression], VerificationType)
   case conditional(VerificationExpression, VerificationExpression, VerificationExpression, VerificationType)
+  case coalesced(VerificationExpression, VerificationExpression, VerificationType)
   case quantified(QuantifierKind, [VerificationParameter], VerificationExpression)
   case slice(VerificationExpression, VerificationExpression?, VerificationExpression?, VerificationType)
   // Arguments stay in source evaluation order. fieldOrder maps each datatype
@@ -80,7 +81,7 @@ indirect enum VerificationExpression {
     switch self {
     case .variable(_, let type), .unary(_, _, let type), .binary(_, _, _, let type),
       .call(_, _, let type), .index(_, _, let type), .array(_, let type),
-      .conditional(_, _, _, let type), .slice(_, _, _, let type), .typedInteger(_, let type),
+      .conditional(_, _, _, let type), .coalesced(_, _, let type), .slice(_, _, _, let type), .typedInteger(_, let type),
       .construct(_, _, let type, _), .project(_, _, let type), .builtin(_, _, let type): type
     case .integer, .count: .int
     case .boolean, .quantified, .caseTest: .bool
