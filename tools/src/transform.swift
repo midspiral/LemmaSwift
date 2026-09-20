@@ -49,6 +49,26 @@ struct DafnyLowering {
         try statements(no)
         indentation -= 1
         write("}")
+      case .matched(let subject, let cases):
+        let lowered = try expression(subject)
+        write("match \(lowered) {")
+        indentation += 1
+        for arm in cases {
+          let values = arm.bindings.map { _ in temporary() }
+          write("case \(context.constructor(arm.constructorID))(\(values.joined(separator: ", "))) => {")
+          indentation += 1
+          for (binding, value) in zip(arm.bindings, values) {
+            if let binding {
+              localTypes[binding.id] = binding.type
+              write("var \(context.variable(binding.id)): \(context.type(binding.type)) := \(value);")
+            }
+          }
+          try statements(arm.body)
+          indentation -= 1
+          write("}")
+        }
+        indentation -= 1
+        write("}")
       case .returned(let value):
         let lowered = try expression(value)
         if directReturns { write("return \(lowered);") }

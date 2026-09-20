@@ -5,13 +5,14 @@ struct ExpressionTranslator {
   let generics: Set<String>
   let functions: Set<String>
   var variables: [String: VerificationType]
-  let structs: StructModels
+  let nominals: NominalModels
   var aliases: [String: String] = [:]
   var inSpecification = false
   var proofs: ProofContext?
   var pureFunctions: Set<String> = []
   var quantifiers: [String: GeneratedQuantifier] = [:]
   var refinements: [String: VerificationType] = [:]
+  var breakTargetsSwitch = false
 
   func compilerType(_ expression: ExprSyntax) throws -> VerificationType {
     let start = expression.positionAfterSkippingLeadingTrivia.utf8Offset
@@ -19,10 +20,11 @@ struct ExpressionTranslator {
     guard let spelling = session.type(at: start, length: length) else {
       throw TranslationError("Missing compiler type at byte \(start): \(expression.trimmedDescription)")
     }
-    return try verificationType(spelling, generics: generics, structs: structs)
+    return try verificationType(spelling, generics: generics, nominals: nominals)
   }
 
   func expression(_ syntax: ExprSyntax) throws -> VerificationExpression {
+    if let construction = try enumConstruction(syntax) { return construction }
     let type = try compilerType(syntax)
     if let value = syntax.as(IntegerLiteralExprSyntax.self) {
       let text = value.literal.text.replacingOccurrences(of: "_", with: "")
@@ -96,8 +98,9 @@ struct ExpressionTranslator {
       let value = try expression(base)
       if case .nominal(let typeID) = value.type {
         let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-        let model = try structs.model(typeID)
-        guard let field = model.constructors[0].fields.first(where: { $0.id == binding.usr }), field.type == type else {
+        let model = try nominals.model(typeID)
+        guard nominals.catalog.types[typeID]?.kind == .structure,
+          let field = model.constructors[0].fields.first(where: { $0.id == binding.usr }), field.type == type else {
           throw TranslationError("Record access requires a compiler-bound stored field; computed properties are unsupported")
         }
         return .project(value, field.id, field.type)
@@ -127,6 +130,32 @@ struct ExpressionTranslator {
     throw TranslationError("Unsupported expression: \(syntax.trimmedDescription)")
   }
 
+  private func enumConstruction(_ syntax: ExprSyntax) throws -> VerificationExpression? {
+    let call = syntax.as(FunctionCallExprSyntax.self)
+    guard let member = (call?.calledExpression ?? syntax).as(MemberAccessExprSyntax.self) else { return nil }
+    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.kind.hasSuffix(".enumelement") else { return nil }
+    // A case's declaration identity fixes its result type. SourceKit can spell
+    // contextual array elements as Array<E>.ArrayLiteralElement, so do not
+    // guess/expand aliases from the expression's display spelling instead.
+    guard let typeID = nominals.catalog.owners[binding.usr],
+      let constructor = try nominals.enumCase(at: member, typeID: typeID, session: session) else {
+      throw TranslationError("Enum construction requires a local compiler-bound case")
+    }
+    if let call {
+      guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else {
+        throw TranslationError("Enum construction does not accept trailing closures")
+      }
+    } else if !constructor.fields.isEmpty {
+      throw TranslationError("Enum construction requires associated values")
+    }
+    let arguments = try (call?.arguments ?? []).map { try expression($0.expression) }
+    guard arguments.map(\.type) == constructor.fields.map(\.type) else {
+      throw TranslationError("Enum arguments do not match compiler-bound payloads")
+    }
+    return .construct(constructor.id, arguments, .nominal(typeID))
+  }
+
   private func recordConstruction(_ call: FunctionCallExprSyntax, typeID: String) throws -> VerificationExpression? {
     let token = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName
       ?? call.calledExpression.as(MemberAccessExprSyntax.self)?.declName.baseName
@@ -139,9 +168,9 @@ struct ExpressionTranslator {
     guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else {
       throw TranslationError("Structural construction does not accept trailing closures")
     }
-    let construction = try structs.catalog.construction(at: offset, session: session,
+    let construction = try nominals.catalog.construction(at: offset, session: session,
       argumentCount: call.arguments.count, resultTypeID: typeID)
-    let constructor = try structs.model(typeID).constructors[0]
+    let constructor = try nominals.model(typeID).constructors[0]
     let arguments = try call.arguments.map { try expression($0.expression) }
     let order = try constructor.fields.map { field in
       guard let index = construction.argumentFieldIDs.firstIndex(of: field.id), arguments[index].type == field.type else {

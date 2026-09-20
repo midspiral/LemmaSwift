@@ -28,7 +28,7 @@ struct NominalField {
 struct NominalPayload {
   let label: String?
   let type: TypeSyntax
-  let compilerType: String?
+  let compilerType: String
 }
 
 struct NominalCase {
@@ -266,7 +266,7 @@ func nominalShape(_ declaration: NominalDeclaration, catalog: NominalCatalog) th
       inherited.insert(symbol.usr)
       if symbol.moduleName == "Swift", ["Equatable", "Hashable", "Sendable", "Codable", "Encodable", "Decodable", "CaseIterable"].contains(symbol.name) {
         markers.insert(symbol.name)
-      } else if declaration.kind == .enumeration, symbol.moduleName == "Swift", ["Int", "UInt8", "String"].contains(symbol.name) {
+      } else if declaration.kind == .enumeration, !symbol.kind.hasSuffix(".protocol") {
         guard rawType == nil else { throw TranslationError("Multiple enum raw types") }
         rawType = item.type
       } else {
@@ -301,8 +301,8 @@ func nominalShape(_ declaration: NominalDeclaration, catalog: NominalCatalog) th
           compilerType: type, initializer: binding.initializer?.value, isMutable: property.bindingSpecifier.text == "var"))
       }
     } else if let values = item.decl.as(EnumCaseDeclSyntax.self) {
-      guard values.attributes.isEmpty, !values.modifiers.contains(where: { $0.name.text == "indirect" }) else {
-        throw TranslationError("Attributed and indirect enum cases are unsupported")
+      guard values.attributes.isEmpty else {
+        throw TranslationError("Attributed enum cases are unsupported")
       }
       for element in values.elements {
         let symbol = try session.symbol(at: element.name.positionAfterSkippingLeadingTrivia.utf8Offset)
@@ -311,15 +311,20 @@ func nominalShape(_ declaration: NominalDeclaration, catalog: NominalCatalog) th
             throw TranslationError("Defaulted and ownership-qualified enum payloads are unsupported")
           }
           let label = parameter.firstName?.identifier?.name
-          return NominalPayload(label: label == "_" ? nil : label, type: parameter.type, compilerType: nil)
+          // SourceKit reports an unnamed payload as a zero-length variable at
+          // its type's start. Named payloads have the label's exact source span.
+          let name = parameter.secondName ?? parameter.firstName
+          let offset = name?.positionAfterSkippingLeadingTrivia.utf8Offset
+            ?? parameter.type.positionAfterSkippingLeadingTrivia.utf8Offset
+          guard let type = session.type(at: offset, length: name?.trimmedLength.utf8Length ?? 0) else {
+            throw TranslationError("Enum payload has no exact compiler type")
+          }
+          return NominalPayload(label: label == "_" ? nil : label, type: parameter.type, compilerType: type)
         }
         cases.append(NominalCase(id: symbol.usr, name: try swiftIdentifier(element.name), payloads: payloads,
           rawValue: element.rawValue?.value))
       }
     } else if item.decl.is(InitializerDeclSyntax.self) { primaryInitializer = true }
-  }
-  if let enumeration = declaration.syntax.as(EnumDeclSyntax.self), enumeration.modifiers.contains(where: { $0.name.text == "indirect" }) {
-    throw TranslationError("Indirect enums are unsupported")
   }
   let allMembers = declaration.members.map(\.decl)
     + (catalog.extensions[declaration.id] ?? []).flatMap { $0.0.memberBlock.members.map(\.decl) }

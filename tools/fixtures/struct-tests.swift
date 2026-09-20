@@ -73,14 +73,14 @@ import Foundation
         //@ verify
         func identity(_ record: Record) -> Record { record }
         """),
-      ("enum storage", "Only non-generic stored structs", """
-        enum Value { case number(Int) }
+      ("raw enum storage", "Raw-value enums are unsupported", """
+        enum Value: Int { case number }
         struct Record { let value: Value }
         //@ verify
         func identity(_ record: Record) -> Record { record }
         """),
-      ("recursive storage", "Recursive stored record types", """
-        struct Node { let children: [Node] }
+      ("unsupported field after recursive storage", "No verification model for type", """
+        struct Node { let children: [Node]; let weight: Double }
         //@ verify
         func identity(_ node: Node) -> Node { node }
         """),

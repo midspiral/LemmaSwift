@@ -53,6 +53,8 @@ verified escaped-result-local
 verified specification-dialect
 verified naming-collisions
 verified structs
+verified enums
+verified recursive-nominals
 
 rejected bad-postcondition postcondition
 rejected overflow assertion
@@ -65,6 +67,16 @@ rejected body-postcondition-failure postcondition
 rejected string-frontend-unsupported "No verification model for type 'String'"
 rejected naming-collision postcondition
 rejected struct-false-contract postcondition
+rejected enum-false-contract postcondition
+rejected recursive-no-base "no instances of datatype"
+rejected recursive-nondecreasing "cannot prove termination"
+rejected recursive-false-contract postcondition
+
+# These are translatable Swift programs, not frontend refusals. `gen` emits
+# them; only `check` invokes Dafny and rejects the datatype/proof obligations.
+for fixture in recursive-no-base recursive-nondecreasing recursive-false-contract; do
+  "${cli[@]}" gen "$tools_dir/fixtures/$fixture.swift" --output "$test_dir/$fixture.dfy"
+done
 
 # Emission is reproducible even though each compiler session uses a fresh file.
 "${cli[@]}" gen "$tools_dir/fixtures/contracts.swift" >"$test_dir/first.dfy"
@@ -79,6 +91,12 @@ cmp -s "$test_dir/names-first.dfy" "$test_dir/names-second.dfy" || fail "Collisi
 "${cli[@]}" gen "$tools_dir/fixtures/structs.swift" >"$test_dir/structs-first.dfy"
 "${cli[@]}" gen "$tools_dir/fixtures/structs.swift" >"$test_dir/structs-second.dfy"
 cmp -s "$test_dir/structs-first.dfy" "$test_dir/structs-second.dfy" || fail "Record emission depends on compiler temporary paths"
+"${cli[@]}" gen "$tools_dir/fixtures/enums.swift" >"$test_dir/enums-first.dfy"
+"${cli[@]}" gen "$tools_dir/fixtures/enums.swift" >"$test_dir/enums-second.dfy"
+cmp -s "$test_dir/enums-first.dfy" "$test_dir/enums-second.dfy" || fail "Enum emission depends on compiler temporary paths"
+"${cli[@]}" gen "$tools_dir/fixtures/recursive-nominals.swift" >"$test_dir/recursive-first.dfy"
+"${cli[@]}" gen "$tools_dir/fixtures/recursive-nominals.swift" >"$test_dir/recursive-second.dfy"
+cmp -s "$test_dir/recursive-first.dfy" "$test_dir/recursive-second.dfy" || fail "Recursive datatype emission depends on compiler temporary paths"
 dafny verify --verification-time-limit 30 "$test_dir/first.dfy" >"$test_dir/direct-proof"
 grep -Fq "0 errors" "$test_dir/direct-proof" || fail "standalone generated Dafny failed"
 
@@ -96,4 +114,4 @@ for action in gen check; do
 done
 cmp -s "$tools_dir/fixtures/contracts.swift" "$test_dir/existing.dfy" || fail "proof additions were lost"
 
-echo "Verification fixtures passed: 14 positive, 11 negative, reproducible emission and proof-file preservation."
+echo "Verification fixtures passed: 16 positive, 15 negative, reproducible emission and proof-file preservation."

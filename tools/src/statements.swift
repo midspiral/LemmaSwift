@@ -19,7 +19,7 @@ extension ExpressionTranslator {
         }
         let value = try expression(initializer.value)
         let symbol = try session.symbol(at: pattern.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
-        let type = try verificationType(symbol.type, generics: generics, structs: structs)
+        let type = try verificationType(symbol.type, generics: generics, nominals: nominals)
         guard value.type == type else { throw TranslationError("Compiler binding type does not match initializer") }
         variables[symbol.usr] = type
         if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, value)) }
@@ -35,6 +35,7 @@ extension ExpressionTranslator {
         var branch = self
         output.append(.branch(test, [], try branch.statements(guarded.body.statements, resultType: resultType)))
       } else if let statement = item.item.as(BreakStmtSyntax.self), statement.label == nil {
+        guard !breakTargetsSwitch else { throw TranslationError("break from a switch is unsupported") }
         output.append(.broken)
       } else if let statement = item.item.as(ContinueStmtSyntax.self), statement.label == nil {
         output.append(.continued)
@@ -45,6 +46,8 @@ extension ExpressionTranslator {
       } else if let syntax = item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression {
         if let branch = syntax.as(IfExprSyntax.self) {
           output.append(try conditional(branch, resultType: resultType, implicitReturn: implicitReturn && items.count == 1))
+        } else if let match = syntax.as(SwitchExprSyntax.self) {
+          output.append(try switchStatement(match, resultType: resultType, implicitReturn: implicitReturn && items.count == 1))
         } else if let assignment = syntax.as(InfixOperatorExprSyntax.self), assignment.operator.is(AssignmentExprSyntax.self) {
           output.append(try assignmentStatement(assignment))
         } else if implicitReturn && items.count == 1 {
@@ -72,8 +75,86 @@ extension ExpressionTranslator {
     let invariants = try proofs?.loop(syntax, kind: "invariant", translator: self) ?? []
     let decreases = try proofs?.loop(syntax, kind: "decreases", translator: self) ?? []
     var context = self
+    context.breakTargetsSwitch = false
     return .loop(test, invariants: invariants, decreases: decreases,
       body: try context.statements(syntax.body.statements, resultType: resultType))
+  }
+
+  private func switchStatement(_ syntax: SwitchExprSyntax, resultType: VerificationType,
+    implicitReturn: Bool) throws -> VerificationStatement {
+    let subject = try expression(syntax.subject)
+    guard case .nominal(let typeID) = subject.type,
+      nominals.catalog.types[typeID]?.kind == .enumeration else {
+      throw TranslationError("Only switches over modeled enums are supported")
+    }
+    let model = try nominals.model(typeID)
+    var covered = Set<String>()
+    var cases: [VerificationMatchCase] = []
+    var sawDefault = false
+    for item in syntax.cases {
+      guard let arm = item.as(SwitchCaseSyntax.self), arm.attribute == nil, !sawDefault else {
+        throw TranslationError("Conditional/attributed switch cases and cases after default are unsupported")
+      }
+      var branch = self
+      branch.breakTargetsSwitch = true
+      if arm.label.is(SwitchDefaultLabelSyntax.self) {
+        sawDefault = true
+        let body = try branch.statements(arm.statements, resultType: resultType, implicitReturn: implicitReturn)
+        for constructor in model.constructors where !covered.contains(constructor.id) {
+          cases.append(VerificationMatchCase(constructorID: constructor.id,
+            bindings: constructor.fields.map { _ in nil }, body: body))
+          covered.insert(constructor.id)
+        }
+        continue
+      }
+      guard let label = arm.label.as(SwitchCaseLabelSyntax.self), label.caseItems.count == 1,
+        let item = label.caseItems.first, item.whereClause == nil else {
+        throw TranslationError("Enum switches require one case pattern per arm, without where clauses")
+      }
+      let pattern = item.pattern.as(ValueBindingPatternSyntax.self)?.pattern ?? item.pattern
+      guard let expression = pattern.as(ExpressionPatternSyntax.self)?.expression else {
+        throw TranslationError("Only enum case patterns are supported; use default for a catch-all")
+      }
+      let call = expression.as(FunctionCallExprSyntax.self)
+      guard let member = (call?.calledExpression ?? expression).as(MemberAccessExprSyntax.self),
+        let constructor = try nominals.enumCase(at: member, typeID: typeID, session: session) else {
+        throw TranslationError("Switch pattern is not a compiler-bound enum case")
+      }
+      guard covered.insert(constructor.id).inserted else {
+        throw TranslationError("Repeated enum cases are unsupported")
+      }
+      var bindings: [VerificationParameter?] = constructor.fields.map { _ in nil }
+      if let call {
+        guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+          call.arguments.count == constructor.fields.count else {
+          throw TranslationError("Enum patterns must match each associated value separately")
+        }
+        bindings = try zip(call.arguments, constructor.fields).map { argument, field in
+          if argument.expression.is(DiscardAssignmentExprSyntax.self) { return nil }
+          guard let payload = argument.expression.as(PatternExprSyntax.self)?.pattern else {
+            throw TranslationError("Enum payload patterns support only bindings and wildcards")
+          }
+          let unwrapped = payload.as(ValueBindingPatternSyntax.self)?.pattern ?? payload
+          if unwrapped.is(WildcardPatternSyntax.self) { return nil }
+          guard let identifier = unwrapped.as(IdentifierPatternSyntax.self) else {
+            throw TranslationError("Nested enum payload patterns are unsupported")
+          }
+          let binding = try session.symbol(at: identifier.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
+          guard binding.kind.hasSuffix(".var.local"),
+            try verificationType(binding.type, generics: generics, nominals: nominals) == field.type else {
+            throw TranslationError("Enum payload binding differs from its compiler-bound slot")
+          }
+          branch.variables[binding.usr] = field.type
+          return VerificationParameter(id: binding.usr, type: refinements[binding.usr] ?? field.type)
+        }
+      }
+      cases.append(VerificationMatchCase(constructorID: constructor.id, bindings: bindings,
+        body: try branch.statements(arm.statements, resultType: resultType, implicitReturn: implicitReturn)))
+    }
+    guard covered == Set(model.constructors.map(\.id)) else {
+      throw TranslationError("Enum switch must cover every case or provide a default")
+    }
+    return .matched(subject, cases)
   }
 
   private func conditional(_ syntax: IfExprSyntax, resultType: VerificationType,

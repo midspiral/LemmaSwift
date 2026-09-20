@@ -23,7 +23,7 @@ file-count limits.
 | [extract.swift](../tools/src/extract.swift) | Select declarations and check source syntax against the verification boundary. |
 | [resolve.swift](../tools/src/resolve.swift) | Coordinate module sessions, source-backed declaration/signature facts, contract helpers, and translation into verification IR. |
 | [nominals.swift](../tools/src/nominals.swift) | Catalog compiler-bound local structs/enums, members, cases, and extensions; validate structural shape and selected initializer behavior. |
-| [types.swift](../tools/src/types.swift) | Convert types reported by the Swift compiler into verification types. For structs used by selected functions, `StructModels` checks that their definitions are supported and describes their fields and value constructors for Dafny generation. |
+| [types.swift](../tools/src/types.swift) | Convert compiler-reported types into verification types. `NominalModels` checks the structs/enums used by selected functions and builds their Dafny datatype descriptions: one constructor per struct or enum case, with stored fields or associated values. |
 | [expressions.swift](../tools/src/expressions.swift) | Translate supported, compiler-typed expressions into IR. |
 | [statements.swift](../tools/src/statements.swift) | Translate statements, local state, control flow, mutations, and attached proof obligations. |
 | [ir.swift](../tools/src/ir.swift) | Verification types, declarations, expressions, statements, and diagnostics. |
@@ -82,12 +82,18 @@ For example, `NominalCatalog` stores source shape under compiler USRs. It does
 not choose an initializer by matching names or argument labels: SourceKit supplies
 the selected initializer, then LemmaSwift checks whether its behavior is supported.
 Similarly, Swift determines that a parameter has type `LapRecord`.
-`StructModels` then checks whether its stored fields can be modeled and builds
+`NominalModels` then checks whether its stored fields can be modeled and builds
 the datatype description used by the Dafny generator. Models are built as types
 are used, including types needed by their fields; this is not Swift type inference.
-The current source path does not enable enum values, record equality, or
-`Hashable`-based collections merely because the catalog can inspect their
-declarations.
+For enums, the same cache builds one constructor per compiler-bound case.
+Recursive fields use a type-ID reference while that model is still being built;
+only completed datatype descriptions are emitted. Swift checks storage legality,
+and Dafny checks whether the inductive datatype has finite instances. The cache
+does not implement its own inhabitability solver.
+`statements.swift` binds switch payload locals and checks case coverage;
+`transform.swift` emits the executable match, while `dafny.swift` can derive
+its pure logical expression. Record/enum equality and `Hashable`-based
+collections remain unsupported merely because the catalog can inspect them.
 
 ## Useful checks
 
@@ -107,6 +113,11 @@ Two focused checks intentionally run independently of the complete translator:
 [test-structs.sh](../tools/test-structs.sh) additionally exercises real translation
 and Dafny verification for cross-file records and constructor argument order,
 plus unsupported-operation and ambiguous-identity refusals.
+[test-enums.sh](../tools/test-enums.sh) checks enum execution, rejected patterns
+and operations, payload proof failures, and cross-file recursive enum/record proofs.
+[test-verification.sh](../tools/test-verification.sh) also checks recursive-value
+proofs and requires Dafny rejection of ungrounded types, non-decreasing recursion,
+and false contracts.
 
 Passing either isolated check is not full documented-subset parity. A migrated
 feature also needs its real source-to-Dafny positive and negative tests and any
