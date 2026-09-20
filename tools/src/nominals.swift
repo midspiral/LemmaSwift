@@ -301,8 +301,8 @@ func nominalShape(_ declaration: NominalDeclaration, catalog: NominalCatalog) th
           compilerType: type, initializer: binding.initializer?.value, isMutable: property.bindingSpecifier.text == "var"))
       }
     } else if let values = item.decl.as(EnumCaseDeclSyntax.self) {
-      guard values.attributes.isEmpty, !values.modifiers.contains(where: { $0.name.text == "indirect" }) else {
-        throw TranslationError("Attributed and indirect enum cases are unsupported")
+      guard values.attributes.isEmpty else {
+        throw TranslationError("Attributed enum cases are unsupported")
       }
       for element in values.elements {
         let symbol = try session.symbol(at: element.name.positionAfterSkippingLeadingTrivia.utf8Offset)
@@ -325,9 +325,6 @@ func nominalShape(_ declaration: NominalDeclaration, catalog: NominalCatalog) th
           rawValue: element.rawValue?.value))
       }
     } else if item.decl.is(InitializerDeclSyntax.self) { primaryInitializer = true }
-  }
-  if let enumeration = declaration.syntax.as(EnumDeclSyntax.self), enumeration.modifiers.contains(where: { $0.name.text == "indirect" }) {
-    throw TranslationError("Indirect enums are unsupported")
   }
   let allMembers = declaration.members.map(\.decl)
     + (catalog.extensions[declaration.id] ?? []).flatMap { $0.0.memberBlock.members.map(\.decl) }

@@ -18,5 +18,6 @@ done
   -F "$swift_lib" -framework sourcekitdInProc \
   -Xlinker -rpath -Xlinker "$swift_lib" -Xlinker -rpath -Xlinker "$swift_host" \
   "${sources[@]}" "$bundle_accessor" "$tools_dir/fixtures/enums.swift" \
+  "$tools_dir/fixtures/recursive-nominals.swift" \
   "$tools_dir/fixtures/enum-tests.swift" -o "$test_dir/enum-tests"
 "$test_dir/enum-tests"

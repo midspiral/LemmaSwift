@@ -20,8 +20,7 @@ func verificationType(_ spelling: String, generics: Set<String>, nominals: Nomin
 
 private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: NominalModels) throws -> VerificationType {
   if let id = try nominals.catalog.identity(forCompilerSpelling: syntax.trimmedDescription) {
-    _ = try nominals.model(id)
-    return .nominal(id)
+    return try nominals.reference(id)
   }
   if let array = syntax.as(ArrayTypeSyntax.self) {
     return .sequence(try mapType(array.element, generics: generics, nominals: nominals))
@@ -74,11 +73,17 @@ final class NominalModels {
     catalog = try NominalCatalog(sessions: sessions)
   }
 
+  // A field may refer back to a type whose fields we are still visiting. The
+  // outer model call must finish (or throw) before translation can emit anything.
+  // No placeholder datatype is returned or cached; Dafny checks inhabitation.
+  func reference(_ typeID: String) throws -> VerificationType {
+    if !building.contains(typeID) { _ = try model(typeID) }
+    return .nominal(typeID)
+  }
+
   func model(_ id: String) throws -> VerificationDatatype {
     if let model = models[id] { return model }
-    guard building.insert(id).inserted else {
-      throw TranslationError("Recursive nominal value types are unsupported")
-    }
+    building.insert(id)
     defer { building.remove(id) }
     let shape = try catalog.shape(for: id)
     let constructors: [VerificationConstructor]

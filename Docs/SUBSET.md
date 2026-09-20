@@ -59,8 +59,9 @@ source-to-proof support.
 
 A struct used by a selected function can contain stored `Int`, `Bool`, other
 supported structs/enums, and arrays of these types. Nested type declarations and
-type-only files in a configured module are supported. Recursive records,
-including recursion through arrays, are rejected.
+type-only files in a configured module are supported. Recursion through arrays
+or supported enums is allowed; Swift checks storage legality. See
+[Recursive value types](#recursive-value-types) below.
 
 The supported operations are:
 
@@ -144,7 +145,7 @@ Supported operations and boundaries:
   `.case`. A computed metatype receiver is rejected; its evaluation cannot be
   discarded. Custom initializers and static factories are not case construction.
 - Pass, return, copy, and replace enum values. Payloads may contain `Int`, `Bool`,
-  supported records/enums, and arrays; all nominal dependencies must be acyclic.
+  supported records/enums, and arrays, including recursive dependencies.
 - Switch on an enum with one case pattern per arm. Bind payloads with `let` or
   `var`, discard individual payloads with `_`, or omit all payloads (`case .foo`).
   Patterns bind compiler-identified locals, preserving shadowing.
@@ -156,7 +157,7 @@ Supported operations and boundaries:
   A sole switch can supply an implicit function result. General switch
   expressions inside initializers, arguments, or `return` are not connected.
 
-Raw-value, empty, indirect, recursive, and generic enums are rejected, as are
+Raw-value, empty, and generic enums are rejected, as are
 defaulted payloads and payload types outside the subset. Enum equality remains
 unsupported, including synthesized `Equatable` and arrays containing enums.
 `where` clauses, grouped or nested patterns, literal/expression patterns,
@@ -167,6 +168,53 @@ unsupported, including synthesized `Equatable` and arrays containing enums.
 [enums.swift](../tools/fixtures/enums.swift) reconstructs the reported Talk Timer
 LS-002 `setTime(Int)` / `reset` shape and exercises the larger subset. It is not
 the original unavailable repro or verification of the full application's reducer.
+
+### Recursive value types
+
+Both `indirect enum` and `indirect case` are supported. Records and enums can
+also refer to themselves through arrays, and mutually recursive declarations
+can live in different files of the same configured module. For example:
+
+```swift
+indirect enum Peano { case zero; case successor(Peano) }
+struct ValueTree { let value: Int; let children: [ValueTree] }
+```
+
+These become ordinary inductive Dafny datatypes, conceptually:
+
+```dafny
+datatype Peano = zero | successor(previous: Peano)
+datatype ValueTree = MakeValueTree(value: SwiftInt, children: SwiftArray<ValueTree>)
+```
+
+Responsibilities remain separate:
+
+- **Swift** checks type correctness and legal storage. Direct recursive stored
+  structs are not made legal by the translator.
+- **LemmaSwift** preserves compiler identities and checks every reachable field
+  or payload has a supported model. A recursive type reference may refer to a
+  model still being built; no incomplete datatype is emitted. Unsupported
+  fields are not skipped merely because a cycle was encountered.
+- **Dafny** checks the emitted datatypes and function proofs. There is no local
+  finite-construction solver and no inhabitance axiom. In Dafny 4.11.0, a type
+  such as `Endless = next(Endless)` produces a no-instances warning; the verifier's
+  warnings-as-failures policy makes `check` fail. `gen` still emits it without
+  claiming a proof.
+
+`Peano.zero` provides a finite base case; `ValueTree(value: 0, children: [])`
+does too. The model is finite **values**, not reference identity or cyclic heaps.
+Existing construction, field reads, copying, and enum switches work unchanged.
+
+Datatype recursion does not establish function termination. Dafny can infer
+structural descent for a call on a smaller payload; a call with the same value
+fails its termination check. Explicit `//@ decreases` expressions currently
+require `Int`; broader termination annotations are separate work. Optional
+syntax (`if let`, `guard let`, `??`), generic nominal types, reference types,
+nominal equality, and property-path mutation remain outside this subset.
+
+[recursive-nominals.swift](../tools/fixtures/recursive-nominals.swift) exercises
+these positive cases. The verification gate also requires Dafny failures for
+an ungrounded datatype, a non-decreasing recursive function, and a false contract.
 
 ## Expressions and statements
 

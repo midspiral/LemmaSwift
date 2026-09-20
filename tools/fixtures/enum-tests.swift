@@ -26,6 +26,23 @@ import Foundation
     precondition(loopInsideSwitch(.reset) == 7 && loopInsideSwitch(.setTime(0)) == 7)
     precondition(switchInsideLoop(.reset, 5) == 0 && switchInsideLoop(.setTime(1), 5) == 0)
 
+    var peano = zero()
+    for _ in 0..<20 {
+      precondition(isZero(eraseSuccessors(peano)))
+      precondition(isZero(unwrapSuccessor(peano)) == isZero(peano))
+      peano = successor(peano)
+      precondition(!isZero(peano))
+    }
+    for value in [Int.min, 0, Int.max] {
+      precondition(firstValue(prepend(value, .link(value: 1, next: .end))) == value)
+      let tree = leaf(value)
+      precondition(tree.children.isEmpty && tree.value == value)
+      precondition(parent(tree).children[0].value == value)
+      precondition(recursiveCopy(parent(tree), value) == 0)
+      precondition(linkValue(link(value, .next(Link(value: 1, tail: .end)))) == value)
+    }
+    precondition(childCount(emptyForest()) == 0)
+
     let refusals: [(name: String, diagnostic: String, source: String)] = [
       ("raw Int enum", "Raw-value enums", """
         enum E: Int { case a, b }
@@ -42,18 +59,19 @@ import Foundation
         //@ verify
         func f(_ e: E<Int>) -> E<Int> { e }
         """),
-      ("indirect enum", "Indirect enums", """
-        indirect enum E { case end; case next(E) }
+      ("unsupported field after recursive payload", "No verification model", """
+        indirect enum E { case end; case next(E); case bad(Double) }
         //@ verify
         func f(_ e: E) -> E { e }
         """),
-      ("indirect case", "indirect enum cases", """
-        enum E { case end; indirect case next(E) }
+      ("optional recursive payload", "No verification model", """
+        enum E { case end; indirect case next(E?) }
         //@ verify
         func f(_ e: E) -> E { e }
         """),
-      ("array-mediated recursion", "Recursive nominal value types", """
-        enum E { case children([E]) }
+      ("unsupported field after mutual recursion", "No verification model", """
+        struct Node { let children: [E] }
+        enum E { case node(Node); case bad(String) }
         //@ verify
         func f(_ e: E) -> E { e }
         """),
@@ -204,23 +222,42 @@ import Foundation
       throw TranslationError("\(test.name): unsupported behavior was accepted")
     }
 
-    do {
-      _ = try translateSource("""
+    // Swift owns language validity, including recursive storage legality.
+    let invalidSwift = [
+      (diagnostic: "exhaustive", source: """
         enum E { case a, b }
         //@ verify
         func f(_ e: E) -> Int { switch e { case .a: return 0 } }
-        """, moduleName: "MissingCase")
-      throw TranslationError("Nonexhaustive switch bypassed Swift typechecking")
-    } catch let error as SwiftCompilerError {
-      precondition(error.description.contains("exhaustive"))
+        """),
+      (diagnostic: "recursive", source: """
+        enum E { case end; case next(E) }
+        //@ verify
+        func f(_ e: E) -> E { e }
+        """),
+      (diagnostic: "recursively contains", source: """
+        struct Node { let next: Node }
+        //@ verify
+        func f(_ node: Node) -> Node { node }
+        """),
+    ]
+    for test in invalidSwift {
+      do {
+        _ = try translateSource(test.source, moduleName: "InvalidSwift")
+        throw TranslationError("Invalid program bypassed Swift typechecking")
+      } catch let error as SwiftCompilerError {
+        precondition(error.description.contains(test.diagnostic))
+      }
     }
 
-    // A type-only file supplies both records and enum products. Reversing the
-    // inputs must not alter case, field, or local names in emitted artifacts.
+    // Mutually recursive declarations live in different type-only files.
+    // Reversing inputs must not change identities or emitted names.
     let sources = [
       TranslationInput(path: "Domain.swift", source: """
         struct Record { let n: Int }
-        enum Action { case reset; case pair(Record, Bool) }
+        struct Branch { let action: Action }
+        """),
+      TranslationInput(path: "Action.swift", source: """
+        enum Action { case reset; case pair(Record, Bool); indirect case branch(Branch) }
         """),
       TranslationInput(path: "Use.swift", source: #"""
         //@ verify
@@ -229,6 +266,7 @@ import Foundation
           switch action {
           case .reset: return 0
           case .pair(let record, let flag): return flag ? record.n : 0
+          case .branch(let branch): return read(branch.action)
           }
         }
         //@ verify
@@ -240,9 +278,9 @@ import Foundation
       integerModel: "swiftChecked", textProfile: "asciiNoCR")
     let reversed = try translateModule(sources: sources.reversed(), moduleName: "EnumFiles",
       integerModel: "swiftChecked", textProfile: "asciiNoCR")
-    precondition(artifacts == reversed && artifacts["Domain.dfy"] == nil)
+    precondition(artifacts == reversed && artifacts["Domain.dfy"] == nil && artifacts["Action.dfy"] == nil)
     let proof = try verifyDafny(artifacts.keys.sorted().map { artifacts[$0]! }.joined(separator: "\n"))
     precondition(proof.contains("0 errors"))
-    print("Enum tests passed: Swift execution, \(refusals.count) refusal/proof-failure cases, and cross-file proofs.")
+    print("Enum tests passed: Swift execution, \(refusals.count) refusal/proof-failure cases, \(invalidSwift.count) Swift rejections, and cross-file recursive proofs.")
   }
 }

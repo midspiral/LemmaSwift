@@ -86,6 +86,10 @@ Similarly, Swift determines that a parameter has type `LapRecord`.
 the datatype description used by the Dafny generator. Models are built as types
 are used, including types needed by their fields; this is not Swift type inference.
 For enums, the same cache builds one constructor per compiler-bound case.
+Recursive fields use a type-ID reference while that model is still being built;
+only completed datatype descriptions are emitted. Swift checks storage legality,
+and Dafny checks whether the inductive datatype has finite instances. The cache
+does not implement its own inhabitability solver.
 `statements.swift` binds switch payload locals and checks case coverage;
 `transform.swift` emits the executable match, while `dafny.swift` can derive
 its pure logical expression. Record/enum equality and `Hashable`-based
@@ -110,7 +114,10 @@ Two focused checks intentionally run independently of the complete translator:
 and Dafny verification for cross-file records and constructor argument order,
 plus unsupported-operation and ambiguous-identity refusals.
 [test-enums.sh](../tools/test-enums.sh) checks enum execution, rejected patterns
-and operations, payload proof failures, and cross-file enum/record proofs.
+and operations, payload proof failures, and cross-file recursive enum/record proofs.
+[test-verification.sh](../tools/test-verification.sh) also checks recursive-value
+proofs and requires Dafny rejection of ungrounded types, non-decreasing recursion,
+and false contracts.
 
 Passing either isolated check is not full documented-subset parity. A migrated
 feature also needs its real source-to-Dafny positive and negative tests and any

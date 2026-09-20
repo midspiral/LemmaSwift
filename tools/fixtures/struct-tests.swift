@@ -79,8 +79,8 @@ import Foundation
         //@ verify
         func identity(_ record: Record) -> Record { record }
         """),
-      ("recursive storage", "Recursive nominal value types", """
-        struct Node { let children: [Node] }
+      ("unsupported field after recursive storage", "No verification model for type", """
+        struct Node { let children: [Node]; let weight: Double }
         //@ verify
         func identity(_ node: Node) -> Node { node }
         """),

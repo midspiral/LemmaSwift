@@ -128,7 +128,7 @@ replaced by a trusted function. Field types retain their integer/array bounds;
 domain-specific invariants still need explicit contracts.
 
 Computed-property access, property observers/wrappers, lazy storage, defaulted or
-behavioral construction, generic or recursive structs, and reference-valued
+behavioral construction, generic structs, and reference-valued
 fields remain rejected. Record equality is deliberately still rejected, even
 for synthesized `Equatable`; structural Dafny equality is not evidence of the
 Swift equality operation. Protocol behavior and custom initializer verification
@@ -151,16 +151,26 @@ payload or integer tag.
 The compiler identifies case constructors and switch payload variables.
 The frontend supports case construction, exhaustive enum switches, a final
 `default`, `let`/`var` payload bindings, and ignored payloads. Payloads can contain
-supported records, enums, and arrays without recursive dependencies.
+supported records, enums, and arrays, including recursive dependencies.
 Nested switches and assertions inside arms are supported. Pure functions can
 derive a logical match and prove its agreement with the executable body.
 
-This is not full pattern matching: raw/empty/indirect/recursive/generic enums,
+This is not full pattern matching: raw/empty/generic enums,
 enum equality, nested/grouped/expression patterns, `where`, `fallthrough`, and
 switch-targeted `break` remain rejected. See [SUBSET.md](../Docs/SUBSET.md#enum-sums-and-associated-value-products)
 for the precise boundary. `fixtures/enums.swift` and `test-enums.sh` cover
 Swift execution, Dafny proofs, and rejection cases. The Talk Timer example is
 a reconstruction of the reported LS-002 shape, not the full application.
+
+Both `indirect enum` and `indirect case` are supported, as are recursive arrays
+and mutual record/enum recursion across module files. Swift checks storage
+legality; LemmaSwift translates supported fields using compiler identities;
+Dafny checks datatype validity and function termination. No extra local
+inhabitation checker or trusted axiom is introduced. A recursive type without
+a finite base case fails `check` via Dafny's no-instances warning (warnings are
+failures), while `gen` can still emit the unverified program.
+`fixtures/recursive-nominals.swift` demonstrates the supported operations;
+see [recursive value types](../Docs/SUBSET.md#recursive-value-types) for limits.
 
 ## Migration status
 
