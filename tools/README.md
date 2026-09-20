@@ -67,20 +67,23 @@ func increment(_ value: Int) -> Int {
 }
 ```
 
-`spec.swift` rewrites `\result`, implication/equivalence, and supported typed
-quantifiers into compiler-checkable expressions. `resolve.swift` places those
-expressions in temporary helpers, obtains compiler bindings, and maps the facts
-back to the original parameters, locals, and result. Temporary helper identities
-are not trusted implementations. Source variables named `result` remain legal.
+Contract translation follows four steps:
 
-The standalone `swiftc -typecheck` pass checks the original program, once per
-module, before these helpers are added. `CompilerSession` only queries SourceKit;
-it has no typecheck flag. Callers own the explicit check: translation checks the
-original program, and `CompilerBindings.load` checks its source before publishing
-a binding report. SourceKit semantic analysis and required type/binding facts
-remain in use. This is not a new specification language, a CLI bypass of source
-checking, or removal of the temporary files. Invalid original Swift, unusable
-specification facts, and false Dafny contracts still fail at their respective stages.
+1. `resolve.swift` checks the original program with `swiftc -typecheck`, once
+   per module.
+2. `spec.swift` rewrites `\result`, implication/equivalence, and supported typed
+   quantifiers into Swift expressions. `resolve.swift` places them in temporary
+   helpers alongside a copy of the original source.
+3. `CompilerSession` queries SourceKit for expression types and declaration
+   identities. `ProofContext` maps helper bindings to the original parameters,
+   locals, and result; `ExpressionTranslator` builds verification IR.
+4. The Dafny backend emits the IR as a program and checks its contracts and
+   safety obligations when running `check`.
+
+Swift reports errors in the original program. LemmaSwift reports missing
+compiler facts and unsupported expressions during translation. Dafny reports
+proof obligations it cannot establish. The supported contract syntax is listed
+in [Contracts and trust](../Docs/SUBSET.md#contracts-and-trust).
 
 Contracts use mathematical integer arithmetic. Direct-file checks model
 executable Swift arithmetic as checked 64-bit Int operations. Configured modules

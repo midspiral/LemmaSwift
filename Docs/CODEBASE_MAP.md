@@ -65,7 +65,7 @@ the meaning of current Swift.
 additions. The workspace rejects deletion or replacement of baseline lines,
 and rejects ambiguous merge anchors rather than guessing where proof text belongs.
 
-## What Swift owns, and what LemmaSwift still owns
+## Responsibilities of Swift, LemmaSwift, and Dafny
 
 Swift's official tools own lexical and syntactic analysis, source name binding,
 overload selection, inferred expression/variable types, and typechecking.
@@ -74,13 +74,16 @@ The implementation must fail when the required fact is unavailable; a missing
 fact is not permission to infer the Swift meaning from spelling.
 
 `translateSource` and `translateModule` run `swiftc -typecheck` on the original
-program before adding specification helpers. Module input is checked together,
-once, including unselected files. They then open the augmented temporary sources
-with a query-only `CompilerSession`, which never invokes standalone `swiftc`.
-There is no typecheck flag. SourceKit still performs semantic analysis, and the
-existing snapshot/type/binding checks remain. `CompilerBindings.load` explicitly
-typechecks the session's source and validates its snapshot before publishing a
-`bindings` report.
+program. Module input is checked together, once, including unselected files.
+They then add specification helpers to temporary source copies and open a
+`CompilerSession`. SourceKit analyzes this source and supplies expression types
+and selected declaration identities. The session keeps these facts tied to
+source snapshots. `ProofContext` maps helper bindings back to the original
+parameters, locals, and result, and `ExpressionTranslator` builds verification IR.
+Dafny checks the contracts and safety obligations emitted from that IR.
+
+For the `bindings` command, `CompilerBindings.load` runs the explicit source
+typecheck and validates the session snapshot before publishing its report.
 
 LemmaSwift owns the translation contract: which compiler-checked Swift behaviors
 have a faithful verification model, mutation/purity restrictions, numeric and

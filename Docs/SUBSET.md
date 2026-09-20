@@ -287,12 +287,17 @@ Supported proof expressions include:
 - the supported arithmetic, Boolean, array, and stored-field expressions above;
 - `.length` rewritten to `.count` in the specification dialect.
 
-Calls in specifications are positional and still require usable SourceKit types
-and bindings after the supported rewrites. Skipping the standalone helper check
-does not enable arbitrary Dafny expressions or disable SourceKit's semantic
-analysis. Do not assume that parsing a contract supplies missing
-Swift argument labels or an unsupported operation. Similarly, the parser's
-`undefined`-to-`nil` rewrite does not enable optional types.
+LemmaSwift checks the original Swift program with `swiftc -typecheck`, then
+rewrites contracts into temporary Swift helpers. SourceKit analyzes those
+helpers and identifies each expression's type and the declarations it refers to.
+LemmaSwift uses these facts to build verification IR, and Dafny checks the
+resulting proof obligations. Translation reports an error when a required type
+or declaration identity is unavailable.
+
+Specification calls use positional arguments, such as `predicate(value)`, and
+require matching unlabeled Swift parameters, such as `_ value: Int`. Calls to
+free functions in contracts target selected `//@ pure` functions and use the
+supported types and operations listed in this subset.
 
 `//@ type binding int` or `//@ type binding nat` refines a supported `Int`
 parameter/local; `//@ type \result nat` refines an `Int` result. These are
