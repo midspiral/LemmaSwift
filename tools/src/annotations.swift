@@ -164,7 +164,8 @@ final class AnnotationScanner: SyntaxVisitor {
 
   override func visit(_ node: CodeBlockItemSyntax) -> SyntaxVisitorContinueKind {
     guard node.parent?.parent?.is(CodeBlockSyntax.self) == true
-      || node.parent?.parent?.is(AccessorBlockSyntax.self) == true else { return .visitChildren }
+      || node.parent?.parent?.is(AccessorBlockSyntax.self) == true
+      || node.parent?.parent?.is(SwitchCaseSyntax.self) == true else { return .visitChildren }
     let clauses = annotations.take(annotations.attached(to: node.firstToken(viewMode: .sourceAccurate)), kinds: ["assert", "assume"])
     annotations.statements[node.positionAfterSkippingLeadingTrivia.utf8Offset] = clauses
     return .visitChildren

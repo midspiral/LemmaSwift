@@ -89,12 +89,20 @@ indirect enum VerificationExpression {
   }
 }
 
+struct VerificationMatchCase {
+  let constructorID: String
+  // One slot per associated value; nil means the payload is ignored.
+  let bindings: [VerificationParameter?]
+  let body: [VerificationStatement]
+}
+
 indirect enum VerificationStatement {
   case bind(String, VerificationType, VerificationExpression)
   case assign(String, VerificationExpression)
   case update(String, VerificationExpression, VerificationExpression)
   case remove(String, VerificationExpression)
   case branch(VerificationExpression, [VerificationStatement], [VerificationStatement])
+  case matched(VerificationExpression, [VerificationMatchCase])
   case returned(VerificationExpression)
   case append(String, VerificationExpression)
   case refinedBind(String, VerificationType, VerificationExpression)

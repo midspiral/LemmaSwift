@@ -101,7 +101,7 @@ delete authored proofs to refresh them.
 The frontend now connects local, non-generic structs to the existing Dafny
 datatype backend. This is a small subset, not general Swift struct support:
 
-- Stored fields may be `Int`, `Bool`, other supported structs, or arrays of those
+- Stored fields may be `Int`, `Bool`, other supported structs/enums, or arrays of those
   types. Nested type declarations and type-only files in a configured module work.
 - Parameters, results, local copies, and stored-field reads retain compiler
   identities. Contracts can refer to fields, including `\result.duration`.
@@ -131,8 +131,8 @@ Computed-property access, property observers/wrappers, lazy storage, defaulted o
 behavioral construction, generic or recursive structs, and reference-valued
 fields remain rejected. Record equality is deliberately still rejected, even
 for synthesized `Equatable`; structural Dafny equality is not evidence of the
-Swift equality operation. Enums, protocol behavior, and custom initializer
-verification are separate work.
+Swift equality operation. Protocol behavior and custom initializer verification
+are separate work.
 
 `fixtures/structs.swift` includes a reconstruction of the reported Talk Timer
 `LapRecord` failure, nested records, arrays, construction, and copy semantics.
@@ -140,17 +140,39 @@ The original report's repro file was unavailable; this is not an application-wid
 Talk Timer verification claim. `test-structs.sh` exercises refusal cases and real
 cross-file translation followed by Dafny verification.
 
+## Basic enums
+
+Local non-generic enums now use Dafny datatypes with one constructor per case.
+For example, `enum TimerAction { case setTime(Int); case reset }` becomes a
+datatype equivalent to `setTime(value: SwiftInt) | reset`. Multiple associated
+values form the fields of their own case; they are not flattened into a common
+payload or integer tag.
+
+The compiler identifies case constructors and switch payload variables.
+The frontend supports case construction, exhaustive enum switches, a final
+`default`, `let`/`var` payload bindings, and ignored payloads. Payloads can contain
+supported records, enums, and arrays without recursive dependencies.
+Nested switches and assertions inside arms are supported. Pure functions can
+derive a logical match and prove its agreement with the executable body.
+
+This is not full pattern matching: raw/empty/indirect/recursive/generic enums,
+enum equality, nested/grouped/expression patterns, `where`, `fallthrough`, and
+switch-targeted `break` remain rejected. See [SUBSET.md](../Docs/SUBSET.md#enum-sums-and-associated-value-products)
+for the precise boundary. `fixtures/enums.swift` and `test-enums.sh` cover
+Swift execution, Dafny proofs, and rejection cases. The Talk Timer example is
+a reconstruction of the reported LS-002 shape, not the full application.
+
 ## Migration status
 
 The current acceptance boundary is documented in
 [SUBSET.md](../Docs/SUBSET.md). The connected frontend supports selected
 functions, unconstrained generic parameters, Int/Bool/arrays, the basic stored
-struct subset above, arithmetic including
+struct and enum subsets above, arithmetic including
 division/remainder, conditional expressions, local mutation, Boolean guards,
 while loops, and the supported specification dialect. Generic constraints and
 reference-type semantics remain unsupported.
 
-Enum, optional, set/dictionary, and text backend support is not yet connected to
+Optional, set/dictionary, and text backend support is not yet connected to
 the corresponding Swift source forms. In particular, neither Swift `String` nor
 `Character` is supported by the current type mapper, even with `asciiNoCR` in
 the configuration. An IR case, text-profile setting, or component test does
@@ -185,8 +207,8 @@ only after proof succeeds. Paths belonging to a configured module select that
 module. `regen`, `freshness`, and `proof-paths` operate on configured workspaces.
 
 `check.sh` builds and runs compiler-binding, verification, backend-naming, annotation, workspace,
-nominal-catalog, struct-integration, text-model, and paired LemmaScript tests.
-Workspace filesystem tests use a stub renderer; struct-integration tests use the
+nominal-catalog, struct/enum-integration, text-model, and paired LemmaScript tests.
+Workspace filesystem tests use a stub renderer; struct/enum-integration tests use the
 real complete-module renderer and Dafny. The shell tools require Bash and jq;
 proofs require Dafny; the default paired reference also requires Node and npm.
 

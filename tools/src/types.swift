@@ -9,22 +9,22 @@ func swiftIdentifier(_ token: TokenSyntax) throws -> String {
   return name
 }
 
-func verificationType(_ spelling: String, generics: Set<String>, structs: StructModels) throws -> VerificationType {
+func verificationType(_ spelling: String, generics: Set<String>, nominals: NominalModels) throws -> VerificationType {
   let tree = Parser.parse(source: "typealias __LemmaType = \(spelling)")
   guard !tree.hasError, tree.statements.count == 1,
     let declaration = tree.statements.first?.item.as(TypeAliasDeclSyntax.self) else {
     throw TranslationError("Unsupported compiler type: \(spelling)")
   }
-  return try mapType(declaration.initializer.value, generics: generics, structs: structs)
+  return try mapType(declaration.initializer.value, generics: generics, nominals: nominals)
 }
 
-private func mapType(_ syntax: TypeSyntax, generics: Set<String>, structs: StructModels) throws -> VerificationType {
-  if let id = try structs.catalog.identity(forCompilerSpelling: syntax.trimmedDescription) {
-    _ = try structs.model(id)
+private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: NominalModels) throws -> VerificationType {
+  if let id = try nominals.catalog.identity(forCompilerSpelling: syntax.trimmedDescription) {
+    _ = try nominals.model(id)
     return .nominal(id)
   }
   if let array = syntax.as(ArrayTypeSyntax.self) {
-    return .sequence(try mapType(array.element, generics: generics, structs: structs))
+    return .sequence(try mapType(array.element, generics: generics, nominals: nominals))
   }
   let name: String
   let arguments: GenericArgumentClauseSyntax?
@@ -50,7 +50,7 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, structs: Struc
     guard let element = arguments.arguments.first?.argument.as(TypeSyntax.self) else {
       throw TranslationError("Array requires an element type")
     }
-    return .sequence(try mapType(element, generics: generics, structs: structs))
+    return .sequence(try mapType(element, generics: generics, nominals: nominals))
   }
   guard arguments == nil else { throw TranslationError("Generic nominal types are not supported") }
   switch name {
@@ -61,10 +61,9 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, structs: Struc
   }
 }
 
-// Only reachable, compiler-identified records become verification datatypes.
-// Keep this separate from the broader syntax catalog: catalog presence alone
-// does not establish a model for enums, generic records, or reference storage.
-final class StructModels {
+// Only reachable, compiler-identified value types become verification datatypes.
+// The catalog finds declarations; this cache checks the supported subset.
+final class NominalModels {
   let catalog: NominalCatalog
   private var models: [String: VerificationDatatype] = [:]
   private var building = Set<String>()
@@ -78,26 +77,71 @@ final class StructModels {
   func model(_ id: String) throws -> VerificationDatatype {
     if let model = models[id] { return model }
     guard building.insert(id).inserted else {
-      throw TranslationError("Recursive stored record types are unsupported")
+      throw TranslationError("Recursive nominal value types are unsupported")
     }
     defer { building.remove(id) }
     let shape = try catalog.shape(for: id)
-    guard shape.declaration.kind == .structure else {
-      throw TranslationError("Only non-generic stored structs are connected to the nominal frontend")
+    let constructors: [VerificationConstructor]
+    switch shape.declaration.kind {
+    case .structure:
+      let fields = try shape.fields.map { field in
+        VerificationParameter(id: field.id,
+          type: try verificationType(field.compilerType, generics: [], nominals: self))
+      }
+      // Synthetic record constructor key, distinct from compiler USRs.
+      constructors = [VerificationConstructor(id: id + "#record", name: "Make" + shape.declaration.name, fields: fields)]
+      for field in shape.fields { names[field.id] = field.name }
+    case .enumeration:
+      guard shape.rawType == nil, shape.cases.allSatisfy({ $0.rawValue == nil }) else {
+        throw TranslationError("Raw-value enums are unsupported")
+      }
+      guard !shape.cases.isEmpty else { throw TranslationError("Empty enums are unsupported") }
+      constructors = try shape.cases.map { enumCase in
+        let fields = try enumCase.payloads.enumerated().map { index, payload in
+          // Payload slots have no uniform declaration USR (unlabeled slots in
+          // particular). This is an IR key, scoped to the compiler-bound case.
+          let fieldID = enumCase.id + "#payload\(index)"
+          names[fieldID] = payload.label ?? "value\(index)"
+          return VerificationParameter(id: fieldID,
+            type: try verificationType(payload.compilerType, generics: [], nominals: self))
+        }
+        return VerificationConstructor(id: enumCase.id, name: enumCase.name, fields: fields)
+      }
     }
-    let fields = try shape.fields.map { field in
-      VerificationParameter(id: field.id,
-        type: try verificationType(field.compilerType, generics: [], structs: self))
-    }
-    // One value constructor per record, independent of which supported Swift
-    // initializer builds it. Its key cannot alias a compiler declaration USR.
-    let constructor = VerificationConstructor(id: id + "#record", name: "Make" + shape.declaration.name, fields: fields)
-    let model = VerificationDatatype(id: id, name: shape.declaration.name, constructors: [constructor])
+    let model = VerificationDatatype(id: id, name: shape.declaration.name, constructors: constructors)
     models[id] = model
     declarations.append(model)
     names[id] = shape.declaration.name
-    for field in shape.fields { names[field.id] = field.name }
     return model
+  }
+
+  func enumCase(at member: MemberAccessExprSyntax, typeID: String, session: CompilerSession) throws -> VerificationConstructor? {
+    let token = member.declName.baseName
+    let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.kind.hasSuffix(".enumelement") else { return nil }
+    if let base = member.base {
+      // Never drop evaluation of a computed metatype receiver such as
+      // getType().someCase. Only a compiler-bound type qualifier is inert.
+      let qualifier = base.as(DeclReferenceExprSyntax.self)?.baseName
+        ?? base.as(MemberAccessExprSyntax.self)?.declName.baseName
+      guard isTypeQualifier(base), let qualifier,
+        try session.symbol(at: qualifier.positionAfterSkippingLeadingTrivia.utf8Offset).usr == typeID else {
+        throw TranslationError("Enum cases require a static type qualifier or contextual .case syntax")
+      }
+    }
+    guard catalog.owners[binding.usr] == typeID,
+      let constructor = try model(typeID).constructors.first(where: { $0.id == binding.usr }) else {
+      throw TranslationError("Enum case does not belong to the compiler-resolved subject type")
+    }
+    return constructor
+  }
+
+  private func isTypeQualifier(_ syntax: ExprSyntax) -> Bool {
+    if syntax.is(DeclReferenceExprSyntax.self) { return true }
+    if let member = syntax.as(MemberAccessExprSyntax.self), let base = member.base {
+      return isTypeQualifier(base)
+    }
+    return false
   }
 }
 

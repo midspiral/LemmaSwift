@@ -28,7 +28,7 @@ struct NominalField {
 struct NominalPayload {
   let label: String?
   let type: TypeSyntax
-  let compilerType: String?
+  let compilerType: String
 }
 
 struct NominalCase {
@@ -266,7 +266,7 @@ func nominalShape(_ declaration: NominalDeclaration, catalog: NominalCatalog) th
       inherited.insert(symbol.usr)
       if symbol.moduleName == "Swift", ["Equatable", "Hashable", "Sendable", "Codable", "Encodable", "Decodable", "CaseIterable"].contains(symbol.name) {
         markers.insert(symbol.name)
-      } else if declaration.kind == .enumeration, symbol.moduleName == "Swift", ["Int", "UInt8", "String"].contains(symbol.name) {
+      } else if declaration.kind == .enumeration, !symbol.kind.hasSuffix(".protocol") {
         guard rawType == nil else { throw TranslationError("Multiple enum raw types") }
         rawType = item.type
       } else {
@@ -311,7 +311,15 @@ func nominalShape(_ declaration: NominalDeclaration, catalog: NominalCatalog) th
             throw TranslationError("Defaulted and ownership-qualified enum payloads are unsupported")
           }
           let label = parameter.firstName?.identifier?.name
-          return NominalPayload(label: label == "_" ? nil : label, type: parameter.type, compilerType: nil)
+          // SourceKit reports an unnamed payload as a zero-length variable at
+          // its type's start. Named payloads have the label's exact source span.
+          let name = parameter.secondName ?? parameter.firstName
+          let offset = name?.positionAfterSkippingLeadingTrivia.utf8Offset
+            ?? parameter.type.positionAfterSkippingLeadingTrivia.utf8Offset
+          guard let type = session.type(at: offset, length: name?.trimmedLength.utf8Length ?? 0) else {
+            throw TranslationError("Enum payload has no exact compiler type")
+          }
+          return NominalPayload(label: label == "_" ? nil : label, type: parameter.type, compilerType: type)
         }
         cases.append(NominalCase(id: symbol.usr, name: try swiftIdentifier(element.name), payloads: payloads,
           rawValue: element.rawValue?.value))

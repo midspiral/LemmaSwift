@@ -91,6 +91,11 @@ struct DafnyContext {
       switch statement {
       case .bind(let id, _, _), .refinedBind(let id, _, _): bind(id)
       case .branch(_, let yes, let no): bind(yes); bind(no)
+      case .matched(_, let cases):
+        for arm in cases {
+          for binding in arm.bindings.compactMap({ $0 }) { bind(binding.id) }
+          bind(arm.body)
+        }
       case .loop(_, _, _, let body): bind(body)
       case .forRange(let id, _, _, _, _, let body), .forSequence(let id, _, _, _, let body):
         bind(id); bind(body)
@@ -349,6 +354,19 @@ func derivedLogicalBody(_ body: [VerificationStatement], context: DafnyContext) 
     guard let positive = try derivedLogicalBody(yes + rest, context: scope),
       let negative = try derivedLogicalBody(no + rest, context: scope) else { return nil }
     return "(if \(try scope.expression(condition)) then \(positive) else \(negative))"
+  case .matched(let subject, let cases):
+    var arms: [String] = []
+    for arm in cases {
+      var branch = scope
+      let bindings = arm.bindings.map { binding in
+        let name = branch.fresh()
+        if let binding { branch.substitutions[binding.id] = name }
+        return name
+      }
+      guard let value = try derivedLogicalBody(arm.body + rest, context: branch) else { return nil }
+      arms.append("case \(scope.constructor(arm.constructorID))(\(bindings.joined(separator: ", "))) => \(value)")
+    }
+    return "(match \(try scope.expression(subject)) { \(arms.joined(separator: " ")) })"
   case .asserted, .assumed: break
   case .loop, .forRange, .forSequence, .broken, .continued: return nil
   }
