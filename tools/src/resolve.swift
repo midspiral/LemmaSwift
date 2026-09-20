@@ -17,13 +17,15 @@ struct TranslationResult {
 
 func translateSource(_ source: String, moduleName: String) throws -> TranslationResult {
   let raw = try extractModule(source: source)
-  let specifications = try SpecificationSource(raw: raw)
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent("LemmaSwift-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: directory) }
   let input = directory.appendingPathComponent("Input.swift")
+  try source.write(to: input, atomically: true, encoding: .utf8)
+  try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: input.path, moduleName: moduleName))
+  let specifications = try SpecificationSource(raw: raw)
   try specifications.source.write(to: input, atomically: true, encoding: .utf8)
-  let session = try CompilerSession(sourcePath: input.path, moduleName: moduleName)
+  let session = try CompilerSession(sourcePath: input.path, moduleName: moduleName, performTypecheck: false)
   let nominals = try NominalModels(sessions: [session])
   let signatures = try raw.functions.enumerated().map {
     try signature($0.element, owner: $0.offset, specifications: specifications, session: session, nominals: nominals)
@@ -118,20 +120,29 @@ func translateModule(sources: [TranslationInput], moduleName: String,
   let inputs = sources.sorted { $0.path < $1.path }
   guard Set(inputs.map(\.path)).count == inputs.count else { throw TranslationError("Duplicate module source paths") }
   let raw = try inputs.map { try extractModule(source: $0.source) }
-  let specifications = try raw.map(SpecificationSource.init)
-  let paths = try inputs.enumerated().map { index, input -> String in
+  let paths = try inputs.map { input -> String in
     guard safeRelativePath(input.path), input.path.hasSuffix(".swift") else { throw TranslationError("Unsafe module source path") }
     let file = directory.appendingPathComponent(input.path)
     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try specifications[index].source.write(to: file, atomically: true, encoding: .utf8)
+    try input.source.write(to: file, atomically: true, encoding: .utf8)
     return file.path
+  }
+  // Check the original module once, including files without selected functions.
+  // Only then replace these owned temporary copies with SourceKit helper input.
+  if let first = paths.first {
+    try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: first, moduleName: moduleName, sourcePaths: paths))
+  }
+  let specifications = try raw.map(SpecificationSource.init)
+  for index in inputs.indices {
+    try specifications[index].source.write(to: URL(fileURLWithPath: paths[index]), atomically: true, encoding: .utf8)
   }
   var sessions: [Int: CompilerSession] = [:]
   var signatures: [Int: [FunctionSignature]] = [:]
   // Types may live in files without any selected functions. Collect the whole
   // compiler-checked module before mapping any function boundary.
   for index in inputs.indices {
-    let session = try CompilerSession(sourcePath: paths[index], moduleName: moduleName, sourcePaths: paths)
+    let session = try CompilerSession(sourcePath: paths[index], moduleName: moduleName,
+      sourcePaths: paths, performTypecheck: false)
     sessions[index] = session
   }
   let nominals = try NominalModels(sessions: inputs.indices.compactMap { sessions[$0] })
@@ -164,7 +175,7 @@ func translateModule(sources: [TranslationInput], moduleName: String,
   return artifacts
 }
 
-// MARK: - Compiler-checked specification helpers
+// MARK: - SourceKit specification-query helpers
 
 struct GeneratedQuantifier {
   let kind: QuantifierKind

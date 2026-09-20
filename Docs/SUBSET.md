@@ -5,9 +5,12 @@ This page describes the current source-to-Dafny path in `tools/`, reviewed on
 targets. A feature is not supported merely because the annotation reader,
 nominal catalog, verification IR, or Dafny backend recognizes it.
 
-Swift must first accept the source and the temporary specification helpers.
-LemmaSwift then translates the supported operations below. A successful
-`gen` produces Dafny; only a successful `check` also establishes that Dafny
+The explicit `swiftc -typecheck` pass must first accept the original Swift source
+(once for the whole module). Temporary specification helpers are added afterward
+and are not sent through a second standalone `swiftc` check. SourceKit still
+analyzes that augmented source for types and declaration identities; missing or
+unusable facts remain errors. LemmaSwift then translates the supported operations
+below. A successful `gen` produces Dafny; only a successful `check` also establishes that Dafny
 accepted the resulting proof obligations, under the stated contracts and model.
 
 See the [tools guide](../tools/README.md) for commands and the
@@ -284,8 +287,10 @@ Supported proof expressions include:
 - the supported arithmetic, Boolean, array, and stored-field expressions above;
 - `.length` rewritten to `.count` in the specification dialect.
 
-Calls in specifications are positional and must also typecheck as Swift after
-the supported rewrites. Do not assume that parsing a contract supplies missing
+Calls in specifications are positional and still require usable SourceKit types
+and bindings after the supported rewrites. Skipping the standalone helper check
+does not enable arbitrary Dafny expressions or disable SourceKit's semantic
+analysis. Do not assume that parsing a contract supplies missing
 Swift argument labels or an unsupported operation. Similarly, the parser's
 `undefined`-to-`nil` rewrite does not enable optional types.
 

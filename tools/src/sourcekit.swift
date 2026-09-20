@@ -88,8 +88,8 @@ enum SwiftCompiler {
     return arguments
   }
 
-  // SourceKit's indexing and type requests may succeed with partial results for
-  // invalid Swift. Require the compiler to accept the input before exposing facts.
+  // SourceKit may return partial facts for invalid Swift. Translation checks the
+  // original program here, before adding its specification-query helpers.
   static func typecheck(arguments: [String]) throws {
     let process = Process()
     process.executableURL = try executable()
@@ -153,7 +153,7 @@ struct SwiftCompilerError: Error, CustomStringConvertible {
   }
 }
 
-/// Compiler facts are tied to one successfully typechecked UTF-8 source snapshot.
+/// Compiler facts are tied to one immutable UTF-8 source snapshot.
 /// Cursor requests supply local/parameter USRs that the index deliberately omits.
 public // MARK: - Source snapshots and typed queries
 
@@ -166,7 +166,11 @@ final class CompilerSession {
   private let snapshots: [String: Data]
   private var symbols: [Int: CompilerSymbol] = [:]
 
-  public init(sourcePath: String, moduleName: String, sourcePaths: [String]? = nil) throws {
+  // Translation disables the explicit swiftc pass only for generated helper
+  // sources, after checking the original program. SourceKit still performs
+  // semantic analysis; missing types and bindings are not synthesized here.
+  public init(sourcePath: String, moduleName: String, sourcePaths: [String]? = nil,
+    performTypecheck: Bool = true) throws {
     let source = URL(fileURLWithPath: sourcePath).standardizedFileURL.path
     var isDirectory: ObjCBool = false
     guard FileManager.default.fileExists(atPath: source, isDirectory: &isDirectory),
@@ -179,9 +183,9 @@ final class CompilerSession {
       ($0, try Data(contentsOf: URL(fileURLWithPath: $0)))
     })
     let compilerArguments = try SwiftCompiler.arguments(sourcePath: source, moduleName: moduleName, sourcePaths: sourcePaths)
-    try SwiftCompiler.typecheck(arguments: compilerArguments)
+    if performTypecheck { try SwiftCompiler.typecheck(arguments: compilerArguments) }
     guard try Data(contentsOf: URL(fileURLWithPath: source)) == data else {
-      throw SwiftCompilerError("Swift source changed during typechecking: \(source)")
+      throw SwiftCompilerError("Swift source changed while preparing compiler queries: \(source)")
     }
     _ = try SourceKitRequest.send("source.request.editor.open",
       strings: ["key.name": source, "key.sourcefile": source, "key.sourcetext": text],

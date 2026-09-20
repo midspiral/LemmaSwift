@@ -73,6 +73,14 @@ expressions in temporary helpers, obtains compiler bindings, and maps the facts
 back to the original parameters, locals, and result. Temporary helper identities
 are not trusted implementations. Source variables named `result` remain legal.
 
+The standalone `swiftc -typecheck` pass checks the original program, once per
+module, before these helpers are added. Helper-augmented sessions use the internal
+`performTypecheck: false` option; ordinary compiler sessions still default to
+checking their input. SourceKit semantic analysis and required type/binding facts
+remain in use. This is not a new specification language, a CLI bypass of source
+checking, or removal of the temporary files. Invalid original Swift, unusable
+specification facts, and false Dafny contracts still fail at their respective stages.
+
 Contracts use mathematical integer arithmetic. Direct-file checks model
 executable Swift arithmetic as checked 64-bit Int operations. Configured modules
 select their integer model explicitly. Preconditions and assumptions are proof

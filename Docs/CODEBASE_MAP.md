@@ -69,9 +69,17 @@ and rejects ambiguous merge anchors rather than guessing where proof text belong
 
 Swift's official tools own lexical and syntactic analysis, source name binding,
 overload selection, inferred expression/variable types, and typechecking.
-Compiler facts are tied to source snapshots and one compiler/SDK invocation.
+Compiler facts are tied to source snapshots and a matching compiler/SDK configuration.
 The implementation must fail when the required fact is unavailable; a missing
 fact is not permission to infer the Swift meaning from spelling.
+
+`translateSource` and `translateModule` run `swiftc -typecheck` on the original
+program before adding specification helpers. Module input is checked together,
+once, including unselected files. They then open the augmented temporary sources
+with `CompilerSession(performTypecheck: false)`. This skips only the standalone
+compiler pass: SourceKit still performs semantic analysis, and the existing
+snapshot/type/binding checks remain. Ordinary sessions, including `bindings`,
+keep the default `performTypecheck: true`.
 
 LemmaSwift owns the translation contract: which compiler-checked Swift behaviors
 have a faithful verification model, mutation/purity restrictions, numeric and

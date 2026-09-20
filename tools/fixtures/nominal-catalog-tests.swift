@@ -102,6 +102,38 @@ func parseSwiftSyntax(_ source: String) throws -> SourceFileSyntax {
     let ambiguous = try NominalCatalog(sessions: duplicateSessions)
     precondition(ambiguous.types.count == 2)
     try fails { _ = try ambiguous.identity(forCompilerSpelling: "Duplicates.Token") }
+
+    // Skipping the explicit swiftc pass is opt-in for helper-query input only.
+    // SourceKit may return partial facts; missing facts must still be errors.
+    let helperPath = root.appendingPathComponent("HelperQueries.swift")
+    let original = "func original(_ value: Int) -> Int { value }\n"
+    try original.write(to: helperPath, atomically: true, encoding: .utf8)
+    try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: helperPath.path, moduleName: "HelperQueries"))
+    let augmented = original + "func helper() -> Bool { missingName }\n"
+    try augmented.write(to: helperPath, atomically: true, encoding: .utf8)
+    do {
+      _ = try CompilerSession(sourcePath: helperPath.path, moduleName: "HelperQueries")
+      throw TranslationError("Default session skipped Swift typechecking")
+    } catch let error as SwiftCompilerError {
+      precondition(error.description.contains("cannot find 'missingName'"))
+    }
+    let helperSession = try CompilerSession(sourcePath: helperPath.path, moduleName: "HelperQueries", performTypecheck: false)
+    let originalSymbol = try helperSession.symbol(at: offset("original(", in: helperSession))
+    precondition(originalSymbol.name == "original(_:)")
+    do {
+      _ = try helperSession.symbol(at: offset("missingName", in: helperSession))
+      throw TranslationError("Missing helper binding was invented")
+    } catch let error as SwiftCompilerError {
+      precondition(error.description.contains("no complete symbol"))
+    }
+    try (augmented + "// changed\n").write(to: helperPath, atomically: true, encoding: .utf8)
+    do {
+      try helperSession.validateSnapshot()
+      throw TranslationError("Helper mode disabled snapshot validation")
+    } catch let error as SwiftCompilerError {
+      precondition(error.description.contains("source changed"))
+    }
+    print("Compiler session checks passed: default typecheck, helper opt-out, missing binding, and snapshot validation.")
     print("Nominal catalog checks passed: compiler identities, nested types, extensions, enum cases, synthesized/memberwise constructors, custom witness and mutation rejection.")
   }
 }
