@@ -69,6 +69,8 @@ struct DafnyLowering {
         }
         indentation -= 1
         write("}")
+      case .optionalMatch(let match):
+        try optionalMatch(match) { lowering, body in try lowering.statements(body) }
       case .returned(let value):
         let lowered = try expression(value)
         if directReturns { write("return \(lowered);") }
@@ -178,38 +180,13 @@ struct DafnyLowering {
       indentation -= 1
       write("}")
       return result
-    case .coalesced(let optional, let fallback, let type):
-      let lowered = try expression(optional)
-      let value = temporary()
-      write("var \(value): \(context.type(optional.type)) := \(lowered);")
+    case .optionalMatch(let match):
       let result = temporary()
-      write("var \(result): \(context.type(type));")
-      write("if \(value).Some? {")
-      indentation += 1
-      write("\(result) := \(type == optional.type ? value : value + ".value");")
-      indentation -= 1
-      write("} else {")
-      indentation += 1
-      write("\(result) := \(try expression(fallback));")
-      indentation -= 1
-      write("}")
-      return result
-    case .optionalChain(let optional, let binding, let body):
-      let input = try expression(optional)
-      let value = temporary()
-      write("var \(value): \(context.type(optional.type)) := \(input);")
-      let result = temporary()
-      write("var \(result): \(context.type(body.type));")
-      write("if \(value).Some? {")
-      indentation += 1
-      let substitutions = context.substitutions
-      context.substitutions[binding.id] = value + ".value"
-      write("\(result) := \(try expression(body));")
-      context.substitutions = substitutions
-      indentation -= 1
-      write("} else {")
-      write("  \(result) := None;")
-      write("}")
+      write("var \(result): \(context.type(match.present.type));")
+      try optionalMatch(match) { lowering, body in
+        let value = try lowering.expression(body)
+        lowering.write("\(result) := \(value);")
+      }
       return result
     case .slice, .quantified:
       return try context.expression(value, execution: true)
@@ -235,6 +212,31 @@ struct DafnyLowering {
       write("var \(result): \(context.type(type)) := \(term);")
       return result
     }
+  }
+
+  // Expression and statement forms share evaluation, payload binding, and scope.
+  private mutating func optionalMatch<Body>(_ match: VerificationOptionalMatch<Body>,
+    emit: (inout DafnyLowering, Body) throws -> Void) throws {
+    let input = try expression(match.input)
+    let stored = temporary()
+    write("var \(stored): \(context.type(match.input.type)) := \(input);")
+    let savedTypes = localTypes
+    defer { localTypes = savedTypes }
+    write("if \(stored).Some? {")
+    indentation += 1
+    if let binding = match.binding {
+      context.names.allocate(.declaration(binding.id), preferred: context.options.names[binding.id] ?? "tmp")
+      localTypes[binding.id] = binding.type
+      write("var \(context.variable(binding.id)): \(context.type(binding.type)) := \(stored).value;")
+    }
+    try emit(&self, match.present)
+    indentation -= 1
+    write("} else {")
+    indentation += 1
+    localTypes = savedTypes
+    try emit(&self, match.absent)
+    indentation -= 1
+    write("}")
   }
 
   mutating func checkedInteger(_ term: String, type: VerificationType = .int) -> String {

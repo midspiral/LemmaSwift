@@ -105,11 +105,15 @@ For Swift.Optional, `types.swift` maps the compiler type to the existing
 `.optional` IR type. `expressions.swift` recognizes standard-library cases and
 initializers, nil comparisons, wrapping, unwrapping, and nil coalescing.
 Compiler-bound `T!` declarations authorize implicit unwrapping at uses that
-require their payload type. The `.coalesced` and `.optionalChain` IR cases
-preserve conditional evaluation in executable and logical Dafny emission.
-`statements.swift` lowers optional bindings to a stored input,
-a presence-test branch, and a payload binding. A guard's remaining statements
-stay in its successful branch, retaining both scope and original source offsets.
+require their payload type. Nil coalescing, optional chaining, bindings, and
+optional switches produce `.optionalMatch` IR: one input, a payload binding,
+and present/absent branches. The branch bodies are expressions or statement
+lists. `transform.swift` uses one executable lowering routine for both forms,
+evaluating the input once and binding its payload only in the present branch.
+`dafny.swift` renders the same split for contracts and pure logical bodies.
+A guard's remaining statements stay in its successful branch, retaining both
+scope and original source offsets. Forced unwraps remain payload reads with
+Dafny proof obligations; they do not introduce a fallback branch.
 Optional while conditions run inside the loop, binding on each iteration and
 breaking on failure. Dafny checks payload access, invariants, and termination.
 

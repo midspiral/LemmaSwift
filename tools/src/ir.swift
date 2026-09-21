@@ -39,6 +39,15 @@ struct VerificationParameter {
   let type: VerificationType
 }
 
+// Evaluate input once. The payload binding exists only in the present branch.
+// Body is an expression or a statement list; both use the same optional split.
+struct VerificationOptionalMatch<Body> {
+  let input: VerificationExpression
+  let binding: VerificationParameter?
+  let present: Body
+  let absent: Body
+}
+
 struct VerificationFunction {
   let id: String
   let sourceName: String
@@ -67,9 +76,7 @@ indirect enum VerificationExpression {
   case index(VerificationExpression, VerificationExpression, VerificationType)
   case array([VerificationExpression], VerificationType)
   case conditional(VerificationExpression, VerificationExpression, VerificationExpression, VerificationType)
-  case coalesced(VerificationExpression, VerificationExpression, VerificationType)
-  // Evaluate the optional once; bind its payload only in the present branch.
-  case optionalChain(VerificationExpression, VerificationParameter, VerificationExpression)
+  case optionalMatch(VerificationOptionalMatch<VerificationExpression>)
   case quantified(QuantifierKind, [VerificationParameter], VerificationExpression)
   case slice(VerificationExpression, VerificationExpression?, VerificationExpression?, VerificationType)
   // Arguments stay in source evaluation order. fieldOrder maps each datatype
@@ -83,10 +90,10 @@ indirect enum VerificationExpression {
     switch self {
     case .variable(_, let type), .unary(_, _, let type), .binary(_, _, _, let type),
       .call(_, _, let type), .index(_, _, let type), .array(_, let type),
-      .conditional(_, _, _, let type), .coalesced(_, _, let type), .slice(_, _, _, let type), .typedInteger(_, let type),
+      .conditional(_, _, _, let type), .slice(_, _, _, let type), .typedInteger(_, let type),
       .construct(_, _, let type, _), .project(_, _, let type), .builtin(_, _, let type): type
     case .integer, .count: .int
-    case .optionalChain(_, _, let body): body.type
+    case .optionalMatch(let match): match.present.type
     case .boolean, .quantified, .caseTest: .bool
     case .text: .text
     }
@@ -107,6 +114,7 @@ indirect enum VerificationStatement {
   case remove(String, VerificationExpression)
   case branch(VerificationExpression, [VerificationStatement], [VerificationStatement])
   case matched(VerificationExpression, [VerificationMatchCase])
+  case optionalMatch(VerificationOptionalMatch<[VerificationStatement]>)
   case returned(VerificationExpression)
   case append(String, VerificationExpression)
   case refinedBind(String, VerificationType, VerificationExpression)

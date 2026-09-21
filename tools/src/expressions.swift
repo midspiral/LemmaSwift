@@ -216,7 +216,8 @@ struct ExpressionTranslator {
     branch.chainBindings[chain.id] = .variable(binding.id, wrapped)
     let type = try compilerType(syntax)
     guard case .optional = type else { throw TranslationError("Optional chain requires an optional result") }
-    return .optionalChain(input, binding, try branch.expression(syntax, expected: type))
+    return .optionalMatch(VerificationOptionalMatch(input: input, binding: binding,
+      present: try branch.expression(syntax, expected: type), absent: .builtin("optional.none", [], type)))
   }
 
   private func optionalInitializer(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
@@ -387,7 +388,10 @@ struct ExpressionTranslator {
     guard case .optional(let wrapped) = lhs.type, type == wrapped || type == lhs.type else {
       throw TranslationError("Unsupported compiler-selected optional coalescing types")
     }
-    return .coalesced(lhs, try expression(syntax.rightOperand, expected: type), type)
+    let payload = VerificationParameter(id: "coalesce#\(op.position.utf8Offset)", type: wrapped)
+    let present = try wrapInOptionalIfNeeded(.variable(payload.id, wrapped), to: type)
+    return .optionalMatch(VerificationOptionalMatch(input: lhs, binding: payload,
+      present: present, absent: try expression(syntax.rightOperand, expected: type)))
   }
 
   private func equalityExpression(_ syntax: InfixOperatorExprSyntax, op: TokenSyntax,

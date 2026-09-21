@@ -2,6 +2,7 @@ import Foundation
 
 @main struct OptionalTests {
   static func main() throws {
+    try checkOptionalMatchIR()
     let values: [Int?] = [nil, Int.min, -1, 0, 1, Int.max]
     for value in values {
       precondition(optionalOrZero(value) == (value ?? 0))
@@ -17,6 +18,9 @@ import Foundation
       precondition(optionalImplicitArithmetic(value) == (value ?? 0))
       precondition(optionalImplicitResult(value) == value)
       precondition(optionalPattern(value) == (value ?? 0))
+      precondition(optionalPureSwitch(value) == (value ?? 0))
+      precondition(optionalPureBinding(value) == (value == nil ? 7 : 0))
+      precondition(optionalInputSnapshot(value) == 7)
       precondition(optionalInitializer(value) != nil && optionalInitializer(value)! == value)
       precondition(optionalInitializerGeneric(value) != nil && optionalInitializerGeneric(value)! == value)
       precondition(optionalChainedField(OptionalRecord(value: value)) == value)
@@ -43,6 +47,7 @@ import Foundation
       }
     }
     precondition(optionalNone() == nil && optionalSomeNil() != nil && (optionalSomeNil() ?? nil) == nil)
+    precondition(optionalLazyFallbackCall() == 7 && optionalLazyIndexCall() == nil)
     precondition(optionalConditions(nil, 7) == 0)
     precondition(optionalRefined(nil) == 0 && optionalRefined(7) == 7)
     precondition(optionalChainedField(nil) == nil && optionalChainedNested(nil) == nil)
@@ -172,6 +177,20 @@ import Foundation
       ("unsafe contract unwrap", "//@ verify\n//@ ensures x! == 0\nfunc f(_ x: Int?) -> Int? { x }", "destructor"),
       ("false chain contract", "//@ verify\n//@ ensures \\result == 99\nfunc f(_ xs: [Int]?) -> Int? { xs?.count }", "postcondition"),
       ("nondecreasing while binding", "//@ verify\nfunc f(_ x: Int?) -> Int { while let y = x { if y == 0 { return 0 } }; return 0 }", "decreases"),
+      ("selected fallback call", """
+        //@ verify
+        //@ requires n > 0
+        func required(_ n: Int) -> Int { 0 }
+        //@ verify
+        func f() -> Int { let x: Int? = nil; return x ?? required(0) }
+        """, "precondition"),
+      ("selected chained index call", """
+        //@ verify
+        //@ requires n > 0
+        func required(_ n: Int) -> Int { 0 }
+        //@ verify
+        func f() -> Int? { let xs: [Int]? = [7]; return xs?[required(0)] }
+        """, "precondition"),
     ] {
       let translated = try translateSource(source, moduleName: "OptionalObligation")
       var options = DafnyOptions()
@@ -272,10 +291,15 @@ import Foundation
       }
       //@ verify
       //@ ensures \\result == value
+      func useSwitch(_ value: Int) -> Int {
+        switch produce(value) { case let payload?: return payload; case nil: return 0 }
+      }
+      //@ verify
+      //@ ensures \\result == value
       func useForced(_ value: Int) -> Int { produce(value)! }
       """, moduleName: "SingleEvaluation")
     let emitted = try emitDafny(single.functions)
-    precondition(emitted.components(separatedBy: ":= produce(").count == 5)
+    precondition(emitted.components(separatedBy: ":= produce(").count == 6)
     let singleProof = try verifyDafny(emitted)
     precondition(singleProof.contains("0 errors"))
     let chain = try translateSource("""
@@ -294,6 +318,30 @@ import Foundation
     precondition(chained.components(separatedBy: ":= produce(").count == 2)
     let chainProof = try verifyDafny(chained)
     precondition(chainProof.contains("0 errors"))
-    print("Optional tests passed: Swift runtime cases, \(refusals.count) explicit refusals, compiler-bound lookalikes, module proofs, deterministic names, and single evaluation.")
+    print("Optional tests passed: shared match IR, Swift runtime cases, \(refusals.count) explicit refusals, compiler-bound lookalikes, module proofs, deterministic names, and single evaluation.")
+  }
+
+  private static func checkOptionalMatchIR() throws {
+    let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("optionals.swift")
+    let source = try String(contentsOf: path, encoding: .utf8)
+    let module = try translateSource(source, moduleName: "OptionalMatchIR")
+    let functions = Dictionary(uniqueKeysWithValues: module.functions.map { ($0.sourceName, $0) })
+    for name in ["optionalOrZero", "optionalChainedField"] {
+      guard case .returned(.optionalMatch(let match))? = functions[name]?.body.first else {
+        fatalError("\(name) did not normalize to an optional match expression")
+      }
+      precondition(match.binding != nil && match.present.type == match.absent.type)
+    }
+    for name in ["optionalIf", "optionalGuard", "optionalSwitch", "optionalPattern"] {
+      guard case .optionalMatch(let match)? = functions[name]?.body.first else {
+        fatalError("\(name) did not normalize to an optional match statement")
+      }
+      precondition(match.binding != nil && !match.present.isEmpty && !match.absent.isEmpty)
+    }
+    guard let loop = functions["optionalWhile"]?.body.dropFirst().first,
+      case .loop(_, _, _, let body) = loop, case .optionalMatch(let match)? = body.first,
+      case .broken? = match.absent.first else {
+      fatalError("while let must evaluate an optional match inside each iteration")
+    }
   }
 }

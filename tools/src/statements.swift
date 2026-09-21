@@ -124,6 +124,12 @@ extension ExpressionTranslator {
     guard covered == Set(constructors.map(\.id)) else {
       throw TranslationError("Enum switch must cover every case or provide a default")
     }
+    if case .optional = subject.type,
+      let present = cases.first(where: { $0.constructorID == "optional.some" }),
+      let absent = cases.first(where: { $0.constructorID == "optional.none" }) {
+      return .optionalMatch(VerificationOptionalMatch(input: subject, binding: present.bindings[0],
+        present: present.body, absent: absent.body))
+    }
     return .matched(subject, cases)
   }
 
@@ -244,21 +250,12 @@ extension ExpressionTranslator {
     let value = try optionalInput(syntax, binding: binding)
     guard value.type == .optional(type) else { throw TranslationError("Optional binding differs from its compiler payload type") }
 
-    // Evaluate the optional once; use that same value for the test and payload.
-    let temporaryID = binding.usr + "#optional"
-    let stored = VerificationExpression.variable(temporaryID, value.type)
-    let store = VerificationStatement.bind(temporaryID, value.type, value)
-    let isSome = VerificationExpression.builtin("optional.isSome", [stored], .bool)
-
     // Only the successful branch can see the unwrapped binding.
     var branch = self
     branch.variables[binding.usr] = type
-    let payload = VerificationExpression.builtin("optional.value", [stored], type)
-    let bound: VerificationStatement
-    if let refinement = refinements[binding.usr] { bound = .refinedBind(binding.usr, refinement, payload) }
-    else { bound = .bind(binding.usr, type, payload) }
-    let body = [bound] + (try success(branch))
-    return [store, .branch(isSome, body, failure)]
+    let payload = VerificationParameter(id: binding.usr, type: refinements[binding.usr] ?? type)
+    return [.optionalMatch(VerificationOptionalMatch(input: value, binding: payload,
+      present: try success(branch), absent: failure))]
   }
 
   private func optionalInput(_ syntax: OptionalBindingConditionSyntax,

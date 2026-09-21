@@ -374,3 +374,51 @@ func optionalChainedArrayElement(_ value: Int?) -> Int? {
 //@ ensures \result != nil
 //@ ensures (\result ?? nil) == (record == nil ? nil : record!.value)
 func optionalChainedPromotion(_ record: OptionalRecord?) -> Int?? { record?.value }
+
+//@ verify
+//@ requires value > 0
+//@ ensures \result == 0
+func optionalRequiredIndex(_ value: Int) -> Int { 0 }
+
+//@ verify
+//@ ensures \result == 7
+func optionalLazyFallbackCall() -> Int {
+  let value: Int? = 7
+  return value ?? optionalRequiredIndex(0)
+}
+
+//@ verify
+//@ ensures \result == nil
+func optionalLazyIndexCall() -> Int? {
+  let values: [Int]? = nil
+  return values?[optionalRequiredIndex(0)]
+}
+
+//@ verify
+//@ pure
+//@ ensures \result == (input ?? 0)
+func optionalPureSwitch(_ input: Int?) -> Int {
+  switch input { case let value?: return value; case nil: return 0 }
+}
+
+//@ verify
+//@ pure
+//@ ensures \result == (input == nil ? 7 : 0)
+func optionalPureBinding(_ input: Int?) -> Int {
+  var result = 7
+  if var value = input { value = 0; result = value }
+  return result
+}
+
+//@ verify
+//@ ensures \result == 7
+func optionalInputSnapshot(_ input: Int?) -> Int {
+  var current = input
+  if var value = current {
+    current = nil
+    value = 7
+    //@ assert current == nil
+    return value
+  }
+  return 7
+}
