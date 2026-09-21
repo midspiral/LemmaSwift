@@ -32,7 +32,11 @@ struct DafnyContext {
   func callable(_ id: String) -> String { names.name(.declaration(id)) }
   func isPure(_ id: String) -> Bool { options.functions.contains { $0.id == id && $0.isPure } }
   func datatype(_ id: String) -> String { names.name(.declaration(id)) }
-  func constructor(_ id: String) -> String { names.name(.declaration(id)) }
+  func constructor(_ id: String) -> String {
+    if id == "optional.some" { return "Some" }
+    if id == "optional.none" { return "None" }
+    return names.name(.declaration(id))
+  }
 
   func type(_ type: VerificationType) -> String {
     switch type {
@@ -96,6 +100,9 @@ struct DafnyContext {
           for binding in arm.bindings.compactMap({ $0 }) { bind(binding.id) }
           bind(arm.body)
         }
+      case .optionalMatch(let match):
+        if let binding = match.binding { bind(binding.id) }
+        bind(match.present); bind(match.absent)
       case .loop(_, _, _, let body): bind(body)
       case .forRange(let id, _, _, _, _, let body), .forSequence(let id, _, _, _, let body):
         bind(id); bind(body)
@@ -263,6 +270,13 @@ extension DafnyContext {
       return "\(callable(id))(\(try arguments.map { try self.expression($0, execution: execution) }.joined(separator: ", ")))"
     case .conditional(let condition, let yes, let no, _):
       return "(if \(try self.expression(condition, execution: execution)) then \(try self.expression(yes, execution: execution)) else \(try self.expression(no, execution: execution)))"
+    case .optionalMatch(let match):
+      var scope = self
+      let value = scope.fresh()
+      let input = try scope.expression(match.input, execution: execution)
+      let absent = try scope.expression(match.absent, execution: execution)
+      if let binding = match.binding { scope.substitutions[binding.id] = value + ".value" }
+      return "(var \(value) := \(input); if \(value).Some? then \(try scope.expression(match.present, execution: execution)) else \(absent))"
     case .quantified(let kind, let parameters, let body):
       var scope = self
       // Compiler binder identities include the temporary checking file. Alpha-
@@ -367,6 +381,13 @@ func derivedLogicalBody(_ body: [VerificationStatement], context: DafnyContext) 
       arms.append("case \(scope.constructor(arm.constructorID))(\(bindings.joined(separator: ", "))) => \(value)")
     }
     return "(match \(try scope.expression(subject)) { \(arms.joined(separator: " ")) })"
+  case .optionalMatch(let match):
+    let value = scope.fresh()
+    let input = try scope.expression(match.input)
+    guard let absent = try derivedLogicalBody(match.absent + rest, context: scope) else { return nil }
+    if let binding = match.binding { scope.substitutions[binding.id] = value + ".value" }
+    guard let present = try derivedLogicalBody(match.present + rest, context: scope) else { return nil }
+    return "(var \(value) := \(input); if \(value).Some? then \(present) else \(absent))"
   case .asserted, .assumed: break
   case .loop, .forRange, .forSequence, .broken, .continued: return nil
   }

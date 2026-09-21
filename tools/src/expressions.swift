@@ -13,6 +13,8 @@ struct ExpressionTranslator {
   var quantifiers: [String: GeneratedQuantifier] = [:]
   var refinements: [String: VerificationType] = [:]
   var breakTargetsSwitch = false
+  var implicitUnwraps: Set<String> = []
+  var chainBindings: [SyntaxIdentifier: VerificationExpression] = [:]
 
   func compilerType(_ expression: ExprSyntax) throws -> VerificationType {
     let start = expression.positionAfterSkippingLeadingTrivia.utf8Offset
@@ -24,8 +26,20 @@ struct ExpressionTranslator {
   }
 
   func expression(_ syntax: ExprSyntax) throws -> VerificationExpression {
+    if let value = chainBindings[syntax.id] { return value }
+    if let chain = firstOptionalChain(syntax) {
+      return try optionalChain(syntax, startingAt: chain)
+    }
     if let construction = try enumConstruction(syntax) { return construction }
     let type = try compilerType(syntax)
+    if let forced = syntax.as(ForceUnwrapExprSyntax.self) {
+      let value = try expression(forced.expression)
+      guard case .optional(let wrapped) = value.type else { throw TranslationError("Unwrapping requires an optional") }
+      return .builtin("optional.value", [value], wrapped)
+    }
+    if syntax.is(NilLiteralExprSyntax.self), case .optional = type {
+      return .builtin("optional.none", [], type)
+    }
     if let value = syntax.as(IntegerLiteralExprSyntax.self) {
       let text = value.literal.text.replacingOccurrences(of: "_", with: "")
       guard type == .int, text.allSatisfy({ $0.isASCII && $0.isNumber }) else {
@@ -47,9 +61,9 @@ struct ExpressionTranslator {
     }
     if let binary = syntax.as(InfixOperatorExprSyntax.self) { return try binaryExpression(binary, type: type) }
     if let conditional = syntax.as(TernaryExprSyntax.self) {
-      let condition = try expression(conditional.condition)
-      let yes = try expression(conditional.thenExpression)
-      let no = try expression(conditional.elseExpression)
+      let condition = try expression(conditional.condition, expected: .bool)
+      let yes = try expression(conditional.thenExpression, expected: type)
+      let no = try expression(conditional.elseExpression, expected: type)
       guard condition.type == .bool, yes.type == type, no.type == type else {
         throw TranslationError("Invalid conditional expression types")
       }
@@ -66,7 +80,7 @@ struct ExpressionTranslator {
         }
         return .unary("-", .integer(text), .int)
       }
-      let operand = try expression(prefix.expression)
+      let operand = try expression(prefix.expression, expected: prefix.operator.text == "!" ? .bool : .int)
       guard (prefix.operator.text == "!" && operand.type == .bool && type == .bool)
         || (prefix.operator.text == "-" && operand.type == .int && type == .int) else {
         throw TranslationError("Unsupported prefix operator")
@@ -75,6 +89,7 @@ struct ExpressionTranslator {
       return .unary(prefix.operator.text, operand, type)
     }
     if let call = syntax.as(FunctionCallExprSyntax.self) {
+      if let optional = try optionalInitializer(call, type: type) { return optional }
       if case .nominal(let typeID) = type, let construction = try recordConstruction(call, typeID: typeID) {
         return construction
       }
@@ -92,42 +107,171 @@ struct ExpressionTranslator {
       guard !inSpecification || pureFunctions.contains(binding.usr) else {
         throw TranslationError("Only verified pure functions are callable in specifications")
       }
-      return .call(binding.usr, try call.arguments.map { try expression($0.expression) }, type)
+      // SourceKit's specialized callee type includes implicit optional argument
+      // conversions that are not represented by SwiftSyntax expression nodes.
+      let signature = try compilerFunctionType(callee)
+      guard signature.parameters.count == call.arguments.count else { throw TranslationError("Call argument count differs from compiler signature") }
+      let arguments = try zip(call.arguments, signature.parameters).map { argument, parameter in
+        try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
+          generics: generics, nominals: nominals))
+      }
+      return .call(binding.usr, arguments, type)
     }
     if let member = syntax.as(MemberAccessExprSyntax.self), let base = member.base {
-      let value = try expression(base)
+      let value = try memberReceiver(base)
       if case .nominal(let typeID) = value.type {
         let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
         let model = try nominals.model(typeID)
         guard nominals.catalog.types[typeID]?.kind == .structure,
-          let field = model.constructors[0].fields.first(where: { $0.id == binding.usr }), field.type == type else {
+          let field = model.constructors[0].fields.first(where: { $0.id == binding.usr }) else {
           throw TranslationError("Record access requires a compiler-bound stored field; computed properties are unsupported")
         }
         return .project(value, field.id, field.type)
       }
       if member.declName.baseName.text == "count" {
-        guard case .sequence = value.type, type == .int else { throw TranslationError("Only Array.count is supported") }
+        guard case .sequence = value.type else { throw TranslationError("Only Array.count is supported") }
         let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-        guard binding.usr.hasPrefix("s:Sa") else { throw TranslationError("count is not Swift.Array.count") }
+        guard binding.moduleName == "Swift", binding.usr.hasPrefix("s:Sa") else {
+          throw TranslationError("count is not Swift.Array.count")
+        }
         return .count(value)
       }
     }
     if let subscriptCall = syntax.as(SubscriptCallExprSyntax.self), subscriptCall.arguments.count == 1,
       let argument = subscriptCall.arguments.first, argument.label == nil,
       subscriptCall.trailingClosure == nil, subscriptCall.additionalTrailingClosures.isEmpty {
-      let base = try expression(subscriptCall.calledExpression)
-      let index = try expression(argument.expression)
-      guard case .sequence(let element) = base.type, element == type, index.type == .int else {
+      let base = try memberReceiver(subscriptCall.calledExpression)
+      let index = try expression(argument.expression, expected: .int)
+      guard case .sequence(let element) = base.type, index.type == .int else {
         throw TranslationError("Only integer Array subscripts are supported")
       }
-      return .index(base, index, type)
+      let binding = try session.symbol(at: subscriptCall.leftSquare.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift", binding.usr == "s:SayxSicip" else {
+        throw TranslationError("Subscript is not Swift.Array's integer element access")
+      }
+      return .index(base, index, element)
     }
     if let array = syntax.as(ArrayExprSyntax.self), case .sequence(let element) = type {
-      let values = try array.elements.map { try expression($0.expression) }
+      let values = try array.elements.map { try expression($0.expression, expected: element) }
       guard values.allSatisfy({ $0.type == element }) else { throw TranslationError("Array element type mismatch") }
       return .array(values, type)
     }
     throw TranslationError("Unsupported expression: \(syntax.trimmedDescription)")
+  }
+
+  func expression(_ syntax: ExprSyntax, expected: VerificationType) throws -> VerificationExpression {
+    let value = try expression(syntax)
+    if value.type != expected, case .optional(let wrapped) = value.type,
+      wrapped == expected, try allowsImplicitUnwrap(syntax) {
+      return .builtin("optional.value", [value], wrapped)
+    }
+    return try wrapInOptionalIfNeeded(value, to: expected)
+  }
+
+  // The source declaration authorizes IUO conversion; the destination/callee
+  // supplies its required type. Ordinary Int? values never acquire this rule.
+  private func allowsImplicitUnwrap(_ syntax: ExprSyntax) throws -> Bool {
+    if let tuple = syntax.as(TupleExprSyntax.self), tuple.elements.count == 1, let value = tuple.elements.first {
+      return try allowsImplicitUnwrap(value.expression)
+    }
+    let reference = syntax.as(FunctionCallExprSyntax.self)?.calledExpression ?? syntax
+    let token = reference.as(DeclReferenceExprSyntax.self)?.baseName
+      ?? reference.as(MemberAccessExprSyntax.self)?.declName.baseName
+    guard let token else { return false }
+    let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+    if implicitUnwraps.contains(aliases[binding.usr] ?? binding.usr) { return true }
+    if let owner = nominals.catalog.owners[binding.usr] {
+      return try nominals.catalog.shape(for: owner).fields.first(where: { $0.id == binding.usr })?
+        .type?.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true
+    }
+    return false
+  }
+
+  private func memberReceiver(_ syntax: ExprSyntax) throws -> VerificationExpression {
+    let value = try expression(syntax)
+    if case .optional(let wrapped) = value.type, try allowsImplicitUnwrap(syntax) {
+      return .builtin("optional.value", [value], wrapped)
+    }
+    return value
+  }
+
+  // Follow only the postfix receiver spine. Parentheses and argument/index
+  // expressions start their own chains and must not capture an outer suffix.
+  private func firstOptionalChain(_ syntax: ExprSyntax) -> OptionalChainingExprSyntax? {
+    if let chain = syntax.as(OptionalChainingExprSyntax.self) {
+      return firstOptionalChain(chain.expression) ?? (chainBindings[syntax.id] == nil ? chain : nil)
+    }
+    if let member = syntax.as(MemberAccessExprSyntax.self), let base = member.base { return firstOptionalChain(base) }
+    if let subscriptCall = syntax.as(SubscriptCallExprSyntax.self) { return firstOptionalChain(subscriptCall.calledExpression) }
+    if let call = syntax.as(FunctionCallExprSyntax.self) { return firstOptionalChain(call.calledExpression) }
+    if let forced = syntax.as(ForceUnwrapExprSyntax.self) { return firstOptionalChain(forced.expression) }
+    return nil
+  }
+
+  private func optionalChain(_ syntax: ExprSyntax, startingAt chain: OptionalChainingExprSyntax) throws -> VerificationExpression {
+    let input = try expression(chain.expression)
+    guard case .optional(let wrapped) = input.type else { throw TranslationError("Optional chaining requires an optional") }
+    let binding = VerificationParameter(id: "chain#\(chain.questionMark.position.utf8Offset)", type: wrapped)
+    var branch = self
+    branch.chainBindings[chain.id] = .variable(binding.id, wrapped)
+    let type = try compilerType(syntax)
+    guard case .optional = type else { throw TranslationError("Optional chain requires an optional result") }
+    return .optionalMatch(VerificationOptionalMatch(input: input, binding: binding,
+      present: try branch.expression(syntax, expected: type), absent: .builtin("optional.none", [], type)))
+  }
+
+  private func optionalInitializer(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
+    guard case .optional(let wrapped) = type else { return nil }
+    let callee = call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression ?? call.calledExpression
+    let token = callee.as(DeclReferenceExprSyntax.self)?.baseName ?? callee.as(MemberAccessExprSyntax.self)?.declName.baseName
+    guard let token else { return nil }
+    let location = SourceLocationConverter(fileName: session.sourcePath, tree: call.root)
+      .location(for: token.positionAfterSkippingLeadingTrivia)
+    let constructors = session.report.references.filter {
+      $0.line == location.line && $0.column == location.column && $0.kind.hasSuffix(".function.constructor")
+    }
+    // These are the Swift 6 Copyable and noncopyable overload identities of
+    // Optional.init(_:), not custom extension initializers with the same name.
+    let standard: Set<String> = ["s:SqyxSgxcfc", "s:SqsRi_zrlEyxSgxcfc", "s:SqsRi_zRi0_zrlEyxSgxcfc"]
+    guard constructors.count == 1, let constructor = constructors.first, standard.contains(constructor.targetUSR) else { return nil }
+    if let member = callee.as(MemberAccessExprSyntax.self), let base = member.base {
+      guard isStaticTypeQualifier(base) else { throw TranslationError("Optional initialization requires a static type qualifier") }
+    }
+    guard call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil,
+      call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else {
+      throw TranslationError("Optional initialization requires one payload")
+    }
+    return .builtin("optional.some", [try expression(argument.expression, expected: wrapped)], type)
+  }
+
+  private func compilerFunctionType(_ syntax: some SyntaxProtocol) throws -> FunctionTypeSyntax {
+    let start = syntax.positionAfterSkippingLeadingTrivia.utf8Offset
+    let length = syntax.endPositionBeforeTrailingTrivia.utf8Offset - start
+    guard let spelling = session.type(at: start, length: length),
+      let alias = try parseSwiftSyntax("typealias Call = \(spelling)").statements.first?.item.as(TypeAliasDeclSyntax.self),
+      let signature = alias.initializer.value.as(FunctionTypeSyntax.self) else {
+      throw TranslationError("Missing compiler-specialized call parameter types")
+    }
+    return signature
+  }
+
+  // Only model the value-to-Optional injections accepted by the compiler. Each
+  // layer remains explicit: nil, Some(None), and Some(Some(x)) are distinct.
+  func wrapInOptionalIfNeeded(_ value: VerificationExpression, to type: VerificationType) throws -> VerificationExpression {
+    if value.type == type { return value }
+    if case .optional(let wrapped) = type {
+      return .builtin("optional.some", [try wrapInOptionalIfNeeded(value, to: wrapped)], type)
+    }
+    throw TranslationError("Expression does not match the compiler-required type")
+  }
+
+  // These are Swift.Optional cases, not user members that happen to share their
+  // spelling. Local enum cases continue through the nominal catalog below.
+  func optionalCase(_ binding: CompilerSymbol) -> String? {
+    guard binding.moduleName == "Swift", binding.kind.hasSuffix(".enumelement") else { return nil }
+    if binding.usr.hasPrefix("s:Sq4some") { return "optional.some" }
+    if binding.usr.hasPrefix("s:Sq4none") { return "optional.none" }
+    return nil
   }
 
   private func enumConstruction(_ syntax: ExprSyntax) throws -> VerificationExpression? {
@@ -135,6 +279,20 @@ struct ExpressionTranslator {
     guard let member = (call?.calledExpression ?? syntax).as(MemberAccessExprSyntax.self) else { return nil }
     let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
     guard binding.kind.hasSuffix(".enumelement") else { return nil }
+    if let operation = optionalCase(binding) {
+      let type = try compilerType(syntax)
+      guard case .optional(let wrapped) = type else { throw TranslationError("Optional case lacks its compiler type") }
+      // A computed metatype receiver must not lose its evaluation.
+      if let base = member.base {
+        guard isStaticTypeQualifier(base) else { throw TranslationError("Optional cases require a static type qualifier") }
+      }
+      if operation == "optional.none", call == nil { return .builtin(operation, [], type) }
+      guard operation == "optional.some", let call, call.arguments.count == 1,
+        let argument = call.arguments.first, call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else {
+        throw TranslationError("Optional.some requires one payload")
+      }
+      return .builtin(operation, [try expression(argument.expression, expected: wrapped)], type)
+    }
     // A case's declaration identity fixes its result type. SourceKit can spell
     // contextual array elements as Array<E>.ArrayLiteralElement, so do not
     // guess/expand aliases from the expression's display spelling instead.
@@ -149,11 +307,29 @@ struct ExpressionTranslator {
     } else if !constructor.fields.isEmpty {
       throw TranslationError("Enum construction requires associated values")
     }
-    let arguments = try (call?.arguments ?? []).map { try expression($0.expression) }
-    guard arguments.map(\.type) == constructor.fields.map(\.type) else {
+    let inputs = call?.arguments ?? []
+    guard inputs.count == constructor.fields.count else {
       throw TranslationError("Enum arguments do not match compiler-bound payloads")
     }
+    let arguments = try zip(inputs, constructor.fields).map { try expression($0.expression, expected: $1.type) }
     return .construct(constructor.id, arguments, .nominal(typeID))
+  }
+
+  private func isStaticTypeQualifier(_ syntax: ExprSyntax) -> Bool {
+    let token: TokenSyntax
+    if let name = syntax.as(DeclReferenceExprSyntax.self) { token = name.baseName }
+    else if let generic = syntax.as(GenericSpecializationExprSyntax.self) { return isStaticTypeQualifier(generic.expression) }
+    else if let member = syntax.as(MemberAccessExprSyntax.self), let base = member.base, isStaticTypeQualifier(base) {
+      token = member.declName.baseName
+    } else { return false }
+    // Module cursors have no value type; use their compiler index identity.
+    let location = SourceLocationConverter(fileName: session.sourcePath, tree: syntax.root)
+      .location(for: token.positionAfterSkippingLeadingTrivia)
+    if session.report.references.contains(where: {
+      $0.line == location.line && $0.column == location.column && $0.kind.hasSuffix(".module")
+    }) { return true }
+    guard let binding = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset) else { return false }
+    return [".enum", ".struct", ".typealias", ".module"].contains { binding.kind.hasSuffix($0) }
   }
 
   private func recordConstruction(_ call: FunctionCallExprSyntax, typeID: String) throws -> VerificationExpression? {
@@ -171,7 +347,12 @@ struct ExpressionTranslator {
     let construction = try nominals.catalog.construction(at: offset, session: session,
       argumentCount: call.arguments.count, resultTypeID: typeID)
     let constructor = try nominals.model(typeID).constructors[0]
-    let arguments = try call.arguments.map { try expression($0.expression) }
+    let arguments = try zip(call.arguments, construction.argumentFieldIDs).map { argument, fieldID in
+      guard let field = constructor.fields.first(where: { $0.id == fieldID }) else {
+        throw TranslationError("Constructor argument lacks its compiler-bound stored field")
+      }
+      return try expression(argument.expression, expected: field.type)
+    }
     let order = try constructor.fields.map { field in
       guard let index = construction.argumentFieldIDs.firstIndex(of: field.id), arguments[index].type == field.type else {
         throw TranslationError("Constructor arguments do not match compiler-bound stored fields")
@@ -185,19 +366,83 @@ struct ExpressionTranslator {
     guard let op = syntax.operator.as(BinaryOperatorExprSyntax.self) else {
       throw TranslationError("Unsupported operator expression")
     }
-    let lhs = try expression(syntax.leftOperand)
-    let rhs = try expression(syntax.rightOperand)
-    let spelling = op.operator.text
+    switch op.operator.text {
+    case "??": return try coalescingExpression(syntax, op: op.operator, type: type)
+    case "==", "!=": return try equalityExpression(syntax, op: op.operator, type: type)
+    default: return try ordinaryBinaryExpression(syntax, op: op.operator, type: type)
+    }
+  }
+
+  private func coalescingExpression(_ syntax: InfixOperatorExprSyntax, op: TokenSyntax,
+    type: VerificationType) throws -> VerificationExpression {
+    let binding = try session.symbol(at: op.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift", binding.usr.hasPrefix("s:s2qqoi") else {
+      throw TranslationError("Nil coalescing is not the Swift standard-library operation")
+    }
+    let signature = try compilerFunctionType(op)
+    guard let parameter = signature.parameters.first else { throw TranslationError("Missing coalescing input type") }
+    // `consuming` is a calling convention, not another value representation.
+    let input = parameter.type.as(AttributedTypeSyntax.self)?.baseType ?? parameter.type
+    let lhs = try expression(syntax.leftOperand, expected: verificationType(input.trimmedDescription,
+      generics: generics, nominals: nominals))
+    guard case .optional(let wrapped) = lhs.type, type == wrapped || type == lhs.type else {
+      throw TranslationError("Unsupported compiler-selected optional coalescing types")
+    }
+    let payload = VerificationParameter(id: "coalesce#\(op.position.utf8Offset)", type: wrapped)
+    let present = try wrapInOptionalIfNeeded(.variable(payload.id, wrapped), to: type)
+    return .optionalMatch(VerificationOptionalMatch(input: lhs, binding: payload,
+      present: present, absent: try expression(syntax.rightOperand, expected: type)))
+  }
+
+  private func equalityExpression(_ syntax: InfixOperatorExprSyntax, op: TokenSyntax,
+    type: VerificationType) throws -> VerificationExpression {
+    let spelling = op.text
+    if syntax.leftOperand.is(NilLiteralExprSyntax.self) || syntax.rightOperand.is(NilLiteralExprSyntax.self) {
+      let binding = try session.symbol(at: op.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else { throw TranslationError("Nil comparison is not a Swift standard-library operation") }
+      let operand = syntax.leftOperand.is(NilLiteralExprSyntax.self) ? syntax.rightOperand : syntax.leftOperand
+      let value = try expression(operand)
+      guard case .optional = value.type else { throw TranslationError("Nil comparison requires an Optional") }
+      let present = VerificationExpression.builtin("optional.isSome", [value], .bool)
+      return spelling == "!=" ? present : .unary("!", present, .bool)
+    }
+    var lhs = try expression(syntax.leftOperand)
+    var rhs = try expression(syntax.rightOperand)
+    let isOptional: Bool
+    if case .optional = lhs.type { isOptional = true }
+    else if case .optional = rhs.type { isOptional = true }
+    else { isOptional = false }
+    if isOptional, try session.symbol(at: op.positionAfterSkippingLeadingTrivia.utf8Offset).moduleName != "Swift" {
+      throw TranslationError("Optional equality is not a Swift standard-library operation")
+    }
+    if lhs.type != rhs.type {
+      let parameters = Array(try compilerFunctionType(op).parameters)
+      guard parameters.count == 2 else { throw TranslationError("Missing equality input types") }
+      lhs = try wrapInOptionalIfNeeded(lhs, to: verificationType(parameters[0].type.trimmedDescription, generics: generics, nominals: nominals))
+      rhs = try wrapInOptionalIfNeeded(rhs, to: verificationType(parameters[1].type.trimmedDescription, generics: generics, nominals: nominals))
+    }
+    guard lhs.type == rhs.type, supportsEquality(lhs.type), type == .bool else {
+      throw TranslationError("No verification model for operator '\(spelling)'")
+    }
+    try requireSwiftOperator(op)
+    return .binary(spelling, lhs, rhs, type)
+  }
+
+  private func ordinaryBinaryExpression(_ syntax: InfixOperatorExprSyntax, op: TokenSyntax,
+    type: VerificationType) throws -> VerificationExpression {
+    let spelling = op.text
+    let operandType: VerificationType = ["&&", "||"].contains(spelling) ? .bool : .int
+    let lhs = try expression(syntax.leftOperand, expected: operandType)
+    let rhs = try expression(syntax.rightOperand, expected: operandType)
     let accepted: Bool
     switch spelling {
     case "+", "-", "*", "/", "%": accepted = lhs.type == .int && rhs.type == .int && type == .int
     case "<", "<=", ">", ">=": accepted = lhs.type == .int && rhs.type == .int && type == .bool
-    case "==", "!=": accepted = lhs.type == rhs.type && supportsEquality(lhs.type) && type == .bool
     case "&&", "||": accepted = lhs.type == .bool && rhs.type == .bool && type == .bool
     default: accepted = false
     }
     guard accepted else { throw TranslationError("No verification model for operator '\(spelling)'") }
-    try requireSwiftOperator(op.operator)
+    try requireSwiftOperator(op)
     return .binary(spelling, lhs, rhs, type)
   }
 

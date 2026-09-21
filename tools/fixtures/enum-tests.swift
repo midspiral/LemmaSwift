@@ -64,8 +64,8 @@ import Foundation
         //@ verify
         func f(_ e: E) -> E { e }
         """),
-      ("optional recursive payload", "No verification model", """
-        enum E { case end; indirect case next(E?) }
+      ("unsupported optional recursive payload", "No verification model", """
+        enum E { case end; indirect case next(E?); case bad(Double?) }
         //@ verify
         func f(_ e: E) -> E { e }
         """),

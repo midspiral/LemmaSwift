@@ -90,6 +90,18 @@ executable Swift arithmetic as checked 64-bit Int operations. Configured modules
 select their integer model explicitly. Preconditions and assumptions are proof
 premises, not runtime checks inserted into the source.
 
+## Optional values
+
+Optional values use Dafny's `Option<T> = None | Some(value: T)` model. The subset
+includes creation, `if let` / `guard let` / `while let` bindings, lazy `??`,
+optional case patterns, unwrapping, and chaining through supported field and
+array reads. Dafny proves payload access is safe where it executes, including
+explicit `!` and implicit unwraps of `T!`; no non-nil assumption is added.
+Nested optionals remain distinct, and compiler-selected declaration identities
+are retained.
+See [the optional subset](../Docs/SUBSET.md#optional-values) for limits and
+[optionals.swift](fixtures/optionals.swift) for executable/proved examples.
+
 ## Dafny names
 
 Compiler identities remain the keys for declarations and references. Source
@@ -114,7 +126,7 @@ The frontend now connects local, non-generic structs to the existing Dafny
 datatype backend. This is a small subset, not general Swift struct support:
 
 - Stored fields may be `Int`, `Bool`, other supported structs/enums, or arrays of those
-  types. Nested type declarations and type-only files in a configured module work.
+  types, including optional fields. Nested type declarations and type-only files in a configured module work.
 - Parameters, results, local copies, and stored-field reads retain compiler
   identities. Contracts can refer to fields, including `\result.duration`.
 - Construction accepts compiler-synthesized memberwise initializers and authored
@@ -188,13 +200,13 @@ see [recursive value types](../Docs/SUBSET.md#recursive-value-types) for limits.
 
 The current acceptance boundary is documented in
 [SUBSET.md](../Docs/SUBSET.md). The connected frontend supports selected
-functions, unconstrained generic parameters, Int/Bool/arrays, the basic stored
-struct and enum subsets above, arithmetic including
-division/remainder, conditional expressions, local mutation, Boolean guards,
+functions, unconstrained generic parameters, Int/Bool/arrays, the optional,
+stored struct and enum subsets above, arithmetic including
+division/remainder, conditional expressions, local mutation, Boolean/optional guards,
 while loops, and the supported specification dialect. Generic constraints and
 reference-type semantics remain unsupported.
 
-Optional, set/dictionary, and text backend support is not yet connected to
+Set/dictionary and text backend support is not yet connected to
 the corresponding Swift source forms. In particular, neither Swift `String` nor
 `Character` is supported by the current type mapper, even with `asciiNoCR` in
 the configuration. An IR case, text-profile setting, or component test does

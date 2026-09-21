@@ -25,6 +25,9 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
   if let array = syntax.as(ArrayTypeSyntax.self) {
     return .sequence(try mapType(array.element, generics: generics, nominals: nominals))
   }
+  if let optional = syntax.as(OptionalTypeSyntax.self) {
+    return .optional(try mapType(optional.wrappedType, generics: generics, nominals: nominals))
+  }
   let name: String
   let arguments: GenericArgumentClauseSyntax?
   let qualified: Bool
@@ -45,11 +48,12 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
     guard arguments == nil else { throw TranslationError("Generic parameters cannot have type arguments") }
     return .parameter(name)
   }
-  if name == "Array", let arguments, arguments.arguments.count == 1 {
+  if ["Array", "Optional"].contains(name), let arguments, arguments.arguments.count == 1 {
     guard let element = arguments.arguments.first?.argument.as(TypeSyntax.self) else {
-      throw TranslationError("Array requires an element type")
+      throw TranslationError("\(name) requires a type argument")
     }
-    return .sequence(try mapType(element, generics: generics, nominals: nominals))
+    let value = try mapType(element, generics: generics, nominals: nominals)
+    return name == "Array" ? .sequence(value) : .optional(value)
   }
   guard arguments == nil else { throw TranslationError("Generic nominal types are not supported") }
   switch name {

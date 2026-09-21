@@ -101,6 +101,22 @@ does not implement its own inhabitability solver.
 its pure logical expression. Record/enum equality and `Hashable`-based
 collections remain unsupported merely because the catalog can inspect them.
 
+For Swift.Optional, `types.swift` maps the compiler type to the existing
+`.optional` IR type. `expressions.swift` recognizes standard-library cases and
+initializers, nil comparisons, wrapping, unwrapping, and nil coalescing.
+Compiler-bound `T!` declarations authorize implicit unwrapping at uses that
+require their payload type. Nil coalescing, optional chaining, bindings, and
+optional switches produce `.optionalMatch` IR: one input, a payload binding,
+and present/absent branches. The branch bodies are expressions or statement
+lists. `transform.swift` uses one executable lowering routine for both forms,
+evaluating the input once and binding its payload only in the present branch.
+`dafny.swift` renders the same split for contracts and pure logical bodies.
+A guard's remaining statements stay in its successful branch, retaining both
+scope and original source offsets. Forced unwraps remain payload reads with
+Dafny proof obligations; they do not introduce a fallback branch.
+Optional while conditions run inside the loop, binding on each iteration and
+breaking on failure. Dafny checks payload access, invariants, and termination.
+
 ## Binding reports
 
 For the `bindings` command, `CompilerBindings.load` typechecks the source and
@@ -126,6 +142,8 @@ and Dafny verification for cross-file records and constructor argument order,
 plus unsupported-operation and ambiguous-identity refusals.
 [test-enums.sh](../tools/test-enums.sh) checks enum execution, rejected patterns
 and operations, payload proof failures, and cross-file recursive enum/record proofs.
+[test-optionals.sh](../tools/test-optionals.sh) checks optional runtime behavior,
+overload/identity refusals, cross-file proofs, and one-time operand evaluation.
 [test-verification.sh](../tools/test-verification.sh) also checks recursive-value
 proofs and requires Dafny rejection of ungrounded types, non-decreasing recursion,
 and false contracts.

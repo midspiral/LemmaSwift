@@ -56,6 +56,9 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
     translator.proofs = proof
     translator.quantifiers = quantifiers
     translator.pureFunctions = Set(allSignatures.filter { $0.raw.contracts.contains { $0.kind == "pure" } }.map(\.id))
+    translator.implicitUnwraps = Set(allSignatures.filter {
+      $0.raw.syntax.signature.returnClause?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true
+    }.map(\.id))
     translator.refinements = try functionRefinements(function, session: session, nominals: nominals)
     let requires = try proof.declaration("requires", translator: translator)
     let ensures = try proof.declaration("ensures", translator: translator)
@@ -265,8 +268,10 @@ struct SpecificationSource {
         let parameters = function.signature.parameterClause
         let offset = parameters.rightParen.positionAfterSkippingLeadingTrivia.utf8Offset - start
         let separator = parameters.parameters.isEmpty ? "" : ", "
+        let resultType = result.type.as(ImplicitlyUnwrappedOptionalTypeSyntax.self)
+          .map { $0.wrappedType.trimmedDescription + "?" } ?? result.type.trimmedDescription
         edits.append(SourceEdit(range: offset..<offset,
-          replacement: "\(separator)\(resultName): \(result.type.trimmedDescription)"))
+          replacement: "\(separator)\(resultName): \(resultType)"))
         }
       }
     return EditedSource(original: function.trimmedDescription, edits: edits)
@@ -345,7 +350,7 @@ struct ProofContext {
         let value = returned.expression else { throw TranslationError("Missing declaration specification expression") }
       expression = value
     }
-    let value = try translator.expression(expression)
+    let value = try translator.expression(expression, expected: annotation.kind == "decreases" ? .int : .bool)
     guard value.type == (annotation.kind == "decreases" ? .int : .bool) else {
       throw TranslationError("Wrong type for //@ \(annotation.kind)")
     }
