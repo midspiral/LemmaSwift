@@ -267,26 +267,36 @@ struct ExpressionTranslator {
     guard let op = syntax.operator.as(BinaryOperatorExprSyntax.self) else {
       throw TranslationError("Unsupported operator expression")
     }
-    let spelling = op.operator.text
-    if spelling == "??" {
-      let binding = try session.symbol(at: op.operator.positionAfterSkippingLeadingTrivia.utf8Offset)
-      guard binding.moduleName == "Swift", binding.usr.hasPrefix("s:s2qqoi") else {
-        throw TranslationError("Nil coalescing is not the Swift standard-library operation")
-      }
-      let signature = try compilerFunctionType(op.operator)
-      guard let parameter = signature.parameters.first else { throw TranslationError("Missing coalescing input type") }
-      // `consuming` is a calling convention, not another value representation.
-      let input = parameter.type.as(AttributedTypeSyntax.self)?.baseType ?? parameter.type
-      let lhs = try expression(syntax.leftOperand, expected: verificationType(input.trimmedDescription,
-        generics: generics, nominals: nominals))
-      guard case .optional(let wrapped) = lhs.type, type == wrapped || type == lhs.type else {
-        throw TranslationError("Unsupported compiler-selected optional coalescing types")
-      }
-      return .coalesced(lhs, try expression(syntax.rightOperand, expected: type), type)
+    switch op.operator.text {
+    case "??": return try coalescingExpression(syntax, op: op.operator, type: type)
+    case "==", "!=": return try equalityExpression(syntax, op: op.operator, type: type)
+    default: return try ordinaryBinaryExpression(syntax, op: op.operator, type: type)
     }
-    if ["==", "!="].contains(spelling),
-      syntax.leftOperand.is(NilLiteralExprSyntax.self) || syntax.rightOperand.is(NilLiteralExprSyntax.self) {
-      let binding = try session.symbol(at: op.operator.positionAfterSkippingLeadingTrivia.utf8Offset)
+  }
+
+  private func coalescingExpression(_ syntax: InfixOperatorExprSyntax, op: TokenSyntax,
+    type: VerificationType) throws -> VerificationExpression {
+    let binding = try session.symbol(at: op.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift", binding.usr.hasPrefix("s:s2qqoi") else {
+      throw TranslationError("Nil coalescing is not the Swift standard-library operation")
+    }
+    let signature = try compilerFunctionType(op)
+    guard let parameter = signature.parameters.first else { throw TranslationError("Missing coalescing input type") }
+    // `consuming` is a calling convention, not another value representation.
+    let input = parameter.type.as(AttributedTypeSyntax.self)?.baseType ?? parameter.type
+    let lhs = try expression(syntax.leftOperand, expected: verificationType(input.trimmedDescription,
+      generics: generics, nominals: nominals))
+    guard case .optional(let wrapped) = lhs.type, type == wrapped || type == lhs.type else {
+      throw TranslationError("Unsupported compiler-selected optional coalescing types")
+    }
+    return .coalesced(lhs, try expression(syntax.rightOperand, expected: type), type)
+  }
+
+  private func equalityExpression(_ syntax: InfixOperatorExprSyntax, op: TokenSyntax,
+    type: VerificationType) throws -> VerificationExpression {
+    let spelling = op.text
+    if syntax.leftOperand.is(NilLiteralExprSyntax.self) || syntax.rightOperand.is(NilLiteralExprSyntax.self) {
+      let binding = try session.symbol(at: op.positionAfterSkippingLeadingTrivia.utf8Offset)
       guard binding.moduleName == "Swift" else { throw TranslationError("Nil comparison is not a Swift standard-library operation") }
       let operand = syntax.leftOperand.is(NilLiteralExprSyntax.self) ? syntax.rightOperand : syntax.leftOperand
       let value = try expression(operand)
@@ -296,31 +306,40 @@ struct ExpressionTranslator {
     }
     var lhs = try expression(syntax.leftOperand)
     var rhs = try expression(syntax.rightOperand)
-    if ["==", "!="].contains(spelling) {
-      let isOptional: Bool
-      if case .optional = lhs.type { isOptional = true }
-      else if case .optional = rhs.type { isOptional = true }
-      else { isOptional = false }
-      if isOptional, try session.symbol(at: op.operator.positionAfterSkippingLeadingTrivia.utf8Offset).moduleName != "Swift" {
-        throw TranslationError("Optional equality is not a Swift standard-library operation")
-      }
+    let isOptional: Bool
+    if case .optional = lhs.type { isOptional = true }
+    else if case .optional = rhs.type { isOptional = true }
+    else { isOptional = false }
+    if isOptional, try session.symbol(at: op.positionAfterSkippingLeadingTrivia.utf8Offset).moduleName != "Swift" {
+      throw TranslationError("Optional equality is not a Swift standard-library operation")
     }
-    if ["==", "!="].contains(spelling), lhs.type != rhs.type {
-      let parameters = Array(try compilerFunctionType(op.operator).parameters)
+    if lhs.type != rhs.type {
+      let parameters = Array(try compilerFunctionType(op).parameters)
       guard parameters.count == 2 else { throw TranslationError("Missing equality input types") }
       lhs = try promoting(lhs, to: verificationType(parameters[0].type.trimmedDescription, generics: generics, nominals: nominals))
       rhs = try promoting(rhs, to: verificationType(parameters[1].type.trimmedDescription, generics: generics, nominals: nominals))
     }
+    guard lhs.type == rhs.type, supportsEquality(lhs.type), type == .bool else {
+      throw TranslationError("No verification model for operator '\(spelling)'")
+    }
+    try requireSwiftOperator(op)
+    return .binary(spelling, lhs, rhs, type)
+  }
+
+  private func ordinaryBinaryExpression(_ syntax: InfixOperatorExprSyntax, op: TokenSyntax,
+    type: VerificationType) throws -> VerificationExpression {
+    let spelling = op.text
+    let lhs = try expression(syntax.leftOperand)
+    let rhs = try expression(syntax.rightOperand)
     let accepted: Bool
     switch spelling {
     case "+", "-", "*", "/", "%": accepted = lhs.type == .int && rhs.type == .int && type == .int
     case "<", "<=", ">", ">=": accepted = lhs.type == .int && rhs.type == .int && type == .bool
-    case "==", "!=": accepted = lhs.type == rhs.type && supportsEquality(lhs.type) && type == .bool
     case "&&", "||": accepted = lhs.type == .bool && rhs.type == .bool && type == .bool
     default: accepted = false
     }
     guard accepted else { throw TranslationError("No verification model for operator '\(spelling)'") }
-    try requireSwiftOperator(op.operator)
+    try requireSwiftOperator(op)
     return .binary(spelling, lhs, rhs, type)
   }
 
