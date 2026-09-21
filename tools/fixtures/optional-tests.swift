@@ -13,6 +13,20 @@ import Foundation
       precondition(optionalCopy(value) == value && optionalNames(value) == 42)
       precondition(optionalNested(value) != nil && (optionalNested(value) ?? nil) == value)
       precondition(optionalEqualityPromotion(value))
+      precondition(optionalImplicit(value) == (value ?? 0))
+      precondition(optionalImplicitArithmetic(value) == (value ?? 0))
+      precondition(optionalImplicitResult(value) == value)
+      precondition(optionalPattern(value) == (value ?? 0))
+      precondition(optionalInitializer(value) != nil && optionalInitializer(value)! == value)
+      precondition(optionalInitializerGeneric(value) != nil && optionalInitializerGeneric(value)! == value)
+      precondition(optionalChainedField(OptionalRecord(value: value)) == value)
+      precondition(optionalChainedPromotion(OptionalRecord(value: value)) != nil
+        && optionalChainedPromotion(OptionalRecord(value: value))! == value)
+      precondition(optionalChainedNested(OptionalLink(next: OptionalRecord(value: value))) == value)
+      precondition(optionalWhileBreak(value) == (value ?? 0))
+      precondition(optionalWhileMutable(value) == 0 && optionalWildcardPattern(value) == (value != nil))
+      precondition(optionalChainedArrayElement(value) == value)
+      precondition(optionalNestedField(.some(value)) != nil && optionalNestedField(.some(value))! == value)
       for choose in [false, true] { precondition(optionalElseIf(value, choose) == (value ?? 0)) }
       for other in values {
         precondition(optionalAlternative(value, other) == (value ?? other))
@@ -20,6 +34,8 @@ import Foundation
         precondition(optionalCoalescingPromotion(value, .some(other)) != nil)
       }
       if let value {
+        precondition(optionalForced(value) == value && optionalImplicitCall(value) == value)
+        precondition(optionalImplicitField(value) == value && optionalExplicitInitializer(value) == value)
         precondition(optionalWrap(value) == value)
         precondition(optionalCalls(value) == value && optionalArgumentPromotion(value) == value)
         precondition(optionalCollections(value) == value && optionalQualified(value) == value)
@@ -29,15 +45,45 @@ import Foundation
     precondition(optionalNone() == nil && optionalSomeNil() != nil && (optionalSomeNil() ?? nil) == nil)
     precondition(optionalConditions(nil, 7) == 0)
     precondition(optionalRefined(nil) == 0 && optionalRefined(7) == 7)
+    precondition(optionalChainedField(nil) == nil && optionalChainedNested(nil) == nil)
+    precondition(optionalChainedPromotion(nil) != nil && optionalChainedPromotion(nil)! == nil)
+    precondition(optionalChainedNested(OptionalLink(next: nil)) == nil)
+    precondition(optionalNestedField(nil) == nil)
+    precondition(optionalChainedCount(nil) == nil && optionalChainedCount([]) == 0 && optionalChainedCount([7]) == 1)
+    precondition(optionalChainedIndex(nil) == nil && optionalChainedIndex([7]) == 7)
+    for value in [nil, 0, 1, 2, 10] as [Int?] { precondition(optionalWhile(value) == 0) }
+    for value in [0, 1, 2, 10] { precondition(optionalWhileCall(value) == 0) }
+    for value in [false, true] { precondition(optionalImplicitBoolean(value) == value) }
     for divisor in [0, -1, Int.min, Int.max] {
       precondition(optionalLazy(divisor) == 7 && optionalLazyCondition(divisor) == 0)
+      precondition(optionalChainedLazy(divisor) == nil)
+      precondition(optionalWhileLazy(divisor) == 0)
     }
 
     let refusals: [(String, String)] = [
-      ("forced unwrap", "//@ verify\nfunc f(_ x: Int?) -> Int { x! }"),
-      ("optional chaining", "struct R { let n: Int }\n//@ verify\nfunc f(_ x: R?) -> Int? { x?.n }"),
-      ("while binding", "//@ verify\nfunc f(_ x: Int?) -> Int { while let y = x { return y }; return 0 }"),
       ("map", "//@ verify\nfunc f(_ x: Int?) -> Int? { x.map { $0 } }"),
+      ("flatMap", "//@ verify\nfunc f(_ x: Int?) -> Int? { x.flatMap { $0 } }"),
+      ("chained computed property", "struct R { var n: Int { 99 } }\n//@ verify\nfunc f(_ x: R?) -> Int? { x?.n }"),
+      ("chained shadowed count", """
+        extension Array where Element == Int { var count: Int { 99 } }
+        //@ verify
+        func f(_ x: [Int]?) -> Int? { x?.count }
+        """),
+      ("chained shadowed subscript", """
+        extension Array where Element == Int { subscript(index: Int) -> Int { 99 } }
+        //@ verify
+        func f(_ x: [Int]?) -> Int? { x?[0] }
+        """),
+      ("custom optional initializer", """
+        extension Optional where Wrapped == Int { init(_ value: Int) { self = .some(99) } }
+        //@ verify
+        func f(_ x: Int) -> Int? { Optional(x) }
+        """),
+      ("computed initializer metatype", """
+        func getType() -> Optional<Int>.Type { Optional<Int>.self }
+        //@ verify
+        func f(_ x: Int) -> Int? { getType().init(x) }
+        """),
       ("unsupported payload", "//@ verify\nfunc f(_ x: String?) -> String? { x }"),
       ("custom coalescing", """
         func ?? (lhs: Int?, rhs: @autoclosure () -> Int) -> Int { 99 }
@@ -83,11 +129,38 @@ import Foundation
     for source in [
       "//@ verify\nfunc f(_ x: Int?) -> Int { if let y = x { return y }; return y }",
       "//@ verify\nfunc f(_ x: Int?) -> Int { guard let y = x else { return y }; return y }",
+      "//@ verify\nfunc f(_ x: Int?) -> Int { while let y = x { break }; return y }",
     ] {
       do {
         _ = try translateSource(source, moduleName: "InvalidOptionalScope")
         fatalError("Invalid optional scope passed Swift typechecking")
       } catch is SwiftCompilerError { }
+    }
+
+    // These inputs translate. Dafny, rather than the Swift frontend, rejects
+    // possible nil access, unsafe present-chain access, and bad loop behavior.
+    for (name, source, diagnostic) in [
+      ("forced unwrap", "//@ verify\nfunc f(_ x: Int?) -> Int { x! }", "destructor"),
+      ("implicit unwrap", "//@ verify\nfunc f(_ x: Int?) -> Int { let y: Int! = x; return y }", "destructor"),
+      ("default nil IUO", "//@ verify\nfunc f() -> Int { var y: Int!; return y }", "destructor"),
+      ("unsafe chain index", "//@ verify\nfunc f(_ xs: [Int]?) -> Int? { xs?[0] }", "assertion"),
+      ("parentheses end chaining", "struct R { let value: Int }\n//@ verify\nfunc f(_ r: R?) -> Int { (r?.value)! }", "destructor"),
+      ("forced payload inside chain", "struct R { let value: Int? }\n//@ verify\nfunc f(_ r: R?) -> Int? { r?.value! }", "destructor"),
+      ("unsafe contract unwrap", "//@ verify\n//@ ensures x! == 0\nfunc f(_ x: Int?) -> Int? { x }", "destructor"),
+      ("false chain contract", "//@ verify\n//@ ensures \\result == 99\nfunc f(_ xs: [Int]?) -> Int? { xs?.count }", "postcondition"),
+      ("nondecreasing while binding", "//@ verify\nfunc f(_ x: Int?) -> Int { while let y = x { if y == 0 { return 0 } }; return 0 }", "decreases"),
+    ] {
+      let translated = try translateSource(source, moduleName: "OptionalObligation")
+      var options = DafnyOptions()
+      options.datatypes = translated.datatypes
+      options.names = translated.names
+      let emitted = try emitDafny(translated.functions, options: options)
+      do {
+        _ = try verifyDafny(emitted)
+        fatalError("Dafny accepted \(name)")
+      } catch let error as TranslationError {
+        precondition(error.description.lowercased().contains(diagnostic), "Unexpected \(name) diagnostic: \(error)")
+      }
     }
 
     // A user-requested nat refinement is an obligation, not an assumption or
@@ -125,7 +198,7 @@ import Foundation
 
     // Type-only files participate; optional fields and calls cross boundaries.
     let inputs = [
-      TranslationInput(path: "Record.swift", source: "struct Record { let value: Int? }"),
+      TranslationInput(path: "Record.swift", source: "struct Record { let value: Int! }"),
       TranslationInput(path: "Use.swift", source: """
         //@ verify
         //@ pure
@@ -136,6 +209,15 @@ import Foundation
           guard let unwrapped = make(value).value else { return 0 }
           //@ assert unwrapped == value
           return unwrapped
+        }
+        //@ verify
+        //@ ensures \\result == value
+        func useImplicit(_ value: Int) -> Int { make(value).value }
+        //@ verify
+        //@ ensures \\result == value
+        func useChain(_ value: Int) -> Int? {
+          let record: Record? = make(value)
+          return record?.value
         }
         """),
     ]
@@ -165,11 +247,30 @@ import Foundation
         guard let payload = produce(value) else { return 0 }
         return payload
       }
+      //@ verify
+      //@ ensures \\result == value
+      func useForced(_ value: Int) -> Int { produce(value)! }
       """, moduleName: "SingleEvaluation")
     let emitted = try emitDafny(single.functions)
-    precondition(emitted.components(separatedBy: ":= produce(").count == 4)
+    precondition(emitted.components(separatedBy: ":= produce(").count == 5)
     let singleProof = try verifyDafny(emitted)
     precondition(singleProof.contains("0 errors"))
+    let chain = try translateSource("""
+      struct R { let value: Int }
+      //@ verify
+      //@ ensures \\result != nil && \\result!.value == value
+      func produce(_ value: Int) -> R? { R(value: value) }
+      //@ verify
+      //@ ensures \\result == value
+      func use(_ value: Int) -> Int? { produce(value)?.value }
+      """, moduleName: "ChainEvaluation")
+    var options = DafnyOptions()
+    options.datatypes = chain.datatypes
+    options.names = chain.names
+    let chained = try emitDafny(chain.functions, options: options)
+    precondition(chained.components(separatedBy: ":= produce(").count == 2)
+    let chainProof = try verifyDafny(chained)
+    precondition(chainProof.contains("0 errors"))
     print("Optional tests passed: Swift runtime cases, \(refusals.count) explicit refusals, compiler-bound lookalikes, module proofs, deterministic names, and single evaluation.")
   }
 }

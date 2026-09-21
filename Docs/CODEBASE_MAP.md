@@ -102,13 +102,16 @@ its pure logical expression. Record/enum equality and `Hashable`-based
 collections remain unsupported merely because the catalog can inspect them.
 
 For Swift.Optional, `types.swift` maps the compiler type to the existing
-`.optional` IR type. `expressions.swift` recognizes the standard-library cases,
-nil comparisons, compiler-required wrapping, and nil coalescing. The
-`.coalesced` IR case keeps its fallback lazy in both executable and logical
-Dafny emission. `statements.swift` lowers optional bindings to a stored input,
+`.optional` IR type. `expressions.swift` recognizes standard-library cases and
+initializers, nil comparisons, wrapping, unwrapping, and nil coalescing.
+Compiler-bound `T!` declarations authorize implicit unwrapping at uses that
+require their payload type. The `.coalesced` and `.optionalChain` IR cases
+preserve conditional evaluation in executable and logical Dafny emission.
+`statements.swift` lowers optional bindings to a stored input,
 a presence-test branch, and a payload binding. A guard's remaining statements
 stay in its successful branch, retaining both scope and original source offsets.
-There is no frontend non-nil proof checker; Dafny checks access on that branch.
+Optional while conditions run inside the loop, binding on each iteration and
+breaking on failure. Dafny checks payload access, invariants, and termination.
 
 ## Binding reports
 

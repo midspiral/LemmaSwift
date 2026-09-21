@@ -68,6 +68,8 @@ indirect enum VerificationExpression {
   case array([VerificationExpression], VerificationType)
   case conditional(VerificationExpression, VerificationExpression, VerificationExpression, VerificationType)
   case coalesced(VerificationExpression, VerificationExpression, VerificationType)
+  // Evaluate the optional once; bind its payload only in the present branch.
+  case optionalChain(VerificationExpression, VerificationParameter, VerificationExpression)
   case quantified(QuantifierKind, [VerificationParameter], VerificationExpression)
   case slice(VerificationExpression, VerificationExpression?, VerificationExpression?, VerificationType)
   // Arguments stay in source evaluation order. fieldOrder maps each datatype
@@ -84,6 +86,7 @@ indirect enum VerificationExpression {
       .conditional(_, _, _, let type), .coalesced(_, _, let type), .slice(_, _, _, let type), .typedInteger(_, let type),
       .construct(_, _, let type, _), .project(_, _, let type), .builtin(_, _, let type): type
     case .integer, .count: .int
+    case .optionalChain(_, _, let body): body.type
     case .boolean, .quantified, .caseTest: .bool
     case .text: .text
     }

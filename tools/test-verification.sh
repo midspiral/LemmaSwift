@@ -74,13 +74,14 @@ rejected recursive-nondecreasing "cannot prove termination"
 rejected recursive-false-contract postcondition
 rejected optional-false-contract postcondition
 rejected optional-fallback-failure assertion
+rejected optional-unwrap-failure destructor
 rejected source-invalid-unselected "cannot find 'missingOriginalName'"
 rejected specification-missing-name "Missing compiler type"
 rejected specification-wrong-type "cannot convert return expression"
 
 # These are translatable Swift programs, not frontend refusals. `gen` emits
 # them; only `check` invokes Dafny and rejects the datatype/proof obligations.
-for fixture in recursive-no-base recursive-nondecreasing recursive-false-contract optional-false-contract optional-fallback-failure; do
+for fixture in recursive-no-base recursive-nondecreasing recursive-false-contract optional-false-contract optional-fallback-failure optional-unwrap-failure; do
   "${cli[@]}" gen "$tools_dir/fixtures/$fixture.swift" --output "$test_dir/$fixture.dfy"
 done
 
@@ -123,4 +124,4 @@ for action in gen check; do
 done
 cmp -s "$tools_dir/fixtures/contracts.swift" "$test_dir/existing.dfy" || fail "proof additions were lost"
 
-echo "Verification fixtures passed: 17 positive, 20 negative, reproducible emission and proof-file preservation."
+echo "Verification fixtures passed: 17 positive, 21 negative, reproducible emission and proof-file preservation."

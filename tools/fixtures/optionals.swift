@@ -189,3 +189,188 @@ func optionalRefined(_ value: Int?) -> Int {
   guard let payload = value else { return 0 }
   return payload
 }
+
+//@ verify
+//@ pure
+//@ requires value != nil
+//@ ensures \result == (value ?? 0)
+func optionalForced(_ value: Int?) -> Int { value! }
+
+//@ verify
+//@ ensures \result == (value ?? 0)
+func optionalImplicit(_ value: Int?) -> Int {
+  let number: Int! = value
+  let copy = number
+  if number == nil { return copy ?? 0 }
+  let unwrapped: Int = number
+  //@ assert number! == unwrapped
+  return unwrapped
+}
+
+//@ verify
+//@ ensures \result == (value ?? 0)
+func optionalImplicitArithmetic(_ value: Int?) -> Int {
+  let number: Int! = value
+  if number == nil { return 0 }
+  return number + 0
+}
+
+//@ verify
+//@ ensures \result == value
+func optionalImplicitResult(_ value: Int?) -> Int! { value }
+
+//@ verify
+//@ requires value != nil
+//@ ensures \result == (value ?? 0)
+func optionalImplicitCall(_ value: Int?) -> Int { optionalImplicitResult(value) }
+
+struct OptionalLink { let next: OptionalRecord? }
+struct OptionalImplicitRecord { let value: Int! }
+
+//@ verify
+//@ requires value != nil
+//@ ensures \result == (value ?? 0)
+func optionalImplicitField(_ value: Int?) -> Int {
+  let record: OptionalImplicitRecord! = OptionalImplicitRecord(value: value)
+  return record.value
+}
+
+//@ verify
+//@ pure
+//@ ensures (record == nil) ==> \result == nil
+//@ ensures (record != nil) ==> \result == record!.value
+func optionalChainedField(_ record: OptionalRecord?) -> Int? { record?.value }
+
+//@ verify
+//@ ensures (record == nil) ==> \result == nil
+//@ ensures (record != nil && record!.next != nil) ==> \result == record!.next!.value
+func optionalChainedNested(_ record: OptionalLink?) -> Int? { record?.next?.value }
+
+//@ verify
+//@ ensures \result == nil
+func optionalChainedLazy(_ divisor: Int) -> Int? {
+  let values: [Int]? = nil
+  return values?[10 / divisor]
+}
+
+//@ verify
+//@ ensures \result == (values == nil ? nil : values!.count)
+func optionalChainedCount(_ values: [Int]?) -> Int? { values?.count }
+
+//@ verify
+//@ requires values == nil || values!.count > 0
+//@ ensures \result == (values == nil ? nil : values![0])
+func optionalChainedIndex(_ values: [Int]?) -> Int? { values?[0] }
+
+//@ verify
+//@ ensures \result == (value ?? 0)
+func optionalPattern(_ value: Int?) -> Int {
+  switch value { case let payload?: return payload; case nil: return 0 }
+}
+
+//@ verify
+//@ ensures \result != nil
+//@ ensures (\result ?? nil) == value
+func optionalInitializer(_ value: Int?) -> Int?? { Optional(value) }
+
+//@ verify
+//@ ensures \result == value
+func optionalExplicitInitializer(_ value: Int) -> Int? { Optional<Int>.init(value) }
+
+//@ verify
+//@ requires (input ?? 0) >= 0
+//@ ensures \result == 0
+func optionalWhile(_ input: Int?) -> Int {
+  var current = input
+  //@ invariant (current ?? 0) >= 0
+  //@ decreases current ?? 0
+  while let value = current, value > 0 {
+    current = value - 1
+    continue
+  }
+  return current ?? 0
+}
+
+//@ verify
+//@ ensures \result == (input ?? 0)
+func optionalWhileBreak(_ input: Int?) -> Int {
+  var result = 0
+  while let value = input {
+    result = value
+    break
+  }
+  return result
+}
+
+//@ verify
+//@ ensures \result == (value > 0 ? value : nil)
+func optionalCountdownValue(_ value: Int) -> Int? { value > 0 ? value : nil }
+
+//@ verify
+//@ requires input >= 0
+//@ ensures \result == 0
+func optionalWhileCall(_ input: Int) -> Int {
+  var remaining = input
+  //@ invariant remaining >= 0
+  //@ decreases remaining
+  while let value = optionalCountdownValue(remaining) {
+    //@ assert value == remaining
+    remaining = value - 1
+  }
+  return remaining
+}
+
+//@ verify
+//@ ensures \result != nil
+func optionalInitializerGeneric<T>(_ value: T) -> T? { Swift.Optional<T>(value) }
+
+//@ verify
+//@ ensures \result == value
+func optionalImplicitBoolean(_ value: Bool) -> Bool {
+  let flag: Bool! = value
+  //@ assert flag || !flag
+  if flag { return true }
+  return false
+}
+
+//@ verify
+//@ ensures \result == 0
+func optionalWhileLazy(_ divisor: Int) -> Int {
+  let input: Int? = nil
+  while let input, input > 10 / divisor { return 1 }
+  return 0
+}
+
+//@ verify
+//@ ensures \result == 0
+func optionalWhileMutable(_ input: Int?) -> Int {
+  while var value = input { value = 0; return value }
+  return 0
+}
+
+//@ verify
+//@ ensures \result == (input != nil)
+func optionalWildcardPattern(_ input: Int?) -> Bool {
+  switch input { case _?: return true; case nil: return false }
+}
+
+struct OptionalNestedRecord { let value: Int?? }
+
+//@ verify
+//@ ensures \result == value
+func optionalNestedField(_ value: Int??) -> Int?? {
+  let record: OptionalNestedRecord? = OptionalNestedRecord(value: value)
+  return record?.value
+}
+
+//@ verify
+//@ ensures \result == value
+func optionalChainedArrayElement(_ value: Int?) -> Int? {
+  let values: [Int?]? = [value]
+  return values?[0]
+}
+
+//@ verify
+//@ ensures \result != nil
+//@ ensures (\result ?? nil) == (record == nil ? nil : record!.value)
+func optionalChainedPromotion(_ record: OptionalRecord?) -> Int?? { record?.value }

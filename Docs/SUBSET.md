@@ -250,30 +250,40 @@ verification available.
 generic parameters, records, enums, and arrays listed in this subset, plus
 nested optionals.
 
-- **Creation:** `nil`, `.none`, `.some(value)`, and qualified cases such as
-  `Optional<Int>.some(1)`. Swift's implicit optional wrapping works in
+- **Creation:** `nil`, `.none`, `.some(value)`, `Optional(value)`, and qualified
+  forms such as `Optional<Int>.some(1)` and `Optional<Int>.init(1)`.
+  Swift's implicit optional wrapping works in
   assignments, returns, call arguments, array elements, and constructor arguments.
   For `Int??`, `nil` and `.some(nil)` remain different values.
 - **Binding:** `if let` / `if var` expose the value inside the successful branch;
   `guard let` / `guard var` expose it in the following code. Shorthand bindings
   are supported. Comma-separated conditions run left to right and stop at the
   first failure.
+- **Unwrapping:** `value!` extracts the payload. `T!` locals, stored properties,
+  and verified function results unwrap when a supported use requires `T`.
+  Dafny proves that a value exists at each unwrap; optional uses preserve `nil`.
+- **Chaining:** read stored fields, array counts, and array subscripts through
+  `?.` / `?[]`. Each receiver is evaluated once; later accesses and indices run
+  only on the present path. Optional-valued members retain their optional depth.
+- **Loops:** `while let` / `while var`, including shorthand and comma-separated
+  conditions, check and bind on every iteration. Bindings are scoped to the
+  iteration. Loop invariants and decreases clauses work as for Boolean loops.
 - **Fallback:** `value ?? fallback` evaluates `value` once and evaluates
   `fallback` only when `value` is `nil`. The fallback may itself be optional.
-- **Switching:** `.none`, `nil`, `.some(let value)`, payload wildcards, and
+- **Switching:** `.none`, `nil`, `.some(let value)`, `case let value?`, payload wildcards, and
   `default`, with one pattern per arm.
 - **Comparison:** `== nil` and `!= nil` test whether a value is present.
   Comparing two optional values also requires supported equality for their
   wrapped type.
 
 Contracts support the same operations. Assertions can use variables bound by
-`if let` and `guard let` where they are in scope. Dafny checks value access and
+`if let`, `guard let`, and `while let` where they are in scope. Dafny checks value access and
 arithmetic safety on the branches where they execute; no extra non-nil
 precondition is added.
 
-Unsupported: forced or implicit unwrapping, optional chaining, `while let`,
-`case value?`, `Optional(value)` initializers, `map` / `flatMap`, and custom
-optional operators. Optional support uses Swift's standard-library type;
+Unsupported: `map` / `flatMap`, chained mutation or unmodeled member calls,
+custom optional initializers, and custom optional operators.
+Optional support uses Swift's standard-library type;
 user-defined generic types remain outside this subset.
 
 ### Integer model

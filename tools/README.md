@@ -92,11 +92,13 @@ premises, not runtime checks inserted into the source.
 
 ## Optional values
 
-The current optional subset supports `T?`, `nil`, `.none` / `.some`, named
-`if let` / `guard let` (and `var`) bindings, and lazy `??`. It reuses Dafny's
-`Option<T> = None | Some(value: T)` value model. A successful branch supplies the
-payload; no non-nil precondition or assumption is added. Nested optionals remain
-distinct, and the compiler-selected operators and binding identities are retained.
+Optional values use Dafny's `Option<T> = None | Some(value: T)` model. The subset
+includes creation, `if let` / `guard let` / `while let` bindings, lazy `??`,
+optional case patterns, unwrapping, and chaining through supported field and
+array reads. Dafny proves payload access is safe where it executes, including
+explicit `!` and implicit unwraps of `T!`; no non-nil assumption is added.
+Nested optionals remain distinct, and compiler-selected declaration identities
+are retained.
 See [the optional subset](../Docs/SUBSET.md#optional-values) for limits and
 [optionals.swift](fixtures/optionals.swift) for executable/proved examples.
 

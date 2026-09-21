@@ -272,6 +272,12 @@ extension DafnyContext {
       let value = scope.fresh()
       let present = type == optional.type ? value : value + ".value"
       return "(var \(value) := \(try scope.expression(optional, execution: execution)); if \(value).Some? then \(present) else \(try scope.expression(fallback, execution: execution)))"
+    case .optionalChain(let optional, let binding, let body):
+      var scope = self
+      let value = scope.fresh()
+      let input = try scope.expression(optional, execution: execution)
+      scope.substitutions[binding.id] = value + ".value"
+      return "(var \(value) := \(input); if \(value).Some? then \(try scope.expression(body, execution: execution)) else None)"
     case .quantified(let kind, let parameters, let body):
       var scope = self
       // Compiler binder identities include the temporary checking file. Alpha-

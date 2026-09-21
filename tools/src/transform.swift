@@ -194,6 +194,23 @@ struct DafnyLowering {
       indentation -= 1
       write("}")
       return result
+    case .optionalChain(let optional, let binding, let body):
+      let input = try expression(optional)
+      let value = temporary()
+      write("var \(value): \(context.type(optional.type)) := \(input);")
+      let result = temporary()
+      write("var \(result): \(context.type(body.type));")
+      write("if \(value).Some? {")
+      indentation += 1
+      let substitutions = context.substitutions
+      context.substitutions[binding.id] = value + ".value"
+      write("\(result) := \(try expression(body));")
+      context.substitutions = substitutions
+      indentation -= 1
+      write("} else {")
+      write("  \(result) := None;")
+      write("}")
+      return result
     case .slice, .quantified:
       return try context.expression(value, execution: true)
     case .construct(let id, let values, let type, let fieldOrder):

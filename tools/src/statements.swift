@@ -25,6 +25,9 @@ extension ExpressionTranslator {
           value = .builtin("optional.none", [], type)
         } else { throw TranslationError("Only initialized locals or default-nil optional variables are supported") }
         variables[symbol.usr] = type
+        if binding.typeAnnotation?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true {
+          implicitUnwraps.insert(symbol.usr)
+        }
         if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, value)) }
         else { output.append(.bind(symbol.usr, type, value)) }
       } else if let loop = item.item.as(WhileStmtSyntax.self) {
@@ -70,17 +73,21 @@ extension ExpressionTranslator {
   }
 
   private func whileStatement(_ syntax: WhileStmtSyntax, resultType: VerificationType) throws -> VerificationStatement {
-    guard syntax.conditions.count == 1, let condition = syntax.conditions.first?.condition.as(ExprSyntax.self) else {
-      throw TranslationError("Only Boolean while conditions are supported")
-    }
-    let test = try expression(condition)
-    guard test.type == .bool else { throw TranslationError("While condition must be Bool") }
     let invariants = try proofs?.loop(syntax, kind: "invariant", translator: self) ?? []
     let decreases = try proofs?.loop(syntax, kind: "decreases", translator: self) ?? []
     var context = self
     context.breakTargetsSwitch = false
-    return .loop(test, invariants: invariants, decreases: decreases,
-      body: try context.statements(syntax.body.statements, resultType: resultType))
+    if syntax.conditions.count == 1, let condition = syntax.conditions.first?.condition.as(ExprSyntax.self) {
+      return .loop(try expression(condition, expected: .bool), invariants: invariants, decreases: decreases,
+        body: try context.statements(syntax.body.statements, resultType: resultType))
+    }
+    // The condition executes at the top of every iteration, including after
+    // continue. Binding failure exits this loop; bindings stay inside its body.
+    let body = try context.conditions(Array(syntax.conditions), failure: [.broken]) { branch in
+      var branch = branch
+      return try branch.statements(syntax.body.statements, resultType: resultType)
+    }
+    return .loop(.boolean(true), invariants: invariants, decreases: decreases, body: body)
   }
 
   private func switchStatement(_ syntax: SwitchExprSyntax, resultType: VerificationType,
@@ -123,8 +130,11 @@ extension ExpressionTranslator {
         throw TranslationError("Only enum case patterns are supported; use default for a catch-all")
       }
       let call = expression.as(FunctionCallExprSyntax.self)
+      let optionalPattern = expression.as(OptionalChainingExprSyntax.self)
       let constructor: VerificationConstructor
-      if case .optional = subject.type, expression.is(NilLiteralExprSyntax.self) {
+      if case .optional = subject.type, optionalPattern != nil {
+        constructor = constructors[1]
+      } else if case .optional = subject.type, expression.is(NilLiteralExprSyntax.self) {
         constructor = constructors[0]
       } else if let member = (call?.calledExpression ?? expression).as(MemberAccessExprSyntax.self) {
         if case .optional = subject.type,
@@ -140,14 +150,19 @@ extension ExpressionTranslator {
         throw TranslationError("Repeated enum cases are unsupported")
       }
       var bindings: [VerificationParameter?] = constructor.fields.map { _ in nil }
+      let payloads: [ExprSyntax]
       if let call {
         guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
           call.arguments.count == constructor.fields.count else {
           throw TranslationError("Enum patterns must match each associated value separately")
         }
-        bindings = try zip(call.arguments, constructor.fields).map { argument, field in
-          if argument.expression.is(DiscardAssignmentExprSyntax.self) { return nil }
-          guard let payload = argument.expression.as(PatternExprSyntax.self)?.pattern else {
+        payloads = call.arguments.map(\.expression)
+      } else if let optionalPattern { payloads = [optionalPattern.expression] }
+      else { payloads = [] }
+      if !payloads.isEmpty {
+        bindings = try zip(payloads, constructor.fields).map { expression, field in
+          if expression.is(DiscardAssignmentExprSyntax.self) { return nil }
+          guard let payload = expression.as(PatternExprSyntax.self)?.pattern else {
             throw TranslationError("Enum payload patterns support only bindings and wildcards")
           }
           let unwrapped = payload.as(ValueBindingPatternSyntax.self)?.pattern ?? payload
@@ -193,7 +208,7 @@ extension ExpressionTranslator {
     guard let first = remaining.first else { return try success(self) }
     let rest = Array(remaining.dropFirst())
     if let syntax = first.condition.as(ExprSyntax.self) {
-      let test = try expression(syntax)
+      let test = try expression(syntax, expected: .bool)
       guard test.type == .bool else { throw TranslationError("Condition is not Bool") }
       return [.branch(test, try conditions(rest, failure: failure, success: success), failure)]
     }
