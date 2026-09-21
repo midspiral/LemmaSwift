@@ -197,34 +197,51 @@ extension ExpressionTranslator {
       guard test.type == .bool else { throw TranslationError("Condition is not Bool") }
       return [.branch(test, try conditions(rest, failure: failure, success: success), failure)]
     }
-    guard let optional = first.condition.as(OptionalBindingConditionSyntax.self),
-      let pattern = optional.pattern.as(IdentifierPatternSyntax.self) else {
+    guard let optional = first.condition.as(OptionalBindingConditionSyntax.self) else {
+      throw TranslationError("Conditions support Boolean expressions and single optional bindings")
+    }
+    return try optionalCondition(optional, failure: failure) { branch in
+      try branch.conditions(rest, failure: failure, success: success)
+    }
+  }
+
+  private func optionalCondition(_ syntax: OptionalBindingConditionSyntax, failure: [VerificationStatement],
+    success: (ExpressionTranslator) throws -> [VerificationStatement]) throws -> [VerificationStatement] {
+    guard let pattern = syntax.pattern.as(IdentifierPatternSyntax.self) else {
       throw TranslationError("Conditions support Boolean expressions and single optional bindings")
     }
     let binding = try session.symbol(at: pattern.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
     let type = try verificationType(binding.type, generics: generics, nominals: nominals)
-    let value: VerificationExpression
-    if let initializer = optional.initializer { value = try expression(initializer.value) }
-    else {
-      // Shorthand `if let x` has two identities at the same token. SourceKit's
-      // secondary symbol identifies the original optional, not a name search.
-      let originals = binding.secondarySymbols.filter { variables[$0.usr] != nil }
-      guard originals.count == 1, let original = originals.first, let originalType = variables[original.usr] else {
-        throw TranslationError("Missing compiler binding for shorthand optional input")
-      }
-      value = .variable(aliases[original.usr] ?? original.usr, originalType)
-    }
+    let value = try optionalInput(syntax, binding: binding)
     guard value.type == .optional(type) else { throw TranslationError("Optional binding differs from its compiler payload type") }
+
+    // Evaluate the optional once; use that same value for the test and payload.
     let temporaryID = binding.usr + "#optional"
     let stored = VerificationExpression.variable(temporaryID, value.type)
+    let store = VerificationStatement.bind(temporaryID, value.type, value)
+    let isSome = VerificationExpression.builtin("optional.isSome", [stored], .bool)
+
+    // Only the successful branch can see the unwrapped binding.
     var branch = self
     branch.variables[binding.usr] = type
     let payload = VerificationExpression.builtin("optional.value", [stored], type)
     let bound: VerificationStatement
     if let refinement = refinements[binding.usr] { bound = .refinedBind(binding.usr, refinement, payload) }
     else { bound = .bind(binding.usr, type, payload) }
-    let body = [bound] + (try branch.conditions(rest, failure: failure, success: success))
-    return [.bind(temporaryID, value.type, value), .branch(.builtin("optional.isSome", [stored], .bool), body, failure)]
+    let body = [bound] + (try success(branch))
+    return [store, .branch(isSome, body, failure)]
+  }
+
+  private func optionalInput(_ syntax: OptionalBindingConditionSyntax,
+    binding: CompilerSymbol) throws -> VerificationExpression {
+    if let initializer = syntax.initializer { return try expression(initializer.value) }
+    // Shorthand `if let x` has two identities at the same token. SourceKit's
+    // secondary symbol identifies the original optional, not a name search.
+    let originals = binding.secondarySymbols.filter { variables[$0.usr] != nil }
+    guard originals.count == 1, let original = originals.first, let type = variables[original.usr] else {
+      throw TranslationError("Missing compiler binding for shorthand optional input")
+    }
+    return .variable(aliases[original.usr] ?? original.usr, type)
   }
 
   private func local(_ syntax: ExprSyntax) throws -> (String, VerificationType) {

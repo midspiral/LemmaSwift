@@ -145,7 +145,7 @@ import Foundation
     let proof = try verifyDafny(artifacts.keys.sorted().map { artifacts[$0]! }.joined(separator: "\n"))
     precondition(proof.contains("0 errors"))
 
-    // Nil coalescing must contain exactly one evaluation of its method operand.
+    // Coalescing and optional bindings each evaluate their method operand once.
     let single = try translateSource("""
       //@ verify
       //@ ensures \\result == value
@@ -153,9 +153,21 @@ import Foundation
       //@ verify
       //@ ensures \\result == value
       func use(_ value: Int) -> Int { produce(value) ?? 0 }
+      //@ verify
+      //@ ensures \\result == value
+      func useIf(_ value: Int) -> Int {
+        if let payload = produce(value) { return payload }
+        return 0
+      }
+      //@ verify
+      //@ ensures \\result == value
+      func useGuard(_ value: Int) -> Int {
+        guard let payload = produce(value) else { return 0 }
+        return payload
+      }
       """, moduleName: "SingleEvaluation")
     let emitted = try emitDafny(single.functions)
-    precondition(emitted.components(separatedBy: ":= produce(").count == 2)
+    precondition(emitted.components(separatedBy: ":= produce(").count == 4)
     let singleProof = try verifyDafny(emitted)
     precondition(singleProof.contains("0 errors"))
     print("Optional tests passed: Swift runtime cases, \(refusals.count) explicit refusals, compiler-bound lookalikes, module proofs, deterministic names, and single evaluation.")
