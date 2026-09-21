@@ -93,15 +93,7 @@ extension ExpressionTranslator {
   private func switchStatement(_ syntax: SwitchExprSyntax, resultType: VerificationType,
     implicitReturn: Bool) throws -> VerificationStatement {
     let subject = try expression(syntax.subject)
-    let constructors: [VerificationConstructor]
-    if case .optional(let wrapped) = subject.type {
-      constructors = [VerificationConstructor(id: "optional.none", name: "None", fields: []),
-        VerificationConstructor(id: "optional.some", name: "Some", fields: [VerificationParameter(id: "optional.value", type: wrapped)])]
-    } else if case .nominal(let typeID) = subject.type, nominals.catalog.types[typeID]?.kind == .enumeration {
-      constructors = try nominals.model(typeID).constructors
-    } else {
-      throw TranslationError("Only switches over modeled enums are supported")
-    }
+    let constructors = try switchConstructors(for: subject.type)
     var covered = Set<String>()
     var cases: [VerificationMatchCase] = []
     var sawDefault = false
@@ -121,71 +113,93 @@ extension ExpressionTranslator {
         }
         continue
       }
-      guard let label = arm.label.as(SwitchCaseLabelSyntax.self), label.caseItems.count == 1,
-        let item = label.caseItems.first, item.whereClause == nil else {
-        throw TranslationError("Enum switches require one case pattern per arm, without where clauses")
-      }
-      let pattern = item.pattern.as(ValueBindingPatternSyntax.self)?.pattern ?? item.pattern
-      guard let expression = pattern.as(ExpressionPatternSyntax.self)?.expression else {
-        throw TranslationError("Only enum case patterns are supported; use default for a catch-all")
-      }
-      let call = expression.as(FunctionCallExprSyntax.self)
-      let optionalPattern = expression.as(OptionalChainingExprSyntax.self)
-      let constructor: VerificationConstructor
-      if case .optional = subject.type, optionalPattern != nil {
-        constructor = constructors[1]
-      } else if case .optional = subject.type, expression.is(NilLiteralExprSyntax.self) {
-        constructor = constructors[0]
-      } else if let member = (call?.calledExpression ?? expression).as(MemberAccessExprSyntax.self) {
-        if case .optional = subject.type,
-          let operation = try optionalCase(session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)),
-          let optional = constructors.first(where: { $0.id == operation }) {
-          constructor = optional
-        } else if case .nominal(let typeID) = subject.type,
-          let nominal = try nominals.enumCase(at: member, typeID: typeID, session: session) {
-          constructor = nominal
-        } else { throw TranslationError("Switch pattern is not a compiler-bound enum case") }
-      } else { throw TranslationError("Switch pattern is not a compiler-bound enum case") }
-      guard covered.insert(constructor.id).inserted else {
+      let pattern = try switchPattern(arm, type: subject.type, constructors: constructors)
+      guard covered.insert(pattern.constructor.id).inserted else {
         throw TranslationError("Repeated enum cases are unsupported")
       }
-      var bindings: [VerificationParameter?] = constructor.fields.map { _ in nil }
-      let payloads: [ExprSyntax]
-      if let call {
-        guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
-          call.arguments.count == constructor.fields.count else {
-          throw TranslationError("Enum patterns must match each associated value separately")
-        }
-        payloads = call.arguments.map(\.expression)
-      } else if let optionalPattern { payloads = [optionalPattern.expression] }
-      else { payloads = [] }
-      if !payloads.isEmpty {
-        bindings = try zip(payloads, constructor.fields).map { expression, field in
-          if expression.is(DiscardAssignmentExprSyntax.self) { return nil }
-          guard let payload = expression.as(PatternExprSyntax.self)?.pattern else {
-            throw TranslationError("Enum payload patterns support only bindings and wildcards")
-          }
-          let unwrapped = payload.as(ValueBindingPatternSyntax.self)?.pattern ?? payload
-          if unwrapped.is(WildcardPatternSyntax.self) { return nil }
-          guard let identifier = unwrapped.as(IdentifierPatternSyntax.self) else {
-            throw TranslationError("Nested enum payload patterns are unsupported")
-          }
-          let binding = try session.symbol(at: identifier.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
-          guard binding.kind.hasSuffix(".var.local"),
-            try verificationType(binding.type, generics: generics, nominals: nominals) == field.type else {
-            throw TranslationError("Enum payload binding differs from its compiler-bound slot")
-          }
-          branch.variables[binding.usr] = field.type
-          return VerificationParameter(id: binding.usr, type: refinements[binding.usr] ?? field.type)
-        }
-      }
-      cases.append(VerificationMatchCase(constructorID: constructor.id, bindings: bindings,
+      let bindings = try branch.switchBindings(pattern.payloads, fields: pattern.constructor.fields)
+      cases.append(VerificationMatchCase(constructorID: pattern.constructor.id, bindings: bindings,
         body: try branch.statements(arm.statements, resultType: resultType, implicitReturn: implicitReturn)))
     }
     guard covered == Set(constructors.map(\.id)) else {
       throw TranslationError("Enum switch must cover every case or provide a default")
     }
     return .matched(subject, cases)
+  }
+
+  private func switchConstructors(for type: VerificationType) throws -> [VerificationConstructor] {
+    if case .optional(let wrapped) = type {
+      return [VerificationConstructor(id: "optional.none", name: "None", fields: []),
+        VerificationConstructor(id: "optional.some", name: "Some", fields: [VerificationParameter(id: "optional.value", type: wrapped)])]
+    }
+    if case .nominal(let typeID) = type, nominals.catalog.types[typeID]?.kind == .enumeration {
+      return try nominals.model(typeID).constructors
+    }
+    throw TranslationError("Only switches over modeled enums are supported")
+  }
+
+  private func switchPattern(_ arm: SwitchCaseSyntax, type: VerificationType,
+    constructors: [VerificationConstructor]) throws -> (constructor: VerificationConstructor, payloads: [ExprSyntax]) {
+    guard let label = arm.label.as(SwitchCaseLabelSyntax.self), label.caseItems.count == 1,
+      let item = label.caseItems.first, item.whereClause == nil else {
+      throw TranslationError("Enum switches require one case pattern per arm, without where clauses")
+    }
+    let pattern = item.pattern.as(ValueBindingPatternSyntax.self)?.pattern ?? item.pattern
+    guard let expression = pattern.as(ExpressionPatternSyntax.self)?.expression else {
+      throw TranslationError("Only enum case patterns are supported; use default for a catch-all")
+    }
+    let call = expression.as(FunctionCallExprSyntax.self)
+    let optionalPattern = expression.as(OptionalChainingExprSyntax.self)
+    let member = (call?.calledExpression ?? expression).as(MemberAccessExprSyntax.self)
+    let constructor: VerificationConstructor?
+    if case .optional = type {
+      // Normalize `value?` / `.some(value)` and `nil` / `.none` by identity,
+      // independent of the order of the optional constructors.
+      let caseID: String?
+      if optionalPattern != nil { caseID = "optional.some" }
+      else if expression.is(NilLiteralExprSyntax.self) { caseID = "optional.none" }
+      else if let member {
+        caseID = try optionalCase(session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset))
+      } else { caseID = nil }
+      constructor = constructors.first { $0.id == caseID }
+    } else if case .nominal(let typeID) = type, let member {
+      constructor = try nominals.enumCase(at: member, typeID: typeID, session: session)
+    } else { constructor = nil }
+    guard let constructor else { throw TranslationError("Switch pattern is not a compiler-bound enum case") }
+    let payloads: [ExprSyntax]
+    if let call {
+      guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+        call.arguments.count == constructor.fields.count else {
+        throw TranslationError("Enum patterns must match each associated value separately")
+      }
+      payloads = call.arguments.map(\.expression)
+    } else if let optionalPattern { payloads = [optionalPattern.expression] }
+    else { payloads = [] }
+    return (constructor, payloads)
+  }
+
+  private mutating func switchBindings(_ payloads: [ExprSyntax],
+    fields: [VerificationParameter]) throws -> [VerificationParameter?] {
+    // A bare case name matches its constructor without binding any payloads.
+    guard !payloads.isEmpty else { return fields.map { _ in nil } }
+    return try zip(payloads, fields).map { expression, field in
+      if expression.is(DiscardAssignmentExprSyntax.self) { return nil }
+      guard let payload = expression.as(PatternExprSyntax.self)?.pattern else {
+        throw TranslationError("Enum payload patterns support only bindings and wildcards")
+      }
+      let unwrapped = payload.as(ValueBindingPatternSyntax.self)?.pattern ?? payload
+      if unwrapped.is(WildcardPatternSyntax.self) { return nil }
+      guard let identifier = unwrapped.as(IdentifierPatternSyntax.self) else {
+        throw TranslationError("Nested enum payload patterns are unsupported")
+      }
+      let binding = try session.symbol(at: identifier.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.kind.hasSuffix(".var.local"),
+        try verificationType(binding.type, generics: generics, nominals: nominals) == field.type else {
+        throw TranslationError("Enum payload binding differs from its compiler-bound slot")
+      }
+      variables[binding.usr] = field.type
+      return VerificationParameter(id: binding.usr, type: refinements[binding.usr] ?? field.type)
+    }
   }
 
   private func conditional(_ syntax: IfExprSyntax, resultType: VerificationType,

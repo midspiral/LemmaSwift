@@ -60,6 +60,29 @@ import Foundation
       precondition(optionalWhileLazy(divisor) == 0)
     }
 
+    // Equivalent optional patterns share the same binding and lowering path.
+    var patternOutput: String?
+    for (present, absent) in [
+      ("let payload?", "case nil"),
+      (".some(let payload)", "case .none"),
+      ("let .some(payload)", "case nil"),
+      ("let payload?", "default"),
+    ] {
+      let translated = try translateSource("""
+        //@ verify
+        //@ ensures \\result == (value ?? 0)
+        func read(_ value: Int?) -> Int {
+          switch value { case \(present): return payload; \(absent): return 0 }
+        }
+        """, moduleName: "OptionalPatterns")
+      let emitted = try emitDafny(translated.functions)
+      if let patternOutput {
+        precondition(emitted == patternOutput, "Optional pattern spelling changed the generated match")
+      } else { patternOutput = emitted }
+    }
+    let patternProof = try verifyDafny(patternOutput!)
+    precondition(patternProof.contains("0 errors"))
+
     let refusals: [(String, String)] = [
       ("map", "//@ verify\nfunc f(_ x: Int?) -> Int? { x.map { $0 } }"),
       ("flatMap", "//@ verify\nfunc f(_ x: Int?) -> Int? { x.flatMap { $0 } }"),
