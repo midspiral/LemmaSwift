@@ -65,13 +65,19 @@ the meaning of current Swift.
 additions. The workspace rejects deletion or replacement of baseline lines,
 and rejects ambiguous merge anchors rather than guessing where proof text belongs.
 
-## What Swift owns, and what LemmaSwift still owns
+## Responsibilities of Swift, LemmaSwift, and Dafny
 
 Swift's official tools own lexical and syntactic analysis, source name binding,
 overload selection, inferred expression/variable types, and typechecking.
-Compiler facts are tied to source snapshots and one compiler/SDK invocation.
+Compiler facts are tied to source snapshots and a matching compiler/SDK configuration.
 The implementation must fail when the required fact is unavailable; a missing
 fact is not permission to infer the Swift meaning from spelling.
+
+`translateSource` and `translateModule` typecheck the original Swift, then add
+temporary specification helpers. `CompilerSession` obtains types and declaration
+identities from SourceKit. `ProofContext` connects helper bindings to source
+variables, and `ExpressionTranslator` builds verification IR. The backend emits
+Dafny, and `check` verifies its proof obligations.
 
 LemmaSwift owns the translation contract: which compiler-checked Swift behaviors
 have a faithful verification model, mutation/purity restrictions, numeric and
@@ -103,6 +109,11 @@ Dafny emission. `statements.swift` lowers optional bindings to a stored input,
 a presence-test branch, and a payload binding. A guard's remaining statements
 stay in its successful branch, retaining both scope and original source offsets.
 There is no frontend non-nil proof checker; Dafny checks access on that branch.
+
+## Binding reports
+
+For the `bindings` command, `CompilerBindings.load` typechecks the source and
+validates the session snapshot before publishing its report.
 
 ## Useful checks
 

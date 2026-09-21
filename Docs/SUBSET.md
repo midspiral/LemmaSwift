@@ -5,10 +5,9 @@ This page describes the current source-to-Dafny path in `tools/`, reviewed on
 targets. A feature is not supported merely because the annotation reader,
 nominal catalog, verification IR, or Dafny backend recognizes it.
 
-Swift must first accept the source and the temporary specification helpers.
-LemmaSwift then translates the supported operations below. A successful
-`gen` produces Dafny; only a successful `check` also establishes that Dafny
-accepted the resulting proof obligations, under the stated contracts and model.
+`gen` produces Dafny code for supported Swift. `check` also runs Dafny to verify
+the contracts and generated safety obligations under the selected verification
+model.
 
 See the [tools guide](../tools/README.md) for commands and the
 [codebase map](CODEBASE_MAP.md) for implementation entry points.
@@ -326,11 +325,11 @@ Supported proof expressions include:
 - the supported arithmetic, Boolean, array, and stored-field expressions above;
 - `.length` rewritten to `.count` in the specification dialect.
 
-Calls in specifications are positional and must also typecheck as Swift after
-the supported rewrites. Do not assume that parsing a contract supplies missing
-Swift argument labels or an unsupported operation. The parser's legacy
-`undefined` spelling rewrites to Swift `nil`; it does not introduce a separate
-JavaScript-style undefined value.
+Contracts can call selected `//@ pure` free functions using positional
+arguments, such as `predicate(value)`. The corresponding Swift parameters must
+be unlabeled, such as `_ value: Int`.
+
+In specification expressions, `undefined` is an alias for Swift `nil`.
 
 `//@ type binding int` or `//@ type binding nat` refines a supported `Int`
 parameter/local; `//@ type \result nat` refines an `Int` result. These are

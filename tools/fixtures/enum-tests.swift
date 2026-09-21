@@ -247,7 +247,41 @@ import Foundation
       } catch let error as SwiftCompilerError {
         precondition(error.description.contains(test.diagnostic))
       }
+      do {
+        _ = try translateModule(sources: [
+          TranslationInput(path: "Invalid.swift", source: test.source),
+          TranslationInput(path: "Control.swift", source: "//@ verify\nfunc control() -> Int { 0 }"),
+        ], moduleName: "InvalidModule", integerModel: "swiftChecked", textProfile: "asciiNoCR")
+        throw TranslationError("Invalid module bypassed Swift typechecking")
+      } catch let error as SwiftCompilerError {
+        precondition(error.description.contains(test.diagnostic))
+      }
     }
+
+    // An unselected companion file must pass the original-module Swift check.
+    do {
+      _ = try translateModule(sources: [
+        TranslationInput(path: "Use.swift", source: "//@ verify\nfunc use() -> Int { 0 }"),
+        TranslationInput(path: "Other.swift", source: "func other() -> Int { missingOriginal }"),
+      ], moduleName: "InvalidCompanion", integerModel: "swiftChecked", textProfile: "asciiNoCR")
+      throw TranslationError("Unselected module source bypassed Swift typechecking")
+    } catch let error as SwiftCompilerError {
+      precondition(error.description.contains("cannot find 'missingOriginal'"))
+    }
+
+    // Module helper queries still require usable compiler facts for contracts.
+    var rejectedSpecification = false
+    do {
+      _ = try translateModule(sources: [
+        TranslationInput(path: "Use.swift", source: "//@ verify\n//@ ensures missingSpec\nfunc use() -> Int { 0 }"),
+        TranslationInput(path: "Other.swift", source: "struct Record { let value: Int }"),
+      ], moduleName: "InvalidSpec", integerModel: "swiftChecked", textProfile: "asciiNoCR")
+    } catch is TranslationError {
+      rejectedSpecification = true
+    } catch is SwiftCompilerError {
+      rejectedSpecification = true
+    }
+    precondition(rejectedSpecification, "Missing specification facts were accepted")
 
     // Mutually recursive declarations live in different type-only files.
     // Reversing inputs must not change identities or emitted names.
@@ -281,6 +315,6 @@ import Foundation
     precondition(artifacts == reversed && artifacts["Domain.dfy"] == nil && artifacts["Action.dfy"] == nil)
     let proof = try verifyDafny(artifacts.keys.sorted().map { artifacts[$0]! }.joined(separator: "\n"))
     precondition(proof.contains("0 errors"))
-    print("Enum tests passed: Swift execution, \(refusals.count) refusal/proof-failure cases, \(invalidSwift.count) Swift rejections, and cross-file recursive proofs.")
+    print("Enum tests passed: Swift execution, \(refusals.count) refusal/proof-failure cases, \(invalidSwift.count) single-file and module Swift rejections, and cross-file recursive proofs.")
   }
 }

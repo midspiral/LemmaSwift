@@ -81,6 +81,7 @@ jq -e '.module == "LemmaSwiftInput" and .declarations == [] and .references == [
   and .types == []' "$fixture_dir/empty.json" >/dev/null || fail "empty library produced facts"
 
 expect_failure "invalid Swift" "error:" bindings "$tools_dir/fixtures/invalid.swift"
+expect_failure "invalid unselected Swift" "cannot find 'missingOriginalName'" bindings "$tools_dir/fixtures/source-invalid-unselected.swift"
 expect_failure "invalid syntax" "error:" bindings "$tools_dir/fixtures/invalid-syntax.swift"
 expect_failure "missing file" "source file not found:" bindings "$fixture_dir/missing.swift"
 expect_failure "directory input" "source file not found:" bindings "$fixture_dir"
