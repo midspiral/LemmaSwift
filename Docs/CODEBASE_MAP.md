@@ -73,17 +73,11 @@ Compiler facts are tied to source snapshots and a matching compiler/SDK configur
 The implementation must fail when the required fact is unavailable; a missing
 fact is not permission to infer the Swift meaning from spelling.
 
-`translateSource` and `translateModule` run `swiftc -typecheck` on the original
-program. Module input is checked together, once, including unselected files.
-They then add specification helpers to temporary source copies and open a
-`CompilerSession`. SourceKit analyzes this source and supplies expression types
-and selected declaration identities. The session keeps these facts tied to
-source snapshots. `ProofContext` maps helper bindings back to the original
-parameters, locals, and result, and `ExpressionTranslator` builds verification IR.
-Dafny checks the contracts and safety obligations emitted from that IR.
-
-For the `bindings` command, `CompilerBindings.load` runs the explicit source
-typecheck and validates the session snapshot before publishing its report.
+`translateSource` and `translateModule` typecheck the original Swift, then add
+temporary specification helpers. `CompilerSession` obtains types and declaration
+identities from SourceKit. `ProofContext` connects helper bindings to source
+variables, and `ExpressionTranslator` builds verification IR. The backend emits
+Dafny, and `check` verifies its proof obligations.
 
 LemmaSwift owns the translation contract: which compiler-checked Swift behaviors
 have a faithful verification model, mutation/purity restrictions, numeric and
@@ -106,6 +100,11 @@ does not implement its own inhabitability solver.
 `transform.swift` emits the executable match, while `dafny.swift` can derive
 its pure logical expression. Record/enum equality and `Hashable`-based
 collections remain unsupported merely because the catalog can inspect them.
+
+## Binding reports
+
+For the `bindings` command, `CompilerBindings.load` typechecks the source and
+validates the session snapshot before publishing its report.
 
 ## Useful checks
 
