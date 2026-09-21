@@ -142,7 +142,7 @@ struct ExpressionTranslator {
   }
 
   func expression(_ syntax: ExprSyntax, expected: VerificationType) throws -> VerificationExpression {
-    try promoting(expression(syntax), to: expected)
+    try wrapInOptionalIfNeeded(expression(syntax), to: expected)
   }
 
   private func compilerFunctionType(_ syntax: some SyntaxProtocol) throws -> FunctionTypeSyntax {
@@ -158,10 +158,10 @@ struct ExpressionTranslator {
 
   // Only model the value-to-Optional injections accepted by the compiler. Each
   // layer remains explicit: nil, Some(None), and Some(Some(x)) are distinct.
-  func promoting(_ value: VerificationExpression, to type: VerificationType) throws -> VerificationExpression {
+  func wrapInOptionalIfNeeded(_ value: VerificationExpression, to type: VerificationType) throws -> VerificationExpression {
     if value.type == type { return value }
     if case .optional(let wrapped) = type {
-      return .builtin("optional.some", [try promoting(value, to: wrapped)], type)
+      return .builtin("optional.some", [try wrapInOptionalIfNeeded(value, to: wrapped)], type)
     }
     throw TranslationError("Expression does not match the compiler-required type")
   }
@@ -308,8 +308,8 @@ struct ExpressionTranslator {
     if ["==", "!="].contains(spelling), lhs.type != rhs.type {
       let parameters = Array(try compilerFunctionType(op.operator).parameters)
       guard parameters.count == 2 else { throw TranslationError("Missing equality input types") }
-      lhs = try promoting(lhs, to: verificationType(parameters[0].type.trimmedDescription, generics: generics, nominals: nominals))
-      rhs = try promoting(rhs, to: verificationType(parameters[1].type.trimmedDescription, generics: generics, nominals: nominals))
+          lhs = try wrapInOptionalIfNeeded(lhs, to: verificationType(parameters[0].type.trimmedDescription, generics: generics, nominals: nominals))
+          rhs = try wrapInOptionalIfNeeded(rhs, to: verificationType(parameters[1].type.trimmedDescription, generics: generics, nominals: nominals))
     }
     let accepted: Bool
     switch spelling {
