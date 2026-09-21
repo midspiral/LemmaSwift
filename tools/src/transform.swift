@@ -49,11 +49,11 @@ struct DafnyLowering {
         try statements(no)
         indentation -= 1
         write("}")
-      case .matched(let subject, let cases):
-        let lowered = try expression(subject)
+      case .matched(let match):
+        let lowered = try expression(match.input)
         write("match \(lowered) {")
         indentation += 1
-        for arm in cases {
+        for arm in match.cases {
           let values = arm.bindings.map { _ in temporary() }
           write("case \(context.constructor(arm.constructorID))(\(values.joined(separator: ", "))) => {")
           indentation += 1
@@ -188,7 +188,7 @@ struct DafnyLowering {
         lowering.write("\(result) := \(value);")
       }
       return result
-    case .slice, .quantified:
+    case .slice, .quantified, .matched:
       return try context.expression(value, execution: true)
     case .construct(let id, let values, let type, let fieldOrder):
       var arguments: [String] = []
@@ -202,8 +202,6 @@ struct DafnyLowering {
       let result = temporary()
       write("var \(result): \(context.type(type)) := (\(lowered)).\(context.variable(id));")
       return result
-    case .caseTest(let base, let id):
-      return "(\(try expression(base))).\(context.constructor(id))?"
     case .builtin(let operation, let values, let type):
       var arguments: [String] = []
       for value in values { arguments.append(try expression(value)) }

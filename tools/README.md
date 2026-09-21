@@ -178,6 +178,10 @@ The frontend supports case construction, exhaustive enum switches, a final
 supported records, enums, and arrays, including recursive dependencies.
 Nested switches and assertions inside arms are supported. Pure functions can
 derive a logical match and prove its agreement with the executable body.
+Contracts, assertions, assumptions, and invariants can use an exhaustive switch
+as their complete expression. This supplies compiler-bound case predicates and
+associated-value bindings without an unguarded payload projection; the backend
+emits the same constructor match used for executable switches.
 
 This is not full pattern matching: raw/empty/generic enums,
 enum equality, nested/grouped/expression patterns, `where`, `fallthrough`, and
