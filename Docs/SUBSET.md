@@ -5,13 +5,9 @@ This page describes the current source-to-Dafny path in `tools/`, reviewed on
 targets. A feature is not supported merely because the annotation reader,
 nominal catalog, verification IR, or Dafny backend recognizes it.
 
-The explicit `swiftc -typecheck` pass must first accept the original Swift source
-(once for the whole module). Temporary specification helpers are added afterward
-and are not sent through a second standalone `swiftc` check. SourceKit still
-analyzes that augmented source for types and declaration identities; missing or
-unusable facts remain errors. LemmaSwift then translates the supported operations
-below. A successful `gen` produces Dafny; only a successful `check` also establishes that Dafny
-accepted the resulting proof obligations, under the stated contracts and model.
+`gen` produces Dafny code for supported Swift. `check` also runs Dafny to verify
+the contracts and generated safety obligations under the selected verification
+model.
 
 See the [tools guide](../tools/README.md) for commands and the
 [codebase map](CODEBASE_MAP.md) for implementation entry points.
