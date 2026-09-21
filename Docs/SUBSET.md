@@ -287,17 +287,9 @@ Supported proof expressions include:
 - the supported arithmetic, Boolean, array, and stored-field expressions above;
 - `.length` rewritten to `.count` in the specification dialect.
 
-LemmaSwift checks the original Swift program with `swiftc -typecheck`, then
-rewrites contracts into temporary Swift helpers. SourceKit analyzes those
-helpers and identifies each expression's type and the declarations it refers to.
-LemmaSwift uses these facts to build verification IR, and Dafny checks the
-resulting proof obligations. Translation reports an error when a required type
-or declaration identity is unavailable.
-
-Specification calls use positional arguments, such as `predicate(value)`, and
-require matching unlabeled Swift parameters, such as `_ value: Int`. Calls to
-free functions in contracts target selected `//@ pure` functions and use the
-supported types and operations listed in this subset.
+Contracts can call selected `//@ pure` free functions using positional
+arguments, such as `predicate(value)`. The corresponding Swift parameters must
+be unlabeled, such as `_ value: Int`.
 
 `//@ type binding int` or `//@ type binding nat` refines a supported `Int`
 parameter/local; `//@ type \result nat` refines an `Int` result. These are
