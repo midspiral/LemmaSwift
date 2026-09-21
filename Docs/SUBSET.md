@@ -246,44 +246,35 @@ verification available.
 
 ### Optional values
 
-`T?` uses the existing `Option<T> = None | Some(value: T)` datatype. Supported
-payloads include modeled primitive types, generic parameters, records/enums,
-arrays, and other optionals. This is a value model, not nullable object identity.
-The standard-library Optional is built in; this does not enable user-defined
-generic nominal types.
+`T?` holds either `nil` or a value of `T`. It supports the primitive types,
+generic parameters, records, enums, and arrays listed in this subset, plus
+nested optionals.
 
-- `nil`, `.none`, `.some(value)`, and statically qualified Optional cases work.
-  Compiler-accepted value-to-optional wrapping is preserved at assignments,
-  returns, call arguments, and collection/constructor payloads. Nested wrapping
-  is not flattened: `nil` and `.some(nil)` are different `Int??` values.
-- `if let` / `if var` bind in the successful branch. `guard let` / `guard var`
-  bind in the following code; translation places that continuation in the
-  successful branch. Shorthand bindings use SourceKit's original-variable
-  identity. Comma-separated conditions evaluate left to right and short-circuit.
-- `??` evaluates its optional input once and evaluates the fallback only on
-  absence. Both standard overloads (nonoptional and optional fallback) are
-  modeled using the compiler-selected input and result types.
-- Optional switches accept `.none`, `nil`, `.some(let value)`, payload wildcards,
-  and `default`, within the existing one-pattern-per-arm switch subset.
-- Nil comparisons are presence tests, including for payloads without modeled
-  equality. Comparing two optional values requires modeled payload equality.
-  User-defined optional operators are not substituted with standard semantics.
-- Contracts use the same operations. Assertions can refer to bindings inside
-  `if let` branches and after `guard let`.
+- **Creation:** `nil`, `.none`, `.some(value)`, and qualified cases such as
+  `Optional<Int>.some(1)`. Swift's implicit optional wrapping works in
+  assignments, returns, call arguments, array elements, and constructor arguments.
+  For `Int??`, `nil` and `.some(nil)` remain different values.
+- **Binding:** `if let` / `if var` expose the value inside the successful branch;
+  `guard let` / `guard var` expose it in the following code. Shorthand bindings
+  are supported. Comma-separated conditions run left to right and stop at the
+  first failure.
+- **Fallback:** `value ?? fallback` evaluates `value` once and evaluates
+  `fallback` only when `value` is `nil`. The fallback may itself be optional.
+- **Switching:** `.none`, `nil`, `.some(let value)`, payload wildcards, and
+  `default`, with one pattern per arm.
+- **Comparison:** `== nil` and `!= nil` test whether a value is present.
+  Comparing two optional values also requires supported equality for their
+  wrapped type.
 
-No non-nil precondition is added for optional handling. Payload access is emitted
-on the present branch, and Dafny checks it there. The translator does not try to
-prove presence itself, and does not assume it. A fallback's arithmetic safety
-obligations apply only when that fallback executes.
+Contracts support the same operations. Assertions can use variables bound by
+`if let` and `guard let` where they are in scope. Dafny checks value access and
+arithmetic safety on the branches where they execute; no extra non-nil
+precondition is added.
 
-For example, `value ?? 0` becomes the equivalent of
-`if value.Some? then value.value else 0`. An effectful supported operand is
-stored in a fresh temporary before testing it, so it is not called twice.
-
-Forced/implicit unwrapping, optional chaining, `while let`, optional pattern
-sugar such as `case value?`, `Optional(value)` initializers, and `map` / `flatMap`
-are not supported by this subset. These require their own translation, not a
-global assumption that optional values are present.
+Unsupported: forced or implicit unwrapping, optional chaining, `while let`,
+`case value?`, `Optional(value)` initializers, `map` / `flatMap`, and custom
+optional operators. Optional support uses Swift's standard-library type;
+user-defined generic types remain outside this subset.
 
 ### Integer model
 
