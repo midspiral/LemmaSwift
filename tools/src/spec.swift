@@ -61,15 +61,27 @@ func parseSpecification(_ text: String, resultName: String = "__lemma_result",
     infix operator ==>: LemmaImplies
     infix operator <==>: LemmaIff
     """))
-  let parsed = try foldSyntax(Parser.parse(source: normalized), operators: operators)
-  let expression = try specificationExpression(in: parsed)
+  let expression = try parseSpecificationText(normalized, operators: operators)
   let validator = SpecificationValidation()
   validator.walk(expression)
   if let reason = validator.reason { throw TranslationError(reason) }
   let rewriter = SpecificationRewriter(helperPrefix: helperPrefix)
   let rewritten = rewriter.rewrite(expression)
   if let error = rewriter.error { throw error }
-  return try specificationExpression(in: parseSwiftSyntax(rewritten.description))
+  return try parseSpecificationText(rewritten.description, operators: .standardOperators)
+}
+
+// A top-level `switch` is parsed as a statement even though Swift also permits
+// it as an expression after `return` or `=`. Parentheses force the same
+// expression context that generated specification helpers use.
+private func parseSpecificationText(_ text: String, operators: OperatorTable) throws -> ExprSyntax {
+  let parsed = try foldSyntax(Parser.parse(source: "(\(text))"), operators: operators)
+  let wrapped = try specificationExpression(in: parsed)
+  guard let tuple = wrapped.as(TupleExprSyntax.self), tuple.elements.count == 1,
+    let element = tuple.elements.first, element.label == nil else {
+    throw TranslationError("a specification must contain exactly one expression")
+  }
+  return element.expression
 }
 
 private final class SpecificationPrecedences: SyntaxRewriter {
@@ -203,7 +215,8 @@ final class SpecificationValidation: SyntaxVisitor {
   override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
     let name = node.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text
     let isQuantifier = name.flatMap { QuantifierKind(rawValue: $0) } != nil
-    if !isQuantifier, node.arguments.contains(where: { $0.label != nil }) {
+    let isEnumPattern = node.parent?.is(ExpressionPatternSyntax.self) == true
+    if !isQuantifier, !isEnumPattern, node.arguments.contains(where: { $0.label != nil }) {
       reason = "specification calls are positional; argument labels come from the Swift declaration"
     }
     return .visitChildren

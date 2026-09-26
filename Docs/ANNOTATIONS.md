@@ -94,13 +94,35 @@ Contract expressions are not Swift. They read close to it, with these difference
   in a specification
 - `Int.min`, `Int.max`, `UInt8.min`, and `UInt8.max` are typed constant expressions
 - `.length` and `.count` both mean size
-- calls, enum-case payloads, and struct construction are positional; argument labels are read
-  from the Swift declaration rather than written (a written label is refused with a diagnostic
-  naming this rule)
+- calls and struct/enum construction are positional; argument labels are read from the Swift
+  declaration rather than written (a written label is refused with a diagnostic naming this
+  rule). Enum patterns retain their Swift payload labels because those labels identify pattern slots
+- an exhaustive `switch` can be the complete specification expression. It tests cases and binds
+  associated values without exposing a payload outside the case that owns it; each arm contains
+  one expression and uses the supported statement-switch patterns
 - `condition ? thenValue : elseValue` selects one of two values; it binds tighter than `==>` and
   looser than `||`, and a trailing conditional folds to the right
 - comparisons do not chain
 - `&` and `<<` use the same fixed-width integer semantics as verified Swift expressions
+
+For example, this postcondition states both the selected case and the value of its payload:
+
+```swift
+enum Lookup { case found(Int); case missing }
+
+//@ ensures switch input { case .found(let value): \result == value; case .missing: \result == 0 }
+func value(_ input: Lookup) -> Int {
+  switch input {
+  case .found(let value): return value
+  case .missing: return 0
+  }
+}
+```
+
+The switch is the whole proof expression because Swift permits switch expressions only directly
+as a return, throw, or assignment source. Use multiple contract clauses when another independent
+fact is needed. `where`, grouped/nested/literal patterns, and non-exhaustive matches remain outside
+the specification subset.
 
 At generation time, a top-level `&&` in `requires`, `ensures`, or `invariant` is emitted as
 separate Dafny clauses in left-to-right order. A conjunction nested under implication,

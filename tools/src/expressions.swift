@@ -31,6 +31,11 @@ struct ExpressionTranslator {
       return try optionalChain(syntax, startingAt: chain)
     }
     if let construction = try enumConstruction(syntax) { return construction }
+    if syntax.is(SwitchExprSyntax.self) {
+      throw TranslationError(inSpecification
+        ? "A specification switch requires a contextual result type"
+        : "Switch expressions are currently supported only in specifications")
+    }
     let type = try compilerType(syntax)
     if let forced = syntax.as(ForceUnwrapExprSyntax.self) {
       let value = try expression(forced.expression)
@@ -160,6 +165,9 @@ struct ExpressionTranslator {
   }
 
   func expression(_ syntax: ExprSyntax, expected: VerificationType) throws -> VerificationExpression {
+    if inSpecification, let match = syntax.as(SwitchExprSyntax.self) {
+      return try specificationSwitchExpression(match, resultType: expected)
+    }
     let value = try expression(syntax)
     if value.type != expected, case .optional(let wrapped) = value.type,
       wrapped == expected, try allowsImplicitUnwrap(syntax) {

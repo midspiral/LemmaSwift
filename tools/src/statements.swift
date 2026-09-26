@@ -92,10 +92,42 @@ extension ExpressionTranslator {
 
   private func switchStatement(_ syntax: SwitchExprSyntax, resultType: VerificationType,
     implicitReturn: Bool) throws -> VerificationStatement {
+    let match = try switchMatch(syntax) { branch, arm in
+      try branch.statements(arm.statements, resultType: resultType, implicitReturn: implicitReturn)
+    }
+    if case .optional = match.input.type,
+      let present = match.cases.first(where: { $0.constructorID == "optional.some" }),
+      let absent = match.cases.first(where: { $0.constructorID == "optional.none" }) {
+      return .optionalMatch(VerificationOptionalMatch(input: match.input, binding: present.bindings[0],
+        present: present.body, absent: absent.body))
+    }
+    return .matched(match)
+  }
+
+  func specificationSwitchExpression(_ syntax: SwitchExprSyntax,
+    resultType: VerificationType) throws -> VerificationExpression {
+    let match = try switchMatch(syntax) { branch, arm in
+      guard arm.statements.count == 1, let item = arm.statements.first,
+        let value = item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression else {
+        throw TranslationError("A specification switch arm must contain exactly one expression")
+      }
+      return try branch.expression(value, expected: resultType)
+    }
+    if case .optional = match.input.type,
+      let present = match.cases.first(where: { $0.constructorID == "optional.some" }),
+      let absent = match.cases.first(where: { $0.constructorID == "optional.none" }) {
+      return .optionalMatch(VerificationOptionalMatch(input: match.input, binding: present.bindings[0],
+        present: present.body, absent: absent.body))
+    }
+    return .matched(match, resultType)
+  }
+
+  private func switchMatch<Body>(_ syntax: SwitchExprSyntax,
+    translate: (inout ExpressionTranslator, SwitchCaseSyntax) throws -> Body) throws -> VerificationMatch<Body> {
     let subject = try expression(syntax.subject)
     let constructors = try switchConstructors(for: subject.type)
     var covered = Set<String>()
-    var cases: [VerificationMatchCase] = []
+    var cases: [VerificationMatchCase<Body>] = []
     var sawDefault = false
     for item in syntax.cases {
       guard let arm = item.as(SwitchCaseSyntax.self), arm.attribute == nil, !sawDefault else {
@@ -105,7 +137,7 @@ extension ExpressionTranslator {
       branch.breakTargetsSwitch = true
       if arm.label.is(SwitchDefaultLabelSyntax.self) {
         sawDefault = true
-        let body = try branch.statements(arm.statements, resultType: resultType, implicitReturn: implicitReturn)
+        let body = try translate(&branch, arm)
         for constructor in constructors where !covered.contains(constructor.id) {
           cases.append(VerificationMatchCase(constructorID: constructor.id,
             bindings: constructor.fields.map { _ in nil }, body: body))
@@ -119,18 +151,12 @@ extension ExpressionTranslator {
       }
       let bindings = try branch.switchBindings(pattern.payloads, fields: pattern.constructor.fields)
       cases.append(VerificationMatchCase(constructorID: pattern.constructor.id, bindings: bindings,
-        body: try branch.statements(arm.statements, resultType: resultType, implicitReturn: implicitReturn)))
+        body: try translate(&branch, arm)))
     }
     guard covered == Set(constructors.map(\.id)) else {
       throw TranslationError("Enum switch must cover every case or provide a default")
     }
-    if case .optional = subject.type,
-      let present = cases.first(where: { $0.constructorID == "optional.some" }),
-      let absent = cases.first(where: { $0.constructorID == "optional.none" }) {
-      return .optionalMatch(VerificationOptionalMatch(input: subject, binding: present.bindings[0],
-        present: present.body, absent: absent.body))
-    }
-    return .matched(subject, cases)
+    return VerificationMatch(input: subject, cases: cases)
   }
 
   private func switchConstructors(for type: VerificationType) throws -> [VerificationConstructor] {
