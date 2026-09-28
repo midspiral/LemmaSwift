@@ -1,6 +1,8 @@
-// Basic record subset, including the reconstructed Talk Timer LS-001 case.
+// Basic record subset, including the reconstructed Talk Timer TT-001 case.
 // The original report's Verification/Repros/LapRecord.swift was unavailable.
 struct LapRecord {
+  let section: String
+  let tags: [String]
   let duration: Int
 }
 
@@ -11,6 +13,11 @@ struct TemplateEntry {
 
 struct History {
   let entries: [TemplateEntry]
+}
+
+struct Model {
+  let activeLap: LapRecord
+  let history: History
 }
 
 struct Pair {
@@ -44,9 +51,32 @@ func readDuration(_ lap: LapRecord) -> Int {
 
 //@ verify
 //@ pure
+//@ ensures \result.section == section
+//@ ensures \result.tags.count == tags.count
 //@ ensures \result.duration == duration
-func makeLap(_ duration: Int) -> LapRecord {
-  return LapRecord(duration: duration)
+func makeLap(_ section: String, _ tags: [String], _ duration: Int) -> LapRecord {
+  return LapRecord(section: section, tags: tags, duration: duration)
+}
+
+//@ verify
+//@ pure
+//@ ensures \result == (lap.section == label)
+func sectionMatches(_ lap: LapRecord, _ label: String) -> Bool {
+  lap.section == label
+}
+
+//@ verify
+//@ pure
+//@ ensures \result == lap.tags.contains(tag)
+func hasTag(_ lap: LapRecord, _ tag: String) -> Bool {
+  lap.tags.contains(tag)
+}
+
+//@ verify
+//@ ensures \result
+func knownLabelAndTag() -> Bool {
+  let lap = LapRecord(section: "focus", tags: ["work", "timer"], duration: 25)
+  return lap.section == "focus" && lap.tags.contains("timer")
 }
 
 //@ verify
@@ -61,8 +91,14 @@ func firstDuration(_ history: History) -> Int {
 //@ ensures \result.entries[0].lap.duration == duration
 //@ ensures \result.entries[0].selected == selected
 func makeHistory(_ duration: Int, _ selected: Bool) -> History {
-  let entry = TemplateEntry(lap: makeLap(duration), selected: selected)
+  let entry = TemplateEntry(lap: makeLap("focus", ["timer"], duration), selected: selected)
   return History(entries: [entry])
+}
+
+//@ verify
+//@ ensures \result == model.activeLap.duration
+func activeDuration(_ model: Model) -> Int {
+  model.activeLap.duration
 }
 
 //@ verify
@@ -85,7 +121,7 @@ func readFields() -> Int {
 //@ ensures \result.second == replacement
 func recordCopy(_ lap: LapRecord, _ replacement: Int) -> Pair {
   var copy = lap
-  copy = .init(duration: replacement)
+  copy = .init(section: lap.section, tags: lap.tags, duration: replacement)
   return Pair(second: copy.duration, first: lap.duration)
 }
 
@@ -94,9 +130,9 @@ func recordCopy(_ lap: LapRecord, _ replacement: Int) -> Pair {
 //@ ensures \result[0].duration == replacement
 //@ ensures \result[1].duration == original
 func replaceArrayElement(_ original: Int, _ replacement: Int) -> [LapRecord] {
-  let lap = LapRecord(duration: original)
+  let lap = LapRecord(section: "focus", tags: ["timer"], duration: original)
   var laps = [lap, lap]
-  laps[0] = LapRecord(duration: replacement)
+  laps[0] = LapRecord(section: "break", tags: [], duration: replacement)
   return laps
 }
 

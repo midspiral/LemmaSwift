@@ -43,21 +43,22 @@ support for calling it as a Swift method.
 | --- | --- |
 | `Bool` | Dafny `bool`. |
 | `Int` | Integer representation selected by the integer model below; the exercised Swift target is 64-bit. |
+| `String` | `SwiftText` under `textProfile = "asciiNoCR"`: ASCII without carriage return and with a bounded UTF-8 length. Compiler-bound `==`, `!=`, and `[String].contains` use the same explicit scalar equality. |
 | Unconstrained function type parameter `T` | Dafny type parameter. Values can be passed, stored, and returned; equality and arithmetic on `T` are not supported. |
 | `[T]` / `Array<T>` | Dafny sequence of a supported element type, including nested arrays. |
 | `T?` / `Swift.Optional<T>` | `Option<T> = None \| Some(value: T)` for a supported wrapped type, including nested optionals. |
 | Local, non-generic stored struct | Named Dafny value datatype, subject to the checks below. |
 | Local, non-generic enum | Dafny datatype with one constructor per case and one field per associated value; see limits below. |
 
-The source type mapper does **not** currently connect `String`, `Character`,
-`UInt8` or other integer widths, floating point, tuples, closures,
+The source type mapper does **not** currently connect `Character`, `UInt8` or
+other integer widths, floating point, tuples, closures,
 `Set`, `Dictionary`, classes, actors, or generic nominal types.
 Some have backend implementations or historical designs; they are not current
 source-to-proof support.
 
 ### Basic stored structs
 
-A struct used by a selected function can contain stored `Int`, `Bool`, other
+A struct used by a selected function can contain stored `Int`, `Bool`, `String`, other
 supported structs/enums, and arrays/optionals of these types. Nested type declarations and
 type-only files in a configured module are supported. Recursion through arrays
 or supported enums is allowed; Swift checks storage legality. See
@@ -75,7 +76,11 @@ The supported operations are:
 For example:
 
 ```swift
-struct LapRecord { let duration: Int }
+struct LapRecord {
+  let section: String
+  let tags: [String]
+  let duration: Int
+}
 
 //@ verify
 //@ ensures \result == lap.duration
@@ -305,9 +310,23 @@ Configured modules can choose either model in `lemmaswift.toml`.
   Executable division requires a nonzero divisor; checked mode also excludes
   the signed-minimum divided by `-1` overflow case.
 
-A configured `textProfile = "asciiNoCR"` does not enable Swift string
-translation. The complete-module renderer currently rejects other profiles;
-the type mapper rejects `String` even with `asciiNoCR`.
+### Strings
+
+`textProfile = "asciiNoCR"` enables Swift `String` through the source type
+mapper. A string can be a parameter, result, local, stored-record field, enum
+payload, or array element. Ordinary non-interpolated literals are decoded with
+SwiftSyntax and rejected if they contain non-ASCII scalars or carriage return.
+
+The admitted equality operations are compiler-bound Swift `==` and `!=`.
+`[String].contains(value)` is modeled as sequence membership using that same
+equality, rather than being lowered through an unrelated Dafny equality rule.
+This supports label matching and tag membership without converting strings to
+byte arrays. Every reachable string still carries the profile's ASCII/no-CR
+premise; LemmaSwift does not insert a runtime validation check.
+
+The complete-module renderer still rejects `utf8Bytes`, `unicodeNFC`, and
+`grapheme` while their frontend migration is pending. `Character`, string
+interpolation, and other String APIs are also outside the current source subset.
 
 ## Contracts and trust
 

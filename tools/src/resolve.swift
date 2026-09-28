@@ -31,12 +31,13 @@ func translateSource(_ source: String, moduleName: String) throws -> Translation
     try signature($0.element, owner: $0.offset, specifications: specifications, session: session, nominals: nominals)
   }
   let functions = try translateFunctions(raw: raw, specifications: specifications, session: session,
-    signatures: signatures, allSignatures: signatures, nominals: nominals)
+    signatures: signatures, allSignatures: signatures, nominals: nominals, textProfile: "asciiNoCR")
   return TranslationResult(functions: functions, datatypes: nominals.declarations, names: nominals.names)
 }
 
 func translateFunctions(raw: RawModule, specifications: SpecificationSource, session: CompilerSession,
-  signatures: [FunctionSignature], allSignatures: [FunctionSignature], nominals: NominalModels) throws -> [VerificationFunction] {
+  signatures: [FunctionSignature], allSignatures: [FunctionSignature], nominals: NominalModels,
+  textProfile: String) throws -> [VerificationFunction] {
   let ids = Set(allSignatures.map(\.id))
   let tree = try parseSwiftSyntax(specifications.source)
   let collector = FunctionSyntaxCollector()
@@ -52,6 +53,7 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
     let generics = Set(function.generics)
     let variables = Dictionary(uniqueKeysWithValues: function.parameters.map { ($0.id, $0.type) })
     var translator = ExpressionTranslator(session: session, generics: generics, functions: ids, variables: variables, nominals: nominals)
+    translator.textProfile = textProfile
     let proof = ProofContext(source: specifications, owner: index, function: function, declarations: functionDeclarations)
     translator.proofs = proof
     translator.quantifiers = quantifiers
@@ -159,10 +161,12 @@ func translateModule(sources: [TranslationInput], moduleName: String,
   for index in inputs.indices {
     guard let session = sessions[index], let own = signatures[index] else { continue }
     functions[index] = try translateFunctions(raw: raw[index], specifications: specifications[index],
-      session: session, signatures: own, allSignatures: allSignatures, nominals: nominals)
+      session: session, signatures: own, allSignatures: allSignatures, nominals: nominals,
+      textProfile: textProfile)
   }
   var options = DafnyOptions()
   options.integerModel = integer
+  options.textProfile = textProfile
   options.includeSupport = false
   options.functions = inputs.indices.flatMap { functions[$0] ?? [] }
   options.datatypes = nominals.declarations

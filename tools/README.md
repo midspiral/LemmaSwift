@@ -137,7 +137,11 @@ datatype backend. This is a small subset, not general Swift struct support:
   `record.field = value`, mutating methods, and property-path updates are not.
 
 ```swift
-struct LapRecord { let duration: Int }
+struct LapRecord {
+  let section: String
+  let tags: [String]
+  let duration: Int
+}
 
 //@ verify
 //@ ensures \result == lap.duration
@@ -146,9 +150,10 @@ func readDuration(_ lap: LapRecord) -> Int {
 }
 ```
 
-This becomes a Dafny value datatype with a `duration: SwiftInt` field under the
-checked integer model. Swift storage is not flattened into separate arrays or
-replaced by a trusted function. Field types retain their integer/array bounds;
+This becomes a Dafny value datatype with `section: SwiftText`,
+`tags: SwiftArray<SwiftText>`, and `duration: SwiftInt` fields under the checked
+integer model. Swift storage is not flattened into separate arrays or replaced
+by a trusted function. Field types retain their text/integer/array domains;
 domain-specific invariants still need explicit contracts.
 
 Computed-property access, property observers/wrappers, lazy storage, defaulted or
@@ -200,17 +205,20 @@ see [recursive value types](../Docs/SUBSET.md#recursive-value-types) for limits.
 
 The current acceptance boundary is documented in
 [SUBSET.md](../Docs/SUBSET.md). The connected frontend supports selected
-functions, unconstrained generic parameters, Int/Bool/arrays, the optional,
+functions, unconstrained generic parameters, Int/Bool/String/arrays, the optional,
 stored struct and enum subsets above, arithmetic including
 division/remainder, conditional expressions, local mutation, Boolean/optional guards,
 while loops, and the supported specification dialect. Generic constraints and
 reference-type semantics remain unsupported.
 
-Set/dictionary and text backend support is not yet connected to
-the corresponding Swift source forms. In particular, neither Swift `String` nor
-`Character` is supported by the current type mapper, even with `asciiNoCR` in
-the configuration. An IR case, text-profile setting, or component test does
-**not** establish a complete source-to-proof path.
+Swift `String` is connected through the real frontend under the currently
+admitted `asciiNoCR` profile. Strings can cross function boundaries and appear
+in stored-record fields, enum payloads, and arrays. Compiler-bound `==`/`!=`
+and `[String].contains` use the profile's explicit equality model; literals are
+decoded by SwiftSyntax and checked against the profile. `Character`, other
+String operations, and the other configured text profiles remain frontend
+work. Set/dictionary backend support is likewise not yet connected to Swift
+source forms.
 
 Configured workspaces collect complete modules and preserve authored proof
 additions. Old generated proof layouts may require an explicit port; a merge

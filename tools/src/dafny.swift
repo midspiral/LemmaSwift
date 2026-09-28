@@ -188,7 +188,7 @@ private let dafnyKeywords: Set<String> = [
   "IntToString", "BoolToString", "Flatten", "FlattenLengthBound", "IsCluster", "Clusters",
   "GraphemeCount", "HasPrefix", "HasSuffix", "ClustersOfPrefix", "ClustersOfSuffix", "MinInt",
   "PrefixClusters", "DropFirstClusters", "DropLastClusters", "FirstCluster", "LastCluster",
-  "ContainsIn", "ContainsInIff", "ContainsCluster",
+  "ContainsIn", "ContainsInIff", "ContainsCluster", "TextSequenceContains",
 ]
 
 func dafnySourceName(_ source: String) -> String {

@@ -56,6 +56,7 @@ verified structs
 verified enums
 verified recursive-nominals
 verified optionals
+verified string-frontend
 
 rejected bad-postcondition postcondition
 rejected overflow assertion
@@ -65,7 +66,6 @@ rejected ignored-value "Unsupported expression statement"
 rejected invalid-spec "invalid Swift syntax"
 rejected orphan-spec "orphan specification"
 rejected body-postcondition-failure postcondition
-rejected string-frontend-unsupported "No verification model for type 'String'"
 rejected naming-collision postcondition
 rejected struct-false-contract postcondition
 rejected enum-false-contract postcondition
@@ -124,4 +124,4 @@ for action in gen check; do
 done
 cmp -s "$tools_dir/fixtures/contracts.swift" "$test_dir/existing.dfy" || fail "proof additions were lost"
 
-echo "Verification fixtures passed: 17 positive, 21 negative, reproducible emission and proof-file preservation."
+echo "Verification fixtures passed: 18 positive, 20 negative, reproducible emission and proof-file preservation."

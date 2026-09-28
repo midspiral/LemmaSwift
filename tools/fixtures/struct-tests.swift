@@ -4,10 +4,15 @@ import Foundation
   static func main() throws {
     // Also execute the positive fixture as ordinary Swift, with annotations
     // ignored by the compiler, to check concrete record/copy behavior.
-    let lap = makeLap(7)
+    let lap = makeLap("focus", ["work", "timer"], 7)
     precondition(readDuration(lap) == 7)
+    precondition(sectionMatches(lap, "focus") && !sectionMatches(lap, "break"))
+    precondition(hasTag(lap, "timer") && !hasTag(lap, "rest"))
+    precondition(knownLabelAndTag())
     let history = makeHistory(7, true)
     precondition(firstDuration(history) == 7 && history.entries[0].selected)
+    let model = Model(activeLap: lap, history: history)
+    precondition(activeDuration(model) == 7)
     let pair = makePair(1, 2)
     precondition(pair.first == 1 && pair.second == 2)
     let copy = recordCopy(lap, 99)
@@ -102,6 +107,10 @@ import Foundation
         //@ verify
         func equal(_ a: [Record], _ b: [Record]) -> Bool { a == b }
         """),
+      ("out-of-profile string literal", "asciiNoCR rejects", """
+        //@ verify
+        func label() -> String { "café" }
+        """),
       ("field mutation", "Mutation requires a local variable", """
         struct Record { var value: Int }
         //@ verify
@@ -175,22 +184,28 @@ import Foundation
     // file boundaries; nested names must not collapse to their short spelling.
     let sources = [
       TranslationInput(path: "Domain.swift", source: """
-        struct Record { let value: Int }
+        struct Record { let label: String; let tags: [String]; let value: Int }
         struct History { let records: [Record] }
         enum Namespace { struct Record { let value: Bool } }
         """),
       TranslationInput(path: "Factory.swift", source: #"""
         //@ verify
         //@ pure
+        //@ ensures \result.label == label
+        //@ ensures \result.tags.contains("timer")
         //@ ensures \result.value == n
-        func makeRecord(_ n: Int) -> Record { .init(value: n) }
+        func makeRecord(_ label: String, _ n: Int) -> Record {
+          .init(label: label, tags: ["timer"], value: n)
+        }
         """#),
       TranslationInput(path: "Use.swift", source: #"""
         //@ verify
         //@ ensures \result.records.count == 1
+        //@ ensures \result.records[0].label == label
+        //@ ensures \result.records[0].tags.contains("timer")
         //@ ensures \result.records[0].value == n
-        func makeHistory(_ n: Int) -> History {
-          History(records: [makeRecord(n)])
+        func makeHistory(_ label: String, _ n: Int) -> History {
+          History(records: [makeRecord(label, n)])
         }
         //@ verify
         //@ ensures \result == flag

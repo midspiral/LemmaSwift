@@ -42,7 +42,7 @@ enum TextProfile: String, CaseIterable {
     let universal: Set<String> = ["text.utf8Count", "text.scalarCount", "text.isEmpty", "text.concat",
       "text.describeInt", "text.describeBool"]
     if universal.contains(operation) { return }
-    if operation == "text.equal", self != .utf8Bytes { return }
+    if ["text.equal", "text.sequenceContains"].contains(operation), self != .utf8Bytes { return }
     if ["text.count", "text.hasPrefix", "text.hasSuffix"].contains(operation),
       self == .asciiNoCR || self == .grapheme { return }
     if ["text.first", "text.last", "text.characters", "text.fromCharacter", "text.prefix",
@@ -87,7 +87,7 @@ func dafnyTextOperation(_ operation: String, _ arguments: [String], profile: Str
   guard operation.hasPrefix("text.") else { return nil }
   let model = try TextProfile(validating: profile)
   try model.require(operation)
-  let binary: Set<String> = ["text.concat", "text.equal", "text.hasPrefix", "text.hasSuffix",
+  let binary: Set<String> = ["text.concat", "text.equal", "text.sequenceContains", "text.hasPrefix", "text.hasSuffix",
     "text.prefix", "text.dropFirst", "text.dropLast", "text.containsCharacter"]
   guard arguments.count == (binary.contains(operation) ? 2 : 1), let value = arguments.first else {
     throw TranslationError("invalid text operation arity: \(operation)")
@@ -101,6 +101,7 @@ func dafnyTextOperation(_ operation: String, _ arguments: [String], profile: Str
   case "text.concat": return "ConcatString(\(value), \(other))"
   case "text.equal":
     return model.normalizes ? "(NFC(\(value)) == NFC(\(other)))" : "(\(value) == \(other))"
+  case "text.sequenceContains": return "TextSequenceContains(\(value), \(other))"
   case "text.hasPrefix":
     return model == .grapheme ? "HasPrefix(\(value), \(other))"
       : "(|\(other)| <= |\(value)| && \(value)[..|\(other)|] == \(other))"
@@ -163,6 +164,11 @@ func dafnyTextSupport(profile: String, literals: [String]) throws -> String {
   output += model == .grapheme
     ? "type SwiftCharacter = s: SwiftText | IsCluster(s) witness \"a\"\n"
     : "type SwiftCharacter = SwiftText // Character source types are rejected outside grapheme.\n"
+  output += "\npredicate TextSequenceContains(values: seq<SwiftText>, target: SwiftText)\n{\n"
+  output += model.normalizes
+    ? "  exists i: int :: 0 <= i < |values| && NFC(values[i]) == NFC(target)\n"
+    : "  target in values\n"
+  output += "}\n"
   output += "\n" + DafnyDescriptionPrelude.integer + DafnyDescriptionPrelude.boolean
   return output
 }

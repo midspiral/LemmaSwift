@@ -59,6 +59,7 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
   switch name {
   case "Int": return .int
   case "Bool": return .bool
+  case "String": return .text
   default:
     throw TranslationError("No verification model for type '\(name)'")
   }
