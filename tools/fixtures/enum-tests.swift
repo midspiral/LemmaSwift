@@ -12,12 +12,14 @@ import Foundation
       precondition(payloadShadowing(.setTime(time)) == 99)
       precondition(mutablePayload(.setTime(time)) == 7)
       precondition(payloadOrder(time, 99) == 99 && payloadOrder(99, time) == time)
+      precondition(projectedSecond(.pair(first: 99, second: time)) == time)
+      precondition(projectedTime(.setTime(time)) == time)
       precondition(qualifiedCase(time) == time)
     }
-    precondition(nonnegativeTime(resetTimer()) == 0)
+    precondition(nonnegativeTime(resetTimer()) == 0 && projectedTime(.reset) == 0)
     let selected = selectSection("focus")
     precondition(labelMatches(selected, "focus") && !labelMatches(selected, "break"))
-    precondition(nonnegativeTime(selected) == 0)
+    precondition(nonnegativeTime(selected) == 0 && projectedTime(selected) == 0)
     precondition(payloadShadowing(.reset) == 99 && mutablePayload(.reset) == 7)
     for flag in [false, true] {
       precondition(sameCaseNames(flag) == flag && switchExpression(flag) == flag)
@@ -206,6 +208,31 @@ import Foundation
           switch e { case .value(let n): return n; case .end: return 0 }
         }
         """#),
+      ("contract where pattern", "without where clauses", #"""
+        enum E { case value(Int); case end }
+        //@ verify
+        //@ ensures switch e { case .value(let n) where n > 0: true; default: false }
+        func f(_ e: E) -> Bool { true }
+        """#),
+      ("contract grouped patterns", "one case pattern per arm", #"""
+        enum E { case a, b }
+        //@ verify
+        //@ ensures switch e { case .a, .b: \result }
+        func f(_ e: E) -> Bool { true }
+        """#),
+      ("contract integer switch", "Only switches over modeled enums", #"""
+        //@ verify
+        //@ ensures switch n { case 0: \result; default: !\result }
+        func f(_ n: Int) -> Bool { n == 0 }
+        """#),
+      ("executable switch expression", "only in specifications", """
+        enum E { case a, b }
+        //@ verify
+        func f(_ e: E) -> Bool {
+          let value = switch e { case .a: true; case .b: false }
+          return value
+        }
+        """),
     ]
     for test in refusals {
       do {
@@ -308,6 +335,7 @@ import Foundation
         }
         //@ verify
         //@ ensures read(\result) == n
+        //@ ensures switch \result { case .pair(let record, let flag): flag && record.n == n; default: false }
         func make(_ n: Int) -> Action { .pair(Record(n: n), true) }
         """#),
     ]

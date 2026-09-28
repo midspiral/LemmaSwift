@@ -69,6 +69,7 @@ rejected body-postcondition-failure postcondition
 rejected naming-collision postcondition
 rejected struct-false-contract postcondition
 rejected enum-false-contract postcondition
+rejected enum-contract-false postcondition
 rejected recursive-no-base "no instances of datatype"
 rejected recursive-nondecreasing "cannot prove termination"
 rejected recursive-false-contract postcondition
@@ -124,4 +125,4 @@ for action in gen check; do
 done
 cmp -s "$tools_dir/fixtures/contracts.swift" "$test_dir/existing.dfy" || fail "proof additions were lost"
 
-echo "Verification fixtures passed: 18 positive, 20 negative, reproducible emission and proof-file preservation."
+echo "Verification fixtures passed: 18 positive, 21 negative, reproducible emission and proof-file preservation."

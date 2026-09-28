@@ -105,6 +105,7 @@ func makeTimerEvent(_ time: Int) -> Event { .timer(.setTime(time)) }
 
 //@ verify
 //@ pure
+//@ ensures switch event { case .history: \result; default: !\result }
 func isHistory(_ event: Event) -> Bool {
   switch event {
   case .history: return true
@@ -225,6 +226,27 @@ func payloadOrder(_ first: Int, _ second: Int) -> Int {
   case .pair(let a, let b):
     //@ assert a == first
     return b
+  }
+}
+
+//@ verify
+//@ pure
+//@ ensures switch action { case .pair(first: _, second: let second): \result == second }
+func projectedSecond(_ action: PairAction) -> Int {
+  switch action {
+  case .pair(first: _, second: let second): return second
+  }
+}
+
+//@ verify
+//@ pure
+//@ ensures switch action { case .setTime(let time): \result == time; case .selectSection: \result == 0; case .reset: \result == 0 }
+func projectedTime(_ action: TimerAction) -> Int {
+  //@ assert switch action { case .setTime(let time): time == time; case .selectSection: true; case .reset: true }
+  switch action {
+  case .setTime(let time): return time
+  case .selectSection: return 0
+  case .reset: return 0
   }
 }
 

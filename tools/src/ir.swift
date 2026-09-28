@@ -48,6 +48,19 @@ struct VerificationOptionalMatch<Body> {
   let absent: Body
 }
 
+// Enum statements and specification expressions use the same exhaustive match
+// shape. Each binding is scoped to its constructor arm; nil ignores that slot.
+struct VerificationMatch<Body> {
+  let input: VerificationExpression
+  let cases: [VerificationMatchCase<Body>]
+}
+
+struct VerificationMatchCase<Body> {
+  let constructorID: String
+  let bindings: [VerificationParameter?]
+  let body: Body
+}
+
 struct VerificationFunction {
   let id: String
   let sourceName: String
@@ -77,13 +90,13 @@ indirect enum VerificationExpression {
   case array([VerificationExpression], VerificationType)
   case conditional(VerificationExpression, VerificationExpression, VerificationExpression, VerificationType)
   case optionalMatch(VerificationOptionalMatch<VerificationExpression>)
+  case matched(VerificationMatch<VerificationExpression>, VerificationType)
   case quantified(QuantifierKind, [VerificationParameter], VerificationExpression)
   case slice(VerificationExpression, VerificationExpression?, VerificationExpression?, VerificationType)
   // Arguments stay in source evaluation order. fieldOrder maps each datatype
   // field to its argument position for supported reordered memberwise inits.
   case construct(String, [VerificationExpression], VerificationType, fieldOrder: [Int]? = nil)
   case project(VerificationExpression, String, VerificationType)
-  case caseTest(VerificationExpression, String)
   case builtin(String, [VerificationExpression], VerificationType)
 
   var type: VerificationType {
@@ -91,20 +104,14 @@ indirect enum VerificationExpression {
     case .variable(_, let type), .unary(_, _, let type), .binary(_, _, _, let type),
       .call(_, _, let type), .index(_, _, let type), .array(_, let type),
       .conditional(_, _, _, let type), .slice(_, _, _, let type), .typedInteger(_, let type),
-      .construct(_, _, let type, _), .project(_, _, let type), .builtin(_, _, let type): type
+      .construct(_, _, let type, _), .project(_, _, let type), .builtin(_, _, let type),
+      .matched(_, let type): type
     case .integer, .count: .int
     case .optionalMatch(let match): match.present.type
-    case .boolean, .quantified, .caseTest: .bool
+    case .boolean, .quantified: .bool
     case .text: .text
     }
   }
-}
-
-struct VerificationMatchCase {
-  let constructorID: String
-  // One slot per associated value; nil means the payload is ignored.
-  let bindings: [VerificationParameter?]
-  let body: [VerificationStatement]
 }
 
 indirect enum VerificationStatement {
@@ -113,7 +120,7 @@ indirect enum VerificationStatement {
   case update(String, VerificationExpression, VerificationExpression)
   case remove(String, VerificationExpression)
   case branch(VerificationExpression, [VerificationStatement], [VerificationStatement])
-  case matched(VerificationExpression, [VerificationMatchCase])
+  case matched(VerificationMatch<[VerificationStatement]>)
   case optionalMatch(VerificationOptionalMatch<[VerificationStatement]>)
   case returned(VerificationExpression)
   case append(String, VerificationExpression)

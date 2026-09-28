@@ -1,7 +1,7 @@
 # The verified subset
 
 This page describes the current source-to-Dafny path in `tools/`, reviewed on
-2026-09-20. It is an implementation status document, not a list of migration
+2026-09-21. It is an implementation status document, not a list of migration
 targets. A feature is not supported merely because the annotation reader,
 nominal catalog, verification IR, or Dafny backend recognizes it.
 
@@ -161,12 +161,17 @@ Supported operations and boundaries:
   logical match expressions and prove them against the executable match body.
   A sole switch can supply an implicit function result. General switch
   expressions inside initializers, arguments, or `return` are not connected.
+- Use an exhaustive `switch` as the complete expression of a contract, assertion,
+  assumption, or invariant. Its arms can test cases and bind associated values,
+  so payload facts stay guarded by the constructor that owns the payload. Each
+  arm contains one expression; the statement-switch pattern limits above also
+  apply to specification switches.
 
 Raw-value, empty, and generic enums are rejected, as are
 defaulted payloads and payload types outside the subset. Enum equality remains
 unsupported, including synthesized `Equatable` and arrays containing enums.
 `where` clauses, grouped or nested patterns, literal/expression patterns,
-`@unknown default`, `if case`/`guard case`, `fallthrough`, and switch-targeted
+`@unknown default`, executable `if case`/`guard case`, `fallthrough`, and switch-targeted
 `break` are not supported. A loop inside an arm may still use loop `break`;
 `continue` in a switch inside a loop retains its loop target.
 
@@ -231,7 +236,7 @@ an ungrounded datatype, a non-decreasing recursive function, and a false contrac
 | Selected free-function calls | Compiler-bound targets, including the generic calls described above. |
 | Array literals, `.count`, integer subscripts | Bounds are proof obligations, not assumed valid. |
 | Stored-record construction and field reads | Only the basic struct subset above. |
-| Enum construction and `switch` | The enum subset above and optional `.none` / `.some(binding)` cases; no general pattern matching. |
+| Enum construction and `switch` | Statement switches use the enum subset above and optional `.none` / `.some(binding)` cases. Proof expressions can use a complete exhaustive switch for case tests and guarded payload access; no general pattern matching. |
 | Initialized single `let` / `var` bindings and local reassignment | Optional `var` declarations can use Swift's default `nil`; other uninitialized locals and tuple destructuring are unsupported. |
 | `return` and supported implicit returns | The returned value must match the function's modeled result type. |
 | `if`, `else if`, `else`, `guard` | Boolean conditions and named optional `let` / `var` bindings, including shorthand and comma-separated conditions. |
@@ -344,6 +349,9 @@ Supported proof expressions include:
   domain, or explicit `i: int` / `i: nat` binders;
 - the supported arithmetic, Boolean, array, and stored-field expressions above;
 - `.length` rewritten to `.count` in the specification dialect.
+- an exhaustive enum or optional `switch` as the complete proof expression,
+  with one expression per arm. Associated-value bindings are visible only in
+  their arm and lower to a Dafny match rather than an unchecked destructor.
 
 Contracts can call selected `//@ pure` free functions using positional
 arguments, such as `predicate(value)`. The corresponding Swift parameters must

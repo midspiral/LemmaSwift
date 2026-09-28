@@ -95,8 +95,8 @@ struct DafnyContext {
       switch statement {
       case .bind(let id, _, _), .refinedBind(let id, _, _): bind(id)
       case .branch(_, let yes, let no): bind(yes); bind(no)
-      case .matched(_, let cases):
-        for arm in cases {
+      case .matched(let match):
+        for arm in match.cases {
           for binding in arm.bindings.compactMap({ $0 }) { bind(binding.id) }
           bind(arm.body)
         }
@@ -277,6 +277,19 @@ extension DafnyContext {
       let absent = try scope.expression(match.absent, execution: execution)
       if let binding = match.binding { scope.substitutions[binding.id] = value + ".value" }
       return "(var \(value) := \(input); if \(value).Some? then \(try scope.expression(match.present, execution: execution)) else \(absent))"
+    case .matched(let match, _):
+      var arms: [String] = []
+      for arm in match.cases {
+        var branch = self
+        let bindings = arm.bindings.map { binding in
+          let name = branch.fresh()
+          if let binding { branch.substitutions[binding.id] = name }
+          return name
+        }
+        let body = try branch.expression(arm.body, execution: execution)
+        arms.append("case \(constructor(arm.constructorID))(\(bindings.joined(separator: ", "))) => \(body)")
+      }
+      return "(match \(try self.expression(match.input, execution: execution)) { \(arms.joined(separator: " ")) })"
     case .quantified(let kind, let parameters, let body):
       var scope = self
       // Compiler binder identities include the temporary checking file. Alpha-
@@ -298,8 +311,6 @@ extension DafnyContext {
       return "\(constructor(id))(\(ordered.joined(separator: ", ")))"
     case .project(let base, let id, _):
       return "(\(try self.expression(base, execution: execution))).\(variable(id))"
-    case .caseTest(let base, let id):
-      return "(\(try self.expression(base, execution: execution))).\(constructor(id))?"
     case .builtin(let operation, let arguments, let type):
       return try builtin(operation, arguments: arguments.map { try self.expression($0, execution: execution) }, type: type,
         execution: execution)
@@ -368,9 +379,9 @@ func derivedLogicalBody(_ body: [VerificationStatement], context: DafnyContext) 
     guard let positive = try derivedLogicalBody(yes + rest, context: scope),
       let negative = try derivedLogicalBody(no + rest, context: scope) else { return nil }
     return "(if \(try scope.expression(condition)) then \(positive) else \(negative))"
-  case .matched(let subject, let cases):
+  case .matched(let match):
     var arms: [String] = []
-    for arm in cases {
+    for arm in match.cases {
       var branch = scope
       let bindings = arm.bindings.map { binding in
         let name = branch.fresh()
@@ -380,7 +391,7 @@ func derivedLogicalBody(_ body: [VerificationStatement], context: DafnyContext) 
       guard let value = try derivedLogicalBody(arm.body + rest, context: branch) else { return nil }
       arms.append("case \(scope.constructor(arm.constructorID))(\(bindings.joined(separator: ", "))) => \(value)")
     }
-    return "(match \(try scope.expression(subject)) { \(arms.joined(separator: " ")) })"
+    return "(match \(try scope.expression(match.input)) { \(arms.joined(separator: " ")) })"
   case .optionalMatch(let match):
     let value = scope.fresh()
     let input = try scope.expression(match.input)

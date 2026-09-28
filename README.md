@@ -149,7 +149,9 @@ declaration boundary. The broader roadmap is in
 Enums whose cases carry verified associated-value types are verified as Dafny datatypes, and
 exhaustive Swift `switch` statements are verified as Dafny matches. Contextual and qualified case
 construction, immutable payload bindings, payload-free grouped cases, ignored payloads, and
-`default` are supported. Payload-free raw enums backed by `Int`, `UInt8`, or (under a text profile
+`default` are supported. An exhaustive switch can also be the complete proof expression, providing
+case tests and constructor-guarded associated-value bindings in contracts. Payload-free raw enums
+backed by `Int`, `UInt8`, or (under a text profile
 that models `==`) `String` additionally support explicit and inferred case values, `.rawValue`,
 and the synthesized failable `Enum(rawValue:)` initializer. Other raw types, generic and indirect
 enums, and advanced patterns remain explicit source-located refusals.
