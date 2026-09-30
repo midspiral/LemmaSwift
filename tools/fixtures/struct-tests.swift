@@ -111,6 +111,30 @@ import Foundation
         //@ verify
         func label() -> String { "café" }
         """),
+      ("custom String equality", "Operator is not a supported Swift standard-library operation", #"""
+        extension String {
+          static func == (left: String, right: String) -> Bool { false }
+        }
+        //@ verify
+        //@ ensures \result == true
+        func equal() -> Bool { "a" == "a" }
+        """#),
+      ("custom String inequality", "Operator is not a supported Swift standard-library operation", #"""
+        extension String {
+          static func != (left: String, right: String) -> Bool { false }
+        }
+        //@ verify
+        //@ ensures \result == true
+        func differ() -> Bool { "a" != "b" }
+        """#),
+      ("custom String equality in contract", "Operator is not a supported Swift standard-library operation", """
+        extension String {
+          static func == (left: String, right: String) -> Bool { false }
+        }
+        //@ verify
+        //@ ensures "a" == "a"
+        func constant() -> Bool { true }
+        """),
       ("field mutation", "Mutation requires a local variable", """
         struct Record { var value: Int }
         //@ verify
@@ -139,6 +163,34 @@ import Foundation
         continue
       }
       throw TranslationError("\(test.name): unsupported record operation was accepted")
+    }
+
+    // Unselected files can supply overloads too. Use the compiler-selected
+    // declaration's module, not the file containing the verified function.
+    for spelling in ["==", "!="] {
+      let right = spelling == "==" ? "a" : "b"
+      let sources = [
+        TranslationInput(path: "StringOperators.swift", source: """
+          extension String {
+            static func \(spelling) (left: String, right: String) -> Bool { false }
+          }
+          """),
+        TranslationInput(path: "Use.swift", source: """
+          //@ verify
+          //@ ensures \\result == true
+          func customComparison() -> Bool { "a" \(spelling) "\(right)" }
+          """),
+      ]
+      do {
+        _ = try translateModule(sources: sources, moduleName: "StringOperatorRefusal",
+          integerModel: "swiftChecked", textProfile: "asciiNoCR")
+      } catch let error as TranslationError {
+        guard error.description.contains("Operator is not a supported Swift standard-library operation") else {
+          throw error
+        }
+        continue
+      }
+      throw TranslationError("Custom String \(spelling) across files was accepted")
     }
 
     // The canonical datatype orders fields as first/second, while Swift must
@@ -239,6 +291,6 @@ import Foundation
     } catch let error as TranslationError {
       guard error.description.contains("multiple local identities") else { throw error }
     }
-    print("Struct integration checks passed: Swift runtime cases, \(refusals.count) refusal cases, ordered construction and cross-file module proofs, deterministic emission, and ambiguous-identity rejection.")
+    print("Struct integration checks passed: Swift runtime cases, \(refusals.count) refusal cases, 2 cross-file String operator refusals, ordered construction and cross-file module proofs, deterministic emission, and ambiguous-identity rejection.")
   }
 }

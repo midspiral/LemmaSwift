@@ -489,7 +489,10 @@ struct ExpressionTranslator {
 
   private func requireSwiftOperator(_ token: TokenSyntax) throws {
     let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
-    guard binding.usr.hasPrefix("s:S") || binding.usr.hasPrefix("s:s") else {
+    // Extensions of Swift types also have s:S USRs; the declaring module
+    // distinguishes an application operator from the standard-library one.
+    guard binding.moduleName == "Swift",
+      binding.usr.hasPrefix("s:S") || binding.usr.hasPrefix("s:s") else {
       throw TranslationError("Operator is not a supported Swift standard-library operation")
     }
   }

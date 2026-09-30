@@ -24,6 +24,13 @@ func stringLabelMatches(_ record: StringRecord, _ candidate: String) -> Bool {
 
 //@ verify
 //@ pure
+//@ ensures \result == !(left == right)
+func stringLabelsDiffer(_ left: String, _ right: String) -> Bool {
+  left != right
+}
+
+//@ verify
+//@ pure
 //@ ensures \result == record.tags.contains(candidate)
 func stringTagMembership(_ record: StringRecord, _ candidate: String) -> Bool {
   record.tags.contains(candidate)
