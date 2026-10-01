@@ -4,10 +4,15 @@ import Foundation
   static func main() throws {
     // Also execute the positive fixture as ordinary Swift, with annotations
     // ignored by the compiler, to check concrete record/copy behavior.
-    let lap = makeLap(7)
+    let lap = makeLap("focus", ["work", "timer"], 7)
     precondition(readDuration(lap) == 7)
+    precondition(sectionMatches(lap, "focus") && !sectionMatches(lap, "break"))
+    precondition(hasTag(lap, "timer") && !hasTag(lap, "rest"))
+    precondition(knownLabelAndTag())
     let history = makeHistory(7, true)
     precondition(firstDuration(history) == 7 && history.entries[0].selected)
+    let model = Model(activeLap: lap, history: history)
+    precondition(activeDuration(model) == 7)
     let pair = makePair(1, 2)
     precondition(pair.first == 1 && pair.second == 2)
     let copy = recordCopy(lap, 99)
@@ -102,6 +107,34 @@ import Foundation
         //@ verify
         func equal(_ a: [Record], _ b: [Record]) -> Bool { a == b }
         """),
+      ("out-of-profile string literal", "asciiNoCR rejects", """
+        //@ verify
+        func label() -> String { "café" }
+        """),
+      ("custom String equality", "Operator is not a supported Swift standard-library operation", #"""
+        extension String {
+          static func == (left: String, right: String) -> Bool { false }
+        }
+        //@ verify
+        //@ ensures \result == true
+        func equal() -> Bool { "a" == "a" }
+        """#),
+      ("custom String inequality", "Operator is not a supported Swift standard-library operation", #"""
+        extension String {
+          static func != (left: String, right: String) -> Bool { false }
+        }
+        //@ verify
+        //@ ensures \result == true
+        func differ() -> Bool { "a" != "b" }
+        """#),
+      ("custom String equality in contract", "Operator is not a supported Swift standard-library operation", """
+        extension String {
+          static func == (left: String, right: String) -> Bool { false }
+        }
+        //@ verify
+        //@ ensures "a" == "a"
+        func constant() -> Bool { true }
+        """),
       ("field mutation", "Mutation requires a local variable", """
         struct Record { var value: Int }
         //@ verify
@@ -130,6 +163,34 @@ import Foundation
         continue
       }
       throw TranslationError("\(test.name): unsupported record operation was accepted")
+    }
+
+    // Unselected files can supply overloads too. Use the compiler-selected
+    // declaration's module, not the file containing the verified function.
+    for spelling in ["==", "!="] {
+      let right = spelling == "==" ? "a" : "b"
+      let sources = [
+        TranslationInput(path: "StringOperators.swift", source: """
+          extension String {
+            static func \(spelling) (left: String, right: String) -> Bool { false }
+          }
+          """),
+        TranslationInput(path: "Use.swift", source: """
+          //@ verify
+          //@ ensures \\result == true
+          func customComparison() -> Bool { "a" \(spelling) "\(right)" }
+          """),
+      ]
+      do {
+        _ = try translateModule(sources: sources, moduleName: "StringOperatorRefusal",
+          integerModel: "swiftChecked", textProfile: "asciiNoCR")
+      } catch let error as TranslationError {
+        guard error.description.contains("Operator is not a supported Swift standard-library operation") else {
+          throw error
+        }
+        continue
+      }
+      throw TranslationError("Custom String \(spelling) across files was accepted")
     }
 
     // The canonical datatype orders fields as first/second, while Swift must
@@ -175,22 +236,28 @@ import Foundation
     // file boundaries; nested names must not collapse to their short spelling.
     let sources = [
       TranslationInput(path: "Domain.swift", source: """
-        struct Record { let value: Int }
+        struct Record { let label: String; let tags: [String]; let value: Int }
         struct History { let records: [Record] }
         enum Namespace { struct Record { let value: Bool } }
         """),
       TranslationInput(path: "Factory.swift", source: #"""
         //@ verify
         //@ pure
+        //@ ensures \result.label == label
+        //@ ensures \result.tags.contains("timer")
         //@ ensures \result.value == n
-        func makeRecord(_ n: Int) -> Record { .init(value: n) }
+        func makeRecord(_ label: String, _ n: Int) -> Record {
+          .init(label: label, tags: ["timer"], value: n)
+        }
         """#),
       TranslationInput(path: "Use.swift", source: #"""
         //@ verify
         //@ ensures \result.records.count == 1
+        //@ ensures \result.records[0].label == label
+        //@ ensures \result.records[0].tags.contains("timer")
         //@ ensures \result.records[0].value == n
-        func makeHistory(_ n: Int) -> History {
-          History(records: [makeRecord(n)])
+        func makeHistory(_ label: String, _ n: Int) -> History {
+          History(records: [makeRecord(label, n)])
         }
         //@ verify
         //@ ensures \result == flag
@@ -224,6 +291,6 @@ import Foundation
     } catch let error as TranslationError {
       guard error.description.contains("multiple local identities") else { throw error }
     }
-    print("Struct integration checks passed: Swift runtime cases, \(refusals.count) refusal cases, ordered construction and cross-file module proofs, deterministic emission, and ambiguous-identity rejection.")
+    print("Struct integration checks passed: Swift runtime cases, \(refusals.count) refusal cases, 2 cross-file String operator refusals, ordered construction and cross-file module proofs, deterministic emission, and ambiguous-identity rejection.")
   }
 }

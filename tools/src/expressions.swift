@@ -15,6 +15,7 @@ struct ExpressionTranslator {
   var breakTargetsSwitch = false
   var implicitUnwraps: Set<String> = []
   var chainBindings: [SyntaxIdentifier: VerificationExpression] = [:]
+  var textProfile = "asciiNoCR"
 
   func compilerType(_ expression: ExprSyntax) throws -> VerificationType {
     let start = expression.positionAfterSkippingLeadingTrivia.utf8Offset
@@ -44,6 +45,10 @@ struct ExpressionTranslator {
     }
     if syntax.is(NilLiteralExprSyntax.self), case .optional = type {
       return .builtin("optional.none", [], type)
+    }
+    if let value = syntax.as(StringLiteralExprSyntax.self) {
+      guard type == .text else { throw TranslationError("String literal does not have Swift.String type") }
+      return .text(try decodeTextLiteral(value, profile: textProfile))
     }
     if let value = syntax.as(IntegerLiteralExprSyntax.self) {
       let text = value.literal.text.replacingOccurrences(of: "_", with: "")
@@ -95,6 +100,7 @@ struct ExpressionTranslator {
     }
     if let call = syntax.as(FunctionCallExprSyntax.self) {
       if let optional = try optionalInitializer(call, type: type) { return optional }
+      if let contains = try textSequenceContains(call, type: type) { return contains }
       if case .nominal(let typeID) = type, let construction = try recordConstruction(call, typeID: typeID) {
         return construction
       }
@@ -250,6 +256,27 @@ struct ExpressionTranslator {
       throw TranslationError("Optional initialization requires one payload")
     }
     return .builtin("optional.some", [try expression(argument.expression, expected: wrapped)], type)
+  }
+
+  // Swift.Array.contains uses the element's Equatable implementation. String
+  // therefore needs the selected text profile's equality, not Dafny's generic
+  // sequence membership by accident.
+  private func textSequenceContains(_ call: FunctionCallExprSyntax,
+    type: VerificationType) throws -> VerificationExpression? {
+    guard type == .bool,
+      let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.identifier?.name == "contains", let base = member.base,
+      call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil,
+      call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+    let sequence = try memberReceiver(base)
+    guard case .sequence(let element) = sequence.type, element == .text else { return nil }
+    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift" else {
+      throw TranslationError("contains is not the Swift standard-library Array operation")
+    }
+    try TextProfile(validating: textProfile).require("text.equal")
+    let value = try expression(argument.expression, expected: element)
+    return .builtin("text.sequenceContains", [sequence, value], .bool)
   }
 
   private func compilerFunctionType(_ syntax: some SyntaxProtocol) throws -> FunctionTypeSyntax {
@@ -429,6 +456,12 @@ struct ExpressionTranslator {
       lhs = try wrapInOptionalIfNeeded(lhs, to: verificationType(parameters[0].type.trimmedDescription, generics: generics, nominals: nominals))
       rhs = try wrapInOptionalIfNeeded(rhs, to: verificationType(parameters[1].type.trimmedDescription, generics: generics, nominals: nominals))
     }
+    if lhs.type == .text, rhs.type == .text, type == .bool {
+      try requireSwiftOperator(op)
+      try TextProfile(validating: textProfile).require("text.equal")
+      let equal = VerificationExpression.builtin("text.equal", [lhs, rhs], .bool)
+      return spelling == "==" ? equal : .unary("!", equal, .bool)
+    }
     guard lhs.type == rhs.type, supportsEquality(lhs.type), type == .bool else {
       throw TranslationError("No verification model for operator '\(spelling)'")
     }
@@ -456,7 +489,10 @@ struct ExpressionTranslator {
 
   private func requireSwiftOperator(_ token: TokenSyntax) throws {
     let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
-    guard binding.usr.hasPrefix("s:S") || binding.usr.hasPrefix("s:s") else {
+    // Extensions of Swift types also have s:S USRs; the declaring module
+    // distinguishes an application operator from the standard-library one.
+    guard binding.moduleName == "Swift",
+      binding.usr.hasPrefix("s:S") || binding.usr.hasPrefix("s:s") else {
       throw TranslationError("Operator is not a supported Swift standard-library operation")
     }
   }

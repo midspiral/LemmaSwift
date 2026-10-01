@@ -1,6 +1,7 @@
 // Reconstructs the reported Talk Timer LS-002 shape, not the full app reducer.
 enum TimerAction {
   case setTime(Int)
+  case selectSection(String)
   case reset
 }
 
@@ -12,9 +13,36 @@ func nonnegativeTime(_ action: TimerAction) -> Int {
   case let .setTime(time):
     //@ assert time == time
     return time >= 0 ? time : 0
+  case .selectSection:
+    return 0
   case .reset:
     return 0
   }
+}
+
+//@ verify
+//@ pure
+//@ ensures \result == (actionLabelMatches(action, label))
+func labelMatches(_ action: TimerAction, _ label: String) -> Bool {
+  switch action {
+  case .selectSection(let section): return section == label
+  default: return false
+  }
+}
+
+//@ verify
+//@ pure
+func actionLabelMatches(_ action: TimerAction, _ label: String) -> Bool {
+  switch action {
+  case .selectSection(let section): return section == label
+  default: return false
+  }
+}
+
+//@ verify
+//@ ensures labelMatches(\result, label)
+func selectSection(_ label: String) -> TimerAction {
+  .selectSection(label)
 }
 
 //@ verify
@@ -95,6 +123,8 @@ func payloadShadowing(_ action: TimerAction) -> Int {
     let value_2 = value
     //@ assert value_2 == value
     return 99
+  case .selectSection:
+    return value
   case .reset:
     return value
   }
@@ -121,6 +151,8 @@ func mutablePayload(_ action: TimerAction) -> Int {
   case .setTime(var time):
     time = 7
     result = time
+  case .selectSection:
+    result = 7
   case .reset:
     result = 7
   }
@@ -144,6 +176,7 @@ func nestedSwitch(_ event: Event) -> Int {
   case .timer(let action):
     switch action {
     case .setTime(_): return 0
+    case .selectSection: return 0
     case .reset: return 0
     }
   default: return 0
@@ -158,6 +191,7 @@ func loopInsideSwitch(_ action: TimerAction) -> Int {
     while true { break }
     return 7
   case .setTime: return 7
+  case .selectSection: return 7
   }
 }
 
@@ -171,6 +205,9 @@ func switchInsideLoop(_ action: TimerAction, _ n: Int) -> Int {
   while remaining > 0 {
     switch action {
     case .setTime:
+      remaining = remaining - 1
+      continue
+    case .selectSection:
       remaining = remaining - 1
       continue
     case .reset:
@@ -203,11 +240,12 @@ func projectedSecond(_ action: PairAction) -> Int {
 
 //@ verify
 //@ pure
-//@ ensures switch action { case .setTime(let time): \result == time; case .reset: \result == 0 }
+//@ ensures switch action { case .setTime(let time): \result == time; case .selectSection: \result == 0; case .reset: \result == 0 }
 func projectedTime(_ action: TimerAction) -> Int {
-  //@ assert switch action { case .setTime(let time): time == time; case .reset: true }
+  //@ assert switch action { case .setTime(let time): time == time; case .selectSection: true; case .reset: true }
   switch action {
   case .setTime(let time): return time
+  case .selectSection: return 0
   case .reset: return 0
   }
 }

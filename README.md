@@ -78,6 +78,12 @@ identity is stamped into every proof header and manifest and is part of freshnes
 proves and refuses is in [SUBSET.md](Docs/SUBSET.md); the design and its trust is in
 [DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md).
 
+The connected Swift frontend currently admits `asciiNoCR`: `String` values,
+stored fields, enum payloads, literals, `==`/`!=`, and `[String].contains` flow
+through to Dafny under that profile. The other text profiles still have backend
+models but remain rejected by complete-module translation until their frontend
+migration is finished.
+
 Specification arithmetic stays mathematical in both profiles. A postcondition such as
 `ensures \result == value + 1` describes a mathematical result; overflow checks come from the
 Swift body that computes it. [DESIGN_SWIFT_CHECKED.md](DESIGN_SWIFT_CHECKED.md) records the

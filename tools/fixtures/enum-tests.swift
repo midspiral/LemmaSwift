@@ -17,6 +17,9 @@ import Foundation
       precondition(qualifiedCase(time) == time)
     }
     precondition(nonnegativeTime(resetTimer()) == 0 && projectedTime(.reset) == 0)
+    let selected = selectSection("focus")
+    precondition(labelMatches(selected, "focus") && !labelMatches(selected, "break"))
+    precondition(nonnegativeTime(selected) == 0 && projectedTime(selected) == 0)
     precondition(payloadShadowing(.reset) == 99 && mutablePayload(.reset) == 7)
     for flag in [false, true] {
       precondition(sameCaseNames(flag) == flag && switchExpression(flag) == flag)
@@ -73,7 +76,7 @@ import Foundation
         """),
       ("unsupported field after mutual recursion", "No verification model", """
         struct Node { let children: [E] }
-        enum E { case node(Node); case bad(String) }
+        enum E { case node(Node); case bad(Double) }
         //@ verify
         func f(_ e: E) -> E { e }
         """),

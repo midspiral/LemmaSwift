@@ -112,7 +112,7 @@ import Foundation
         //@ verify
         func f(_ x: Int) -> Int? { getType().init(x) }
         """),
-      ("unsupported payload", "//@ verify\nfunc f(_ x: String?) -> String? { x }"),
+      ("unsupported payload", "//@ verify\nfunc f(_ x: Double?) -> Double? { x }"),
       ("custom coalescing", """
         func ?? (lhs: Int?, rhs: @autoclosure () -> Int) -> Int { 99 }
         //@ verify
