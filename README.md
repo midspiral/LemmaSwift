@@ -113,13 +113,17 @@ proofRoot = "Proofs/Core"
 sources = ["Util/Base64.swift", "Verified"] # root-relative files or subdirectories
 ```
 
-With `sources` present, the module reads what the entries name and nothing else: a neighbouring
-file under the same root is never opened, by generation or by freshness. Entries are relative
+With `sources` present, verification selects what the entries name. By default this is also
+the compilation source set. `compilationSources` can provide additional files needed to compile
+the selected sources; these files contribute compiler facts and freshness hashes, while their
+annotations do not select proof roots. Entries are relative
 paths inside `sourceRoot` — the proof tree keeps mirroring root-relative source paths — and an
 entry that does not exist fails the run naming what was written, because quietly proving less
 than the configuration selects would look identical to success. A file under the root but
 outside the selection belongs to no module, so verifying it requires adding it to the list
-rather than being adjacent to it.
+rather than being adjacent to it. Target SDKs, build flags, search paths, bridging headers,
+and dependency inputs are configured explicitly with `compilerArguments` and `dependencies`;
+see [Compilation context](tools/README.md#compilation-context).
 
 Annotations may be written immediately above a declaration or at the uninterrupted beginning of
 its body; the two placements compose. Loop invariants work both before the loop and at the start of

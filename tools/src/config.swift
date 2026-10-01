@@ -7,6 +7,9 @@ struct ModuleConfiguration: Codable, Equatable {
   let integerModel: String
   let textProfile: String
   let sources: [String]?
+  let compilationSources: [String]?
+  let compilerArguments: [String]?
+  let dependencies: [String]?
 }
 
 struct WorkspaceConfiguration {
@@ -78,12 +81,13 @@ func safeRelativePath(_ path: String) -> Bool {
 }
 
 
-// Supported TOML surface: version and [[modules]], quoted values, one-line sources.
+// Supported TOML surface: version and [[modules]], quoted values, one-line arrays.
 // JSONDecoder supplies quoted-string escaping; unsupported TOML syntax fails closed.
 func parseWorkspaceConfiguration(_ source: String) throws -> [ModuleConfiguration] {
   var tables: [[String: String]] = []
   var version: Int?
-  let allowed = Set(["name", "sourceRoot", "proofRoot", "integerModel", "textProfile", "sources"])
+  let allowed = Set(["name", "sourceRoot", "proofRoot", "integerModel", "textProfile", "sources",
+    "compilationSources", "compilerArguments", "dependencies"])
   for (index, original) in source.components(separatedBy: .newlines).enumerated() {
     let line = configurationLine(original).trimmingCharacters(in: .whitespaces)
     if line.isEmpty { continue }
@@ -129,16 +133,20 @@ func parseWorkspaceConfiguration(_ source: String) throws -> [ModuleConfiguratio
     guard ["asciiNoCR", "utf8Bytes", "unicodeNFC", "grapheme"].contains(text) else {
       throw TranslationError("Unsupported textProfile '\(text)'")
     }
-    var sources: [String]?
-    if let raw = table["sources"] {
+    func strings(_ key: String, insideSourceRoot: Bool = false) throws -> [String]? {
+      guard let raw = table[key] else { return nil }
       guard let entries = try? JSONDecoder().decode([String].self, from: Data(raw.utf8)),
-        !entries.isEmpty, entries.allSatisfy(safeRelativePath) else {
-        throw TranslationError("Module '\(name)' sources must be a nonempty array of paths inside sourceRoot")
+        entries.allSatisfy({ !$0.isEmpty && !$0.contains("\0") }),
+        !insideSourceRoot || (!entries.isEmpty && entries.allSatisfy(safeRelativePath)) else {
+        throw TranslationError("Module '\(name)' \(key) must be an array of nonempty strings"
+          + (insideSourceRoot ? " with paths inside sourceRoot" : ""))
       }
-      sources = entries
+      return entries
     }
     return ModuleConfiguration(name: name, sourceRoot: try string("sourceRoot"), proofRoot: try string("proofRoot"),
-      integerModel: integer, textProfile: text, sources: sources)
+      integerModel: integer, textProfile: text, sources: try strings("sources", insideSourceRoot: true),
+      compilationSources: try strings("compilationSources", insideSourceRoot: true),
+      compilerArguments: try strings("compilerArguments"), dependencies: try strings("dependencies"))
   }
   guard Set(modules.map(\.name)).count == modules.count else {
     throw TranslationError("Module names must be unique")

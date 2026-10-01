@@ -230,6 +230,50 @@ conflict does not authorize discarding additions or weakening contracts.
 Passing the focused fixture suite is not evidence that all historical examples
 and case studies pass. Their full migration remains unfinished.
 
+### Compilation context
+
+`sources` selects the files whose `//@ verify` declarations are proof roots.
+`compilationSources` supplies the complete Swift source set needed to compile
+those files. Both accept files or directories relative to `sourceRoot`.
+When `compilationSources` is omitted it uses `sources`, or all of `sourceRoot`
+when both are omitted. Every verification source must belong to the compilation set.
+Compilation-only files supply types and declarations; their annotations are not
+selected for translation. The original complete source set must typecheck.
+
+```toml
+version = 1
+[[modules]]
+name = "AppCore"
+sourceRoot = "."
+proofRoot = "Proofs/AppCore"
+sources = ["Sources/Selected.swift"]
+compilationSources = ["Sources/Selected.swift", "Sources/Support.swift"]
+compilerArguments = ["-target", "arm64-apple-ios15.0-simulator", "-sdk", "/path/to/iPhoneSimulator.sdk", "-I", "Build/Modules", "-F", "Build/Frameworks", "-D", "DEBUG", "-swift-version", "5", "-import-objc-header", "Sources/Bridge.h"]
+dependencies = ["Sources/Headers", "Build/Generated.modulemap"]
+```
+
+Use the source list and relevant flags from the actual Xcode target build.
+`compilerArguments` is an argument array, not a shell command: paths with spaces
+remain single arguments, and paths are relative to the configuration directory.
+SDK, target, search paths, conditional flags, language features, bridging headers,
+and supported Clang-importer flags are passed to both `swiftc` and SourceKit.
+The default SDK is macOS; supplying `-sdk` replaces that default. Target Int must
+be 64-bit. Compiler actions, output settings, source arguments, response files,
+and arbitrary `-Xfrontend` forwarding are outside this configuration surface.
+
+The manifest records the effective arguments, compiler location/version, all
+compilation-source hashes, SDK settings, search-path contents, bridging-header
+contents, and explicit dependency files/directories. List transitive headers,
+overlay inputs, SDK/resource trees, or other generated inputs outside tracked
+search roots in `dependencies` when their changes must invalidate freshness.
+Dependency aliases are checked again before publication, alongside source and
+proof snapshots. `freshness` rerenders with these same inputs.
+
+Xcode still prepares the target's real dependency modules, framework artifacts,
+header maps, and module maps. LemmaSwift consumes that context explicitly; it
+does not discover Xcode targets or build their dependencies. The original
+Signal proof remains pending an available authentic dependency build.
+
 ## Build and check
 
 The exercised environment is Apple Swift 6.3.2 on 64-bit macOS and Dafny 4.11.0.
@@ -254,8 +298,10 @@ module. `regen`, `freshness`, and `proof-paths` operate on configured workspaces
 
 `check.sh` builds and runs compiler-binding, verification, backend-naming, annotation, workspace,
 nominal-catalog, struct/enum-integration, text-model, and paired LemmaScript tests.
-Workspace filesystem tests use a stub renderer; struct/enum-integration tests use the
-real complete-module renderer and Dafny. The shell tools require Bash and jq;
+Workspace filesystem tests use a stub renderer. Configured-proof and compiler-context
+tests exercise the real complete-module renderer and Dafny, including nested paths,
+proof preservation, imports, bridging headers, source selection, and freshness.
+Struct/enum-integration tests also use real Dafny. The shell tools require Bash and jq;
 proofs require Dafny; the default paired reference also requires Node and npm.
 
 CI runs this suite and builds the Swift examples and Wordle app. The historical

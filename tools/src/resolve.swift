@@ -114,17 +114,28 @@ struct TranslationInput {
 }
 
 func translateModule(sources: [TranslationInput], moduleName: String,
-  integerModel: String, textProfile: String) throws -> [String: String] {
+  integerModel: String, textProfile: String, context: SwiftCompilationContext = .init(),
+  verificationPaths: Set<String>? = nil) throws -> [String: String] {
   guard let integer = VerificationIntegerModel(rawValue: integerModel) else {
     throw TranslationError("Unknown integer model: \(integerModel)")
   }
   guard textProfile == "asciiNoCR" else { throw TranslationError("Text profile migration is pending: \(textProfile)") }
+  let compilerContext = try SwiftCompiler.resolvedContext(context)
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent("LemmaSwiftModule-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
   defer { try? FileManager.default.removeItem(at: directory) }
   let inputs = sources.sorted { $0.path < $1.path }
   guard Set(inputs.map(\.path)).count == inputs.count else { throw TranslationError("Duplicate module source paths") }
-  let raw = try inputs.map { try extractModule(source: $0.source) }
+  let selectedPaths = verificationPaths ?? Set(inputs.map(\.path))
+  guard selectedPaths.isSubset(of: Set(inputs.map(\.path))) else {
+    throw TranslationError("Verification source paths must belong to the compilation source set")
+  }
+  // Non-selected sources provide compiler bindings and nominal declarations,
+  // but their annotations are not interpreted as verification instructions.
+  let raw = try inputs.map { input in
+    try selectedPaths.contains(input.path) ? extractModule(source: input.source)
+      : RawModule(source: input.source, functions: [])
+  }
   let paths = try inputs.map { input -> String in
     guard safeRelativePath(input.path), input.path.hasSuffix(".swift") else { throw TranslationError("Unsafe module source path") }
     let file = directory.appendingPathComponent(input.path)
@@ -135,32 +146,37 @@ func translateModule(sources: [TranslationInput], moduleName: String,
   // Check the original module once, including files without selected functions.
   // Only then replace these owned temporary copies with SourceKit helper input.
   if let first = paths.first {
-    try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: first, moduleName: moduleName, sourcePaths: paths))
+    try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: first, moduleName: moduleName,
+      sourcePaths: paths, context: compilerContext))
   }
-  let specifications = try raw.map(SpecificationSource.init)
+  let specifications: [SpecificationSource?] = try inputs.indices.map { index in
+    selectedPaths.contains(inputs[index].path) ? try SpecificationSource(raw: raw[index]) : nil
+  }
   for index in inputs.indices {
-    try specifications[index].source.write(to: URL(fileURLWithPath: paths[index]), atomically: true, encoding: .utf8)
+    guard let specification = specifications[index] else { continue }
+    try specification.source.write(to: URL(fileURLWithPath: paths[index]), atomically: true, encoding: .utf8)
   }
   var sessions: [Int: CompilerSession] = [:]
   var signatures: [Int: [FunctionSignature]] = [:]
   // Types may live in files without any selected functions. Collect the whole
   // compiler-checked module before mapping any function boundary.
   for index in inputs.indices {
-    let session = try CompilerSession(sourcePath: paths[index], moduleName: moduleName, sourcePaths: paths)
+    let session = try CompilerSession(sourcePath: paths[index], moduleName: moduleName,
+      sourcePaths: paths, context: compilerContext)
     sessions[index] = session
   }
   let nominals = try NominalModels(sessions: inputs.indices.compactMap { sessions[$0] })
   for index in inputs.indices {
-    guard let session = sessions[index] else { continue }
+    guard let session = sessions[index], let specification = specifications[index] else { continue }
     signatures[index] = try raw[index].functions.enumerated().map {
-      try signature($0.element, owner: $0.offset, specifications: specifications[index], session: session, nominals: nominals)
+      try signature($0.element, owner: $0.offset, specifications: specification, session: session, nominals: nominals)
     }
   }
   let allSignatures = inputs.indices.flatMap { signatures[$0] ?? [] }
   var functions: [Int: [VerificationFunction]] = [:]
   for index in inputs.indices {
-    guard let session = sessions[index], let own = signatures[index] else { continue }
-    functions[index] = try translateFunctions(raw: raw[index], specifications: specifications[index],
+    guard let session = sessions[index], let own = signatures[index], let specification = specifications[index] else { continue }
+    functions[index] = try translateFunctions(raw: raw[index], specifications: specification,
       session: session, signatures: own, allSignatures: allSignatures, nominals: nominals,
       textProfile: textProfile)
   }
