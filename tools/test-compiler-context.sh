@@ -159,9 +159,9 @@ if ! dafny verify --verification-time-limit 30 "$test_dir/Proofs/ConfiguredConte
   fail "Dafny rejected the published compiler-context project"
 fi
 rg -Fq "0 errors" "$test_dir/direct-proof" || fail "published project did not report successful proof"
-# Foundation may standardize /private/var to /var. Assert directory identity,
-# then use that recorded spelling for the absolute dependency-map keys.
-compilation_base="$(jq -r '.modules[0].compilation.arguments | .[index("-working-directory") + 1]' "$manifest")"
+# The recorded working directory is configuration-relative. External dependency
+# keys retain their actual identities; Foundation may standardize /private/var to /var.
+compilation_base="$(jq -r '.modules[0].compilation.dependencyHashes | keys[] | select(endswith("/Artifacts")) | rtrimstr("/Artifacts")' "$manifest")"
 [[ "$compilation_base" -ef "$test_dir" ]] || fail "compiler working directory is not the configuration base"
 jq -e --arg sdk "$sdk" --arg target "$target" --arg base "$compilation_base" '
   (.modules | length) == 1 and
@@ -178,7 +178,7 @@ jq -e --arg sdk "$sdk" --arg target "$target" --arg base "$compilation_base" '
       .[index("-target") + 1] == $target and
       .[index("-I") + 1] == "Artifacts" and
       .[index("-D") + 1] == "CONTEXT_ENABLED" and
-      .[index("-working-directory") + 1] == $base and
+      .[index("-working-directory") + 1] == "." and
       .[index("-import-objc-header") + 1] == "Headers/CompilerContext.h") and
     (.compilation.dependencyHashes[$base + "/Artifacts"] | test("^[a-f0-9]{64}$")) and
     (.compilation.dependencyHashes[$base + "/Headers/CompilerContext.h"] | test("^[a-f0-9]{64}$")) and

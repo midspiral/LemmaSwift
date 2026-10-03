@@ -9,7 +9,7 @@ set -eu
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repo_root"
 
-lemmaswift="$repo_root/tools/.build/debug/lemmaswift"
+lemmaswift=${LEMMASWIFT:-"$repo_root/tools/.build/debug/lemmaswift"}
 if [ ! -x "$lemmaswift" ]; then
   printf '%s\n' "Missing $lemmaswift. Run scripts/swift-toolchain-build.sh first." >&2
   exit 1
@@ -17,9 +17,13 @@ fi
 
 # Freshness first: it reads the committed artifacts and says whether they still match their
 # sources. Running it before `check` means a drifted proof is reported as drift rather than
-# silently corrected by the regeneration `check` performs. The focused examples are their own
-# workspace, separate from the Wordle app, so each configuration is checked explicitly.
-for config in "$repo_root/lemmaswift.toml" "$repo_root/examples/lemmaswift.toml"; do
+# silently corrected by the regeneration `check` performs. With no arguments,
+# check both workspaces; pass a configuration to verify just that workspace.
+# The final drift check still protects both committed proof trees.
+if [ "$#" -eq 0 ]; then
+  set -- "$repo_root/lemmaswift.toml" "$repo_root/examples/lemmaswift.toml"
+fi
+for config in "$@"; do
   "$lemmaswift" freshness --config "$config"
   "$lemmaswift" check --config "$config"
 done

@@ -294,9 +294,17 @@ proof preservation, imports, bridging headers, source selection, and freshness.
 Struct/enum-integration tests also use real Dafny. The shell tools require Bash and jq;
 proofs require Dafny; the default paired reference also requires Node and npm.
 
-CI runs this suite and builds the Swift examples and Wordle app. The historical
-`example/Proofs` and `examples/Proofs` workspaces have not been ported to the flat
-generator, so their regeneration and trusted-declaration audit are not CI gates.
+The root `example/Proofs` workspace uses the flat generator. Its selected proof is
+`WordRules.attemptNumber`; the existing contracts and all 19 compilation sources
+are unchanged. On the recorded toolchain, run
+`scripts/lemmaswift-check.sh lemmaswift.toml` to check freshness
+before verification and reject proof-tree drift. The configuration base is
+recorded as `.` so a different checkout path alone does not make this workspace
+stale; external compiler, SDK, and dependency identities remain tracked.
+
+CI runs the focused suite and builds the Swift examples and Wordle app. The
+`examples/Proofs` migration and combined configured-proof/audit CI gates remain
+unfinished. Passing the root workspace does not establish their coverage.
 
 The paired reference is **LemmaScript 0.6.1**, installed in an isolated temporary
 project with lifecycle scripts disabled. No global installation is changed.
