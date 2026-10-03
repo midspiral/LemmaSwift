@@ -1,5 +1,8 @@
 import CSourceKit
 import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 #if os(macOS)
 import Darwin
 #else
@@ -326,6 +329,7 @@ final class CompilerSession {
   private let arguments: [String]
   private let snapshots: [String: Data]
   private var symbols: [Int: CompilerSymbol] = [:]
+  private var standardArrayIndexConfirmed = false
 
   // Query-only: callers own the standalone swiftc check of original sources.
   // SourceKit still performs semantic analysis; missing types and bindings are
@@ -373,12 +377,16 @@ final class CompilerSession {
     _ = try? SourceKitRequest.send("source.request.editor.close", strings: ["key.name": sourcePath])
   }
 
-  public func symbol(at offset: Int) throws -> CompilerSymbol {
+  // Callback parameter references may lack a declaration-level variable fact
+  // (notably $0). The caller opts in only while binding a checked callback;
+  // SourceKit must still supply its identity and an exact use-site type fact.
+  // Contextual results never enter the ordinary symbol cache.
+  public func symbol(at offset: Int, contextualParameterLength: Int? = nil) throws -> CompilerSymbol {
     try validateSnapshot()
     guard offset >= 0, offset < snapshot.count else {
       throw SwiftCompilerError("compiler cursor offset outside source: \(offset)")
     }
-    if let cached = symbols[offset] { return cached }
+    if contextualParameterLength == nil, let cached = symbols[offset] { return cached }
     let response = try SourceKitRequest.send("source.request.cursorinfo",
       strings: ["key.sourcefile": sourcePath],
       integers: ["key.offset": offset, "key.cancel_on_subsequent_request": 0],
@@ -386,11 +394,28 @@ final class CompilerSession {
     try validateSnapshot()
     guard let usr = response["key.usr"] as? String, !usr.isEmpty,
       let name = response["key.name"] as? String,
-      let displayType = response["key.typename"] as? String,
       let kind = response["key.kind"] as? String else {
       throw SwiftCompilerError("SourceKit has no complete symbol at UTF-8 offset \(offset)")
     }
+    let displayType = response["key.typename"] as? String
     let declarationOffset = response["key.offset"] as? Int
+    let contextualType: String?
+    if let length = contextualParameterLength {
+      guard length > 0, length <= snapshot.count - offset,
+        kind == "source.lang.swift.ref.var.local", declarationOffset != nil else {
+        throw SwiftCompilerError("SourceKit has no contextual parameter reference at \(offset)")
+      }
+      let types = Set(report.types.filter {
+        $0.kind == .expression && $0.offset == offset && $0.length == length
+      }.map(\.type))
+      guard types.count == 1 else {
+        throw SwiftCompilerError("SourceKit has no unique contextual parameter type at \(offset)")
+      }
+      contextualType = types.first
+    } else { contextualType = nil }
+    guard displayType != nil || contextualType != nil else {
+      throw SwiftCompilerError("SourceKit has no complete symbol at UTF-8 offset \(offset)")
+    }
     // Cursor display types erase qualification: both generic <Int> and Swift.Int
     // appear as "Int". Exact variable facts preserve the compiler's distinction.
     let isLocal = kind.hasSuffix(".var.local") || kind.hasSuffix(".var.parameter")
@@ -399,10 +424,16 @@ final class CompilerSession {
         && $0.length == response["key.length"] as? Int
     }.map(\.type) : []
     let canonicalTypes = Set(variableTypes)
-    guard !isLocal || canonicalTypes.count == 1 else {
+    guard !isLocal || canonicalTypes.count == 1 || (canonicalTypes.isEmpty && contextualType != nil) else {
       throw SwiftCompilerError("SourceKit has no unique canonical variable type at \(offset)")
     }
-    var symbol = CompilerSymbol(usr: usr, name: name, type: canonicalTypes.first ?? displayType,
+    if let contextualType, let canonical = canonicalTypes.first, canonical != contextualType {
+      throw SwiftCompilerError("SourceKit contextual parameter type disagrees with its declaration at \(offset)")
+    }
+    guard let type = canonicalTypes.first ?? contextualType ?? displayType else {
+      throw SwiftCompilerError("SourceKit has no complete symbol at UTF-8 offset \(offset)")
+    }
+    var symbol = CompilerSymbol(usr: usr, name: name, type: type,
       kind: kind, declarationOffset: declarationOffset)
     symbol.moduleName = response["key.modulename"] as? String
     symbol.typeUSR = response["key.typeusr"] as? String
@@ -417,8 +448,34 @@ final class CompilerSession {
       secondary.isSynthesized = (item["key.is_synthesized"] as? Int) == 1
       return secondary
     }
-    symbols[offset] = symbol
+    if contextualParameterLength == nil { symbols[offset] = symbol }
     return symbol
+  }
+
+  // Query the actual standard-library alias by identity, not an Index suffix.
+  // The compiler's declaration reference must identify Swift.Int itself.
+  public func validateStandardArrayIndex() throws {
+    try validateSnapshot()
+    if standardArrayIndexConfirmed { return }
+    let response = try SourceKitRequest.send("source.request.cursorinfo",
+      strings: ["key.sourcefile": sourcePath, "key.usr": "s:Sa5Indexa"],
+      integers: ["key.cancel_on_subsequent_request": 0],
+      arrays: ["key.compilerargs": arguments])
+    try validateSnapshot()
+    guard response["key.usr"] as? String == "s:Sa5Indexa",
+      response["key.modulename"] as? String == "Swift",
+      response["key.kind"] as? String == "source.lang.swift.decl.typealias",
+      response["key.typename"] as? String == "Int.Type",
+      let declaration = response["key.fully_annotated_decl"] as? String else {
+      throw SwiftCompilerError("SourceKit did not confirm the standard Swift.Array.Index alias")
+    }
+    let references = CompilerAliasReferences()
+    let parser = XMLParser(data: Data(declaration.utf8))
+    parser.delegate = references
+    guard parser.parse(), references.root == "decl.typealias", references.usrs == ["s:Si"] else {
+      throw SwiftCompilerError("SourceKit did not identify Swift.Int as Swift.Array.Index")
+    }
+    standardArrayIndexConfirmed = true
   }
 
   public func type(at offset: Int, length: Int) -> String? {
@@ -434,6 +491,17 @@ final class CompilerSession {
         throw SwiftCompilerError("Swift source changed after opening compiler session: \(path)")
       }
     }
+  }
+}
+
+private final class CompilerAliasReferences: NSObject, XMLParserDelegate {
+  var root: String?
+  var usrs: [String] = []
+
+  func parser(_ parser: XMLParser, didStartElement elementName: String,
+    namespaceURI: String?, qualifiedName: String?, attributes: [String: String]) {
+    if root == nil { root = elementName }
+    if elementName.hasPrefix("ref.") { usrs.append(attributes["usr"] ?? "") }
   }
 }
 

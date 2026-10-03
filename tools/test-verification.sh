@@ -56,6 +56,7 @@ verified structs
 verified enums
 verified recursive-nominals
 verified optionals
+verified closures
 verified string-frontend
 
 rejected bad-postcondition postcondition

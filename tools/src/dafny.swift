@@ -189,6 +189,8 @@ private let dafnyKeywords: Set<String> = [
   "GraphemeCount", "HasPrefix", "HasSuffix", "ClustersOfPrefix", "ClustersOfSuffix", "MinInt",
   "PrefixClusters", "DropFirstClusters", "DropLastClusters", "FirstCluster", "LastCluster",
   "ContainsIn", "ContainsInIff", "ContainsCluster", "TextSequenceContains",
+  "CollectionQueryReady", "CollectionQueryTotalReady", "CollectionQueryCallbackFacts",
+  "CollectionContains", "CollectionAllSatisfy", "CollectionFirstIndex",
 ]
 
 func dafnySourceName(_ source: String) -> String {
@@ -314,6 +316,205 @@ extension DafnyContext {
     case .builtin(let operation, let arguments, let type):
       return try builtin(operation, arguments: arguments.map { try self.expression($0, execution: execution) }, type: type,
         execution: execution)
+    case .collectionQuery(let query):
+      var scope = self
+      let input = try scope.expression(query.input, execution: execution)
+      let stored = scope.fresh("queryValues")
+      var bindings = ["var \(stored) := \(input);"]
+      for capture in query.callback.captures {
+        let captured = scope.variable(capture.id)
+        let snapshot = scope.fresh("queryCapture")
+        bindings.append("var \(snapshot): \(scope.type(capture.type)) := \(captured);")
+        scope.substitutions[capture.id] = snapshot
+      }
+      let safetyCallback = try scope.collectionSafetyCallback(query.callback)
+      let safety = scope.fresh("querySafety")
+      bindings.append("var \(safety): \(scope.type(query.callback.parameter.type)) -> bool := \(safetyCallback);")
+      let callback = try scope.collectionCallback(query.callback)
+      let predicate = scope.fresh("queryPredicate")
+      bindings.append("var \(predicate): \(scope.type(query.callback.parameter.type)) --> bool := \(callback);")
+      bindings.append("CollectionQueryCallbackFacts(\(try scope.collectionCallbackFacts(query.callback, predicate: predicate, safety: safety)));")
+      bindings.append("CollectionQueryTotalReady(\(stored), \(predicate), \(safety), 0, \(query.kind.shortCircuitValue));")
+      return "(\(bindings.joined(separator: " ")) \(query.kind.dafnyFunction)(\(stored), \(predicate), \(safety), 0))"
+    }
+  }
+}
+
+extension CollectionQueryKind {
+  var dafnyFunction: String {
+    switch self {
+    case .contains: "CollectionContains"
+    case .allSatisfy: "CollectionAllSatisfy"
+    case .firstIndex: "CollectionFirstIndex"
+    }
+  }
+
+  var shortCircuitValue: String { self == .allSatisfy ? "false" : "true" }
+}
+
+extension DafnyContext {
+  // A partial no-read arrow keeps callback safety local to actual invocations.
+  // Its requires is proved well-defined and sufficient for the executable body;
+  // CollectionQueryReady, not a universal totality constraint, decides when it
+  // has to hold. Both logical and executable queries use this same callback.
+  mutating func collectionCallback(_ callback: VerificationCallback) throws -> String {
+    let parameter = fresh("queryElement")
+    var scope = self
+    scope.substitutions[callback.parameter.id] = parameter
+    let safety = try scope.expressionSafety(callback.body)
+    let body = try scope.expression(callback.body, execution: true)
+    return "((\(parameter): \(scope.type(callback.parameter.type))) requires \(safety) => \(body))"
+  }
+
+  // The source safety predicate is total even when the callback is partial.
+  // Do not identify it with p.requires: Dafny can leave the native arrow's
+  // domain unspecified beyond its declared sufficient precondition.
+  mutating func collectionSafetyCallback(_ callback: VerificationCallback) throws -> String {
+    let parameter = fresh("querySafetyElement")
+    var scope = self
+    scope.substitutions[callback.parameter.id] = parameter
+    return "((\(parameter): \(scope.type(callback.parameter.type))) => \(try scope.expressionSafety(callback.body)))"
+  }
+
+  // Explicit beta facts make the total safety predicate and captured sequence
+  // accesses visible to the solver. Separate quantifiers give safety its own
+  // trigger. The partial body's equality is required only on safe inputs,
+  // not that every input is safe or that p's native domain is exact.
+  mutating func collectionCallbackFacts(_ callback: VerificationCallback, predicate: String, safety safetyFunction: String) throws -> String {
+    let parameter = fresh("queryFactElement")
+    var scope = self
+    scope.substitutions[callback.parameter.id] = parameter
+    let safety = try scope.expressionSafety(callback.body)
+    let body = try scope.expression(callback.body, execution: true)
+    let binding = "\(parameter): \(scope.type(callback.parameter.type))"
+    return "((forall \(binding) :: \(safetyFunction)(\(parameter)) == \(safety)) && (forall \(binding) :: \(safety) ==> (\(predicate).requires(\(parameter)) && \(predicate)(\(parameter)) == \(body))))"
+  }
+
+  // This is the expression counterpart of DafnyLowering's reached safety
+  // assertions and checked helper preconditions. Ordered conjunctions ensure
+  // that a parent precondition is never evaluated before its children are safe.
+  // Branch and Boolean RHS obligations are guarded by source short-circuiting.
+  func expressionSafety(_ value: VerificationExpression) throws -> String {
+    func conjunction(_ conditions: [String]) -> String {
+      let useful = conditions.filter { $0 != "true" }
+      return useful.isEmpty ? "true" : "(" + useful.joined(separator: " && ") + ")"
+    }
+    func evaluated(_ expressions: [VerificationExpression], then conditions: [String] = []) throws -> String {
+      try conjunction(expressions.map { try expressionSafety($0) } + conditions)
+    }
+    func integerDomain(_ term: String, type: VerificationType) -> String {
+      guard checked else { return "true" }
+      return type == .uint8 ? "(0 <= \(term) <= 255)"
+        : "(\(swiftIntMinimum) <= \(term) <= \(swiftIntMaximum))"
+    }
+    func term(_ expression: VerificationExpression) throws -> String {
+      try self.expression(expression, execution: true)
+    }
+    switch value {
+    case .variable, .boolean: return "true"
+    case .text:
+      return validity(try term(value), type: value.type) ?? "true"
+    case .integer(let digits): return integerDomain(try dafnyInteger(digits), type: .int)
+    case .typedInteger(let digits, let type): return integerDomain(try dafnyInteger(digits), type: type)
+    case .unary(let operation, let operand, let type):
+      if operation == "-", case .integer(let digits) = operand {
+        return integerDomain("(-\(try dafnyInteger(digits)))", type: type)
+      }
+      let domain = operation == "-" ? integerDomain("(-\(try term(operand)))", type: type) : "true"
+      return try evaluated([operand], then: [domain])
+    case .binary(let operation, let lhs, let rhs, let type):
+      let leftSafe = try expressionSafety(lhs)
+      let left = try term(lhs)
+      if operation == "&&" || operation == "||" || operation == "==>" {
+        let reached = operation == "||" ? "!\(left)" : left
+        return conjunction([leftSafe, "(\(reached) ==> \(try expressionSafety(rhs)))"])
+      }
+      let right = try term(rhs)
+      var conditions: [String] = []
+      if operation == "/" || operation == "%" {
+        conditions.append("(\(right) != 0)")
+        if checked { conditions.append("!(\(left) == \(swiftIntMinimum) && \(right) == -1)") }
+      } else if ["+", "-", "*"].contains(operation), type == .int || type == .uint8 {
+        conditions.append(integerDomain("(\(left) \(operation) \(right))", type: type))
+      }
+      return try evaluated([lhs, rhs], then: conditions)
+    case .call(let id, let arguments, _):
+      guard let function = options.functions.first(where: { $0.id == id && $0.isPure }) else {
+        throw TranslationError("a collection callback cannot call a non-pure method")
+      }
+      guard function.parameters.count == arguments.count else {
+        throw TranslationError("a collection callback call must match its selected callee parameters")
+      }
+      let values = try arguments.map(term)
+      var callee = self
+      var conditions: [String] = []
+      for (parameter, argument) in zip(function.parameters, values) {
+        callee.substitutions[parameter.id] = argument
+        if let domain = validity(argument, type: parameter.type) { conditions.append(domain) }
+        if function.refinements[parameter.id] == .natural {
+          conditions.append("(0 <= \(argument))")
+        }
+      }
+      // Inline the known source contract instead of taking a naked function
+      // value through f.requires. Recursive functions cannot be used as such
+      // values in Dafny; actual calls in the callback body must still discharge
+      // their ordinary termination/decreases obligations.
+      for requirement in function.requires { conditions.append(try callee.expression(requirement)) }
+      return try evaluated(arguments, then: conditions)
+    case .count(let input):
+      return try evaluated([input], then: [integerDomain("|\(try term(input))|", type: .int)])
+    case .index(let input, let index, _):
+      return try evaluated([input, index], then: ["(0 <= \(try term(index)) < |\(try term(input))|)"])
+    case .array(let elements, _): return try evaluated(elements)
+    case .conditional(let condition, let yes, let no, _):
+      return try evaluated([condition], then: ["(if \(try term(condition)) then \(try expressionSafety(yes)) else \(try expressionSafety(no)))"])
+    case .optionalMatch(let match):
+      var scope = self
+      let stored = scope.fresh("queryOptional")
+      let absent = try scope.expressionSafety(match.absent)
+      if let binding = match.binding { scope.substitutions[binding.id] = stored + ".value" }
+      let present = try scope.expressionSafety(match.present)
+      let branch = "(var \(stored) := \(try term(match.input)); if \(stored).Some? then \(present) else \(absent))"
+      return try evaluated([match.input], then: [branch])
+    case .matched(let match, _):
+      var arms: [String] = []
+      for arm in match.cases {
+        var scope = self
+        let bindings = arm.bindings.map { binding in
+          let name = scope.fresh("queryField")
+          if let binding { scope.substitutions[binding.id] = name }
+          return name
+        }
+        arms.append("case \(constructor(arm.constructorID))(\(bindings.joined(separator: ", "))) => \(try scope.expressionSafety(arm.body))")
+      }
+      return try evaluated([match.input], then: ["(match \(try term(match.input)) { \(arms.joined(separator: " ")) })"])
+    case .slice(let input, let lower, let upper, _):
+      let begin = try lower.map(term) ?? "0"
+      let end = try upper.map(term) ?? "|\(try term(input))|"
+      return try evaluated([input] + [lower, upper].compactMap { $0 }, then: ["(0 <= \(begin) <= \(end) <= |\(try term(input))|)"])
+    case .construct(_, let fields, _, _): return try evaluated(fields)
+    case .project(let input, _, _): return try evaluated([input])
+    case .builtin(let operation, let arguments, let type):
+      let values = try arguments.map(term)
+      var conditions: [String] = []
+      switch operation {
+      case "optional.value": conditions.append("(\(values[0])).Some?")
+      case "uint8.convert": conditions.append("(0 <= \(values[0]) <= 255)")
+      case "text.prefix", "text.dropFirst", "text.dropLast": conditions.append("(0 <= \(values[1]))")
+      case "dictionary.literal":
+        for index in stride(from: 0, to: values.count, by: 2) {
+          for previous in stride(from: 0, to: index, by: 2) {
+            conditions.append("(\(values[index]) != \(values[previous]))")
+          }
+        }
+      default: break
+      }
+      if let domain = validity(try builtin(operation, arguments: values, type: type, execution: true), type: type) {
+        conditions.append(domain)
+      }
+      return try evaluated(arguments, then: conditions)
+    case .quantified, .collectionQuery:
+      throw TranslationError("nested collection queries and quantifiers are not supported in collection callbacks")
     }
   }
 }
@@ -425,6 +626,9 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
 
     """
   result += "datatype Option<T> = None | Some(value: T)\n\n"
+  if dafnyUsesCollectionQueries(options) {
+    result += emitDafnyCollectionQuerySupport(checked: options.integerModel == .swiftChecked)
+  }
   result += "function MapAddUnique<K, V>(values: map<K, V>, key: K, value: V): map<K, V>\n"
     + "  requires key !in values\n{ values[key := value] }\n\n"
   result += try dafnyTextSupport(profile: options.textProfile, literals: options.textLiterals)
@@ -462,6 +666,199 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
       + "{ \(operation)(a, b) }\n\n"
   }
   return result
+}
+
+// Modules without query IR keep their existing generated support unchanged.
+// Raw logical overrides can reference the reserved helpers as well; recognize
+// those conservatively without trying to parse authored Dafny proof text.
+private func dafnyUsesCollectionQueries(_ options: DafnyOptions) -> Bool {
+  if options.functions.contains(where: { function in
+    (function.requires + function.ensures + function.decreases).contains(where: dafnyContainsCollectionQuery)
+      || function.body.contains(where: dafnyContainsCollectionQuery)
+  }) { return true }
+  let authored = Array(options.logicalBodies.values) + [options.extraDeclarations]
+  return authored.contains { text in
+    ["CollectionQueryReady", "CollectionQueryTotalReady", "CollectionQueryCallbackFacts", "CollectionContains", "CollectionAllSatisfy", "CollectionFirstIndex"]
+      .contains { text.contains($0) }
+  }
+}
+
+private func dafnyContainsCollectionQuery(_ value: VerificationExpression) -> Bool {
+  switch value {
+  case .collectionQuery: return true
+  case .variable, .integer, .typedInteger, .text, .boolean: return false
+  case .unary(_, let input, _), .count(let input), .project(let input, _, _):
+    return dafnyContainsCollectionQuery(input)
+  case .binary(_, let lhs, let rhs, _), .index(let lhs, let rhs, _):
+    return dafnyContainsCollectionQuery(lhs) || dafnyContainsCollectionQuery(rhs)
+  case .call(_, let arguments, _), .array(let arguments, _), .construct(_, let arguments, _, _),
+    .builtin(_, let arguments, _):
+    return arguments.contains(where: dafnyContainsCollectionQuery)
+  case .conditional(let condition, let yes, let no, _):
+    return [condition, yes, no].contains(where: dafnyContainsCollectionQuery)
+  case .optionalMatch(let match):
+    return [match.input, match.present, match.absent].contains(where: dafnyContainsCollectionQuery)
+  case .matched(let match, _):
+    return dafnyContainsCollectionQuery(match.input) || match.cases.contains { dafnyContainsCollectionQuery($0.body) }
+  case .quantified(_, _, let body): return dafnyContainsCollectionQuery(body)
+  case .slice(let input, let lower, let upper, _):
+    return ([input] + [lower, upper].compactMap { $0 }).contains(where: dafnyContainsCollectionQuery)
+  }
+}
+
+private func dafnyContainsCollectionQuery(_ statement: VerificationStatement) -> Bool {
+  switch statement {
+  case .bind(_, _, let value), .refinedBind(_, _, let value), .assign(_, let value), .remove(_, let value),
+    .returned(let value), .append(_, let value), .asserted(let value), .assumed(let value),
+    .setInsert(_, let value), .setRemove(_, let value), .dictionaryRemove(_, let value):
+    return dafnyContainsCollectionQuery(value)
+  case .update(_, let index, let value), .dictionaryUpdate(_, let index, let value):
+    return dafnyContainsCollectionQuery(index) || dafnyContainsCollectionQuery(value)
+  case .branch(let condition, let yes, let no):
+    return dafnyContainsCollectionQuery(condition) || (yes + no).contains(where: dafnyContainsCollectionQuery)
+  case .matched(let match):
+    return dafnyContainsCollectionQuery(match.input)
+      || match.cases.contains { $0.body.contains(where: dafnyContainsCollectionQuery) }
+  case .optionalMatch(let match):
+    return dafnyContainsCollectionQuery(match.input) || (match.present + match.absent).contains(where: dafnyContainsCollectionQuery)
+  case .loop(let condition, let invariants, let decreases, let body):
+    return ([condition] + invariants + decreases).contains(where: dafnyContainsCollectionQuery)
+      || body.contains(where: dafnyContainsCollectionQuery)
+  case .forRange(_, let lower, let upper, _, let invariants, let body):
+    return ([lower, upper] + invariants).contains(where: dafnyContainsCollectionQuery)
+      || body.contains(where: dafnyContainsCollectionQuery)
+  case .forSequence(_, _, let sequence, let invariants, let body):
+    return ([sequence] + invariants).contains(where: dafnyContainsCollectionQuery)
+      || body.contains(where: dafnyContainsCollectionQuery)
+  case .broken, .continued: return false
+  }
+}
+
+// Source safety is separate from the native arrow domain, whose extension is
+// not required to equal the lambda's written precondition. Readiness checks
+// both only on the reached suffix. No skipped callback is assumed safe.
+// The function-by-method scans prove ordered short-circuit
+// agreement with the recursive logical definitions using a finite suffix.
+func emitDafnyCollectionQuerySupport(checked: Bool) -> String {
+  let indexType = checked ? "SwiftInt" : "int"
+  let bound = checked ? " <= \(swiftIntMaximum)" : ""
+  return """
+    ghost predicate CollectionQueryReady<T>(values: seq<T>, p: T --> bool, safe: T -> bool, i: int, stop: bool)
+      requires 0 <= i <= |values|
+      decreases |values| - i
+    {
+      i == |values| || (safe(values[i]) && p.requires(values[i]) &&
+        (p(values[i]) == stop || CollectionQueryReady(values, p, safe, i + 1, stop)))
+    }
+
+    lemma CollectionQueryTotalReady<T>(values: seq<T>, p: T --> bool, safe: T -> bool, i: int, stop: bool)
+      requires 0 <= i <= |values|
+      ensures (forall j: int :: i <= j < |values| ==> safe(values[j]) && p.requires(values[j])) ==> CollectionQueryReady(values, p, safe, i, stop)
+      decreases |values| - i
+    {
+      if forall j: int :: i <= j < |values| ==> safe(values[j]) && p.requires(values[j]) {
+        if i < |values| && p(values[i]) != stop {
+          CollectionQueryTotalReady(values, p, safe, i + 1, stop);
+        }
+      }
+    }
+
+    // The argument is verified at the call site. Exporting its conditional
+    // lambda beta equation helps SMT instantiate captured sequence accesses.
+    lemma CollectionQueryCallbackFacts(facts: bool)
+      requires facts
+      ensures facts
+    { }
+
+    function CollectionContains<T>(values: seq<T>, p: T --> bool, ghost safe: T -> bool, i: int): bool
+      requires 0 <= i <= |values|
+      requires CollectionQueryReady(values, p, safe, i, true)
+      ensures CollectionContains(values, p, safe, i) == (exists j: int :: i <= j < |values| && safe(values[j]) && p.requires(values[j]) && p(values[j]))
+      ensures !CollectionContains(values, p, safe, i) ==> forall j: int :: i <= j < |values| ==> safe(values[j]) && p.requires(values[j]) && !p(values[j])
+      decreases |values| - i
+    {
+      i < |values| && (p(values[i]) || CollectionContains(values, p, safe, i + 1))
+    } by method {
+      var cursor: int := i;
+      var found: bool := false;
+      while cursor < |values|
+        invariant i <= cursor <= |values|
+        invariant CollectionQueryReady(values, p, safe, cursor, true)
+        invariant CollectionContains(values, p, safe, i) == CollectionContains(values, p, safe, cursor)
+        decreases |values| - cursor
+      {
+        assert safe(values[cursor]) && p.requires(values[cursor]);
+        if p(values[cursor]) {
+          found := true;
+          break;
+        }
+        cursor := cursor + 1;
+      }
+      assert found == CollectionContains(values, p, safe, i);
+      return found;
+    }
+
+    function CollectionAllSatisfy<T>(values: seq<T>, p: T --> bool, ghost safe: T -> bool, i: int): bool
+      requires 0 <= i <= |values|
+      requires CollectionQueryReady(values, p, safe, i, false)
+      ensures CollectionAllSatisfy(values, p, safe, i) == (forall j: int :: i <= j < |values| ==> safe(values[j]) && p.requires(values[j]) && p(values[j]))
+      ensures !CollectionAllSatisfy(values, p, safe, i) ==> exists j: int :: i <= j < |values| && safe(values[j]) && p.requires(values[j]) && !p(values[j])
+      decreases |values| - i
+    {
+      i == |values| || (p(values[i]) && CollectionAllSatisfy(values, p, safe, i + 1))
+    } by method {
+      var cursor: int := i;
+      var satisfied: bool := true;
+      while cursor < |values|
+        invariant i <= cursor <= |values|
+        invariant CollectionQueryReady(values, p, safe, cursor, false)
+        invariant CollectionAllSatisfy(values, p, safe, i) == CollectionAllSatisfy(values, p, safe, cursor)
+        decreases |values| - cursor
+      {
+        assert safe(values[cursor]) && p.requires(values[cursor]);
+        if !p(values[cursor]) {
+          satisfied := false;
+          break;
+        }
+        cursor := cursor + 1;
+      }
+      assert satisfied == CollectionAllSatisfy(values, p, safe, i);
+      return satisfied;
+    }
+
+    function CollectionFirstIndex<T>(values: seq<T>, p: T --> bool, ghost safe: T -> bool, i: int): Option<\(indexType)>
+      requires 0 <= i <= |values|\(bound)
+      requires CollectionQueryReady(values, p, safe, i, true)
+      ensures CollectionFirstIndex(values, p, safe, i).Some? == CollectionContains(values, p, safe, i)
+      ensures CollectionFirstIndex(values, p, safe, i).Some? ==> i <= CollectionFirstIndex(values, p, safe, i).value < |values|
+      ensures CollectionFirstIndex(values, p, safe, i).Some? ==> safe(values[CollectionFirstIndex(values, p, safe, i).value]) && p.requires(values[CollectionFirstIndex(values, p, safe, i).value]) && p(values[CollectionFirstIndex(values, p, safe, i).value])
+      ensures CollectionFirstIndex(values, p, safe, i).Some? ==> forall j: int :: i <= j < CollectionFirstIndex(values, p, safe, i).value ==> safe(values[j]) && p.requires(values[j]) && !p(values[j])
+      ensures CollectionFirstIndex(values, p, safe, i).None? ==> forall j: int :: i <= j < |values| ==> safe(values[j]) && p.requires(values[j]) && !p(values[j])
+      decreases |values| - i
+    {
+      if i == |values| then None else if p(values[i]) then Some(i) else CollectionFirstIndex(values, p, safe, i + 1)
+    } by method {
+      var cursor: int := i;
+      var found: Option<\(indexType)> := None;
+      while cursor < |values|
+        invariant i <= cursor <= |values|\(bound)
+        invariant CollectionQueryReady(values, p, safe, cursor, true)
+        invariant CollectionFirstIndex(values, p, safe, i) == CollectionFirstIndex(values, p, safe, cursor)
+        decreases |values| - cursor
+      {
+        assert safe(values[cursor]) && p.requires(values[cursor]);
+        if p(values[cursor]) {
+          found := Some(cursor);
+          break;
+        }
+        cursor := cursor + 1;
+      }
+      assert found == CollectionFirstIndex(values, p, safe, i);
+      return found;
+    }
+
+
+    """
 }
 
 func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOptions = .init()) throws -> String {
@@ -517,6 +914,12 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
     for postcondition in function.ensures { postconditions.append("  ensures \(try contractContext.expression(postcondition))") }
     let derived = function.isPure ? try? derivedLogicalBody(function.body, context: context) : nil
     let usesSlot = function.isPure && (derived == nil || options.logicalBodies[function.id] != nil)
+    if function.isPure && !usesSlot && function.body.contains(where: dafnyContainsCollectionQuery) {
+      // Query definitions establish local source-safety and lambda beta facts.
+      // Prove their source contracts here and export them to callers; merely
+      // unfolding a higher-order body can lose those local proof facts.
+      lines += postconditions
+    }
     if function.isPure {
       let body = usesSlot ? "\(context.names.name(.pure(function.id)))(\(function.parameters.map { context.variable($0.id) }.joined(separator: ", ")))" : derived!
       lines += ["{", "  \(body)", "}", "by method {"]

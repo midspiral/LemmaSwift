@@ -102,6 +102,32 @@ are retained.
 See [the optional subset](../Docs/SUBSET.md#optional-values) for limits and
 [optionals.swift](fixtures/optionals.swift) for executable/proved examples.
 
+## Inline array predicate queries
+
+The connected higher-order subset consists of `Array.contains(where:)`,
+`allSatisfy`, and `firstIndex(where:)` with an inline one-expression Boolean
+closure. Named parameters, `$0`, optional `return`, and read-only implicit
+captures of supported value types are accepted. Predicates can call selected
+`//@ pure` free functions. Compiler evidence distinguishes standard-library
+queries from custom overloads and preserves parameter shadowing.
+
+Queries evaluate the receiver and captures once, visit elements in order, and
+stop at the first decisive predicate result. The backend proves safety only
+along visited paths, including integer checks, array bounds, optional payload
+access, and callee preconditions. `firstIndex` returns the least match, not an
+arbitrary matching position. Empty arrays yield `false` for `contains`, `true`
+for `allSatisfy`, and `nil` for `firstIndex`.
+
+There are no stored/escaping callbacks, throwing closures, explicit capture
+lists, captured-variable mutation, general callback statements, nested queries,
+or transforms such as `map`, `filter`, and `reduce`. Direct query calls in
+specification expressions are unsupported; contracts can use quantifiers or
+selected pure functions. See [the exact subset](../Docs/SUBSET.md#inline-array-predicate-queries)
+and [closures.swift](fixtures/closures.swift). `test-closures.sh` checks real
+Swift execution, Dafny result/minimality contracts, lazy safety failures, both
+integer models, refusals, capture snapshots, cross-file contexts, and deterministic
+output.
+
 ## Dafny names
 
 Compiler identities remain the keys for declarations and references. Source
@@ -215,6 +241,9 @@ division/remainder, conditional expressions, local mutation, Boolean/optional gu
 while loops, and the supported specification dialect. Generic constraints and
 reference-type semantics remain unsupported.
 
+The three inline array predicate queries above are supported; this does not
+establish general closure types or the rest of Swift's higher-order collection APIs.
+
 Swift `String` is connected through the real frontend under the currently
 admitted `asciiNoCR` profile. Strings can cross function boundaries and appear
 in stored-record fields, enum payloads, and arrays. Compiler-bound `==`/`!=`
@@ -287,7 +316,7 @@ only after proof succeeds. Paths belonging to a configured module select that
 module. `regen`, `freshness`, and `proof-paths` operate on configured workspaces.
 
 `check.sh` builds and runs compiler-binding, verification, backend-naming, annotation, workspace,
-nominal-catalog, struct/enum-integration, text-model, and paired LemmaScript tests.
+nominal-catalog, struct/enum/optional/closure-integration, text-model, and paired LemmaScript tests.
 Workspace filesystem tests use a stub renderer. Configured-proof and compiler-context
 tests exercise the real complete-module renderer and Dafny, including nested paths,
 proof preservation, imports, bridging headers, source selection, and freshness.

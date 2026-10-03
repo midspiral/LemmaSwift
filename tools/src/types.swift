@@ -28,6 +28,19 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
   if let optional = syntax.as(OptionalTypeSyntax.self) {
     return .optional(try mapType(optional.wrappedType, generics: generics, nominals: nominals))
   }
+  if let index = syntax.as(MemberTypeSyntax.self), index.name.identifier?.name == "Index",
+    index.genericArgumentClause == nil,
+    let array = index.baseType.as(MemberTypeSyntax.self), array.name.identifier?.name == "Array",
+    let module = array.baseType.as(IdentifierTypeSyntax.self), module.name.identifier?.name == "Swift",
+    module.genericArgumentClause == nil,
+    let arguments = array.genericArgumentClause, arguments.arguments.count == 1,
+    let element = arguments.arguments.first?.argument.as(TypeSyntax.self) {
+    // A compiler-confirmed Array alias only; Collection and lookalike Index
+    // names have no model. Check its element against the supported fragment too.
+    _ = try mapType(element, generics: generics, nominals: nominals)
+    try nominals.validateStandardArrayIndex()
+    return .int
+  }
   let name: String
   let arguments: GenericArgumentClauseSyntax?
   let qualified: Bool
@@ -69,13 +82,31 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
 // The catalog finds declarations; this cache checks the supported subset.
 final class NominalModels {
   let catalog: NominalCatalog
+  private let compilerSessions: [CompilerSession]
   private var models: [String: VerificationDatatype] = [:]
   private var building = Set<String>()
   private(set) var declarations: [VerificationDatatype] = []
   private(set) var names: [String: String] = [:]
 
   init(sessions: [CompilerSession]) throws {
+    compilerSessions = sessions
     catalog = try NominalCatalog(sessions: sessions)
+  }
+
+  func validateStandardArrayIndex() throws {
+    // A global standard-alias query cannot justify a locally shadowed spelling.
+    // Even a conditional extension's custom Index makes this model fail closed.
+    for (extensionSyntax, _) in catalog.extensions["s:Sa"] ?? [] {
+      for member in extensionSyntax.memberBlock.members {
+        if let alias = member.decl.as(TypeAliasDeclSyntax.self), try swiftIdentifier(alias.name) == "Index" {
+          throw TranslationError("Custom Swift.Array.Index aliases are unsupported")
+        }
+      }
+    }
+    guard !compilerSessions.isEmpty else {
+      throw TranslationError("Swift.Array.Index requires compiler alias evidence")
+    }
+    for session in compilerSessions { try session.validateStandardArrayIndex() }
   }
 
   // A field may refer back to a type whose fields we are still visiting. The

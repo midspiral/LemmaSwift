@@ -209,6 +209,37 @@ struct DafnyLowering {
       let term = try context.builtin(operation, arguments: arguments, type: type, execution: true)
       write("var \(result): \(context.type(type)) := \(term);")
       return result
+    case .collectionQuery(let query):
+      // Swift evaluates the receiver before constructing the inline closure.
+      // Snapshot every permitted capture exactly once at that construction point.
+      let input = try expression(query.input)
+      let snapshot = temporary()
+      write("var \(snapshot): \(context.type(query.input.type)) := \(input);")
+      var callbackContext = context
+      for capture in query.callback.captures {
+        let captured = temporary()
+        write("var \(captured): \(context.type(capture.type)) := \(context.variable(capture.id));")
+        callbackContext.substitutions[capture.id] = captured
+      }
+      // Share the advanced allocator so callback binders cannot collide with
+      // receiver/capture temporaries or later generated names in this method.
+      callbackContext.names = context.names
+      let safetyCallback = try callbackContext.collectionSafetyCallback(query.callback)
+      let callback = try callbackContext.collectionCallback(query.callback)
+      context.names = callbackContext.names
+      let safety = temporary()
+      write("ghost var \(safety): \(context.type(query.callback.parameter.type)) -> bool := \(safetyCallback);")
+      let predicate = temporary()
+      write("var \(predicate): \(context.type(query.callback.parameter.type)) --> bool := \(callback);")
+      callbackContext.names = context.names
+      let facts = try callbackContext.collectionCallbackFacts(query.callback, predicate: predicate, safety: safety)
+      context.names = callbackContext.names
+      write("CollectionQueryCallbackFacts(\(facts));")
+      write("CollectionQueryTotalReady(\(snapshot), \(predicate), \(safety), 0, \(query.kind.shortCircuitValue));")
+      write("assert CollectionQueryReady(\(snapshot), \(predicate), \(safety), 0, \(query.kind.shortCircuitValue));")
+      let result = temporary()
+      write("var \(result): \(context.type(value.type)) := \(query.kind.dafnyFunction)(\(snapshot), \(predicate), \(safety), 0);")
+      return result
     }
   }
 

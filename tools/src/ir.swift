@@ -39,6 +39,22 @@ struct VerificationParameter {
   let type: VerificationType
 }
 
+enum CollectionQueryKind { case contains, allSatisfy, firstIndex }
+
+// Callbacks are read-only inline expressions, not first-class Swift values.
+// Captures retain their declaration identities until the backend snapshots them.
+struct VerificationCallback {
+  let parameter: VerificationParameter
+  let captures: [VerificationParameter]
+  let body: VerificationExpression
+}
+
+struct VerificationCollectionQuery {
+  let kind: CollectionQueryKind
+  let input: VerificationExpression
+  let callback: VerificationCallback
+}
+
 // Evaluate input once. The payload binding exists only in the present branch.
 // Body is an expression or a statement list; both use the same optional split.
 struct VerificationOptionalMatch<Body> {
@@ -98,6 +114,7 @@ indirect enum VerificationExpression {
   case construct(String, [VerificationExpression], VerificationType, fieldOrder: [Int]? = nil)
   case project(VerificationExpression, String, VerificationType)
   case builtin(String, [VerificationExpression], VerificationType)
+  case collectionQuery(VerificationCollectionQuery)
 
   var type: VerificationType {
     switch self {
@@ -109,6 +126,7 @@ indirect enum VerificationExpression {
     case .integer, .count: .int
     case .optionalMatch(let match): match.present.type
     case .boolean, .quantified: .bool
+    case .collectionQuery(let query): query.kind == .firstIndex ? .optional(.int) : .bool
     case .text: .text
     }
   }

@@ -1,7 +1,7 @@
 # The verified subset
 
 This page describes the current source-to-Dafny path in `tools/`, reviewed on
-2026-09-21. It is an implementation status document, not a list of migration
+2026-10-03. It is an implementation status document, not a list of migration
 targets. A feature is not supported merely because the annotation reader,
 nominal catalog, verification IR, or Dafny backend recognizes it.
 
@@ -51,7 +51,7 @@ support for calling it as a Swift method.
 | Local, non-generic enum | Dafny datatype with one constructor per case and one field per associated value; see limits below. |
 
 The source type mapper does **not** currently connect `Character`, `UInt8` or
-other integer widths, floating point, tuples, closures,
+other integer widths, floating point, tuples, first-class function/closure values,
 `Set`, `Dictionary`, classes, actors, or generic nominal types.
 Some have backend implementations or historical designs; they are not current
 source-to-proof support.
@@ -235,6 +235,7 @@ an ungrounded datatype, a non-decreasing recursive function, and a false contrac
 | `==` / `!=` | `Int`, `Bool`, and arrays/optionals whose elements support equality; not records, enums, or unconstrained generic elements. Comparing an optional with `nil` only tests presence and does not require payload equality. |
 | Selected free-function calls | Compiler-bound targets, including the generic calls described above. |
 | Array literals, `.count`, integer subscripts | Bounds are proof obligations, not assumed valid. |
+| `Array.contains(where:)`, `allSatisfy`, `firstIndex(where:)` | Compiler-bound standard-library queries with an inline, read-only Boolean predicate; see the subset below. |
 | Stored-record construction and field reads | Only the basic struct subset above. |
 | Enum construction and `switch` | Statement switches use the enum subset above and optional `.none` / `.some(binding)` cases. Proof expressions can use a complete exhaustive switch for case tests and guarded payload access; no general pattern matching. |
 | Initialized single `let` / `var` bindings and local reassignment | Optional `var` declarations can use Swift's default `nil`; other uninitialized locals and tuple destructuring are unsupported. |
@@ -253,6 +254,49 @@ bitwise operations, shifts, and general collection APIs are not connected in the
 current statement/expression translators. In particular, annotation attachment
 to a `for` loop and backend support for a range loop do not make Swift `for`
 verification available.
+
+### Inline array predicate queries
+
+`Array.contains(where:)`, `allSatisfy`, and `firstIndex(where:)` accept an inline
+closure containing one Boolean expression, optionally preceded by `return`.
+The closure can use one named element parameter or `$0`, plus read-only implicit
+captures of supported value types. Calls inside a predicate must target selected
+`//@ pure` free functions. For example:
+
+```swift
+//@ verify
+//@ ensures \result <==> exists(i, 0 <= i && i < values.count && values[i] == needle)
+func hasValue(_ values: [Int], _ needle: Int) -> Bool {
+  values.contains { $0 == needle }
+}
+```
+
+The receiver and captured values are evaluated once at the query call. Elements
+are visited in index order. `contains` stops at the first `true`, `allSatisfy`
+stops at the first `false`, and `firstIndex` returns the least matching index or
+`nil`. On an empty array the results are `false`, `true`, and `nil`, respectively.
+Later mutation of a captured local or receiver does not change a completed
+query's result. Compiler identities preserve named-parameter shadowing.
+
+Predicate division, arithmetic overflow in checked mode, indexing, unwrapping,
+and pure-callee preconditions remain proof obligations exactly where the
+predicate executes. Neither all elements' safety nor a callback's precondition
+is assumed. Predicate Boolean short-circuiting is also preserved.
+Selected pure helper calls keep their contracts and termination obligations;
+the translator does not infer decreasing domains for recursion through queries.
+
+This is not general higher-order support. Stored or escaping callbacks,
+throwing closures, explicit capture lists, captured-variable mutation, multiple
+statements, nested predicate queries, `map`, `filter`, and `reduce` remain outside
+the subset. These query calls are not accepted directly in specification
+expressions; use supported quantifiers or selected pure functions for contracts.
+Custom methods with the same spelling are not standard-library queries.
+
+[closures.swift](../tools/fixtures/closures.swift) and
+[test-closures.sh](../tools/test-closures.sh) exercise Swift execution, quantified
+result contracts, first-index minimality, capture snapshots, ordered lazy safety
+obligations, compiler-selected overloads, cross-file contexts, and both integer
+models.
 
 ### Optional values
 
@@ -415,6 +459,10 @@ The current gate is [tools/check.sh](../tools/check.sh):
   unsupported operations, compiler-selected identities, cross-file proofs, and
   one-time operand evaluation. [optionals.swift](../tools/fixtures/optionals.swift)
   and the optional failure fixtures also run through the CLI verification gate.
+- [test-closures.sh](../tools/test-closures.sh) checks the inline array query
+  subset, including empty/repeated matches, least-index contracts, read-only
+  captures, skipped/reached safety obligations, custom overload refusal,
+  deterministic cross-file emission, and one-time receiver evaluation.
 - [test-annotations.sh](../tools/test-annotations.sh) checks attachment,
   specification rewrites, and quantifier proofs.
 - [test-nominals.sh](../tools/test-nominals.sh) and
