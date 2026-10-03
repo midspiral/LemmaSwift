@@ -102,31 +102,40 @@ are retained.
 See [the optional subset](../Docs/SUBSET.md#optional-values) for limits and
 [optionals.swift](fixtures/optionals.swift) for executable/proved examples.
 
-## Inline array predicate queries
+## Inline array callbacks
 
 The connected higher-order subset consists of `Array.contains(where:)`,
-`allSatisfy`, and `firstIndex(where:)` with an inline one-expression Boolean
-closure. Named parameters, `$0`, optional `return`, and read-only implicit
-captures of supported value types are accepted. Predicates can call selected
+`allSatisfy`, `firstIndex(where:)`, `map`, `filter`, and `reduce`, with an inline
+one-expression closure. Named or typed parameters, `$0`, optional `return`, and
+read-only implicit captures of supported value types are accepted. `reduce`
+receives the accumulator as `$0` and the element as `$1`. Callbacks can call selected
 `//@ pure` free functions. Compiler evidence distinguishes standard-library
-queries from custom overloads and preserves parameter shadowing.
+operations from custom overloads and preserves parameter shadowing.
 
-Queries evaluate the receiver and captures once, visit elements in order, and
-stop at the first decisive predicate result. The backend proves safety only
-along visited paths, including integer checks, array bounds, optional payload
-access, and callee preconditions. `firstIndex` returns the least match, not an
-arbitrary matching position. Empty arrays yield `false` for `contains`, `true`
-for `allSatisfy`, and `nil` for `firstIndex`.
+Operations evaluate the receiver and captures once, and visit elements in order.
+`contains` and `allSatisfy` stop at the first decisive predicate result;
+`firstIndex` returns the least matching index. `map` preserves length and order,
+`filter` preserves matching elements and their order, and `reduce` performs a
+left fold from its once-evaluated initial value. Result elements and accumulators
+can use already-supported types, including generics, optionals, records, and enums.
 
-There are no stored/escaping callbacks, throwing closures, explicit capture
-lists, captured-variable mutation, general callback statements, nested queries,
-or transforms such as `map`, `filter`, and `reduce`. Direct query calls in
-specification expressions are unsupported; contracts can use quantifiers or
-selected pure functions. See [the exact subset](../Docs/SUBSET.md#inline-array-predicate-queries)
-and [closures.swift](fixtures/closures.swift). `test-closures.sh` checks real
-Swift execution, Dafny result/minimality contracts, lazy safety failures, both
-integer models, refusals, capture snapshots, cross-file contexts, and deterministic
-output.
+The backend proves safety along visited paths, including integer checks, array
+bounds, optional payload access, and callee preconditions. `map` and `filter`
+invoke the callback for every element; reduction obligations follow the actual
+accumulator states. Empty arrays do not invoke callbacks: query results are
+`false`, `true`, and `nil`, transforms return `[]`, and reduction returns its
+initial value.
+
+Stored/escaping callbacks, throwing closures, explicit capture lists,
+captured-variable mutation, general callback statements, operations inside
+callbacks, and `reduce(into:)` remain unsupported. Operations can be chained
+outside callbacks. Direct calls in specification expressions are unsupported;
+contracts can use quantifiers or selected pure functions. See
+[the exact subset](../Docs/SUBSET.md#inline-array-callbacks) and
+[closures.swift](fixtures/closures.swift). `test-closures.sh` checks real Swift
+execution, Dafny result/order/minimality contracts, lazy and eager safety failures,
+both integer models, refusals, capture snapshots, cross-file contexts, and
+deterministic output.
 
 ## Dafny names
 
@@ -241,7 +250,7 @@ division/remainder, conditional expressions, local mutation, Boolean/optional gu
 while loops, and the supported specification dialect. Generic constraints and
 reference-type semantics remain unsupported.
 
-The three inline array predicate queries above are supported; this does not
+The six inline array operations above are supported; this does not
 establish general closure types or the rest of Swift's higher-order collection APIs.
 
 Swift `String` is connected through the real frontend under the currently

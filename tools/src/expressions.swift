@@ -33,11 +33,22 @@ struct ExpressionTranslator {
       return try optionalChain(syntax, startingAt: chain)
     }
     if let construction = try enumConstruction(syntax) { return construction }
-    if let call = syntax.as(FunctionCallExprSyntax.self), let query = try collectionQuery(call) { return query }
+    if let call = syntax.as(FunctionCallExprSyntax.self), let operation = try collectionOperation(call) { return operation }
     if syntax.is(SwitchExprSyntax.self) {
       throw TranslationError(inSpecification
         ? "A specification switch requires a contextual result type"
         : "Switch expressions are currently supported only in specifications")
+    }
+    if let value = syntax.as(BooleanLiteralExprSyntax.self) {
+      if (try? compilerType(syntax)) == .bool { return .boolean(value.literal.text == "true") }
+      // Contextual array literals may have an ArrayLiteralElement display type.
+      // The cursor still identifies their actual literal type, including custom
+      // ExpressibleByBooleanLiteral types, so use that identity directly.
+      let binding = try session.symbol(at: value.literal.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift", binding.usr == "s:Sb", binding.kind.hasSuffix(".struct") else {
+        throw TranslationError("Boolean literal does not have Swift.Bool type")
+      }
+      return .boolean(value.literal.text == "true")
     }
     let type = try compilerType(syntax)
     if let forced = syntax.as(ForceUnwrapExprSyntax.self) {
@@ -59,7 +70,6 @@ struct ExpressionTranslator {
       }
       return .integer(text)
     }
-    if let value = syntax.as(BooleanLiteralExprSyntax.self) { return .boolean(value.literal.text == "true") }
     if let name = syntax.as(DeclReferenceExprSyntax.self) {
       let binding = try session.symbol(at: name.baseName.positionAfterSkippingLeadingTrivia.utf8Offset,
         contextualParameterLength: inCollectionCallback ? name.baseName.text.utf8.count : nil)
@@ -285,9 +295,9 @@ struct ExpressionTranslator {
     return .builtin("text.sequenceContains", [sequence, value], .bool)
   }
 
-  private func collectionQuery(_ call: FunctionCallExprSyntax) throws -> VerificationExpression? {
+  private func collectionOperation(_ call: FunctionCallExprSyntax) throws -> VerificationExpression? {
     guard let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base else { return nil }
-    let kind: CollectionQueryKind
+    let kind: CollectionOperationKind
     let declaration: String
     switch member.declName.baseName.identifier?.name {
     case "contains":
@@ -301,22 +311,62 @@ struct ExpressionTranslator {
     case "firstIndex":
       kind = .firstIndex
       declaration = "s:SlsE10firstIndex5where0B0QzSgSb7ElementQzKXE_tKF"
+    case "map":
+      kind = .map
+      declaration = "s:SlsE3mapySayqd__Gqd__7ElementQzqd_0_YKXEqd_0_YKs5ErrorRd_0_r0_lF"
+    case "filter":
+      kind = .filter
+      declaration = "s:s14_ArrayProtocolPsE6filterySay7ElementQzGSbAEKXEKF"
+    case "reduce":
+      kind = .reduce
+      declaration = "s:STsE6reduceyqd__qd___qd__qd___7ElementQztKXEtKlF"
     default: return nil
     }
     guard !inSpecification else { throw TranslationError("Collection closures are supported in Swift bodies, not specifications") }
-    guard !inCollectionCallback else { throw TranslationError("Nested collection queries in callbacks are unsupported") }
+    guard !inCollectionCallback else { throw TranslationError("Nested collection operations in callbacks are unsupported") }
     let input = try memberReceiver(base)
-    guard case .sequence(let element) = input.type else { throw TranslationError("Collection queries require a Swift.Array receiver") }
+    guard case .sequence(let element) = input.type else { throw TranslationError("Collection operations require a Swift.Array receiver") }
     let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
     guard binding.moduleName == "Swift", binding.usr == declaration + "::SYNTHESIZED::s:Sa" else {
-      throw TranslationError("Collection query is not the supported Swift standard-library operation")
+      throw TranslationError("Collection call is not the supported Swift standard-library operation")
     }
-    guard call.additionalTrailingClosures.isEmpty else { throw TranslationError("Collection queries require one inline closure") }
+    guard call.additionalTrailingClosures.isEmpty else { throw TranslationError("Collection operations require one inline closure") }
+    let arguments = Array(call.arguments)
+    let initialCount = kind == .reduce ? 1 : 0
     let closure: ClosureExprSyntax
-    if let trailing = call.trailingClosure, call.arguments.isEmpty { closure = trailing }
-    else if call.trailingClosure == nil, call.arguments.count == 1,
-      let inline = call.arguments.first?.expression.as(ClosureExprSyntax.self) { closure = inline }
-    else { throw TranslationError("Collection queries require one inline closure") }
+    if let trailing = call.trailingClosure, arguments.count == initialCount { closure = trailing }
+    else if call.trailingClosure == nil, arguments.count == initialCount + 1,
+      let inline = arguments.last?.expression.as(ClosureExprSyntax.self) { closure = inline }
+    else { throw TranslationError("Collection operations require one inline closure") }
+    let resultType = try compilerType(ExprSyntax(call))
+    let callbackResult: VerificationType
+    let parameterTypes: [VerificationType]
+    let initial: VerificationExpression?
+    switch kind {
+    case .map:
+      guard case .sequence(let mapped) = resultType else { throw TranslationError("Array.map must return an array") }
+      callbackResult = mapped
+      parameterTypes = [element]
+      initial = nil
+    case .reduce:
+      callbackResult = resultType
+      parameterTypes = [resultType, element]
+      initial = try expression(arguments[0].expression, expected: resultType)
+    default:
+      callbackResult = .bool
+      parameterTypes = [element]
+      initial = nil
+    }
+    let callback = try collectionCallback(closure, parameterTypes: parameterTypes, resultType: callbackResult)
+    let operation = VerificationCollectionOperation(kind: kind, input: input, callback: callback, initial: initial)
+    guard VerificationExpression.collectionOperation(operation).type == resultType else {
+      throw TranslationError("Collection result differs from its compiler-selected type")
+    }
+    return .collectionOperation(operation)
+  }
+
+  private func collectionCallback(_ closure: ClosureExprSyntax, parameterTypes: [VerificationType],
+    resultType: VerificationType) throws -> VerificationCallback {
     guard closure.signature?.capture == nil, closure.signature?.attributes.isEmpty != false,
       closure.signature?.effectSpecifiers == nil, closure.statements.count == 1,
       let item = closure.statements.first else {
@@ -326,54 +376,77 @@ struct ExpressionTranslator {
       ?? item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression
     guard let bodySyntax else { throw TranslationError("Collection callbacks require one read-only expression") }
     let signature = try compilerFunctionType(closure)
-    guard signature.parameters.count == 1,
-      try verificationType(signature.parameters.first!.type.trimmedDescription, generics: generics, nominals: nominals) == element,
-      try verificationType(signature.returnClause.type.trimmedDescription, generics: generics, nominals: nominals) == .bool else {
-      throw TranslationError("Collection callback must take the array element type and return Bool")
+    let actualParameters = try signature.parameters.map {
+      try verificationType($0.type.trimmedDescription, generics: generics, nominals: nominals)
+    }
+    guard actualParameters == parameterTypes,
+      try verificationType(signature.returnClause.type.trimmedDescription, generics: generics, nominals: nominals) == resultType else {
+      throw TranslationError("Collection callback differs from its compiler-selected parameter and result types")
     }
     let references = CallbackReferences()
     references.walk(bodySyntax)
-    let parameter: CompilerSymbol
-    if let simple = closure.signature?.parameterClause?.as(ClosureShorthandParameterListSyntax.self),
-      simple.count == 1, let name = simple.first?.name {
-      parameter = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
-    } else if let explicit = closure.signature?.parameterClause?.as(ClosureParameterClauseSyntax.self),
-      explicit.parameters.count == 1, let argument = explicit.parameters.first {
-      parameter = try session.symbol(at: (argument.secondName ?? argument.firstName).positionAfterSkippingLeadingTrivia.utf8Offset)
+    let offset = closure.leftBrace.positionAfterSkippingLeadingTrivia.utf8Offset
+    // Wildcards and unused implicit slots have no Swift references or USR.
+    // Their identities belong only to the generated lambda's anonymous binders.
+    func unused(_ index: Int) -> VerificationParameter {
+      VerificationParameter(id: "#closure:\(session.sourcePath):\(offset):\(index)", type: parameterTypes[index])
+    }
+    func parameter(_ binding: CompilerSymbol, at index: Int) throws -> VerificationParameter {
+      guard try verificationType(binding.type, generics: generics, nominals: nominals) == parameterTypes[index] else {
+        throw TranslationError("Closure parameter differs from its compiler-bound type")
+      }
+      return VerificationParameter(id: binding.usr, type: parameterTypes[index])
+    }
+    let tokens: [TokenSyntax]?
+    if let simple = closure.signature?.parameterClause?.as(ClosureShorthandParameterListSyntax.self) {
+      tokens = simple.map(\.name)
+    } else if let explicit = closure.signature?.parameterClause?.as(ClosureParameterClauseSyntax.self) {
+      tokens = explicit.parameters.map { $0.secondName ?? $0.firstName }
+    } else { tokens = nil }
+    let parameters: [VerificationParameter]
+    if let tokens {
+      guard tokens.count == parameterTypes.count else { throw TranslationError("Collection callback parameter count mismatch") }
+      parameters = try tokens.enumerated().map { index, token in
+        if token.tokenKind == .wildcard { return unused(index) }
+        return try parameter(session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset), at: index)
+      }
     } else if closure.signature?.parameterClause == nil {
-      let implicit = try references.names.compactMap { token -> CompilerSymbol? in
-        guard case .dollarIdentifier = token.tokenKind else { return nil }
-        return try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset,
+      var implicit: [Int: CompilerSymbol] = [:]
+      for token in references.names {
+        guard case .dollarIdentifier = token.tokenKind else { continue }
+        let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset,
           contextualParameterLength: token.text.utf8.count)
+        guard binding.name == token.text, binding.name.hasPrefix("$"),
+          let index = Int(binding.name.dropFirst()), parameterTypes.indices.contains(index),
+          binding.declarationOffset == offset,
+          implicit[index] == nil || implicit[index]?.usr == binding.usr else {
+          throw TranslationError("Missing compiler identity for an implicit closure parameter")
+        }
+        implicit[index] = binding
       }
-      guard let first = implicit.first, Set(implicit.map(\.usr)).count == 1,
-        first.declarationOffset == closure.leftBrace.positionAfterSkippingLeadingTrivia.utf8Offset else {
-        throw TranslationError("Missing compiler identity for the implicit closure parameter")
+      parameters = try parameterTypes.indices.map { index in
+        if let binding = implicit[index] { return try parameter(binding, at: index) }
+        return unused(index)
       }
-      parameter = first
-    } else { throw TranslationError("Collection callbacks require one named parameter or $0") }
-    guard try verificationType(parameter.type, generics: generics, nominals: nominals) == element else {
-      throw TranslationError("Closure parameter differs from its compiler-bound element type")
+    } else { throw TranslationError("Unsupported collection callback parameters") }
+    let parameterIDs = Set(parameters.map(\.id))
+    guard parameterIDs.count == parameters.count else {
+      throw TranslationError("Collection callback parameters share a compiler identity")
     }
     var callback = self
     callback.inCollectionCallback = true
-    callback.variables[parameter.usr] = element
-    let body = try callback.expression(bodySyntax, expected: .bool)
+    for parameter in parameters { callback.variables[parameter.id] = parameter.type }
+    let body = try callback.expression(bodySyntax, expected: resultType)
     var seen = Set<String>()
     var captures: [VerificationParameter] = []
     for token in references.names {
       guard let bound = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset,
-        contextualParameterLength: token.text.utf8.count), bound.usr != parameter.usr,
+        contextualParameterLength: token.text.utf8.count), !parameterIDs.contains(bound.usr),
         let type = variables[bound.usr] else { continue }
       let id = aliases[bound.usr] ?? bound.usr
       if seen.insert(id).inserted { captures.append(VerificationParameter(id: id, type: type)) }
     }
-    let query = VerificationCollectionQuery(kind: kind, input: input,
-      callback: VerificationCallback(parameter: VerificationParameter(id: parameter.usr, type: element), captures: captures, body: body))
-    guard try compilerType(ExprSyntax(call)) == VerificationExpression.collectionQuery(query).type else {
-      throw TranslationError("Collection query result differs from its compiler-selected type")
-    }
-    return .collectionQuery(query)
+    return VerificationCallback(parameters: parameters, captures: captures, body: body)
   }
 
   private func compilerFunctionType(_ syntax: some SyntaxProtocol) throws -> FunctionTypeSyntax {

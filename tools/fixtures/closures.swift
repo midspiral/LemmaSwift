@@ -176,3 +176,170 @@ func queryEmpty() -> Bool {
   let position = values.firstIndex { [7][$0] > 0 }
   return !contained && all && position == nil
 }
+
+//@ verify
+//@ pure
+//@ ensures \result.count == values.count
+//@ ensures forall(i, 0 <= i && i < values.count ==> \result[i] == values[i])
+func queryMapIdentity(_ values: [Int]) -> [Int] { values.map { $0 } }
+
+//@ verify
+//@ ensures \result == [true, false]
+func queryMapBoolLiterals() -> [Bool] { [true, false].map { $0 } }
+
+//@ verify
+//@ ensures \result.count == values.count
+//@ ensures forall(i, 0 <= i && i < values.count ==> (\result[i] <==> values[i] >= floor))
+func queryMapTyped(_ values: [Int], _ floor: Int) -> [Bool] {
+  values.map { (value: Int) -> Bool in return value >= floor }
+}
+
+//@ verify
+//@ ensures \result.count == values.count
+func queryMapConstant<Element, Value>(_ values: [Element], _ replacement: Value) -> [Value] {
+  values.map { element in replacement }
+}
+
+//@ verify
+//@ pure
+func queryIdentity<T>(_ value: T) -> T { value }
+
+//@ verify
+//@ ensures \result.count == values.count
+func queryMapGeneric<T>(_ values: [T]) -> [T] { values.map { queryIdentity($0) } }
+
+//@ verify
+//@ ensures \result.count == values.count
+//@ ensures forall(i, 0 <= i && i < values.count ==> \result[i] == values[i])
+func queryMapOptionals(_ values: [Int]) -> [Int?] { values.map { Optional($0) } }
+
+//@ verify
+//@ ensures \result.count == values.count
+//@ ensures forall(i, 0 <= i && i < values.count ==> \result[i] == (values[i] ?? fallback))
+func queryMapUnwrapped(_ values: [Int?], _ fallback: Int) -> [Int] {
+  values.map { $0 ?? fallback }
+}
+
+//@ verify
+//@ ensures \result.count == values.count
+//@ ensures forall(i, 0 <= i && i < values.count ==> \result[i].value == values[i] && \result[i].enabled)
+func queryMapRecords(_ values: [Int]) -> [QueryRecord] {
+  values.map { QueryRecord(value: $0, enabled: true) }
+}
+
+//@ verify
+//@ ensures \result.count == values.count
+func queryMapEvents(_ values: [Int]) -> [QueryEvent] { values.map { QueryEvent.value($0) } }
+
+//@ verify
+//@ ensures \result.count == values.count
+//@ ensures forall(i, 0 <= i && i < values.count ==> \result[i] == needle)
+func queryMapCapture(_ values: [Int], _ needle: Int) -> [Int] {
+  var captured = needle
+  let mapped = values.map { value in captured }
+  captured = 0
+  return mapped
+}
+
+//@ verify
+//@ pure
+//@ ensures \result.count <= values.count
+//@ ensures forall(i, 0 <= i && i < \result.count ==> \result[i] >= floor)
+//@ ensures forall(i, 0 <= i && i < values.count && values[i] >= floor ==> exists(j, 0 <= j && j < \result.count && \result[j] == values[i]))
+func queryFilter(_ values: [Int], _ floor: Int) -> [Int] {
+  values.filter { $0 >= floor }
+}
+
+//@ verify
+//@ ensures \result == [3, 3, 2]
+func queryFilterOrder() -> [Int] { [3, 1, 3, 2].filter { value in value != 1 } }
+
+//@ verify
+//@ ensures \result.count == values.count
+func queryFilterGeneric<T>(_ values: [T]) -> [T] { values.filter { element in true } }
+
+//@ verify
+//@ ensures forall(i, 0 <= i && i < \result.count ==> \result[i].enabled)
+func queryFilterRecords(_ values: [QueryRecord]) -> [QueryRecord] {
+  values.filter { $0.enabled }
+}
+
+//@ verify
+//@ ensures \result == 4
+func queryReduceOrder() -> Int { [1, 2, 3].reduce(10) { $0 - $1 } }
+
+//@ verify
+//@ requires -100 <= initial && initial <= 100
+//@ ensures \result == initial - 6
+func queryReduceTyped(_ initial: Int) -> Int {
+  [1, 2, 3].reduce(initial) { (accumulator: Int, element: Int) -> Int in return accumulator - element }
+}
+
+//@ verify
+//@ ensures \result == 1
+func queryReduceActualStates() -> Int {
+  [2, 5].reduce(0) { accumulator, element in 10 / (accumulator + element) }
+}
+
+//@ verify
+//@ ensures \result == 8
+func queryReduceOptional() -> Int? {
+  let initial: Int? = nil
+  return [7, 8].reduce(initial) { accumulator, element in Optional(element) }
+}
+
+//@ verify
+//@ ensures \result.value == 3 && \result.enabled
+func queryReduceRecord() -> QueryRecord {
+  [1, 2].reduce(QueryRecord(value: 0, enabled: true)) { accumulator, element in
+    QueryRecord(value: accumulator.value + element, enabled: accumulator.enabled)
+  }
+}
+
+//@ verify
+func queryReduceGeneric<T>(_ values: [T], _ initial: T) -> T {
+  values.reduce(initial) { accumulator, element in accumulator }
+}
+
+//@ verify
+//@ pure
+//@ requires value != 0
+//@ ensures \result == value
+func queryRequiredIdentity(_ value: Int) -> Int { value }
+
+//@ verify
+//@ ensures \result == [1, 2]
+func queryMapRequired() -> [Int] { [1, 2].map { queryRequiredIdentity($0) } }
+
+//@ verify
+//@ ensures \result == 2
+func queryReduceRequired() -> Int {
+  [1, 2].reduce(0) { accumulator, element in queryRequiredIdentity(element) }
+}
+
+//@ verify
+//@ ensures \result
+func queryEmptyTransforms(_ initial: Int) -> Bool {
+  let values: [Int] = []
+  let mapped = values.map { 10 / $0 }
+  let filtered = values.filter { queryRequired($0) }
+  let folded = values.reduce(initial) { accumulator, element in 10 / element }
+  return mapped.count == 0 && filtered.count == 0 && folded == initial
+}
+
+//@ verify
+//@ ensures \result
+func queryIgnoredParameters() -> Bool {
+  let values = [1, 2]
+  let mapped = values.map { _ in true }
+  let retained = values.reduce(9) { accumulator, element in accumulator }
+  let last = values.reduce(9) { $1 }
+  let named = values.reduce(9) { accumulator, _ in accumulator }
+  return mapped == [true, true] && retained == 9 && last == 2 && named == 9
+}
+
+//@ verify
+//@ ensures \result == 3
+func queryChainedTransforms() -> Int {
+  [1, 2, 3].map { $0 + 1 }.filter { $0 > 2 }.reduce(10) { $0 - $1 }
+}

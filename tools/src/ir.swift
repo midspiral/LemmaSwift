@@ -39,20 +39,29 @@ struct VerificationParameter {
   let type: VerificationType
 }
 
-enum CollectionQueryKind { case contains, allSatisfy, firstIndex }
+enum CollectionOperationKind { case contains, allSatisfy, firstIndex, map, filter, reduce }
 
 // Callbacks are read-only inline expressions, not first-class Swift values.
 // Captures retain their declaration identities until the backend snapshots them.
 struct VerificationCallback {
-  let parameter: VerificationParameter
+  let parameters: [VerificationParameter]
   let captures: [VerificationParameter]
   let body: VerificationExpression
 }
 
-struct VerificationCollectionQuery {
-  let kind: CollectionQueryKind
+struct VerificationCollectionOperation {
+  let kind: CollectionOperationKind
   let input: VerificationExpression
   let callback: VerificationCallback
+  let initial: VerificationExpression?
+
+  init(kind: CollectionOperationKind, input: VerificationExpression,
+    callback: VerificationCallback, initial: VerificationExpression? = nil) {
+    self.kind = kind
+    self.input = input
+    self.callback = callback
+    self.initial = initial
+  }
 }
 
 // Evaluate input once. The payload binding exists only in the present branch.
@@ -114,7 +123,7 @@ indirect enum VerificationExpression {
   case construct(String, [VerificationExpression], VerificationType, fieldOrder: [Int]? = nil)
   case project(VerificationExpression, String, VerificationType)
   case builtin(String, [VerificationExpression], VerificationType)
-  case collectionQuery(VerificationCollectionQuery)
+  case collectionOperation(VerificationCollectionOperation)
 
   var type: VerificationType {
     switch self {
@@ -126,7 +135,14 @@ indirect enum VerificationExpression {
     case .integer, .count: .int
     case .optionalMatch(let match): match.present.type
     case .boolean, .quantified: .bool
-    case .collectionQuery(let query): query.kind == .firstIndex ? .optional(.int) : .bool
+    case .collectionOperation(let operation):
+      switch operation.kind {
+      case .contains, .allSatisfy: .bool
+      case .firstIndex: .optional(.int)
+      case .map: .sequence(operation.callback.body.type)
+      case .filter: operation.input.type
+      case .reduce: operation.callback.body.type
+      }
     case .text: .text
     }
   }

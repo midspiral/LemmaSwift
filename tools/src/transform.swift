@@ -209,14 +209,21 @@ struct DafnyLowering {
       let term = try context.builtin(operation, arguments: arguments, type: type, execution: true)
       write("var \(result): \(context.type(type)) := \(term);")
       return result
-    case .collectionQuery(let query):
+    case .collectionOperation(let operation):
       // Swift evaluates the receiver before constructing the inline closure.
       // Snapshot every permitted capture exactly once at that construction point.
-      let input = try expression(query.input)
+      let input = try expression(operation.input)
       let snapshot = temporary()
-      write("var \(snapshot): \(context.type(query.input.type)) := \(input);")
+      write("var \(snapshot): \(context.type(operation.input.type)) := \(input);")
+      var initial: String?
+      if let value = operation.initial {
+        let lowered = try expression(value)
+        let stored = temporary()
+        write("var \(stored): \(context.type(value.type)) := \(lowered);")
+        initial = stored
+      }
       var callbackContext = context
-      for capture in query.callback.captures {
+      for capture in operation.callback.captures {
         let captured = temporary()
         write("var \(captured): \(context.type(capture.type)) := \(context.variable(capture.id));")
         callbackContext.substitutions[capture.id] = captured
@@ -224,21 +231,23 @@ struct DafnyLowering {
       // Share the advanced allocator so callback binders cannot collide with
       // receiver/capture temporaries or later generated names in this method.
       callbackContext.names = context.names
-      let safetyCallback = try callbackContext.collectionSafetyCallback(query.callback)
-      let callback = try callbackContext.collectionCallback(query.callback)
+      let safetyCallback = try callbackContext.collectionSafetyCallback(operation.callback)
+      let callback = try callbackContext.collectionCallback(operation.callback)
       context.names = callbackContext.names
       let safety = temporary()
-      write("ghost var \(safety): \(context.type(query.callback.parameter.type)) -> bool := \(safetyCallback);")
+      write("ghost var \(safety): \(context.collectionCallbackType(operation.callback, total: true)) := \(safetyCallback);")
       let predicate = temporary()
-      write("var \(predicate): \(context.type(query.callback.parameter.type)) --> bool := \(callback);")
+      write("var \(predicate): \(context.collectionCallbackType(operation.callback, total: false)) := \(callback);")
       callbackContext.names = context.names
-      let facts = try callbackContext.collectionCallbackFacts(query.callback, predicate: predicate, safety: safety)
+      let facts = try callbackContext.collectionCallbackFacts(operation.callback, predicate: predicate, safety: safety)
       context.names = callbackContext.names
       write("CollectionQueryCallbackFacts(\(facts));")
-      write("CollectionQueryTotalReady(\(snapshot), \(predicate), \(safety), 0, \(query.kind.shortCircuitValue));")
-      write("assert CollectionQueryReady(\(snapshot), \(predicate), \(safety), 0, \(query.kind.shortCircuitValue));")
+      let arguments = try operation.kind.dafnyArguments(input: snapshot, predicate: predicate, safety: safety, initial: initial)
+      write("\(operation.kind.dafnyTotalReadyFunction)(\(arguments.readiness));")
+      write("assert \(operation.kind.dafnyReadyFunction)(\(arguments.readiness));")
+      if operation.kind == .filter { write("CollectionFilterFacts(\(arguments.result));") }
       let result = temporary()
-      write("var \(result): \(context.type(value.type)) := \(query.kind.dafnyFunction)(\(snapshot), \(predicate), \(safety), 0);")
+      write("var \(result): \(context.type(value.type)) := \(operation.kind.dafnyFunction)(\(arguments.result));")
       return result
     }
   }

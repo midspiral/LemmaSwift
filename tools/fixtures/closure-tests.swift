@@ -13,22 +13,40 @@ import Foundation
       precondition(output == repeatedOutput, "Closure output depends on temporary compiler paths")
       try proved(output)
       try checkReachedObligations(model: model)
+      try checkTransformObligations(model: model)
       try checkModule(model: model)
     }
     try checkRefusals()
     try checkReceiverOnce()
     try checkNoQuerySupport()
-    print("Closure query tests passed: Swift execution, quantified results and first-index minimality, capture snapshots, lazy safety, both integer models, explicit refusals, cross-file compiler context, deterministic names, and single receiver evaluation.")
+    print("Closure tests passed: Swift execution, query results and first-index minimality, map/filter order, left-fold results and accumulator safety, capture snapshots, lazy and eager safety, both integer models, explicit refusals, cross-file compiler context, deterministic names, and single receiver/initial-value evaluation.")
   }
 
   private static func checkSwiftRuntime() {
     let arrays = [[], [0], [1, 1, 1], [1, 0, 1], [Int.min, 0, Int.max]]
     for values in arrays {
+      precondition(queryMapIdentity(values) == values)
+      precondition(queryMapGeneric(values) == values)
+      precondition(queryMapOptionals(values) == values.map { Optional($0) })
+      precondition(queryMapConstant(values, true) == Array(repeating: true, count: values.count))
+      precondition(queryFilterGeneric(values) == values)
+      precondition(queryMapRecords(values).map(\.value) == values)
+      precondition(queryMapRecords(values).allSatisfy(\.enabled))
+      let events = queryMapEvents(values)
+      precondition(events.count == values.count)
+      for (event, value) in zip(events, values) {
+        guard case .value(let payload) = event else { fatalError("map changed an enum payload constructor") }
+        precondition(payload == value)
+      }
       for needle in [Int.min, -1, 0, 1, Int.max] {
         let matches = values.indices.filter { values[$0] == needle }
         precondition(queryContains(values, needle) == !matches.isEmpty)
         precondition(queryTyped(values, needle) == !matches.isEmpty)
         precondition(queryAll(values, needle) == values.allSatisfy { $0 >= needle })
+        precondition(queryMapTyped(values, needle) == values.map { $0 >= needle })
+        precondition(queryMapCapture(values, needle) == Array(repeating: needle, count: values.count))
+        precondition(queryFilter(values, needle) == values.filter { $0 >= needle })
+        precondition(queryReduceGeneric(values, needle) == needle)
         let first = queryFirst(values, needle)
         precondition(first == matches.first)
         if let first {
@@ -52,6 +70,20 @@ import Foundation
     precondition(queryGuardedDivision([0, 1]) && !queryGuardedDivision([-1, 0]))
     precondition(querySkipOverflow() == 0 && querySkipIndex() && querySkipUnwrap() == 0)
     precondition(queryEmpty())
+    precondition(queryFilterOrder() == [3, 3, 2])
+    precondition(queryMapBoolLiterals() == [true, false])
+    precondition(queryReduceOrder() == 4 && queryReduceActualStates() == 1)
+    for initial in [-100, 0, 100] { precondition(queryReduceTyped(initial) == initial - 6) }
+    precondition(queryReduceOptional() == 8)
+    let foldedRecord = queryReduceRecord()
+    precondition(foldedRecord.value == 3 && foldedRecord.enabled)
+    precondition(queryMapRequired() == [1, 2] && queryReduceRequired() == 2)
+    for initial in [Int.min, 0, Int.max] { precondition(queryEmptyTransforms(initial)) }
+    precondition(queryMapUnwrapped([nil, 7, nil], 3) == [3, 7, 3])
+    let records = [QueryRecord(value: 3, enabled: true), QueryRecord(value: 1, enabled: false), QueryRecord(value: 3, enabled: true)]
+    precondition(queryFilterRecords(records).map(\.value) == [3, 3])
+    precondition(queryMapConstant([true, false], QueryRecord(value: 7, enabled: true)).map(\.value) == [7, 7])
+    precondition(queryIgnoredParameters() && queryChainedTransforms() == 3)
     precondition(!queryHasAny([] as [Int]) && !queryHasAnyViaCall([] as [Bool]))
     precondition(queryHasAny([QueryEvent.empty]) && queryHasAnyViaCall([QueryRecord(value: 7, enabled: true)]))
     precondition(queryOptionalGuarded([nil, QueryRecord(value: 7, enabled: true)], 0))
@@ -60,6 +92,11 @@ import Foundation
     var evaluations = 0
     func produce() -> [Int] { evaluations += 1; return [1, 0] }
     precondition(produce().contains { $0 == 1 } && evaluations == 1)
+    var evaluationOrder: [String] = []
+    func receiver() -> [Int] { evaluationOrder.append("receiver"); return [1, 2] }
+    func initial() -> Int { evaluationOrder.append("initial"); return 10 }
+    precondition(receiver().reduce(initial()) { $0 - $1 } == 7)
+    precondition(evaluationOrder == ["receiver", "initial"])
   }
 
   private static func emit(_ translated: TranslationResult, model: VerificationIntegerModel) throws -> String {
@@ -149,6 +186,55 @@ import Foundation
     }
   }
 
+  private static func checkTransformObligations(model: VerificationIntegerModel) throws {
+    // Transforms visit every element; reduce checks only the accumulator values
+    // actually produced by the preceding invocations of its callback.
+    for (name, resultType, body) in [
+      ("map division", "[Int]", "[1, 0].map { 10 / $0 }"),
+      ("map index", "[Int]", "[0, 1].map { [7][$0] }"),
+      ("filter division", "[Int]", "[1, 0].filter { 10 / $0 > 0 }"),
+      ("filter pure precondition", "[Int]", "[1, 0].filter { required($0) > 0 }"),
+      ("map pure precondition", "[Int]", "[1, 0].map { required($0) }"),
+      ("reduce reached accumulator", "Int", "[1, 0].reduce(0) { accumulator, element in 10 / (accumulator * element + element) }"),
+      ("reduce pure precondition", "Int", "[1, 0].reduce(0) { accumulator, element in required(element) }"),
+    ] {
+      try rejectedProof(name, source: """
+        //@ verify
+        //@ pure
+        //@ requires value != 0
+        func required(_ value: Int) -> Int { value }
+        //@ verify
+        func test() -> \(resultType) { \(body) }
+        """, diagnostic: "assertion", model: model)
+    }
+    for (name, resultType, body, contract) in [
+      ("map order", "[Int]", "[1, 2].map { $0 }", #"\result == [2, 1]"#),
+      ("map length", "[Int]", "[1, 2].map { $0 }", #"\result.count == 1"#),
+      ("filter order", "[Int]", "[3, 1, 2].filter { $0 > 1 }", #"\result == [2, 3]"#),
+      ("filter multiplicity", "[Int]", "[3, 3, 1].filter { $0 > 1 }", #"\result == [3]"#),
+      ("reduce direction", "Int", "[1, 2, 3].reduce(10) { $0 - $1 }", #"\result == -8"#),
+      ("reduce initial", "Int", "empty.reduce(7) { $0 + $1 }", #"\result == 0"#),
+    ] {
+      let setup = name == "reduce initial" ? "let empty: [Int] = []; " : ""
+      try rejectedProof(name, source: """
+        //@ verify
+        //@ ensures \(contract)
+        func test() -> \(resultType) { \(setup)return \(body) }
+        """, diagnostic: "postcondition", model: model)
+    }
+    for (name, resultType, body) in [
+      ("map overflow", "[Int]", "[9223372036854775807].map { $0 + 1 }"),
+      ("reduce overflow", "Int", "[1].reduce(9223372036854775807) { $0 + $1 }"),
+    ] {
+      let source = "//@ verify\nfunc test() -> \(resultType) { \(body) }"
+      if model == .swiftChecked {
+        try rejectedProof(name, source: source, diagnostic: "assertion", model: model)
+      } else {
+        try proved(emit(translateSource(source, moduleName: "MathematicalTransform"), model: model))
+      }
+    }
+  }
+
   private static func checkRefusals() throws {
     let refusals: [(String, String)] = [
       ("stored callback", "let predicate: (Int) -> Bool = { $0 > 0 }; return values.contains(where: predicate)"),
@@ -156,9 +242,9 @@ import Foundation
       ("callback statements", "return values.contains { value in let matched = value == needle; return matched }"),
       ("capture mutation", "var count = 0; return values.contains { value in count += 1; return value == count }"),
       ("nested query", "return values.contains { value in [value].allSatisfy { $0 == needle } }"),
-      ("map", "return values.map { $0 + 1 }.contains(needle)"),
-      ("filter", "return values.filter { $0 == needle }.count > 0"),
-      ("reduce", "return values.reduce(0) { $0 + $1 } == needle"),
+      ("nested map", "return values.contains { value in [value].map { $0 + 1 }.count > 0 }"),
+      ("stored transform", "let transform: (Int) -> Int = { $0 }; return values.map(transform).count > 0"),
+      ("reduce into", "return values.reduce(into: 0) { count, value in count += value } == needle"),
       ("first element query", "return values.first { $0 == needle } != nil"),
       ("last index query", "return values.lastIndex { $0 == needle } != nil"),
       ("non-pure callback call", "return values.contains { plain($0) }"),
@@ -183,6 +269,21 @@ import Foundation
         func test(_ values: [Int]) -> \(resultType) { values.\(method) { $0 > 0 } }
         """)
     }
+    for (method, parameterType, resultType, arguments, constant) in [
+      ("map", "(Int) -> Int", "[Int]", "", "[]"),
+      ("filter", "(Int) -> Bool", "[Int]", "", "[]"),
+      ("reduce", "(Int, Int) -> Int", "Int", "_ initial: Int, ", "99"),
+    ] {
+      let call = method == "reduce" ? "values.reduce(0) { $0 + $1 }"
+        : method == "filter" ? "values.filter { $0 > 0 }" : "values.map { $0 }"
+      try refused("custom \(method) overload", source: """
+        extension Array where Element == Int {
+          func \(method)(\(arguments)_ callback: \(parameterType)) -> \(resultType) { \(constant) }
+        }
+        //@ verify
+        func test(_ values: [Int]) -> \(resultType) { \(call) }
+        """)
+    }
     try refused("escaping callback", source: """
       func invoke(_ predicate: @escaping (Int) -> Bool) -> Bool { predicate(0) }
       //@ verify
@@ -204,6 +305,17 @@ import Foundation
       extension Array where Element == Int { typealias Index = Int }
       //@ verify
       func test(_ values: [Int]) -> Int? { values.firstIndex { $0 > 0 } }
+      """)
+    try refused("custom Boolean literal type", source: """
+      struct OtherBoolean: ExpressibleByBooleanLiteral {
+        let value: Bool
+        init(booleanLiteral value: Bool) { self.value = value }
+      }
+      //@ verify
+      func test() -> Bool {
+        let value: OtherBoolean = true
+        return value.value
+      }
       """)
   }
 
@@ -228,6 +340,16 @@ import Foundation
         func use(_ needle: Int) -> Int? {
           let values = [Record(value: needle), Record(value: needle)]
           return values.firstIndex { matches($0, needle) }
+        }
+        //@ verify
+        //@ ensures \result == [needle, needle]
+        func mapped(_ needle: Int) -> [Int] {
+          [Record(value: needle), Record(value: needle)].map { $0.value }
+        }
+        //@ verify
+        //@ ensures \result == needle
+        func reduced(_ needle: Int) -> Int {
+          [Record(value: needle)].reduce(0) { accumulator, element in element.value }
         }
         """#),
     ]
@@ -284,6 +406,37 @@ import Foundation
     let output = try emit(translateSource(source, moduleName: "QueryReceiver"), model: .swiftChecked)
     precondition(output.components(separatedBy: ":= produce(").count == 2, "Query receiver was not evaluated once")
     try proved(output)
+    let transforms = #"""
+      //@ verify
+      //@ ensures \result == [7]
+      func mapReceiver() -> [Int] { [7] }
+      //@ verify
+      //@ ensures \result == [7]
+      func filterReceiver() -> [Int] { [7] }
+      //@ verify
+      //@ ensures \result == [7]
+      func reduceReceiver() -> [Int] { [7] }
+      //@ verify
+      //@ ensures \result == 10
+      func initialValue() -> Int { 10 }
+      //@ verify
+      //@ ensures \result == [7]
+      func useMap() -> [Int] { mapReceiver().map { $0 } }
+      //@ verify
+      //@ ensures \result == [7]
+      func useFilter() -> [Int] { filterReceiver().filter { $0 == 7 } }
+      //@ verify
+      //@ ensures \result == 3
+      func useReduce() -> Int { reduceReceiver().reduce(initialValue()) { $0 - $1 } }
+      """#
+    let transformed = try emit(translateSource(transforms, moduleName: "TransformEvaluation"), model: .swiftChecked)
+    for name in ["mapReceiver", "filterReceiver", "reduceReceiver", "initialValue"] {
+      precondition(transformed.components(separatedBy: ":= \(name)(").count == 2, "\(name) was not evaluated once")
+    }
+    guard let receiverCall = transformed.range(of: ":= reduceReceiver("),
+      let initialCall = transformed.range(of: ":= initialValue(") else { fatalError("Missing reduce operand evaluation") }
+    precondition(receiverCall.lowerBound < initialCall.lowerBound, "Reduce operands were evaluated out of order")
+    try proved(transformed)
   }
 
   private static func checkNoQuerySupport() throws {
@@ -291,7 +444,8 @@ import Foundation
     for model in [VerificationIntegerModel.swiftChecked, .mathematical] {
       let output = try emit(translateSource(source, moduleName: "NoQueries"), model: model)
       for name in ["CollectionQueryReady", "CollectionQueryTotalReady", "CollectionQueryCallbackFacts",
-        "CollectionContains", "CollectionAllSatisfy", "CollectionFirstIndex"] {
+        "CollectionContains", "CollectionAllSatisfy", "CollectionFirstIndex", "CollectionEagerReady",
+        "CollectionEagerTotalReady", "CollectionMap", "CollectionFilter", "CollectionReduce"] {
         precondition(!output.contains(name), "No-query output unexpectedly includes \(name)")
       }
       try proved(output)

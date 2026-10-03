@@ -235,7 +235,7 @@ an ungrounded datatype, a non-decreasing recursive function, and a false contrac
 | `==` / `!=` | `Int`, `Bool`, and arrays/optionals whose elements support equality; not records, enums, or unconstrained generic elements. Comparing an optional with `nil` only tests presence and does not require payload equality. |
 | Selected free-function calls | Compiler-bound targets, including the generic calls described above. |
 | Array literals, `.count`, integer subscripts | Bounds are proof obligations, not assumed valid. |
-| `Array.contains(where:)`, `allSatisfy`, `firstIndex(where:)` | Compiler-bound standard-library queries with an inline, read-only Boolean predicate; see the subset below. |
+| `Array.contains(where:)`, `allSatisfy`, `firstIndex(where:)`, `map`, `filter`, `reduce` | Compiler-bound standard-library operations with inline, read-only callbacks; see the subset below. |
 | Stored-record construction and field reads | Only the basic struct subset above. |
 | Enum construction and `switch` | Statement switches use the enum subset above and optional `.none` / `.some(binding)` cases. Proof expressions can use a complete exhaustive switch for case tests and guarded payload access; no general pattern matching. |
 | Initialized single `let` / `var` bindings and local reassignment | Optional `var` declarations can use Swift's default `nil`; other uninitialized locals and tuple destructuring are unsupported. |
@@ -255,13 +255,15 @@ current statement/expression translators. In particular, annotation attachment
 to a `for` loop and backend support for a range loop do not make Swift `for`
 verification available.
 
-### Inline array predicate queries
+### Inline array callbacks
 
-`Array.contains(where:)`, `allSatisfy`, and `firstIndex(where:)` accept an inline
-closure containing one Boolean expression, optionally preceded by `return`.
-The closure can use one named element parameter or `$0`, plus read-only implicit
-captures of supported value types. Calls inside a predicate must target selected
-`//@ pure` free functions. For example:
+`Array.contains(where:)`, `allSatisfy`, `firstIndex(where:)`, `map`, `filter`, and
+`reduce` accept an inline closure containing one expression, optionally preceded
+by `return`. The closure can use named or typed parameters, shorthand parameters,
+and read-only implicit captures of supported value types. Unary callbacks receive
+the element as `$0`; `reduce` receives the accumulator as `$0` and the element as
+`$1`. Unused named parameters can be written `_`. Calls inside a callback must
+target selected `//@ pure` free functions. For example:
 
 ```swift
 //@ verify
@@ -269,34 +271,57 @@ captures of supported value types. Calls inside a predicate must target selected
 func hasValue(_ values: [Int], _ needle: Int) -> Bool {
   values.contains { $0 == needle }
 }
+
+//@ verify
+//@ ensures \result.count == values.count
+//@ ensures forall(i, 0 <= i && i < values.count ==> \result[i] == values[i])
+func copyValues(_ values: [Int]) -> [Int] { values.map { $0 } }
+
+//@ verify
+//@ ensures \result == 4
+func subtractInOrder() -> Int { [1, 2, 3].reduce(10) { $0 - $1 } }
 ```
 
-The receiver and captured values are evaluated once at the query call. Elements
-are visited in index order. `contains` stops at the first `true`, `allSatisfy`
-stops at the first `false`, and `firstIndex` returns the least matching index or
-`nil`. On an empty array the results are `false`, `true`, and `nil`, respectively.
-Later mutation of a captured local or receiver does not change a completed
-query's result. Compiler identities preserve named-parameter shadowing.
+The receiver and captured values are evaluated once at the call. `reduce` also
+evaluates its initial value once, after its receiver. Elements are visited in
+index order:
 
-Predicate division, arithmetic overflow in checked mode, indexing, unwrapping,
-and pure-callee preconditions remain proof obligations exactly where the
-predicate executes. Neither all elements' safety nor a callback's precondition
-is assumed. Predicate Boolean short-circuiting is also preserved.
+| Operation | Result | Empty array |
+| --- | --- | --- |
+| `contains(where:)` | Stops at the first `true` | `false` |
+| `allSatisfy` | Stops at the first `false` | `true` |
+| `firstIndex(where:)` | Least matching index, or `nil` | `nil` |
+| `map` | Callback results in input order, with the same length | `[]` |
+| `filter` | Every matching element in input order, preserving repeated elements | `[]` |
+| `reduce` | Left fold: each callback receives the previous result and next element | Initial value |
+
+`map` results and `reduce` accumulators can use any already-supported value type,
+including generic parameters, optionals, stored records, and enums. Later mutation
+of a captured local or receiver does not change a completed operation's result.
+Compiler identities preserve named-parameter shadowing.
+
+Callback division, arithmetic overflow in checked mode, indexing, unwrapping,
+and pure-callee preconditions remain proof obligations exactly where the callback
+executes. `map` and `filter` visit every element. `reduce` checks safety at the
+accumulator values produced by earlier invocations, rather than requiring every
+possible accumulator to be safe. No callback executes for an empty array.
+Callback Boolean short-circuiting is also preserved.
 Selected pure helper calls keep their contracts and termination obligations;
-the translator does not infer decreasing domains for recursion through queries.
+the translator does not infer decreasing domains for recursion through callbacks.
 
 This is not general higher-order support. Stored or escaping callbacks,
 throwing closures, explicit capture lists, captured-variable mutation, multiple
-statements, nested predicate queries, `map`, `filter`, and `reduce` remain outside
-the subset. These query calls are not accepted directly in specification
+statements, collection operations inside a callback, and `reduce(into:)` remain
+outside the subset. Operations can be chained outside callbacks, such as
+`values.map { $0 }.filter { $0 > 0 }`. These calls are not accepted directly in specification
 expressions; use supported quantifiers or selected pure functions for contracts.
-Custom methods with the same spelling are not standard-library queries.
+Custom methods with the same spelling are not standard-library operations.
 
 [closures.swift](../tools/fixtures/closures.swift) and
 [test-closures.sh](../tools/test-closures.sh) exercise Swift execution, quantified
-result contracts, first-index minimality, capture snapshots, ordered lazy safety
-obligations, compiler-selected overloads, cross-file contexts, and both integer
-models.
+result contracts, first-index minimality, map/filter order, left-fold results,
+capture snapshots, lazy and eager safety obligations, compiler-selected overloads,
+cross-file contexts, and both integer models.
 
 ### Optional values
 
@@ -459,10 +484,11 @@ The current gate is [tools/check.sh](../tools/check.sh):
   unsupported operations, compiler-selected identities, cross-file proofs, and
   one-time operand evaluation. [optionals.swift](../tools/fixtures/optionals.swift)
   and the optional failure fixtures also run through the CLI verification gate.
-- [test-closures.sh](../tools/test-closures.sh) checks the inline array query
-  subset, including empty/repeated matches, least-index contracts, read-only
-  captures, skipped/reached safety obligations, custom overload refusal,
-  deterministic cross-file emission, and one-time receiver evaluation.
+- [test-closures.sh](../tools/test-closures.sh) checks the inline array callback
+  subset, including empty/repeated matches, least-index contracts, map/filter
+  order, reduction order and accumulator safety, read-only captures,
+  skipped/reached safety obligations, custom overload refusal, deterministic
+  cross-file emission, and one-time receiver/initial-value evaluation.
 - [test-annotations.sh](../tools/test-annotations.sh) checks attachment,
   specification rewrites, and quantifier proofs.
 - [test-nominals.sh](../tools/test-nominals.sh) and
