@@ -72,20 +72,175 @@ public struct CompilerSymbol: Codable, Equatable, Sendable {
 
 // MARK: - Toolchain invocation
 
+/// Build settings supplied by the caller, shared by swiftc and SourceKit.
+/// Relative search paths are resolved by the compiler against workingDirectory.
+public struct SwiftCompilationContext: Equatable, Sendable {
+  public let arguments: [String]
+  public let workingDirectory: String?
+
+  public init(arguments: [String] = [], workingDirectory: String? = nil) {
+    self.arguments = arguments
+    self.workingDirectory = workingDirectory
+  }
+}
+
 enum SwiftCompiler {
-  static func arguments(sourcePath: String, moduleName: String, sourcePaths: [String]? = nil) throws -> [String] {
-    guard MemoryLayout<Int>.size == 8 else {
-      throw SwiftCompilerError("The verification model requires a 64-bit Swift Int target")
+  static func arguments(sourcePath: String, moduleName: String, sourcePaths: [String]? = nil,
+    context: SwiftCompilationContext = .init()) throws -> [String] {
+    let contextArguments = try resolvedContextArguments(context)
+    try validateIntegerTarget(arguments: contextArguments)
+    return ["-module-name", moduleName, "-parse-as-library"] + contextArguments + (sourcePaths ?? [sourcePath])
+  }
+
+  // Resolve discovered defaults once for a complete-module translation. Its
+  // original-source check and all later SourceKit sessions use the same SDK.
+  static func resolvedContext(_ context: SwiftCompilationContext) throws -> SwiftCompilationContext {
+    var arguments = try resolvedContextArguments(context)
+    var workingDirectory: String?
+    if context.workingDirectory != nil, let index = arguments.lastIndex(of: "-working-directory") {
+      workingDirectory = arguments[index + 1]
+      arguments.removeSubrange(index...(index + 1))
     }
-    var arguments = ["-module-name", moduleName, "-parse-as-library"] + (sourcePaths ?? [sourcePath])
+    return SwiftCompilationContext(arguments: arguments, workingDirectory: workingDirectory)
+  }
+
+  // Deliberately accept build context, not a second compiler command. An
+  // allowlist prevents actions, outputs, response files, source inputs, and
+  // arbitrary frontend forwarding from overriding the original-source check.
+  static func resolvedContextArguments(_ context: SwiftCompilationContext) throws -> [String] {
+    let valueFlags: Set<String> = [
+      "-target", "-target-variant", "-sdk", "-I", "-F", "-Fsystem", "-D", "-L", "-l",
+      "-swift-version", "-strict-concurrency", "-enable-upcoming-feature", "-disable-upcoming-feature",
+      "-enable-experimental-feature", "-disable-experimental-feature", "-module-cache-path",
+      "-import-objc-header", "-resource-dir", "-clang-target", "-Xcc",
+    ]
+    let switchFlags: Set<String> = [
+      "-enable-library-evolution", "-enable-testing", "-enable-objc-interop", "-disable-objc-interop",
+      "-warn-concurrency", "-warnings-as-errors", "-suppress-warnings",
+      "-application-extension", "-import-underlying-module", "-Onone", "-O", "-Osize",
+    ]
+    var arguments: [String] = []
+    var sdk: String?
+    var target: String?
+    var index = 0
+    while index < context.arguments.count {
+      let argument = context.arguments[index]
+      guard !argument.isEmpty, !argument.hasPrefix("@"), argument.hasPrefix("-") else {
+        throw SwiftCompilerError("compilerArguments must contain compiler-context flags, not source inputs or response files: \(argument)")
+      }
+      let pieces = argument.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+      let flag = String(pieces[0])
+      var value: String?
+      if valueFlags.contains(flag) {
+        if pieces.count == 2 {
+          value = String(pieces[1])
+        } else {
+          index += 1
+          guard index < context.arguments.count else {
+            throw SwiftCompilerError("compilerArguments flag needs a value: \(flag)")
+          }
+          value = context.arguments[index]
+        }
+        guard let value, !value.isEmpty, !value.hasPrefix("@"),
+          flag == "-Xcc" || !value.hasPrefix("-") else {
+          throw SwiftCompilerError("invalid compilerArguments value for \(flag)")
+        }
+        if flag == "-Xcc" { try validateClangArgument(value) }
+        arguments += [flag, value]
+        if flag == "-sdk" {
+          guard sdk == nil else { throw SwiftCompilerError("compilerArguments repeats -sdk") }
+          sdk = value
+        }
+        if flag == "-target" {
+          guard target == nil else { throw SwiftCompilerError("compilerArguments repeats -target") }
+          target = value
+        }
+      } else if switchFlags.contains(argument) {
+        arguments.append(argument)
+      } else if ["-I", "-F", "-D"].contains(where: { argument.hasPrefix($0) && argument.count > $0.count }) {
+        // Swift supports the conventional -Ipath and -DNAME spellings.
+        let prefix = String(argument.prefix(2))
+        let suffix = String(argument.dropFirst(2))
+        guard !suffix.hasPrefix("@"), !suffix.hasPrefix("-") else {
+          throw SwiftCompilerError("invalid compilerArguments value for \(prefix)")
+        }
+        arguments += [prefix, suffix]
+      } else {
+        throw SwiftCompilerError("unsupported compilerArguments flag: \(argument); supply only compiler-context settings")
+      }
+      index += 1
+    }
+    if let workingDirectory = context.workingDirectory {
+      let directory = URL(fileURLWithPath: workingDirectory).standardizedFileURL.path
+      var isDirectory: ObjCBool = false
+      guard FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory), isDirectory.boolValue else {
+        throw SwiftCompilerError("compiler working directory does not exist: \(directory)")
+      }
+      arguments += ["-working-directory", directory]
+    }
     #if os(macOS)
-    let sdk = try output("/usr/bin/xcrun", ["--sdk", "macosx", "--show-sdk-path"])
-    guard !sdk.isEmpty, FileManager.default.fileExists(atPath: sdk) else {
-      throw SwiftCompilerError("could not locate the macOS SDK")
+    // A caller's SDK wins. A non-macOS target must supply its own SDK; silently
+    // injecting macOS here would check a different program than its build.
+    if sdk == nil, target == nil || target?.contains("-apple-macos") == true {
+      let defaultSDK = try output("/usr/bin/xcrun", ["--sdk", "macosx", "--show-sdk-path"])
+      guard !defaultSDK.isEmpty, FileManager.default.fileExists(atPath: defaultSDK) else {
+        throw SwiftCompilerError("could not locate the macOS SDK")
+      }
+      arguments += ["-sdk", defaultSDK]
     }
-    arguments += ["-sdk", sdk]
     #endif
     return arguments
+  }
+
+  private static func validateClangArgument(_ argument: String) throws {
+    // Clang importer flags are useful for real bridging headers. They may not
+    // introduce a second action, response file, output, or plugin invocation.
+    let flag = argument.split(separator: "=", maxSplits: 1).first.map(String.init) ?? argument
+    let forbidden: Set<String> = ["-o", "-c", "-S", "-E", "-cc1", "-cc1as", "-emit-ast", "-Xclang",
+      "-load", "-plugin", "-add-plugin", "-fpass-plugin", "-working-directory", "--"]
+    guard !forbidden.contains(flag), !argument.hasPrefix("-fplugin"),
+      !argument.hasPrefix("-o") || argument.hasPrefix("-objc") else {
+      throw SwiftCompilerError("unsupported Clang compiler-context flag: \(argument)")
+    }
+  }
+
+  private static func validateIntegerTarget(arguments: [String]) throws {
+    // Ask the selected toolchain about the effective target, rather than using
+    // the host process's Int width when the caller is cross-compiling.
+    let targetFlags: Set<String> = ["-target", "-target-variant", "-sdk", "-working-directory", "-resource-dir"]
+    let switchFlags: Set<String> = [
+      "-enable-library-evolution", "-enable-testing", "-enable-objc-interop", "-disable-objc-interop",
+      "-warn-concurrency", "-warnings-as-errors", "-suppress-warnings",
+      "-application-extension", "-import-underlying-module", "-Onone", "-O", "-Osize",
+    ]
+    var targetArguments: [String] = []
+    var index = 0
+    while index < arguments.count {
+      if targetFlags.contains(arguments[index]), index + 1 < arguments.count {
+        targetArguments += [arguments[index], arguments[index + 1]]
+        index += 2
+      } else { index += switchFlags.contains(arguments[index]) ? 1 : 2 }
+    }
+    let info = try output(try executable().path, ["-print-target-info"] + targetArguments)
+    guard let data = info.data(using: .utf8),
+      let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let target = json["target"] as? [String: Any],
+      let triple = target["triple"] as? String else {
+      throw SwiftCompilerError("Swift compiler did not report its effective target")
+    }
+    if let width = target["pointerWidthInBits"] as? Int {
+      guard width == 64 else {
+        throw SwiftCompilerError("The verification model requires a 64-bit Swift Int target: \(triple)")
+      }
+    } else {
+      // Older toolchains do not report pointerWidthInBits. Reject unknown or
+      // 32-bit architectures, including arm64_32, instead of guessing.
+      let architectures: Set<String> = ["arm64", "arm64e", "aarch64", "aarch64_be", "x86_64",
+        "powerpc64", "powerpc64le", "s390x", "sparcv9", "riscv64", "wasm64", "mips64", "mips64el", "loongarch64"]
+      guard let architecture = triple.split(separator: "-").first, architectures.contains(String(architecture)) else {
+        throw SwiftCompilerError("The verification model requires a known 64-bit Swift Int target: \(triple)")
+      }
+    }
   }
 
   // SourceKit may return partial facts for invalid Swift. Translation checks the
@@ -109,7 +264,7 @@ enum SwiftCompiler {
 
   // Select swiftc beside the loaded SourceKit library, so a PATH change after
   // building cannot pair one compiler's typecheck with another's binding facts.
-  private static func executable() throws -> URL {
+  static func executable() throws -> URL {
     var info = Dl_info()
     let address = unsafeBitCast(sourcekitd_initialize as @convention(c) () -> Void,
       to: UnsafeRawPointer.self)
@@ -129,17 +284,23 @@ enum SwiftCompiler {
     return compiler
   }
 
+  static func version() throws -> String {
+    try output(try executable().path, ["--version"])
+  }
+
   private static func output(_ executable: String, _ arguments: [String]) throws -> String {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: executable)
     process.arguments = arguments
     let output = Pipe()
     process.standardOutput = output
+    process.standardError = output
     try process.run()
     let data = output.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
     guard process.terminationStatus == 0 else {
-      throw SwiftCompilerError("toolchain discovery failed: \(executable)")
+      let diagnostics = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+      throw SwiftCompilerError(diagnostics.isEmpty ? "toolchain discovery failed: \(executable)" : diagnostics)
     }
     return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
   }
@@ -169,7 +330,8 @@ final class CompilerSession {
   // Query-only: callers own the standalone swiftc check of original sources.
   // SourceKit still performs semantic analysis; missing types and bindings are
   // not synthesized here, including for generated specification helpers.
-  public init(sourcePath: String, moduleName: String, sourcePaths: [String]? = nil) throws {
+  public init(sourcePath: String, moduleName: String, sourcePaths: [String]? = nil,
+    context: SwiftCompilationContext = .init()) throws {
     let source = URL(fileURLWithPath: sourcePath).standardizedFileURL.path
     var isDirectory: ObjCBool = false
     guard FileManager.default.fileExists(atPath: source, isDirectory: &isDirectory),
@@ -181,7 +343,8 @@ final class CompilerSession {
     let snapshots = try Dictionary(uniqueKeysWithValues: (sourcePaths ?? [source]).map {
       ($0, try Data(contentsOf: URL(fileURLWithPath: $0)))
     })
-    let compilerArguments = try SwiftCompiler.arguments(sourcePath: source, moduleName: moduleName, sourcePaths: sourcePaths)
+    let compilerArguments = try SwiftCompiler.arguments(sourcePath: source, moduleName: moduleName,
+      sourcePaths: sourcePaths, context: context)
     guard try Data(contentsOf: URL(fileURLWithPath: source)) == data else {
       throw SwiftCompilerError("Swift source changed while preparing compiler queries: \(source)")
     }

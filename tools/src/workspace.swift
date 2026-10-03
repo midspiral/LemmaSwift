@@ -2,14 +2,14 @@ import Foundation
 import CryptoKit
 
 extension WorkspaceConfiguration {
-  func sourceURLs(for module: ModuleConfiguration) throws -> [URL] {
+  func sourceURLs(for module: ModuleConfiguration, compiling: Bool = false) throws -> [URL] {
     let root = absolute(module.sourceRoot).resolvingSymlinksInPath()
     var isDirectory: ObjCBool = false
     guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDirectory), isDirectory.boolValue else {
       throw TranslationError("Source root does not exist: \(root.path)")
     }
     var found = Set<URL>()
-    for entry in module.sources ?? ["."] {
+    for entry in (compiling ? module.compilationSources ?? module.sources : module.sources) ?? ["."] {
       let selected = root.appendingPathComponent(entry).standardizedFileURL.resolvingSymlinksInPath()
       guard selected.path == root.path || selected.path.hasPrefix(root.path + "/") else {
         throw TranslationError("Selected source escapes sourceRoot: \(entry)")
@@ -40,6 +40,46 @@ extension WorkspaceConfiguration {
     }
     guard !found.isEmpty else { throw TranslationError("Configured module '\(module.name)' contains no Swift source") }
     return found.sorted { $0.path < $1.path }
+  }
+
+  func compilerContext(for module: ModuleConfiguration) -> SwiftCompilationContext {
+    SwiftCompilationContext(arguments: module.compilerArguments ?? [], workingDirectory: base.path)
+  }
+
+  // Search paths can change which module wins an import. Track their contents,
+  // not just the path spelling. Additional transitive/generated inputs belong in
+  // dependencies; caches and compiler outputs are not compilation inputs.
+  func dependencyURLs(for module: ModuleConfiguration, arguments: [String]) -> [URL] {
+    var paths = module.dependencies ?? []
+    let pathFlags = ["-I", "-F", "-Fsystem", "-import-objc-header", "-vfsoverlay", "-isystem", "-iquote", "-ivfsoverlay"]
+    var sdkPath: String?
+    for index in arguments.indices {
+      let argument = arguments[index]
+      if argument == "-sdk", index + 1 < arguments.count,
+        index == 0 || arguments[index - 1] != "-Xcc" { sdkPath = arguments[index + 1] }
+      if pathFlags.contains(argument), index + 1 < arguments.count {
+        let next = arguments[index + 1] == "-Xcc" ? index + 2 : index + 1
+        if next < arguments.count { paths.append(arguments[next]) }
+      } else if let flag = ["-I", "-F", "-fmodule-map-file=", "-fmodule-file="].first(where: {
+        argument.hasPrefix($0) && argument.count > $0.count
+      }) {
+        var path = String(argument.dropFirst(flag.count))
+        if flag == "-fmodule-file=", let separator = path.firstIndex(of: "=") {
+          path = String(path[path.index(after: separator)...])
+        }
+        paths.append(path)
+      }
+    }
+    if let sdkPath {
+      let sdk = absolute(sdkPath)
+      for name in ["SDKSettings.json", "SDKSettings.plist"] {
+        let file = sdk.appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath: file.path) { paths.append(file.path) }
+      }
+    }
+    // Keep the configured alias. Re-resolve it during preflight so a retargeted
+    // symlink cannot silently change the compiler's inputs after planning.
+    return Set(paths.map { absolute($0) }).sorted { $0.path < $1.path }
   }
 }
 
@@ -172,10 +212,59 @@ struct WorkspaceModuleRecord: Codable, Equatable {
   let generatedHashes: [String: String]
   let proofHashes: [String: String]
   let projectHash: String
+  let compilation: WorkspaceCompilationRecord?
+}
+
+struct WorkspaceCompilationRecord: Codable, Equatable {
+  let arguments: [String]
+  let toolchain: String
+  let dependencyHashes: [String: String]
 }
 
 func workspaceHash(_ data: Data) -> String {
   SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+}
+
+// Include relative entry names as well as bytes so additions, removals, and
+// renames in a dependency directory invalidate the recorded compilation input.
+func workspaceDependencyHash(_ url: URL) throws -> String {
+  let identity = url.resolvingSymlinksInPath().path
+  let contents = try workspaceDependencyHash(url, ancestors: [])
+  return workspaceHash(Data((identity + "\0" + contents).utf8))
+}
+
+private func workspaceDependencyHash(_ input: URL, ancestors: Set<String>) throws -> String {
+  let url = input.resolvingSymlinksInPath()
+  guard !ancestors.contains(url.path) else {
+    throw TranslationError("Compilation dependency has a cyclic directory symlink: \(input.path)")
+  }
+  let ancestors = ancestors.union([url.path])
+  var isDirectory: ObjCBool = false
+  guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
+    throw TranslationError("Compilation dependency does not exist: \(url.path)")
+  }
+  if !isDirectory.boolValue { return workspaceHash(try Data(contentsOf: url)) }
+  var failure: Error?
+  guard let enumerator = FileManager.default.enumerator(at: url,
+    includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+    errorHandler: { _, error in failure = error; return false }) else {
+    throw TranslationError("Cannot enumerate compilation dependency: \(url.path)")
+  }
+  var entries: [String: String] = [:]
+  for case let file as URL in enumerator {
+    let properties = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+    if properties.isSymbolicLink == true {
+      // Resolve a symlinked artifact rather than hashing only the link text.
+      let contents = try workspaceDependencyHash(file, ancestors: ancestors)
+      entries[String(file.path.dropFirst(url.path.count + 1))] = file.resolvingSymlinksInPath().path + "\0" + contents
+    } else if properties.isRegularFile == true {
+      entries[String(file.path.dropFirst(url.path.count + 1))] = workspaceHash(try Data(contentsOf: file))
+    }
+  }
+  if let failure { throw failure }
+  let encoder = JSONEncoder()
+  encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+  return workspaceHash(try encoder.encode(entries))
 }
 
 func workspaceRead(_ url: URL) throws -> Data? {
@@ -194,7 +283,8 @@ struct WorkspaceWrite {
 
 // The manifest is the final write. A filesystem failure before it leaves the
 // workspace detectably stale. Preflight prevents concurrent edits being lost.
-func commitWorkspace(_ writes: [WorkspaceWrite], sourceSnapshots: [URL: Data]) throws {
+func commitWorkspace(_ writes: [WorkspaceWrite], sourceSnapshots: [URL: Data], dependencySnapshots: [URL: String] = [:]) throws {
+  try validateDependencies(dependencySnapshots)
   for (url, original) in sourceSnapshots where try Data(contentsOf: url) != original {
     throw TranslationError("Source or configuration changed during generation: \(url.path)")
   }
@@ -204,6 +294,12 @@ func commitWorkspace(_ writes: [WorkspaceWrite], sourceSnapshots: [URL: Data]) t
   for write in writes where write.changed {
     try FileManager.default.createDirectory(at: write.url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try write.data.write(to: write.url, options: .atomic)
+  }
+}
+
+private func validateDependencies(_ snapshots: [URL: String]) throws {
+  for (url, hash) in snapshots where try workspaceDependencyHash(url) != hash {
+    throw TranslationError("Compilation dependency changed during generation: \(url.path)")
   }
 }
 
@@ -220,6 +316,7 @@ struct WorkspacePlan {
   let modules: [WorkspaceModulePlan]
   let writes: [WorkspaceWrite]
   let snapshots: [URL: Data]
+  let dependencySnapshots: [URL: String]
   var stalePaths: [String] { writes.filter(\.changed).map { $0.url.path } }
 }
 
@@ -227,10 +324,24 @@ func planWorkspace(_ config: WorkspaceConfiguration, selecting selected: Set<Str
   let oldManifestData = try workspaceRead(config.manifestURL)
   let oldManifest = oldManifestData.flatMap { try? JSONDecoder().decode(WorkspaceManifest.self, from: $0) }
   var snapshots = [config.url: config.contents]
+  var dependencySnapshots: [URL: String] = [:]
   var plans: [WorkspaceModulePlan] = []
   for module in config.modules where selected == nil || selected!.contains(module.name) {
     let root = config.absolute(module.sourceRoot).resolvingSymlinksInPath()
-    let files = try config.sourceURLs(for: module)
+    let selected = Set(try config.sourceURLs(for: module))
+    let files = try config.sourceURLs(for: module, compiling: true)
+    guard selected.isSubset(of: Set(files)) else {
+      throw TranslationError("Module '\(module.name)' compilationSources must include every selected source")
+    }
+    let context = try SwiftCompiler.resolvedContext(config.compilerContext(for: module))
+    let arguments = try SwiftCompiler.resolvedContextArguments(context)
+    let dependencies = try Dictionary(uniqueKeysWithValues: config.dependencyURLs(for: module, arguments: arguments).map {
+      ($0, try workspaceDependencyHash($0))
+    })
+    dependencySnapshots.merge(dependencies) { previous, _ in previous }
+    let compilation = WorkspaceCompilationRecord(arguments: arguments,
+      toolchain: try SwiftCompiler.executable().path + "\n" + SwiftCompiler.version(),
+      dependencyHashes: Dictionary(uniqueKeysWithValues: dependencies.map { ($0.key.path, $0.value) }))
     var hashes: [String: String] = [:]
     let inputs = try files.map { file -> TranslationInput in
       let bytes = try Data(contentsOf: file)
@@ -243,12 +354,13 @@ func planWorkspace(_ config: WorkspaceConfiguration, selecting selected: Set<Str
       return TranslationInput(path: relative, source: text)
     }
     let rendered = try translateModule(sources: inputs, moduleName: module.name,
-      integerModel: module.integerModel, textProfile: module.textProfile)
+      integerModel: module.integerModel, textProfile: module.textProfile, context: context,
+      verificationPaths: Set(selected.map { String($0.path.dropFirst(root.path.count + 1)) }))
     guard rendered.keys.contains(where: { $0 != "__LemmaSwiftSupport.dfy" }) else {
       throw TranslationError("Module '\(module.name)' has no verified declarations")
     }
     plans.append(try planModule(module, rendered: rendered, hashes: hashes, config: config,
-      oldManifestData: oldManifestData))
+      oldManifestData: oldManifestData, compilation: compilation))
   }
   var records = oldManifest?.modules ?? []
   let refreshed = Set(plans.map { $0.module.name })
@@ -261,11 +373,12 @@ func planWorkspace(_ config: WorkspaceConfiguration, selecting selected: Set<Str
   guard Set(writes.map { $0.url.resolvingSymlinksInPath().path }).count == writes.count else {
     throw TranslationError("Configured proof outputs collide")
   }
-  return WorkspacePlan(modules: plans, writes: writes, snapshots: snapshots)
+  try validateDependencies(dependencySnapshots)
+  return WorkspacePlan(modules: plans, writes: writes, snapshots: snapshots, dependencySnapshots: dependencySnapshots)
 }
 
 private func planModule(_ module: ModuleConfiguration, rendered: [String: String], hashes: [String: String],
-  config: WorkspaceConfiguration, oldManifestData: Data?) throws -> WorkspaceModulePlan {
+  config: WorkspaceConfiguration, oldManifestData: Data?, compilation: WorkspaceCompilationRecord) throws -> WorkspaceModulePlan {
   let root = config.absolute(module.proofRoot).resolvingSymlinksInPath()
   var writes: [WorkspaceWrite] = []
   var artifacts: [String: String] = [:]
@@ -305,7 +418,7 @@ private func planModule(_ module: ModuleConfiguration, rendered: [String: String
   let projectURL = root.appendingPathComponent("dfyconfig.toml")
   writes.append(WorkspaceWrite(url: projectURL, old: try workspaceRead(projectURL), data: Data(project.utf8)))
   let record = WorkspaceModuleRecord(configuration: module, sourceHashes: hashes, generatedHashes: generatedHashes,
-    proofHashes: proofHashes, projectHash: workspaceHash(Data(project.utf8)))
+    proofHashes: proofHashes, projectHash: workspaceHash(Data(project.utf8)), compilation: compilation)
   return WorkspaceModulePlan(module: module, artifacts: artifacts, project: project, record: record, writes: writes)
 }
 
@@ -316,9 +429,13 @@ private func legacyManagedHash(_ manifest: Data?, module: String, key: String) -
 }
 
 func workspaceProject(paths: [String]) throws -> String {
-  let encoded = try JSONEncoder().encode(paths)
+  // TOML basic strings share JSON escapes except \/; TOML also forbids raw DEL.
+  let encoder = JSONEncoder()
+  encoder.outputFormatting = [.withoutEscapingSlashes]
+  let encoded = String(decoding: try encoder.encode(paths), as: UTF8.self)
+    .replacingOccurrences(of: "\u{007f}", with: "\\u007f")
   return "# Generated by LemmaSwift; explicit module proof inputs.\nincludes = "
-    + String(decoding: encoded, as: UTF8.self) + "\n\n[options]\nallow-warnings = false\nunicode-char = true\n"
+    + encoded + "\n\n[options]\nallow-warnings = false\nunicode-char = true\n"
 }
 
 
@@ -461,7 +578,7 @@ func runWorkspace(command: String, arguments: [String]) throws {
   if command == "check", !options.emitOnly {
     for module in plan.modules { proofs.append(try verifyWorkspaceModule(module, timeout: options.timeout)) }
   }
-  try commitWorkspace(plan.writes, sourceSnapshots: plan.snapshots)
+  try commitWorkspace(plan.writes, sourceSnapshots: plan.snapshots, dependencySnapshots: plan.dependencySnapshots)
   for module in plan.modules {
     print("\(command): \(module.module.name) [\(module.module.integerModel), \(module.module.textProfile)]")
   }

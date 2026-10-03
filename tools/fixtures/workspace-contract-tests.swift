@@ -6,11 +6,27 @@ struct TranslationError: Error, CustomStringConvertible {
   init(_ description: String) { self.description = description }
 }
 struct TranslationInput { let path: String; let source: String }
+struct SwiftCompilationContext {
+  let arguments: [String]
+  let workingDirectory: String?
+  init(arguments: [String] = [], workingDirectory: String? = nil) {
+    self.arguments = arguments
+    self.workingDirectory = workingDirectory
+  }
+}
+enum SwiftCompiler {
+  static func resolvedContext(_ context: SwiftCompilationContext) throws -> SwiftCompilationContext { context }
+  static func resolvedContextArguments(_ context: SwiftCompilationContext) throws -> [String] { context.arguments }
+  static func version() throws -> String { "stub renderer; not compiler evidence" }
+  static func executable() throws -> URL { URL(fileURLWithPath: "/stub/swiftc") }
+}
 func translateModule(sources: [TranslationInput], moduleName: String,
-  integerModel: String, textProfile: String) throws -> [String: String] {
+  integerModel: String, textProfile: String, context: SwiftCompilationContext = .init(),
+  verificationPaths: Set<String>? = nil) throws -> [String: String] {
   if sources.contains(where: { $0.source.contains("FAIL_RENDER") }) { throw TranslationError("deliberate render failure") }
   var result = ["__LemmaSwiftSupport.dfy": "// deterministic support\n"]
   for (index, input) in sources.enumerated() {
+    if let verificationPaths, !verificationPaths.contains(input.path) { continue }
     let path = URL(fileURLWithPath: input.path).deletingPathExtension().appendingPathExtension("dfy").lastPathComponent
     result[path] = "// \(input.source)\nmethod fixture\(index)()\n{\n  assert true;\n}\n"
   }
@@ -81,6 +97,25 @@ func translateModule(sources: [TranslationInput], moduleName: String,
     try fails { _ = try parseWorkspaceConfiguration(configText + "\nunknown = \"x\"\n") }
     try fails { _ = try parseWorkspaceConfiguration(configText + "\nname = \"Duplicate\"\n") }
     try fails { _ = try parseWorkspaceConfiguration(configText.replacingOccurrences(of: "[\"Selected\"]", with: "[\"../escape\"]")) }
+    let toml = try workspaceProject(paths: ["nested/quote\"/del\u{007f}.dfy"])
+    precondition(!toml.contains("\\/") && toml.contains("\\u007f"))
+    try write("Dependencies/Module/file.swiftmodule", "first artifact")
+    let dependency = root.appendingPathComponent("Dependencies/Module")
+    let dependencyHash = try workspaceDependencyHash(dependency)
+    try write("Dependencies/Module/added.swiftmodule", "second artifact")
+    try expect(try workspaceDependencyHash(dependency) != dependencyHash)
+    try FileManager.default.createSymbolicLink(atPath: dependency.appendingPathComponent("loop").path, withDestinationPath: ".")
+    try fails { _ = try workspaceDependencyHash(dependency) }
+    let firstArtifact = root.appendingPathComponent("Dependencies/Module/file.swiftmodule")
+    let secondArtifact = root.appendingPathComponent("Dependencies/Module/added.swiftmodule")
+    let alias = root.appendingPathComponent("Dependencies/Alias")
+    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: firstArtifact)
+    let aliasHash = try workspaceDependencyHash(alias)
+    try FileManager.default.removeItem(at: alias)
+    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: secondArtifact)
+    try fails { try commitWorkspace([], sourceSnapshots: [:], dependencySnapshots: [alias: aliasHash]) }
+    let inputs = config.dependencyURLs(for: config.modules[0], arguments: ["-Xcc", "-fmodule-file=Named=Dependencies/Module/file.swiftmodule"])
+    precondition(inputs.map(\.path) == [firstArtifact.standardizedFileURL.path])
     print("Workspace contract tests passed: selection, defaults, fresh rendering, merge, freshness, atomic planning, concurrent edit guards.")
   }
 }

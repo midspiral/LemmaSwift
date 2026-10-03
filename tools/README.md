@@ -230,6 +230,40 @@ conflict does not authorize discarding additions or weakening contracts.
 Passing the focused fixture suite is not evidence that all historical examples
 and case studies pass. Their full migration remains unfinished.
 
+### Compilation context
+
+Tell LemmaSwift what to verify and what Swift needs to compile it:
+
+- `sources`: files containing the `//@ verify` functions you want to verify.
+- `compilationSources`: all Swift files needed to compile those files, including support code.
+- `compilerArguments`: build settings such as the SDK, target, and library search paths.
+- `dependencies`: additional headers or generated files to track for freshness.
+
+```toml
+version = 1
+[[modules]]
+name = "AppCore"
+sourceRoot = "Sources"
+proofRoot = "Proofs/AppCore"
+
+sources = ["Selected.swift"]
+compilationSources = ["Selected.swift", "Support.swift"]
+compilerArguments = ["-I", "Build/Modules"]
+dependencies = ["Sources/Headers"]
+```
+
+Swift checks all compilation files. LemmaSwift verifies only the selected functions.
+
+If `compilationSources` is omitted, it uses `sources`. If both are omitted,
+LemmaSwift uses every Swift file under `sourceRoot`. Source entries can name files
+or directories relative to `sourceRoot`; other paths are relative to the
+configuration directory. Include every selected source in `compilationSources`.
+
+Use the settings from your actual build. LemmaSwift passes the same settings to
+Swift and SourceKit, and tracks input changes through `freshness`.
+
+Build your libraries with Xcode or SwiftPM first, then point LemmaSwift at their artifacts.
+
 ## Build and check
 
 The exercised environment is Apple Swift 6.3.2 on 64-bit macOS and Dafny 4.11.0.
@@ -254,8 +288,10 @@ module. `regen`, `freshness`, and `proof-paths` operate on configured workspaces
 
 `check.sh` builds and runs compiler-binding, verification, backend-naming, annotation, workspace,
 nominal-catalog, struct/enum-integration, text-model, and paired LemmaScript tests.
-Workspace filesystem tests use a stub renderer; struct/enum-integration tests use the
-real complete-module renderer and Dafny. The shell tools require Bash and jq;
+Workspace filesystem tests use a stub renderer. Configured-proof and compiler-context
+tests exercise the real complete-module renderer and Dafny, including nested paths,
+proof preservation, imports, bridging headers, source selection, and freshness.
+Struct/enum-integration tests also use real Dafny. The shell tools require Bash and jq;
 proofs require Dafny; the default paired reference also requires Node and npm.
 
 CI runs this suite and builds the Swift examples and Wordle app. The historical
