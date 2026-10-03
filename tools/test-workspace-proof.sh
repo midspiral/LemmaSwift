@@ -98,6 +98,17 @@ checked
 grep -Fq "lemma AuthoredWorkspaceAddition()" "$proof" || fail "check lost the authored proof addition"
 "${cli[@]}" freshness --config "$test_dir/lemmaswift.toml" >"$test_dir/freshness"
 
+# A second checkout on the same toolchain must be fresh before regeneration.
+# Copy the complete module and its authored proofs, not just the selected file.
+relocated="$test_dir/relocated"
+mkdir "$relocated"
+cp "$test_dir/lemmaswift.toml" "$relocated/"
+cp -R "$test_dir/Sources" "$test_dir/Proofs" "$relocated/"
+"${cli[@]}" freshness --config "$relocated/lemmaswift.toml" >"$test_dir/relocated-freshness"
+"${cli[@]}" check --config "$relocated/lemmaswift.toml" >"$test_dir/relocated-check"
+grep -Fq "0 errors" "$test_dir/relocated-check" || fail "relocated complete module did not verify"
+diff -r "$test_dir/Proofs" "$relocated/Proofs" || fail "relocated check changed committed proof inputs"
+
 # Do not broaden the existing path policy to make encoding tests pass.
 sed 's/Selected folder"/Selected folder\\\\forbidden.swift"/' "$test_dir/lemmaswift.toml" >"$test_dir/backslash.toml"
 if "${cli[@]}" check --config "$test_dir/backslash.toml" >"$test_dir/stdout" 2>"$test_dir/stderr"; then
@@ -106,4 +117,4 @@ fi
 grep -Fq "sources must be an array of nonempty strings with paths inside sourceRoot" "$test_dir/stderr" \
   || fail "backslash path failed for an unexpected reason"
 
-echo "Workspace proofs passed: nested TOML paths, explicit inputs, authored additions, freshness, and path-policy rejection."
+echo "Workspace proofs passed: nested TOML paths, explicit inputs, authored additions, checkout relocation, freshness, and path-policy rejection."

@@ -339,7 +339,13 @@ func planWorkspace(_ config: WorkspaceConfiguration, selecting selected: Set<Str
       ($0, try workspaceDependencyHash($0))
     })
     dependencySnapshots.merge(dependencies) { previous, _ in previous }
-    let compilation = WorkspaceCompilationRecord(arguments: arguments,
+    // The configuration directory is the meaning of this base, not its checkout
+    // location. Keep actual compiler arguments and external input identities intact.
+    var recordedArguments = arguments
+    if let index = recordedArguments.lastIndex(of: "-working-directory") {
+      recordedArguments[index + 1] = "."
+    }
+    let compilation = WorkspaceCompilationRecord(arguments: recordedArguments,
       toolchain: try SwiftCompiler.executable().path + "\n" + SwiftCompiler.version(),
       dependencyHashes: Dictionary(uniqueKeysWithValues: dependencies.map { ($0.key.path, $0.value) }))
     var hashes: [String: String] = [:]

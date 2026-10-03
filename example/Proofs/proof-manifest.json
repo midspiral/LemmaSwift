@@ -1,161 +1,59 @@
 {
-  "dafnyVersion" : "4.11.0",
-  "entries" : [
-    {
-      "contractHash" : "296d5c3faf1c5b5b90868142caa022b823177359b9a184770d2486495ec217a2",
-      "declarationSymbolIDs" : [
-        "Core::WordRules.attemptNumber(completed:Int,maximum:Int)"
-      ],
-      "dependencies" : [
-        {
-          "kind" : "verifiedCallable",
-          "relativeSourcePath" : "Features/WordGame/Core/Models/WordGameAttemptRules.swift",
-          "symbolID" : "Core::WordRules.attemptNumber(completed:Int,maximum:Int)"
-        }
-      ],
-      "dependencyHash" : "182dae1a946b6162e4858a2a06b236ba54cbf52b57c3309120cc66f988fd3ef0",
-      "generatedHash" : "4e912da5ee7e7c754a7f18262aa06fe19ae3773a153d82a7e4f62cece2bbab4b",
-      "generatedPath" : "example/Proofs/Core/Features/WordGame/Core/Models/WordGameAttemptRules.dfy.gen",
-      "integerModel" : "mathematical",
-      "moduleName" : "Core",
-      "proofHash" : "4e912da5ee7e7c754a7f18262aa06fe19ae3773a153d82a7e4f62cece2bbab4b",
-      "proofPath" : "example/Proofs/Core/Features/WordGame/Core/Models/WordGameAttemptRules.dfy",
-      "sourceHash" : "52fdbf7936926b73feec7a197c2efe74d3d3b9755d36001f55707c0cccb389a0",
-      "sourcePath" : "example/Sources/Core/Features/WordGame/Core/Models/WordGameAttemptRules.swift",
-      "textProfile" : "asciiNoCR"
-    }
-  ],
+  "configurationHash" : "a67da19590fbec35265df287aca5fae69211f4e109428b2bd8b4b9721b889c3d",
+  "generator" : "lemmaswift-flat-workspace-v1",
   "modules" : [
     {
-      "configHash" : "0334b71c0853617764fff988061b1064b003efa7244456add3bf9b626fafdad8",
-      "configPath" : "example/Proofs/Core/dfyconfig.toml",
-      "integerModel" : "mathematical",
-      "moduleName" : "Core",
-      "projectInputs" : [
-        "Features/WordGame/Core/Models/WordGameAttemptRules.dfy",
-        "__LemmaSwiftSupport.dfy"
-      ],
-      "sourceInputs" : [
-        {
-          "contractHash" : "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-          "relativeSourcePath" : "App/Actions/AppAction.swift",
-          "sourceHash" : "132407f77630a566ffe1455cb8a886fe9fc04f275d7b75b753e803ac86d94460",
-          "sourcePath" : "example/Sources/Core/App/Actions/AppAction.swift"
+      "compilation" : {
+        "arguments" : [
+          "-sdk",
+          "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk",
+          "-working-directory",
+          "."
+        ],
+        "dependencyHashes" : {
+          "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk/SDKSettings.json" : "1706b9c395b432fc05d318eab6b384eaa454a133cc1ceb541adee83cb8266432",
+          "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk/SDKSettings.plist" : "3db562e06b6b779c4d79e60df5fd88694434287a8932c20cd629316680395ed4"
         },
-        {
-          "contractHash" : "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-          "relativeSourcePath" : "App/Dependencies/AppDependencies.swift",
-          "sourceHash" : "c12fbc0499b01807e29e6220f834e25e858a6a4b06a4a0fc488856e657d4df26",
-          "sourcePath" : "example/Sources/Core/App/Dependencies/AppDependencies.swift"
-        },
-        {
-          "contractHash" : "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-          "relativeSourcePath" : "App/Effects/AppEffect.swift",
-          "sourceHash" : "b11beb9a14631ee6afe4e89b29867893079e73ccc12bee434bcf6d76f7f8c9f3",
-          "sourcePath" : "example/Sources/Core/App/Effects/AppEffect.swift"
-        },
-        {
-          "contractHash" : "9a64ac4e088e17c5c6f98495cfb79f7098a8b7251e461032c642a2d4d53604d1",
-          "relativeSourcePath" : "App/Reducers/AppReducer.swift",
-          "sourceHash" : "2bce84142936865a8f2fffb6e363e194ee43bc8245e571361376241a910eee3c",
-          "sourcePath" : "example/Sources/Core/App/Reducers/AppReducer.swift"
-        },
-        {
-          "contractHash" : "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-          "relativeSourcePath" : "App/Routing/AppRoute.swift",
-          "sourceHash" : "cffbac60272eed3d62453afa78cee6fdd5262923df879837d7c4cdac4be22e69",
-          "sourcePath" : "example/Sources/Core/App/Routing/AppRoute.swift"
-        },
-        {
-          "contractHash" : "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-          "relativeSourcePath" : "App/State/AppState.swift",
-          "sourceHash" : "4b43fb52e030f0896e88de4e5e0993b82323bd4a39e5824be8ab1f4e7b489585",
-          "sourcePath" : "example/Sources/Core/App/State/AppState.swift"
-        },
-        {
-          "contractHash" : "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-          "relativeSourcePath" : "Effects/Effect.swift",
-          "sourceHash" : "0585c03951e374755adc7ac79bb2d24e87a1ea2fa97a25c29d30df9ad22a968c",
-          "sourcePath" : "example/Sources/Core/Effects/Effect.swift"
-        },
-        {
-          "contractHash" : "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-          "relativeSourcePath" : "Features/WordGame/Core/Actions/WordGameAction.swift",
-          "sourceHash" : "1f2a357471d3240a8b90493d3c75042581e2da13a3f4881f768c5561fc50e102",
-          "sourcePath" : "example/Sources/Core/Features/WordGame/Core/Actions/WordGameAction.swift"
-        },
-        {
-          "contractHash" : "1cb39a719c3aafc8b50cfef98244e868ac179815c4758af1c5428c11e6ef3a13",
-          "relativeSourcePath" : "Features/WordGame/Core/Dependencies/WordGameService.swift",
-          "sourceHash" : "4d1af17847391b4ed7799b5f0d41a278906606d6577ae60c57f3d0b7da60e7e6",
-          "sourcePath" : "example/Sources/Core/Features/WordGame/Core/Dependencies/WordGameService.swift"
-        },
-        {
-          "contractHash" : "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-          "relativeSourcePath" : "Features/WordGame/Core/Effects/WordGameEffect.swift",
-          "sourceHash" : "7258019d2f08b6b854546b6e7df5a7425cc3d59d746c763b18bd0a03ae7c9011",
-          "sourcePath" : "example/Sources/Core/Features/WordGame/Core/Effects/WordGameEffect.swift"
-        },
-        {
-          "contractHash" : "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-          "relativeSourcePath" : "Features/WordGame/Core/Errors/WordGameError.swift",
-          "sourceHash" : "13d1e219d5efc075a29079d356f6a716f1d1e48d497da0299c883c56db94b352",
-          "sourcePath" : "example/Sources/Core/Features/WordGame/Core/Errors/WordGameError.swift"
-        },
-        {
-          "contractHash" : "4dd3c1bf3f20f74fa2e2a269a510030cd48e94af9cbac12b967b8cfe1a52d2c1",
-          "relativeSourcePath" : "Features/WordGame/Core/Models/GuessScorer.swift",
-          "sourceHash" : "a67b0baac2e7e422be1b7d2026b4b0be44f4d2d31e86d8fdd9dab43b1113162e",
-          "sourcePath" : "example/Sources/Core/Features/WordGame/Core/Models/GuessScorer.swift"
-        },
-        {
-          "contractHash" : "296d5c3faf1c5b5b90868142caa022b823177359b9a184770d2486495ec217a2",
-          "relativeSourcePath" : "Features/WordGame/Core/Models/WordGameAttemptRules.swift",
-          "sourceHash" : "52fdbf7936926b73feec7a197c2efe74d3d3b9755d36001f55707c0cccb389a0",
-          "sourcePath" : "example/Sources/Core/Features/WordGame/Core/Models/WordGameAttemptRules.swift"
-        },
-        {
-          "contractHash" : "6a77c83b546630d0ec5c8ad698ca659ebd41e0486f4ea6add6effd6c422d5ae9",
-          "relativeSourcePath" : "Features/WordGame/Core/Models/WordGameModels.swift",
-          "sourceHash" : "8c999a2ca8d93f4b71b63ccb1c3463d50ff252e7037ab38df243fac208d62157",
-          "sourcePath" : "example/Sources/Core/Features/WordGame/Core/Models/WordGameModels.swift"
-        },
-        {
-          "contractHash" : "fd0b3de5474ff36f4c81ca6d52d91ed1d44c488569346a35c48d7de896561b45",
-          "relativeSourcePath" : "Features/WordGame/Core/Models/WordGameScoringKernel.swift",
-          "sourceHash" : "ba33c839360125acfc9847d4c02cbad5f550b9f8c1389d62b7fcfce8a3e02654",
-          "sourcePath" : "example/Sources/Core/Features/WordGame/Core/Models/WordGameScoringKernel.swift"
-        },
-        {
-          "contractHash" : "962bbe55458991ac5603394be1e3ba8d8875c6578ce1f7f80ccd7cb6d13b2e4c",
-          "relativeSourcePath" : "Features/WordGame/Core/Reducers/WordGameReducer.swift",
-          "sourceHash" : "536ca9731273348431f81ba3d355bae1f244af4a72f3bd1a6497d3ac8953b959",
-          "sourcePath" : "example/Sources/Core/Features/WordGame/Core/Reducers/WordGameReducer.swift"
-        },
-        {
-          "contractHash" : "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-          "relativeSourcePath" : "Features/WordGame/Core/Routing/WordGameRoute.swift",
-          "sourceHash" : "4342b99c02dc925ce8e5a7cf681b016a9ce9f931d1643c2792f5dcf700fdd3dd",
-          "sourcePath" : "example/Sources/Core/Features/WordGame/Core/Routing/WordGameRoute.swift"
-        },
-        {
-          "contractHash" : "a37422eeb65074d2c935006dd365c941d8dbbfa16027b2c790e02d1e5782b688",
-          "relativeSourcePath" : "Features/WordGame/Core/State/WordGameState.swift",
-          "sourceHash" : "e51a5aa4b6bdcd5a323af3b6d7938d81282eaa4cbd4e20beee93d0af5bda01bb",
-          "sourcePath" : "example/Sources/Core/Features/WordGame/Core/State/WordGameState.swift"
-        },
-        {
-          "contractHash" : "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-          "relativeSourcePath" : "Store/Store.swift",
-          "sourceHash" : "57cc7b19811cd4e2537a6224d206de383460a5d71d66b11cf57c1bcfedb14bfe",
-          "sourcePath" : "example/Sources/Core/Store/Store.swift"
-        }
-      ],
-      "supportHash" : "6476563346629919194346518f39ccb00223e8a9b70a52ff388c29f13d4f81a3",
-      "supportPath" : "example/Proofs/Core/__LemmaSwiftSupport.dfy",
-      "textProfile" : "asciiNoCR"
+        "toolchain" : "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc\nswift-driver version: 1.148.6 Apple Swift version 6.3.2 (swiftlang-6.3.2.1.108 clang-2100.1.1.101)\nTarget: arm64-apple-macosx26.0"
+      },
+      "configuration" : {
+        "integerModel" : "mathematical",
+        "name" : "Core",
+        "proofRoot" : "example/Proofs/Core",
+        "sourceRoot" : "example/Sources/Core",
+        "textProfile" : "asciiNoCR"
+      },
+      "generatedHashes" : {
+        "Features/WordGame/Core/Models/WordGameAttemptRules.dfy" : "ceeb50b7b2951653e8b9e634f1e2d322758938c93c5e64bd9a8ec45249a8fcbf",
+        "__LemmaSwiftSupport.dfy" : "9c578c3d60ae93ae67ad6696d01030c8f56fd2b7df16f33247ee415210462385"
+      },
+      "projectHash" : "63b8ac134b1e3e23f6432029338201c80df96823d55dbe9de9ce9989c0638894",
+      "proofHashes" : {
+        "Features/WordGame/Core/Models/WordGameAttemptRules.dfy" : "ceeb50b7b2951653e8b9e634f1e2d322758938c93c5e64bd9a8ec45249a8fcbf",
+        "__LemmaSwiftSupport.dfy" : "9c578c3d60ae93ae67ad6696d01030c8f56fd2b7df16f33247ee415210462385"
+      },
+      "sourceHashes" : {
+        "App/Actions/AppAction.swift" : "132407f77630a566ffe1455cb8a886fe9fc04f275d7b75b753e803ac86d94460",
+        "App/Dependencies/AppDependencies.swift" : "c12fbc0499b01807e29e6220f834e25e858a6a4b06a4a0fc488856e657d4df26",
+        "App/Effects/AppEffect.swift" : "b11beb9a14631ee6afe4e89b29867893079e73ccc12bee434bcf6d76f7f8c9f3",
+        "App/Reducers/AppReducer.swift" : "2bce84142936865a8f2fffb6e363e194ee43bc8245e571361376241a910eee3c",
+        "App/Routing/AppRoute.swift" : "cffbac60272eed3d62453afa78cee6fdd5262923df879837d7c4cdac4be22e69",
+        "App/State/AppState.swift" : "4b43fb52e030f0896e88de4e5e0993b82323bd4a39e5824be8ab1f4e7b489585",
+        "Effects/Effect.swift" : "0585c03951e374755adc7ac79bb2d24e87a1ea2fa97a25c29d30df9ad22a968c",
+        "Features/WordGame/Core/Actions/WordGameAction.swift" : "1f2a357471d3240a8b90493d3c75042581e2da13a3f4881f768c5561fc50e102",
+        "Features/WordGame/Core/Dependencies/WordGameService.swift" : "4d1af17847391b4ed7799b5f0d41a278906606d6577ae60c57f3d0b7da60e7e6",
+        "Features/WordGame/Core/Effects/WordGameEffect.swift" : "7258019d2f08b6b854546b6e7df5a7425cc3d59d746c763b18bd0a03ae7c9011",
+        "Features/WordGame/Core/Errors/WordGameError.swift" : "13d1e219d5efc075a29079d356f6a716f1d1e48d497da0299c883c56db94b352",
+        "Features/WordGame/Core/Models/GuessScorer.swift" : "a67b0baac2e7e422be1b7d2026b4b0be44f4d2d31e86d8fdd9dab43b1113162e",
+        "Features/WordGame/Core/Models/WordGameAttemptRules.swift" : "52fdbf7936926b73feec7a197c2efe74d3d3b9755d36001f55707c0cccb389a0",
+        "Features/WordGame/Core/Models/WordGameModels.swift" : "8c999a2ca8d93f4b71b63ccb1c3463d50ff252e7037ab38df243fac208d62157",
+        "Features/WordGame/Core/Models/WordGameScoringKernel.swift" : "ba33c839360125acfc9847d4c02cbad5f550b9f8c1389d62b7fcfce8a3e02654",
+        "Features/WordGame/Core/Reducers/WordGameReducer.swift" : "536ca9731273348431f81ba3d355bae1f244af4a72f3bd1a6497d3ac8953b959",
+        "Features/WordGame/Core/Routing/WordGameRoute.swift" : "4342b99c02dc925ce8e5a7cf681b016a9ce9f931d1643c2792f5dcf700fdd3dd",
+        "Features/WordGame/Core/State/WordGameState.swift" : "e51a5aa4b6bdcd5a323af3b6d7938d81282eaa4cbd4e20beee93d0af5bda01bb",
+        "Store/Store.swift" : "57cc7b19811cd4e2537a6224d206de383460a5d71d66b11cf57c1bcfedb14bfe"
+      }
     }
   ],
-  "schemaVersion" : 4,
-  "toolVersion" : "0.1.0-dev"
+  "schemaVersion" : 1
 }
