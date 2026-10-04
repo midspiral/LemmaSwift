@@ -187,12 +187,14 @@ func translateModule(sources: [TranslationInput], moduleName: String,
   options.functions = inputs.indices.flatMap { functions[$0] ?? [] }
   options.datatypes = nominals.declarations
   options.names = nominals.names
-  var artifacts = ["__LemmaSwiftSupport.dfy": try emitDafnySupport(options: options)]
+  let features = DafnyFeatures()
+  var artifacts: [String: String] = [:]
   for index in inputs.indices {
     guard let declarations = functions[index], !declarations.isEmpty else { continue }
     let path = String(inputs[index].path.dropLast(".swift".count)) + ".dfy"
-    artifacts[path] = try emitDafny(declarations, options: options)
+    artifacts[path] = try emitDafny(declarations, options: options, features: features)
   }
+  artifacts["__LemmaSwiftSupport.dfy"] = try emitDafnySupport(options: options, features: features)
   for session in sessions.values { try session.validateSnapshot() }
   return artifacts
 }

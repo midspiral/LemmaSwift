@@ -132,6 +132,7 @@ import Foundation
     precondition(queryPureLiteralContains() && queryPureLiteralAll() && queryPureLiteralFirst() == 1)
     precondition(queryPureLiteralMap() == [8, 9] && queryPureLiteralFilter() == [2, 2])
     precondition(queryPureLiteralReduce() == 4 && queryPureCaptureSnapshot() == [8, 9])
+    precondition(queryPureQuantifiedRequirement() == [1] && queryQuantifiedRequirement() == [2])
     precondition(queryPureComposition())
     // Generic callbacks must also accept reference-containing instantiations;
     // the callback only copies the references, without inspecting their state.
@@ -549,15 +550,50 @@ import Foundation
   }
 
   private static func checkNoQuerySupport() throws {
-    let source = "//@ verify\nfunc identity(_ value: Int) -> Int { value }"
+    let source = #"""
+      //@ verify
+      //@ pure
+      //@ ensures \result == value
+      func identity(_ value: Int) -> Int { value }
+      """#
+    let plain = try translateSource(source, moduleName: "NoQueries")
+    let query = try translateSource(#"""
+      //@ verify
+      //@ ensures \result == [7]
+      func mappedValue() -> [Int] { [7].map { $0 } }
+      """#, moduleName: "WithQueries")
+    let helpers = ["CollectionQueryReady", "CollectionQueryCallbackFacts", "CollectionFind",
+      "CollectionEagerReady", "CollectionMap", "CollectionFilter", "CollectionFilterFacts",
+      "CollectionReduceCallbackFacts", "CollectionReduceReady", "CollectionReduceTotalReady", "CollectionReduce"]
     for model in [VerificationIntegerModel.swiftChecked, .mathematical] {
-      let output = try emit(translateSource(source, moduleName: "NoQueries"), model: model)
-      for name in ["CollectionQueryReady", "CollectionQueryTotalReady", "CollectionQueryCallbackFacts",
-        "CollectionContains", "CollectionAllSatisfy", "CollectionFirstIndex", "CollectionEagerReady",
-        "CollectionEagerTotalReady", "CollectionMap", "CollectionFilter", "CollectionReduceCallbackFacts", "CollectionReduce"] {
+      let output = try emit(plain, model: model)
+      for name in helpers {
         precondition(!output.contains(name), "No-query output unexpectedly includes \(name)")
       }
       try proved(output)
+      let queryOutput = try emit(query, model: model)
+      precondition(helpers.allSatisfy { queryOutput.contains($0) })
+      let afterQuery = try emit(plain, model: model)
+      precondition(afterQuery == output, "Collection features leaked into a later emission")
+
+      // Each function starts fresh, while separately rendered module files
+      // contribute to one support tracker. A pure sibling keeps its own shape.
+      var options = DafnyOptions()
+      options.integerModel = model
+      options.includeSupport = false
+      options.functions = query.functions + plain.functions
+      let features = DafnyFeatures()
+      let queryFile = try emitDafny(query.functions, options: options, features: features)
+      let plainFile = try emitDafny(plain.functions, options: options, features: features)
+      let independent = try emitDafny(plain.functions, options: options)
+      precondition(features.collections && plainFile == independent)
+      let together = try emitDafny(options.functions, options: options)
+      let marker = "// Swift: identity"
+      precondition(together.components(separatedBy: marker).last == independent.components(separatedBy: marker).last,
+        "A collection-bearing sibling changed a plain pure function")
+      let support = try emitDafnySupport(options: options, features: features)
+      precondition(helpers.allSatisfy { support.contains($0) })
+      try proved(support + queryFile + plainFile)
     }
   }
 }

@@ -312,6 +312,13 @@ Pure collection operations retain the receiver's element type, including literal
 arrays. Their callback proof hints are checked by generic lemmas, without adding
 restrictions to unconstrained Swift type parameters.
 
+In Dafny, the three short-circuit queries share a recursive `CollectionFind`
+function. `map` constructs a sequence of callback results; `filter` recursively
+keeps matching elements; `reduce` recursively carries the accumulator forward.
+Ghost conditions record the exact source-safety obligations on visited inputs,
+alongside the callback's Dafny precondition. Logical and executable calls use
+these same definitions and callback bindings.
+
 This is not general higher-order support. Stored or escaping callbacks,
 throwing closures, explicit capture lists, captured-variable mutation, multiple
 statements, collection operations inside a callback, and `reduce(into:)` remain

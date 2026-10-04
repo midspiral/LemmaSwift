@@ -126,6 +126,11 @@ accumulator states. Empty arrays do not invoke callbacks: query results are
 `false`, `true`, and `nil`, transforms return `[]`, and reduction returns its
 initial value.
 
+Dafny uses one recursive search for the three queries, sequence construction for
+`map`, and recursive definitions for `filter` and `reduce`. The shared callback
+emitter records exact source-safety obligations as ghost proof conditions and
+uses the same bindings in logical expressions and executable calls.
+
 Stored/escaping callbacks, throwing closures, explicit capture lists,
 captured-variable mutation, general callback statements, operations inside
 callbacks, and `reduce(into:)` remain unsupported. Operations can be chained

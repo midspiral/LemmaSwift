@@ -439,6 +439,23 @@ func queryPureCaptureSnapshot() -> [Int] {
   return result
 }
 
+// Callee requirements are ghost proof conditions, not executable callback tests.
+//@ verify
+//@ pure
+//@ requires value >= 0
+//@ requires forall(i, i >= 0 ==> i + value >= i)
+//@ ensures \result == value
+func queryQuantifiedRequiredIdentity(_ value: Int) -> Int { value }
+
+//@ verify
+//@ pure
+//@ ensures \result == [1]
+func queryPureQuantifiedRequirement() -> [Int] { [1].map { queryQuantifiedRequiredIdentity($0) } }
+
+//@ verify
+//@ ensures \result == [2]
+func queryQuantifiedRequirement() -> [Int] { [2].map { queryQuantifiedRequiredIdentity($0) } }
+
 //@ verify
 //@ ensures \result
 func queryPureComposition() -> Bool {

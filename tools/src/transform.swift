@@ -222,32 +222,10 @@ struct DafnyLowering {
         write("var \(stored): \(context.type(value.type)) := \(lowered);")
         initial = stored
       }
-      var callbackContext = context
-      for capture in operation.callback.captures {
-        let captured = temporary()
-        write("var \(captured): \(context.type(capture.type)) := \(context.variable(capture.id));")
-        callbackContext.substitutions[capture.id] = captured
-      }
-      // Share the advanced allocator so callback binders cannot collide with
-      // receiver/capture temporaries or later generated names in this method.
-      callbackContext.names = context.names
-      let safetyCallback = try callbackContext.collectionSafetyCallback(operation.callback)
-      let callback = try callbackContext.collectionCallback(operation.callback)
-      context.names = callbackContext.names
-      let safety = temporary()
-      write("ghost var \(safety): \(context.collectionCallbackType(operation.callback, total: true)) := \(safetyCallback);")
-      let predicate = temporary()
-      write("var \(predicate): \(context.collectionCallbackType(operation.callback, total: false)) := \(callback);")
-      callbackContext.names = context.names
-      let facts = try callbackContext.collectionCallbackFacts(operation.callback, predicate: predicate, safety: safety)
-      context.names = callbackContext.names
-      for fact in facts { write(fact) }
-      let arguments = try operation.kind.dafnyArguments(input: snapshot, predicate: predicate, safety: safety, initial: initial)
-      write("\(operation.kind.dafnyTotalReadyFunction)(\(arguments.readiness));")
-      write("assert \(operation.kind.dafnyReadyFunction)(\(arguments.readiness));")
-      if operation.kind == .filter { write("CollectionFilterFacts(\(arguments.result));") }
+      let call = try context.collection(operation, input: snapshot, initial: initial, executable: true)
+      for statement in call.statements { write(statement) }
       let result = temporary()
-      write("var \(result): \(context.type(value.type)) := \(operation.kind.dafnyFunction)(\(arguments.result));")
+      write("var \(result): \(context.type(value.type)) := \(call.value);")
       return result
     }
   }
