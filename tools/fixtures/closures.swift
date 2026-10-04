@@ -343,3 +343,111 @@ func queryIgnoredParameters() -> Bool {
 func queryChainedTransforms() -> Int {
   [1, 2, 3].map { $0 + 1 }.filter { $0 > 2 }.reduce(10) { $0 - $1 }
 }
+
+//@ verify
+//@ pure
+//@ ensures \result
+func queryPureLiteralContains() -> Bool { [1, 2].contains { $0 == 2 } }
+
+//@ verify
+//@ pure
+//@ ensures \result
+func queryPureLiteralAll() -> Bool { [1, 2].allSatisfy { $0 > 0 } }
+
+//@ verify
+//@ pure
+//@ ensures \result == 1
+func queryPureLiteralFirst() -> Int? { [1, 2].firstIndex { $0 == 2 } }
+
+//@ verify
+//@ pure
+//@ ensures \result == [8, 9]
+func queryPureLiteralMap() -> [Int] { [1, 2].map { $0 + 7 } }
+
+//@ verify
+//@ pure
+//@ ensures \result == [2, 2]
+func queryPureLiteralFilter() -> [Int] { [2, 1, 2].filter { $0 == 2 } }
+
+//@ verify
+//@ pure
+//@ ensures \result == 4
+func queryPureLiteralReduce() -> Int { [1, 2, 3].reduce(10) { $0 - $1 } }
+
+//@ verify
+//@ pure
+//@ ensures \result <==> values.count > 0
+func queryPureGenericContains<T>(_ values: [T]) -> Bool { values.contains { _ in true } }
+
+//@ verify
+//@ pure
+//@ ensures \result
+func queryPureGenericAll<T>(_ values: [T]) -> Bool { values.allSatisfy { _ in true } }
+
+//@ verify
+//@ pure
+//@ ensures (\result == nil) <==> values.count == 0
+//@ ensures values.count > 0 ==> \result == 0
+func queryPureGenericFirst<T>(_ values: [T]) -> Int? { values.firstIndex { _ in true } }
+
+//@ verify
+//@ pure
+//@ ensures \result.count == values.count
+func queryPureGenericMap<Element, Value>(_ values: [Element], _ replacement: Value) -> [Value] {
+  values.map { _ in replacement }
+}
+
+//@ verify
+//@ pure
+//@ ensures \result.count == values.count
+func queryPureGenericIdentityMap<T>(_ values: [T]) -> [T] { values.map { $0 } }
+
+//@ verify
+//@ pure
+//@ ensures \result.count == values.count
+func queryPureGenericFilter<T>(_ values: [T]) -> [T] { values.filter { _ in true } }
+
+//@ verify
+//@ pure
+func queryPureGenericReduce<Element, Accumulator>(_ values: [Element], _ initial: Accumulator) -> Accumulator {
+  values.reduce(initial) { accumulator, _ in accumulator }
+}
+
+//@ verify
+//@ pure
+//@ requires values.count == 0 || payload.count > 0
+//@ ensures \result.count == values.count
+//@ ensures forall(i, 0 <= i && i < values.count ==> \result[i] == payload[0])
+func queryPureGenericCapturedIndex<T>(_ values: [T], _ payload: [Int]) -> [Int] {
+  values.map { _ in payload[0] }
+}
+
+//@ verify
+//@ pure
+//@ ensures \result == 1
+func queryPureGenericReduceStates<T>(_ first: T, _ second: T) -> Int {
+  [first, second].reduce(1) { accumulator, _ in 10 / accumulator }
+}
+
+//@ verify
+//@ pure
+//@ ensures \result == [8, 9]
+func queryPureCaptureSnapshot() -> [Int] {
+  var x = 7
+  let result = [1, 2].map { $0 + x }
+  x = 99
+  return result
+}
+
+//@ verify
+//@ ensures \result
+func queryPureComposition() -> Bool {
+  let values = [1, 2]
+  return queryPureLiteralContains() && queryPureLiteralAll() && queryPureLiteralFirst() == 1
+    && queryPureLiteralMap() == [8, 9] && queryPureLiteralFilter() == [2, 2] && queryPureLiteralReduce() == 4
+    && queryPureGenericContains(values) && queryPureGenericAll(values) && queryPureGenericFirst(values) == 0
+    && queryPureGenericMap(values, 7).count == 2 && queryPureGenericIdentityMap(values).count == 2
+    && queryPureGenericFilter(values).count == 2
+    && queryPureGenericReduce(values, 7) == 7 && queryPureCaptureSnapshot() == [8, 9]
+    && queryPureGenericCapturedIndex(values, [7]) == [7, 7] && queryPureGenericReduceStates(1, 2) == 1
+}

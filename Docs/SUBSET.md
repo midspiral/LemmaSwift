@@ -308,6 +308,9 @@ possible accumulator to be safe. No callback executes for an empty array.
 Callback Boolean short-circuiting is also preserved.
 Selected pure helper calls keep their contracts and termination obligations;
 the translator does not infer decreasing domains for recursion through callbacks.
+Pure collection operations retain the receiver's element type, including literal
+arrays. Their callback proof hints are checked by generic lemmas, without adding
+restrictions to unconstrained Swift type parameters.
 
 This is not general higher-order support. Stored or escaping callbacks,
 throwing closures, explicit capture lists, captured-variable mutation, multiple
@@ -320,8 +323,8 @@ Custom methods with the same spelling are not standard-library operations.
 [closures.swift](../tools/fixtures/closures.swift) and
 [test-closures.sh](../tools/test-closures.sh) exercise Swift execution, quantified
 result contracts, first-index minimality, map/filter order, left-fold results,
-capture snapshots, lazy and eager safety obligations, compiler-selected overloads,
-cross-file contexts, and both integer models.
+pure literal and generic operations, capture snapshots, lazy and eager safety
+obligations, compiler-selected overloads, cross-file contexts, and both integer models.
 
 ### Optional values
 

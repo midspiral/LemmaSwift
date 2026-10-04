@@ -11,15 +11,35 @@ import Foundation
       let output = try emit(translated, model: model)
       let repeatedOutput = try emit(repeated, model: model)
       precondition(output == repeatedOutput, "Closure output depends on temporary compiler paths")
-      try proved(output)
+      // Instantiate generated generics with references to catch accidental !new restrictions.
+      try proved(output + #"""
+        class ClosureReference {}
+        method CheckClosureReferenceInstantiation() {
+          var first := new ClosureReference;
+          var second := new ClosureReference;
+          var values := [first, second];
+          var contained := queryPureGenericContains(values);
+          var all := queryPureGenericAll(values);
+          var position := queryPureGenericFirst(values);
+          var mapped := queryPureGenericMap([1, 2], second);
+          var identities := queryPureGenericIdentityMap(values);
+          var filtered := queryPureGenericFilter(values);
+          var reduced := queryPureGenericReduce(values, 7);
+          var replacement := queryPureGenericReduce([1, 2], first);
+          assert contained && all && position == Some(0);
+          assert |mapped| == 2 && |identities| == 2 && |filtered| == 2;
+          assert reduced == 7 && replacement == first;
+        }
+        """#)
       try checkReachedObligations(model: model)
       try checkTransformObligations(model: model)
+      try checkPureObligations(model: model)
       try checkModule(model: model)
     }
     try checkRefusals()
     try checkReceiverOnce()
     try checkNoQuerySupport()
-    print("Closure tests passed: Swift execution, query results and first-index minimality, map/filter order, left-fold results and accumulator safety, capture snapshots, lazy and eager safety, both integer models, explicit refusals, cross-file compiler context, deterministic names, and single receiver/initial-value evaluation.")
+    print("Closure tests passed: Swift execution, query results and first-index minimality, map/filter order, left-fold results and accumulator safety, pure literal/generic operations and contract composition, capture snapshots, lazy and eager safety, both integer models, explicit refusals, cross-file compiler context, deterministic names, and single receiver/initial-value evaluation.")
   }
 
   private static func checkSwiftRuntime() {
@@ -84,6 +104,7 @@ import Foundation
     precondition(queryFilterRecords(records).map(\.value) == [3, 3])
     precondition(queryMapConstant([true, false], QueryRecord(value: 7, enabled: true)).map(\.value) == [7, 7])
     precondition(queryIgnoredParameters() && queryChainedTransforms() == 3)
+    checkPureRuntime()
     precondition(!queryHasAny([] as [Int]) && !queryHasAnyViaCall([] as [Bool]))
     precondition(queryHasAny([QueryEvent.empty]) && queryHasAnyViaCall([QueryRecord(value: 7, enabled: true)]))
     precondition(queryOptionalGuarded([nil, QueryRecord(value: 7, enabled: true)], 0))
@@ -105,6 +126,34 @@ import Foundation
     options.datatypes = translated.datatypes
     options.names = translated.names
     return try emitDafny(translated.functions, options: options)
+  }
+
+  private static func checkPureRuntime() {
+    precondition(queryPureLiteralContains() && queryPureLiteralAll() && queryPureLiteralFirst() == 1)
+    precondition(queryPureLiteralMap() == [8, 9] && queryPureLiteralFilter() == [2, 2])
+    precondition(queryPureLiteralReduce() == 4 && queryPureCaptureSnapshot() == [8, 9])
+    precondition(queryPureComposition())
+    // Generic callbacks must also accept reference-containing instantiations;
+    // the callback only copies the references, without inspecting their state.
+    final class ReferenceValue { }
+    let first = ReferenceValue(), second = ReferenceValue(), replacement = ReferenceValue()
+    for values in [[ReferenceValue](), [first, second, first]] {
+      precondition(queryPureGenericContains(values) == !values.isEmpty)
+      precondition(queryPureGenericAll(values))
+      precondition(queryPureGenericFirst(values) == (values.isEmpty ? nil : 0))
+      let mapped = queryPureGenericMap(values, replacement)
+      precondition(mapped.count == values.count && mapped.allSatisfy { $0 === replacement })
+      let identityMapped = queryPureGenericIdentityMap(values)
+      precondition(identityMapped.count == values.count)
+      for (actual, expected) in zip(identityMapped, values) { precondition(actual === expected) }
+      let filtered = queryPureGenericFilter(values)
+      precondition(filtered.count == values.count)
+      for (actual, expected) in zip(filtered, values) { precondition(actual === expected) }
+      precondition(queryPureGenericReduce(values, replacement) === replacement)
+      let fromCapture = queryPureGenericCapturedIndex(values, values.isEmpty ? [] : [7])
+      precondition(fromCapture.count == values.count && fromCapture.allSatisfy { $0 == 7 })
+    }
+    precondition(queryPureGenericReduceStates(first, second) == 1)
   }
 
   private static func proved(_ output: String) throws {
@@ -232,6 +281,66 @@ import Foundation
       } else {
         try proved(emit(translateSource(source, moduleName: "MathematicalTransform"), model: model))
       }
+    }
+  }
+
+  private static func checkPureObligations(model: VerificationIntegerModel) throws {
+    for (name, source) in [
+      ("pure literal map result", #"""
+        //@ verify
+        //@ pure
+        //@ ensures \result == [3, 2]
+        func test() -> [Int] { [1, 2].map { $0 + 1 } }
+        """#),
+      ("pure generic filter count", #"""
+        //@ verify
+        //@ pure
+        //@ ensures \result.count > values.count
+        func test<T>(_ values: [T]) -> [T] { values.filter { _ in true } }
+        """#),
+      ("pure capture after mutation", #"""
+        //@ verify
+        //@ pure
+        //@ ensures \result == [100, 101]
+        func test() -> [Int] {
+          var x = 7
+          let result = [1, 2].map { $0 + x }
+          x = 99
+          return result
+        }
+        """#),
+    ] {
+      try rejectedProof(name, source: source, diagnostic: "postcondition", model: model)
+    }
+    for (name, resultType, body) in [
+      ("pure reached map division", "[Int]", "[1, 0].map { 10 / $0 }"),
+      ("pure reached filter division", "[Int]", "[1, 0].filter { 10 / $0 > 0 }"),
+      ("pure reached reduce division", "Int", "[0, 1].reduce(1) { accumulator, element in element / accumulator }"),
+    ] {
+      try rejectedProof(name, source: """
+        //@ verify
+        //@ pure
+        func test() -> \(resultType) { \(body) }
+        """, diagnostic: "precondition", model: model)
+    }
+    for (name, source) in [
+      ("pure generic reached capture index", #"""
+        //@ verify
+        //@ pure
+        func test<T>(_ value: T) -> [Int] {
+          let payload: [Int] = []
+          return [value].map { _ in payload[0] }
+        }
+        """#),
+      ("pure generic reached accumulator division", #"""
+        //@ verify
+        //@ pure
+        func test<T>(_ value: T) -> Int {
+          [value, value].reduce(1) { accumulator, _ in (accumulator - 1) / accumulator }
+        }
+        """#),
+    ] {
+      try rejectedProof(name, source: source, diagnostic: "precondition", model: model)
     }
   }
 
@@ -445,7 +554,7 @@ import Foundation
       let output = try emit(translateSource(source, moduleName: "NoQueries"), model: model)
       for name in ["CollectionQueryReady", "CollectionQueryTotalReady", "CollectionQueryCallbackFacts",
         "CollectionContains", "CollectionAllSatisfy", "CollectionFirstIndex", "CollectionEagerReady",
-        "CollectionEagerTotalReady", "CollectionMap", "CollectionFilter", "CollectionReduce"] {
+        "CollectionEagerTotalReady", "CollectionMap", "CollectionFilter", "CollectionReduceCallbackFacts", "CollectionReduce"] {
         precondition(!output.contains(name), "No-query output unexpectedly includes \(name)")
       }
       try proved(output)

@@ -192,7 +192,7 @@ private let dafnyKeywords: Set<String> = [
   "CollectionQueryReady", "CollectionQueryTotalReady", "CollectionQueryCallbackFacts",
   "CollectionContains", "CollectionAllSatisfy", "CollectionFirstIndex",
   "CollectionEagerReady", "CollectionEagerTotalReady", "CollectionMap", "CollectionFilter",
-  "CollectionFilterFacts", "CollectionReduceReady", "CollectionReduceTotalReady", "CollectionReduce",
+  "CollectionFilterFacts", "CollectionReduceCallbackFacts", "CollectionReduceReady", "CollectionReduceTotalReady", "CollectionReduce",
 ]
 
 func dafnySourceName(_ source: String) -> String {
@@ -322,7 +322,7 @@ extension DafnyContext {
       var scope = self
       let input = try scope.expression(operation.input, execution: execution)
       let stored = scope.fresh("queryValues")
-      var bindings = ["var \(stored) := \(input);"]
+      var bindings = ["var \(stored): \(scope.type(operation.input.type)) := \(input);"]
       var initial: String?
       if let value = operation.initial {
         let snapshot = scope.fresh("queryInitial")
@@ -341,7 +341,7 @@ extension DafnyContext {
       let callback = try scope.collectionCallback(operation.callback)
       let predicate = scope.fresh("queryPredicate")
       bindings.append("var \(predicate): \(scope.collectionCallbackType(operation.callback, total: false)) := \(callback);")
-      bindings.append("CollectionQueryCallbackFacts(\(try scope.collectionCallbackFacts(operation.callback, predicate: predicate, safety: safety)));")
+      bindings += try scope.collectionCallbackFacts(operation.callback, predicate: predicate, safety: safety)
       let arguments = try operation.kind.dafnyArguments(input: stored, predicate: predicate, safety: safety, initial: initial)
       bindings.append("\(operation.kind.dafnyTotalReadyFunction)(\(arguments.readiness));")
       if operation.kind == .filter { bindings.append("CollectionFilterFacts(\(arguments.result));") }
@@ -433,17 +433,21 @@ extension DafnyContext {
     return "((\(bindings)) => \(try scope.collectionBodySafety(callback.body)))"
   }
 
-  // Explicit beta facts make the total safety predicate and captured sequence
-  // accesses visible to the solver. Separate quantifiers give safety its own
-  // trigger. The partial body's equality is required only on safe inputs,
-  // not that every input is safe or that p's native domain is exact.
-  mutating func collectionCallbackFacts(_ callback: VerificationCallback, predicate: String, safety safetyFunction: String) throws -> String {
+  // Prove the safety and conditional body equations separately. The generic
+  // lemmas quantify over their inputs, so pure function bodies need no forall
+  // over potentially reference-containing types. Neither equation claims that
+  // every input is safe or that the native arrow domain is exact.
+  mutating func collectionCallbackFacts(_ callback: VerificationCallback, predicate: String, safety safetyFunction: String) throws -> [String] {
     let (scope, parameters) = collectionCallbackScope(callback, prefix: "queryFactElement")
     let safety = try scope.collectionBodySafety(callback.body)
     let body = try scope.expression(callback.body, execution: true)
     let bindings = zip(callback.parameters, parameters).map { "\($1): \(scope.type($0.type))" }.joined(separator: ", ")
     let arguments = parameters.joined(separator: ", ")
-    return "((forall \(bindings) :: \(safetyFunction)(\(arguments)) == \(safety)) && (forall \(bindings) :: \(safety) ==> (\(predicate).requires(\(arguments)) && \(predicate)(\(arguments)) == \(body))))"
+    let lemma = parameters.count == 2 ? "CollectionReduceCallbackFacts" : "CollectionQueryCallbackFacts"
+    return [
+      "\(lemma)(((\(bindings)) => \(safetyFunction)(\(arguments)) == \(safety)));",
+      "\(lemma)(((\(bindings)) => \(safety) ==> (\(predicate).requires(\(arguments)) && \(predicate)(\(arguments)) == \(body))));",
+    ]
   }
 
   // This is the expression counterpart of DafnyLowering's reached safety
@@ -736,7 +740,7 @@ private func dafnyUsesCollectionOperations(_ options: DafnyOptions) -> Bool {
   return authored.contains { text in
     ["CollectionQueryReady", "CollectionQueryTotalReady", "CollectionQueryCallbackFacts", "CollectionContains", "CollectionAllSatisfy", "CollectionFirstIndex",
       "CollectionEagerReady", "CollectionEagerTotalReady", "CollectionMap", "CollectionFilter", "CollectionFilterFacts",
-      "CollectionReduceReady", "CollectionReduceTotalReady", "CollectionReduce"]
+      "CollectionReduceCallbackFacts", "CollectionReduceReady", "CollectionReduceTotalReady", "CollectionReduce"]
       .contains { text.contains($0) }
   }
 }
@@ -821,11 +825,16 @@ func emitDafnyCollectionOperationSupport(checked: Bool) -> String {
       }
     }
 
-    // The argument is verified at the call site. Exporting its conditional
-    // lambda beta equation helps SMT instantiate captured sequence accesses.
-    lemma CollectionQueryCallbackFacts(facts: bool)
-      requires facts
-      ensures facts
+    // Callers prove these equations for every input. Keeping the quantifiers
+    // in lemmas allows pure functions to use unconstrained generic callbacks.
+    lemma CollectionQueryCallbackFacts<T>(facts: T -> bool)
+      requires forall value: T :: facts(value)
+      ensures forall value: T :: facts(value)
+    { }
+
+    lemma CollectionReduceCallbackFacts<A, T>(facts: (A, T) -> bool)
+      requires forall accumulator: A, value: T :: facts(accumulator, value)
+      ensures forall accumulator: A, value: T :: facts(accumulator, value)
     { }
 
     function CollectionContains<T>(values: seq<T>, p: T --> bool, ghost safe: T -> bool, i: int): bool

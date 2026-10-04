@@ -241,7 +241,7 @@ struct DafnyLowering {
       callbackContext.names = context.names
       let facts = try callbackContext.collectionCallbackFacts(operation.callback, predicate: predicate, safety: safety)
       context.names = callbackContext.names
-      write("CollectionQueryCallbackFacts(\(facts));")
+      for fact in facts { write(fact) }
       let arguments = try operation.kind.dafnyArguments(input: snapshot, predicate: predicate, safety: safety, initial: initial)
       write("\(operation.kind.dafnyTotalReadyFunction)(\(arguments.readiness));")
       write("assert \(operation.kind.dafnyReadyFunction)(\(arguments.readiness));")
