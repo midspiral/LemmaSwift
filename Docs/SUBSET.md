@@ -295,43 +295,45 @@ index order:
 | `filter` | Every matching element in input order, preserving repeated elements | `[]` |
 | `reduce` | Left fold: each callback receives the previous result and next element | Initial value |
 
-`map` results and `reduce` accumulators can use any already-supported value type,
-including generic parameters, optionals, stored records, and enums. Later mutation
-of a captured local or receiver does not change a completed operation's result.
-Compiler identities preserve named-parameter shadowing.
+`map` results and `reduce` accumulators use already-supported value types, including
+generic parameters, optionals, structs, and enums. Shadowed names keep their Swift
+bindings. Later changes to captured locals or the receiver do not change a
+completed operation's result.
 
-Callback division, arithmetic overflow in checked mode, indexing, unwrapping,
-and pure-callee preconditions remain proof obligations exactly where the callback
-executes. `map` and `filter` visit every element. `reduce` checks safety at the
-accumulator values produced by earlier invocations, rather than requiring every
-possible accumulator to be safe. No callback executes for an empty array.
-Callback Boolean short-circuiting is also preserved.
-Selected pure helper calls keep their contracts and termination obligations;
-the translator does not infer decreasing domains for recursion through callbacks.
-Pure collection operations retain the receiver's element type, including literal
-arrays. Their callback proof hints are checked by generic lemmas, without adding
-restrictions to unconstrained Swift type parameters.
+Dafny checks safety when a callback runs: division, checked-mode overflow, indexing,
+unwrapping, and called-function preconditions.
 
-In Dafny, the three short-circuit queries share a recursive `CollectionFind`
-function. `map` constructs a sequence of callback results; `filter` recursively
-keeps matching elements; `reduce` recursively carries the accumulator forward.
-Ghost conditions record the exact source-safety obligations on visited inputs,
-alongside the callback's Dafny precondition. Logical and executable calls use
-these same definitions and callback bindings.
+- `map` and `filter` visit every element.
+- Queries stop when their result is known.
+- `reduce` checks each callback using the accumulator from the previous step.
+- Empty arrays never invoke the callback.
+- Boolean short-circuiting is preserved.
 
-This is not general higher-order support. Stored or escaping callbacks,
-throwing closures, explicit capture lists, captured-variable mutation, multiple
-statements, collection operations inside a callback, and `reduce(into:)` remain
-outside the subset. Operations can be chained outside callbacks, such as
-`values.map { $0 }.filter { $0 > 0 }`. These calls are not accepted directly in specification
-expressions; use supported quantifiers or selected pure functions for contracts.
-Custom methods with the same spelling are not standard-library operations.
+Pure helper calls retain their contracts and termination checks. Generic
+callbacks do not introduce extra restrictions on type parameters.
+LemmaSwift does not infer termination conditions for recursion through callbacks.
+
+The Dafny backend shares search, mapping, filtering, and reduction definitions
+between logical expressions and executable code.
+
+Supported callbacks contain one expression and may read captured values.
+Stored or escaping closures, throwing, explicit capture lists, captured-variable
+mutation, multiple statements, collection operations inside a callback, and
+`reduce(into:)` are unsupported.
+
+Operations can be chained outside callbacks:
+
+```swift
+values.map { $0 }.filter { $0 > 0 }
+```
+
+In contracts, use supported quantifiers or selected pure functions instead of
+direct collection-closure calls. Only compiler-selected standard-library
+operations are supported, not custom methods with matching names.
 
 [closures.swift](../tools/fixtures/closures.swift) and
-[test-closures.sh](../tools/test-closures.sh) exercise Swift execution, quantified
-result contracts, first-index minimality, map/filter order, left-fold results,
-pure literal and generic operations, capture snapshots, lazy and eager safety
-obligations, compiler-selected overloads, cross-file contexts, and both integer models.
+[test-closures.sh](../tools/test-closures.sh) cover results, ordering, captures,
+safety failures, generic types, cross-file calls, and both integer models.
 
 ### Optional values
 
