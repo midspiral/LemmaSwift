@@ -279,7 +279,7 @@ struct SpecificationSource {
     if let insertion, let marker {
       let offset = insertion - start
       edits.append(SourceEdit(range: offset..<offset,
-        replacement: "let \(marker): \(expectedType) = \(expression.trimmedDescription)\n"))
+        replacement: "let \(marker): \(expectedType) = \(expression.trimmedDescription)\n_ = \(marker)\n"))
     } else {
       guard let result = function.signature.returnClause else { throw TranslationError("Missing result type") }
       edits.append(SourceEdit(range: range(result.type), replacement: expectedType))
