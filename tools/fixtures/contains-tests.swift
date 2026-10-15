@@ -2,6 +2,7 @@ import Foundation
 
 @main struct ContainsTests {
   static func main() throws {
+    try checkStandardIdentity()
     // Execute the very same fixture as Swift; annotations have no runtime effect.
     let arrays: [[Int]] = [[], [0], [-2], [-1], [7], [Int.min, -3, 0, 7, Int.max]]
     for values in arrays {
@@ -88,7 +89,7 @@ import Foundation
     for declaration in [
       "extension Array where Element == Int { func contains(where predicate: (Int) -> Bool) -> Bool { false } }",
       "extension Int { static func == (left: Int, right: Int) -> Bool { true } }",
-      "func && (left: Bool, right: Bool) -> Bool { true }",
+      "extension Bool { static func && (lhs: Bool, rhs: @autoclosure () throws -> Bool) rethrows -> Bool { true } }",
     ] {
       try refuse("custom method/operator", declaration + """
 
@@ -97,6 +98,45 @@ import Foundation
         """)
     }
     print("Contains tests passed: native Swift, both Dafny integer models, deterministic emission and subset refusals.")
+  }
+
+  private static func checkStandardIdentity() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ContainsIdentity-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let input = directory.appendingPathComponent("Input.swift")
+    let extensionFile = directory.appendingPathComponent("Extension.swift")
+    let prefix = "//@ verify\nfunc f(_ values: [Int]) -> Bool { values."
+    let source = prefix + "contains { value in value == 0 } }"
+    let custom = "extension Array where Element == Int { func contains(where predicate: (Int) -> Bool) -> Bool { false } }"
+    try source.write(to: input, atomically: true, encoding: .utf8)
+    try custom.write(to: extensionFile, atomically: true, encoding: .utf8)
+    for version in ["5", "6"] {
+      let context = SwiftCompilationContext(arguments: ["-swift-version", version], workingDirectory: directory.path)
+      let standard = try CompilerSession(sourcePath: input.path, moduleName: "StandardContains", context: context)
+      let expected = try standard.symbol(at: prefix.utf8.count).usr
+      let probed = try standard.standardArrayContainsUSR()
+      let repeated = try standard.standardArrayContainsUSR()
+      precondition(probed == expected && repeated == expected, "Probe must return the standard identity consistently")
+
+      // The application call sees the extension; the isolated probe must not.
+      let paths = [input.path, extensionFile.path]
+      try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: input.path,
+        moduleName: "CustomContains", sourcePaths: paths, context: context))
+      let session = try CompilerSession(sourcePath: input.path, moduleName: "CustomContains", sourcePaths: paths, context: context)
+      let selected = try session.symbol(at: prefix.utf8.count)
+      precondition(selected.moduleName == "CustomContains" && selected.usr != expected)
+      let isolated = try session.standardArrayContainsUSR()
+      precondition(isolated == expected, "Application extension contaminated the probe")
+      do {
+        _ = try translateModule(sources: [TranslationInput(path: "Input.swift", source: source),
+          TranslationInput(path: "Extension.swift", source: custom)], moduleName: "CustomContains",
+          integerModel: "swiftChecked", textProfile: "asciiNoCR", context: context)
+        fatalError("Accepted cross-file custom contains")
+      } catch let error as TranslationError {
+        precondition(error.description.contains("contains is not the supported Swift.Array.contains(where:) operation"))
+      }
+    }
   }
 
   private static func refuse(_ name: String, _ source: String) throws {

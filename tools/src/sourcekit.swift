@@ -326,6 +326,7 @@ final class CompilerSession {
   private let arguments: [String]
   private let snapshots: [String: Data]
   private var symbols: [Int: CompilerSymbol] = [:]
+  private var arrayContainsUSR: String?
 
   // Query-only: callers own the standalone swiftc check of original sources.
   // SourceKit still performs semantic analysis; missing types and bindings are
@@ -371,6 +372,35 @@ final class CompilerSession {
 
   deinit {
     _ = try? SourceKitRequest.send("source.request.editor.close", strings: ["key.name": sourcePath])
+  }
+
+  func standardArrayContainsUSR() throws -> String {
+    if let arrayContainsUSR { return arrayContainsUSR }
+    // Resolve the standard operation outside the application module: its
+    // extensions must not influence the identity we compare user calls against.
+    let prefix = "func probe(_ values: Swift.Array<Swift.Int>) -> Swift.Bool { values."
+    let source = prefix + "contains(where: { _ in true }) }"
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("LemmaSwiftStandardLibrary-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let input = directory.appendingPathComponent("Probe.swift")
+    try source.write(to: input, atomically: true, encoding: .utf8)
+    // Preserve the session's target, SDK and language version, without importing
+    // application modules, bridging headers or any other application sources.
+    let flags = ["-target", "-target-variant", "-sdk", "-swift-version", "-resource-dir"]
+    let probeArguments = arguments.enumerated().flatMap { index, flag -> [String] in
+      guard flags.contains(flag), index == 0 || arguments[index - 1] != "-Xcc" else { return [] }
+      return [flag, arguments[index + 1]]
+    }
+    let workingDirectory = arguments.lastIndex(of: "-working-directory").map { arguments[$0 + 1] }
+    let probe = try CompilerSession(sourcePath: input.path, moduleName: "LemmaSwiftStandardLibrary",
+      context: SwiftCompilationContext(arguments: probeArguments, workingDirectory: workingDirectory))
+    let binding = try probe.symbol(at: prefix.utf8.count)
+    guard binding.moduleName == "Swift" else {
+      throw SwiftCompilerError("SourceKit did not resolve Swift.Array.contains(where:) in the standard-library probe")
+    }
+    arrayContainsUSR = binding.usr
+    return binding.usr
   }
 
   public func symbol(at offset: Int) throws -> CompilerSymbol {

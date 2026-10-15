@@ -98,6 +98,8 @@ is an immutable `[Int]` function parameter. The single-expression predicate
 supports integer comparisons and Boolean logic, with immutable `Int` / `Bool`
 function-parameter captures. Compiler evidence identifies the standard-library
 method, bindings, types, and operators.
+SourceKit resolves the expected method in an isolated standard-library probe,
+cached per compiler session, so application extensions cannot redefine it.
 
 This small total predicate subset lowers through the existing bounded
 existential IR. Arithmetic, indexing, helper calls, local captures, `$0`, other
