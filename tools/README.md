@@ -307,6 +307,10 @@ module. `regen`, `freshness`, and `proof-paths` operate on configured workspaces
 
 `check.sh` builds and runs compiler-binding, verification, backend-naming, annotation, workspace,
 nominal-catalog, struct/enum-integration, text-model, and paired LemmaScript tests.
+The contains, struct, enum, optional, and annotation scripts share `run-swift-test.sh`
+for compiler setup, linking, and temporary-executable cleanup. It takes fixture
+filenames followed by optional `--` runtime arguments; the test cases stay in
+`fixtures/`. Tests of isolated components keep their smaller source sets.
 Workspace filesystem tests use a stub renderer. Configured-proof and compiler-context
 tests exercise the real complete-module renderer and Dafny, including nested paths,
 proof preservation, imports, bridging headers, source selection, and freshness.
