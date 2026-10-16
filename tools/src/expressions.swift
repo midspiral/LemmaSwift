@@ -299,7 +299,7 @@ struct ExpressionTranslator {
     }
     let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
     guard binding.moduleName == "Swift",
-      binding.usr == (try session.standardArrayContainsUSR()) else {
+      binding.usr == "s:STsE8contains5whereS2b7ElementQzKXE_tKF::SYNTHESIZED::s:Sa" else {
       throw TranslationError("contains is not the supported Swift.Array.contains(where:) operation")
     }
     let closure: ClosureExprSyntax

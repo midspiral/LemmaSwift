@@ -115,19 +115,16 @@ import Foundation
       let context = SwiftCompilationContext(arguments: ["-swift-version", version], workingDirectory: directory.path)
       let standard = try CompilerSession(sourcePath: input.path, moduleName: "StandardContains", context: context)
       let expected = try standard.symbol(at: prefix.utf8.count).usr
-      let probed = try standard.standardArrayContainsUSR()
-      let repeated = try standard.standardArrayContainsUSR()
-      precondition(probed == expected && repeated == expected, "Probe must return the standard identity consistently")
+      _ = try translateModule(sources: [TranslationInput(path: "Input.swift", source: source)],
+        moduleName: "StandardContains", integerModel: "swiftChecked", textProfile: "asciiNoCR", context: context)
 
-      // The application call sees the extension; the isolated probe must not.
+      // The application call selects the extension and must be refused.
       let paths = [input.path, extensionFile.path]
       try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: input.path,
         moduleName: "CustomContains", sourcePaths: paths, context: context))
       let session = try CompilerSession(sourcePath: input.path, moduleName: "CustomContains", sourcePaths: paths, context: context)
       let selected = try session.symbol(at: prefix.utf8.count)
       precondition(selected.moduleName == "CustomContains" && selected.usr != expected)
-      let isolated = try session.standardArrayContainsUSR()
-      precondition(isolated == expected, "Application extension contaminated the probe")
       do {
         _ = try translateModule(sources: [TranslationInput(path: "Input.swift", source: source),
           TranslationInput(path: "Extension.swift", source: custom)], moduleName: "CustomContains",
