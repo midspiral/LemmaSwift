@@ -1,7 +1,7 @@
 # The verified subset
 
 This page describes the current source-to-Dafny path in `tools/`, reviewed on
-2026-09-21. It is an implementation status document, not a list of migration
+2026-10-14. It is an implementation status document, not a list of migration
 targets. A feature is not supported merely because the annotation reader,
 nominal catalog, verification IR, or Dafny backend recognizes it.
 
@@ -35,7 +35,8 @@ There is no general receiver or member-dispatch model: calls such as
 `value.method()` or `Type.method()`, implicit-`self` access, and computed-property
 verification are not supported call paths. Discovering a member declaration, or
 translating a receiver-independent member body on its own, does not establish
-support for calling it as a Swift method.
+support for calling it as a Swift method. The explicit standard-library
+exceptions include the array operations documented below.
 
 ## Types
 
@@ -235,6 +236,7 @@ an ungrounded datatype, a non-decreasing recursive function, and a false contrac
 | `==` / `!=` | `Int`, `Bool`, and arrays/optionals whose elements support equality; not records, enums, or unconstrained generic elements. Comparing an optional with `nil` only tests presence and does not require payload equality. |
 | Selected free-function calls | Compiler-bound targets, including the generic calls described above. |
 | Array literals, `.count`, integer subscripts | Bounds are proof obligations, not assumed valid. |
+| `[Int].contains(where:)` with a simple total predicate | Direct immutable array parameters in ordinary non-generic functions; see the exact boundary below. |
 | Stored-record construction and field reads | Only the basic struct subset above. |
 | Enum construction and `switch` | Statement switches use the enum subset above and optional `.none` / `.some(binding)` cases. Proof expressions can use a complete exhaustive switch for case tests and guarded payload access; no general pattern matching. |
 | Initialized single `let` / `var` bindings and local reassignment | Optional `var` declarations can use Swift's default `nil`; other uninitialized locals and tuple destructuring are unsupported. |
@@ -253,6 +255,32 @@ bitwise operations, shifts, and general collection APIs are not connected in the
 current statement/expression translators. In particular, annotation attachment
 to a `for` loop and backend support for a range loop do not make Swift `for`
 verification available.
+
+### Simple array `contains` predicates
+
+An ordinary, non-generic `//@ verify` free function can call standard-library
+`contains(where:)` on a direct, immutable `[Int]` function parameter:
+
+```swift
+//@ verify
+func hasInRange(_ values: [Int], _ lower: Int, _ upper: Int) -> Bool {
+  values.contains { value in value >= lower && value <= upper }
+}
+```
+
+The closure has one untyped named parameter and a single Boolean expression,
+with an optional `return`. It can use integer comparisons, Boolean equality,
+integer/Boolean literals (including negative integer literals), `!`, `&&`, `||`, and immutable `Int` /
+`Bool` parameters of the enclosing function. Method selection, bindings, types,
+and operators must have compiler evidence; a user-defined overload is rejected.
+
+The predicate lowers to a bounded existential using the existing quantifier
+IR. Admitted predicates always terminate without trapping or changing state,
+so Swift's early exit does not affect their meaning. `$0`, local captures,
+capture lists, arithmetic, indexing, helper calls, mutation, other element
+types, generic enclosing functions, and enclosing `//@ pure` functions are
+rejected. This is not general closure support. See the
+[array predicate roadmap](ARRAY_PREDICATES_ROADMAP.md) for separate future slices.
 
 ### Optional values
 

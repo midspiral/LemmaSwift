@@ -90,6 +90,23 @@ executable Swift arithmetic as checked 64-bit Int operations. Configured modules
 select their integer model explicitly. Preconditions and assumptions are proof
 premises, not runtime checks inserted into the source.
 
+## Simple array predicates
+
+An ordinary, non-generic `//@ verify` free function can use
+`values.contains { value in value >= lower && value <= upper }` when `values`
+is an immutable `[Int]` function parameter. The single-expression predicate
+supports integer comparisons and Boolean logic, with immutable `Int` / `Bool`
+function-parameter captures. Compiler evidence identifies the standard-library
+method, bindings, types, and operators.
+
+This small total predicate subset lowers through the existing bounded
+existential IR. Arithmetic, indexing, helper calls, local captures, `$0`, other
+element types, and enclosing `//@ pure` functions remain rejected. See the
+[exact subset](../Docs/SUBSET.md#simple-array-contains-predicates) and the
+[roadmap](../Docs/ARRAY_PREDICATES_ROADMAP.md) for separate later slices;
+[PR #84](https://github.com/midspiral/LemmaSwift/pull/84) remains the broader
+reference implementation.
+
 ## Optional values
 
 Optional values use Dafny's `Option<T> = None | Some(value: T)` model. The subset
@@ -288,6 +305,10 @@ module. `regen`, `freshness`, and `proof-paths` operate on configured workspaces
 
 `check.sh` builds and runs compiler-binding, verification, backend-naming, annotation, workspace,
 nominal-catalog, struct/enum-integration, text-model, and paired LemmaScript tests.
+The contains, struct, enum, optional, and annotation scripts share `run-swift-test.sh`
+for compiler setup, linking, and temporary-executable cleanup. It takes fixture
+filenames followed by optional `--` runtime arguments; the test cases stay in
+`fixtures/`. Tests of isolated components keep their smaller source sets.
 Workspace filesystem tests use a stub renderer. Configured-proof and compiler-context
 tests exercise the real complete-module renderer and Dafny, including nested paths,
 proof preservation, imports, bridging headers, source selection, and freshness.

@@ -11,24 +11,8 @@ else
 fi
 
 # Inspect and strictly typecheck the actual generated helper source.
-swift_binary="$(xcrun --find swiftc)"
-swift_lib="$(dirname "$(dirname "$swift_binary")")/lib"
-swift_host="$swift_lib/swift/host"
-swift build --package-path "$tools_dir" >/dev/null
-bin_dir="$(swift build --package-path "$tools_dir" --show-bin-path)"
-bundle_accessor="$bin_dir/LemmaSwiftTools.build/DerivedSources/resource_bundle_accessor.swift"
-sources=()
-for source in "$tools_dir"/src/*.swift; do
-  [[ "$source" == "$tools_dir/src/cli.swift" ]] || sources+=("$source")
-done
-"$swift_binary" -sdk "$(xcrun --show-sdk-path)" -swift-version 6 -parse-as-library \
-  -I "$tools_dir/sourcekit" -I "$swift_host" -L "$swift_host" \
-  -lSwiftSyntax -lSwiftParser -lSwiftOperators -lSwiftParserDiagnostics \
-  -F "$swift_lib" -framework sourcekitdInProc \
-  -Xlinker -rpath -Xlinker "$swift_lib" -Xlinker -rpath -Xlinker "$swift_host" \
-  "${sources[@]}" "$bundle_accessor" "$tools_dir/fixtures/specification-helper-tests.swift" \
-  -o "$fixture_dir/specification-helper-tests"
-"$fixture_dir/specification-helper-tests" "$tools_dir/fixtures/specification-helper-warnings.swift" "$fixture_dir"
+"$tools_dir/run-swift-test.sh" specification-helper-tests.swift -- \
+  "$tools_dir/fixtures/specification-helper-warnings.swift" "$fixture_dir"
 "${cli[@]}" check "$tools_dir/fixtures/specification-helper-warnings.swift" --output "$fixture_dir/helper-warnings.dfy"
 if grep -Fq "__lemma_" "$fixture_dir/helper-warnings.dfy"; then
   echo "ERROR: specification helper marker leaked into Dafny" >&2
