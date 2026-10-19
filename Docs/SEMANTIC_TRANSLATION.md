@@ -1,4 +1,12 @@
-# Semantic translation
+# Historical semantic translation
+
+> This document records the previous verifier's semantics and backend design.
+> Its Typed IR pipeline, broader text profiles, raw enums, keyed collections,
+> and trusted-call support are not the current frontend's feature set.
+> For current behavior, read the [verified subset](SUBSET.md); for the
+> SwiftSyntax/SourceKit-to-verification-IR flow, read the
+> [codebase map](CODEBASE_MAP.md). Historical claims below are retained as
+> design and migration references, not installation or usage instructions.
 
 How Swift becomes Dafny, which claim each integer model proves, and where the current translation
 deliberately differs from LemmaScript.

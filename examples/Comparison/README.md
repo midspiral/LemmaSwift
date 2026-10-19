@@ -1,5 +1,13 @@
 # LemmaScript comparison baseline
 
+This is the historical example-comparison corpus. The named tests and naming
+rules below describe the previous verifier, not the current flat frontend.
+The current paired verification gate is
+[`tools/test-pairs.sh`](../../tools/test-pairs.sh), using
+[`tools/fixtures/paired.swift`](../../tools/fixtures/paired.swift) and its
+TypeScript counterpart. Preserve the snapshots here while the larger corpus
+is ported; see [the examples status](../README.md).
+
 [`pairs.json`](pairs.json) pairs every standalone LemmaSwift example with the LemmaScript source
 and generated Dafny that serve as its alignment reference. The files under `LemmaScript/` are exact
 snapshots from the repository and revision recorded in the manifest; keeping them here makes the

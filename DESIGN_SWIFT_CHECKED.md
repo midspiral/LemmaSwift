@@ -1,5 +1,10 @@
 # Swift-checked verification design audit
 
+> Historical audit: implementation paths and validation results below refer to
+> the previous verifier. Current integer-model behavior and defaults are in
+> [SUBSET.md](Docs/SUBSET.md#integer-model); the current tested environment is
+> listed in the [README](README.md#install-and-try-it).
+
 Status: design baseline for review. This document describes the implemented `swiftChecked`
 encoding, records the evidence collected against Dafny 4.11.0 and Swift 6.1.2, and names concrete
 problems before proposing structural change. It does **not** approve a subset-type rewrite.

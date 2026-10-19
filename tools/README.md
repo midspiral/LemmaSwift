@@ -283,7 +283,8 @@ Build your libraries with Xcode or SwiftPM first, then point LemmaSwift at their
 
 ## Build and check
 
-The exercised environment is Apple Swift 6.3.2 on 64-bit macOS and Dafny 4.11.0.
+The package requires macOS 14 or later. The exercised environment is Apple
+Swift 6.3.2 on arm64 macOS with Xcode 26.5 and Dafny 4.11.0.
 SwiftSyntax is pinned to 603.0.2. Select the matching Xcode toolchain with
 `xcode-select`; SourceKit and the compiler must come from that installation.
 Linux linking support exists but has not been validated.
@@ -294,10 +295,12 @@ swift run --package-path tools lemmaswift extract tools/fixtures/contracts.swift
 swift run --package-path tools lemmaswift gen tools/fixtures/contracts.swift
 swift run --package-path tools lemmaswift check tools/fixtures/contracts.swift
 swift run --package-path tools lemmaswift bindings tools/fixtures/bindings.swift
-swift run --package-path tools lemmaswift check --config examples/lemmaswift.toml
+swift run --package-path tools lemmaswift check --config lemmaswift.toml
 ```
 
 `extract` and `bindings` report syntax/compiler evidence, not proof results.
+The built executable is `tools/.build/debug/lemmaswift`; use
+`swift build --package-path tools --show-bin-path` to get its absolute directory.
 `gen` translates; `check` also verifies. For unconfigured source files,
 `--output new-file.dfy` refuses an existing file and publishes checked output
 only after proof succeeds. Paths belonging to a configured module select that
@@ -326,6 +329,9 @@ stale; external compiler, SDK, and dependency identities remain tracked.
 CI runs the focused suite and builds the Swift examples and Wordle app. The
 `examples/Proofs` migration and combined configured-proof/audit CI gates remain
 unfinished. Passing the root workspace does not establish their coverage.
+In particular, `examples/lemmaswift.toml` selects text profiles and keyed
+collections the current frontend rejects. Use the fixture commands above for
+a first check; do not use that examples configuration as a verification quick start.
 
 The paired reference is **LemmaScript 0.6.1**, installed in an isolated temporary
 project with lifecycle scripts disabled. No global installation is changed.

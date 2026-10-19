@@ -1,6 +1,23 @@
-# LemmaSwift examples
+# Historical LemmaSwift example corpus
 
-Small, standalone examples of the Swift subset LemmaSwift verifies. This corpus is deliberately
+These sources and authored proofs are a migration/reference corpus, not the
+current frontend's acceptance tests. The Swift package builds, but the complete
+`examples/lemmaswift.toml` verification workspace is not yet ported: it selects
+`utf8Bytes`, `unicodeNFC`, `grapheme`, and keyed-collection examples that the
+current frontend rejects. Do not discard proof additions to make regeneration
+succeed.
+
+For a working first proof, run from the repository root:
+
+```sh
+swift run --package-path tools lemmaswift check tools/fixtures/contracts.swift
+```
+
+See [the current subset](../Docs/SUBSET.md) and
+[tools fixtures](../tools/fixtures/) for current verification coverage. The
+description below records the historical corpus and its comparison baselines.
+
+Small, standalone examples written for the previous verifier. This corpus is deliberately
 separate from the Wordle app: each file isolates one translation or proof technique and keeps its
 generated Dafny close enough to inspect as part of emitter development.
 
@@ -21,17 +38,17 @@ The same manifest records a zero-renaming hand-proof port from LemmaScript's `to
 the `IsSorted.dfy` additions-only workspace. Only the proof block under test is ported; the
 upstream hand-written `.dfy` is not copied into another snapshot tree.
 
-From the repository root:
+To compile the Swift examples (this does not verify their contracts), run from
+the repository root:
 
 ```sh
 swift build --package-path examples
-toolchain/.build/debug/lemmaswift check --config examples/lemmaswift.toml
 ```
 
 `Sources/LemmaSwiftExamples` is the program source, each file paired with a LemmaScript case;
 `Sources/LemmaSwiftTextExamples`, `Sources/LemmaSwiftNFCExamples`, and
 `Sources/LemmaSwiftGraphemeExamples` select the `utf8Bytes`, `unicodeNFC`, and `grapheme` text
-profiles, so the workspace exercises every profile through the same regeneration gate (the NFC
+profiles. These were exercised by the previous verifier's regeneration gate (the NFC
 and grapheme modules also carry a String raw enum, interpolation, and Character slicing); and
 `Sources/LemmaSwiftKeyExamples` holds struct-keyed collections, which have no LemmaScript
 counterpart. Files below `Proofs` are generated as

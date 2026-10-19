@@ -1,34 +1,27 @@
-# Diagnostic output format
+# Diagnostic output
 
-Every diagnostic that knows its source position renders as one line in the compiler-standard
-form:
+A failed CLI command exits with a nonzero status and writes an error to stderr.
+The source of the error tells you which part of the pipeline stopped:
+
+| Stage | What to check |
+| --- | --- |
+| Swift typecheck | Source legality, imports, SDK, and compiler arguments. Compiler diagnostics can include source paths, line numbers, and carets. |
+| LemmaSwift translation | Annotation placement, supported types/operations, and available compiler bindings. Many errors are plain `lemmaswift: <message>` text without a source location. |
+| Dafny verification | The generated contract or safety obligation that could not be proved. Dafny reports locations in the generated proof files. |
+| Proof workspace | Configuration, additions-only merge conflicts, or freshness drift. Preserve authored proof additions when resolving conflicts. |
+
+For example, selecting an unconnected text profile produces:
 
 ```text
-<file>:<line>:<column>: <code>: <message>
+lemmaswift: Text profile migration is pending: utf8Bytes
 ```
 
-`sources/Core/Rules.swift:14:9: semantic.call.unknown: 'helper' is not a verified function in
-this compilation.` — the `file:line:column:` prefix is the convention editors, IDEs, and CI
-log viewers hyperlink; what follows is LemmaSwift's stable diagnostic code and its message.
-A diagnostic with no source position renders as `<code>: <message>` — never with a phantom
-location.
+The current frontend does not promise stable diagnostic codes or a source span
+on every translation error. Compiler and Dafny errors may be multiline, and
+paths can refer to temporary source/proof copies. Those generated locations
+are not necessarily line numbers in the original Swift file.
 
-The rules behind the format:
-
-- **Positions are 1-based**; columns count UTF-8 bytes, matching swift-syntax's own
-  convention.
-- **One renderer.** Everything prints through `CompilerDiagnostic.consoleDescription`, so a
-  diagnostic that carries a span can never be displayed without it. Renderers must not
-  re-derive the line format.
-- **Annotation errors point inside the annotation.** A malformed specification expression is
-  pinpointed at the failing byte within the `//@` line — the annotation parser reports its
-  offset within the argument, the argument's own offset within the line is added, and the
-  frontend re-anchors the comment's span — so `//@ ensures \result >=` reports the column
-  where the missing operand belongs, not the start of the comment.
-
-This format is a **contract shared with LemmaScript's toolchain**, not a local convenience:
-both toolchains parse the same annotation shapes with specification offsets relative to the
-annotation text, and the same two rules — the one-line format above, and "the collector that
-owns the directive converts relative offsets to file positions when it builds the
-diagnostic" — apply verbatim there. LemmaScript's extractor already records per-node lines;
-adopting the contract is threading them into its errors.
+`extract` and `bindings` can help inspect annotations and compiler facts;
+`gen` shows the translated Dafny. None of those commands proves the program.
+Use `check` for verification and the [subset reference](SUBSET.md) to distinguish
+an unsupported translation from a failed proof.

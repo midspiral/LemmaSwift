@@ -7,9 +7,8 @@ LemmaSwift is a verification toolchain for Swift. You write ordinary Swift and a
 annotations that state what a function requires and guarantees. `lemmaswift check` translates the
 selected code to Dafny and proves the contracts—or stops at the obligation it cannot establish.
 
-The subset is deliberately explicit. When Swift and Dafny differ, LemmaSwift models the difference,
-turns it into a proof obligation, or rejects the construct with a source location. Unsupported code
-is never silently approximated.
+The frontend uses Swift's compiler and SourceKit to resolve types and declarations, then translates
+an explicit subset to Dafny. Unsupported code is rejected instead of being approximated.
 
 ## What it looks like
 
@@ -29,15 +28,28 @@ func attemptNumber(completed: Int, maximum: Int) -> Int {
 }
 ```
 
-With a configured module, one command runs the complete loop:
+For a standalone file outside a configured workspace:
+
+```sh
+lemmaswift gen Attempt.swift
+lemmaswift check Attempt.swift
+```
+
+`gen` prints the generated Dafny; `check` verifies it. With a `lemmaswift.toml` configuration,
+one command checks the selected modules and maintains their proof files:
 
 ```sh
 lemmaswift check
 ```
 
-The default mathematical integer model keeps proofs close to ordinary mathematics and does not
-claim Swift overflow safety. The opt-in `swiftChecked` model adds finite-width runtime obligations.
-Text semantics are selected separately through a named text profile.
+Unconfigured direct-file translation uses `swiftChecked`, with 64-bit `Int` boundary and arithmetic
+obligations. Configured modules default to `mathematical`, which does not claim Swift overflow
+safety; set `integerModel = "swiftChecked"` to check those obligations. The current Swift frontend
+supports the `asciiNoCR` text profile only: ASCII strings without carriage returns.
+
+The supported subset includes arrays, optionals, and selected value-type declarations. `Set` and
+`Dictionary` are not currently supported. See the [verified Swift subset](/subset/) for the full
+boundary.
 
 ## Where to start
 
@@ -46,5 +58,6 @@ Text semantics are selected separately through a named text profile.
 - [Hello, LemmaSwift](/tutorials/hello-lemmaswift/) — verify a small Swift function
 - [Verified Swift subset](/subset/) — the exact acceptance and refusal boundary
 
-For the proof claim itself, read [Semantic translation](/semantic-translation/). Maintainers can
-start with the [toolchain architecture](/codebase-map/) and [design rationale](/design/).
+For the current implementation, read the [toolchain architecture](/codebase-map/). The
+[design documents](/design/) preserve historical architecture and planned work; they are not the
+current acceptance reference.

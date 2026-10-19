@@ -51,14 +51,14 @@ export default defineConfig({
             { label: "CLI (lemmaswift)", link: "/reference/cli/" },
             { label: "Verified Swift subset", link: "/subset/" },
             { label: "Annotations & contracts", link: "/annotations/" },
-            { label: "Semantic translation", link: "/semantic-translation/" },
             { label: "Diagnostics", link: "/diagnostics/" },
           ],
         },
         {
-          label: "Design",
+          label: "Design & history",
           items: [
             { label: "Design rationale", link: "/design/" },
+            { label: "Historical semantic translation", link: "/semantic-translation/" },
             { label: "Swift-checked integers", link: "/design/swift-checked/" },
             { label: "String verification", link: "/design/swift-strings/" },
             { label: "Generic free functions", link: "/design/generic-free-functions/" },

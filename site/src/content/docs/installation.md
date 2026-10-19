@@ -1,21 +1,21 @@
 ---
 title: "Installation"
-description: "Build LemmaSwift from source with SwiftPM and connect it to the pinned Dafny prover."
+description: "Build the current tools/ SwiftPM package and install the CI-tested Dafny release."
 ---
 
-LemmaSwift currently runs from a source checkout.
+LemmaSwift runs from a source checkout. The active SwiftPM package is `tools/`.
 
 ## Prerequisites
 
-- macOS 13 or newer
-- a Swift 6.1-compatible toolchain
+- macOS 14 or newer, the package's declared minimum
+- Swift 6.3.2 with its matching compiler and SourceKit installation, as used in CI
 - [Dafny 4.11.0](https://github.com/dafny-lang/dafny/releases/tag/v4.11.0)
 - git
 
-The repository pins swift-syntax 601.0.1, swift-crypto 3.15.1, and Dafny 4.11.0. The `grapheme`
-text profile has an additional compatibility gate: the executing Swift standard library's
-segmentation must match a Unicode version carried by the toolchain. Run the full tests before using
-that profile on a new toolchain.
+CI runs on macOS 26 with Xcode 26.5 and Swift 6.3.2. Other host/toolchain combinations are not
+validated by that gate; Linux is currently unvalidated. The package declares Swift tools version
+6.1 and pins SwiftSyntax 603.0.2, but that tools-version declaration is not a tested Swift 6.1
+compatibility claim. SourceKit comes from the selected Swift toolchain, and hashing uses CryptoKit.
 
 ## Build the CLI
 
@@ -23,31 +23,60 @@ that profile on a new toolchain.
 git clone https://github.com/midspiral/LemmaSwift.git
 cd LemmaSwift
 ./scripts/swift-toolchain-build.sh
-toolchain/.build/debug/lemmaswift version
+tools/.build/debug/lemmaswift version
 ```
 
-For convenient local use, add the debug binary directory to your shell's `PATH`:
+The build script runs SwiftPM in `tools/`. For convenient local use, add its binary directory to
+your shell's `PATH` from the repository root:
 
 ```sh
-export PATH="$PWD/toolchain/.build/debug:$PATH"
+export PATH="$(swift build --package-path tools --show-bin-path):$PATH"
 ```
 
-## Validate the checkout
+## Install and validate Dafny
+
+The repository installer downloads the pinned release, checks its archive digest, and returns a
+wrapper that uses the bundled solver:
 
 ```sh
-./scripts/swift-toolchain-test.sh
+lemmaswift_dafny="$(./scripts/install-dafny.sh "$PWD/.cache/dafny-4.11.0")"
+export PATH="$(dirname "$lemmaswift_dafny"):$PATH"
+export LEMMASWIFT_DAFNY="$lemmaswift_dafny"
+swift --version
 dafny --version
 ```
 
-The Dafny version must be exactly 4.11.0. A test failure in the host-Swift grapheme conformance gate
-means that toolchain/runtime is not currently supported for `textProfile = "grapheme"`. As of
-2026-09-04 that gate fails on Swift 6.3.3, whose segmentation matches neither carried Unicode
-version; `lemmaswift check` does not enforce the gate, so a `grapheme` proof built on such a host
-is a claim about runtimes in the carried range rather than about that host.
+Use Dafny 4.11.0, the version installed and checked by CI. The CLI does not itself enforce that
+version. Direct-file `check` finds `dafny` on `PATH`; configured workspace checks also accept
+`LEMMASWIFT_DAFNY` as an executable path.
+
+## Try a file
+
+From the repository root:
+
+```sh
+lemmaswift gen tools/fixtures/contracts.swift
+lemmaswift check tools/fixtures/contracts.swift
+```
+
+`gen` prints Dafny without proving it. `check` translates the file and invokes Dafny. Neither
+command needs a configuration for this fixture.
+
+## Optional development tests
+
+The full fixture and proof suites additionally require Bash, `jq`, Node.js, and npm. Node/npm are
+used by the paired LemmaScript reference checks.
+
+```sh
+./scripts/swift-toolchain-test.sh
+```
+
+The test script builds the current tools and runs the suites. It does not accept SwiftPM
+test-filter arguments.
 
 ## Configure a module
 
-Create `lemmaswift.toml` at the project root:
+For persistent, additions-only proof files, create `lemmaswift.toml` at your project root:
 
 ```toml
 version = 1
@@ -60,12 +89,16 @@ integerModel = "mathematical"
 textProfile = "asciiNoCR"
 ```
 
-Both model keys are optional. Their defaults are `mathematical` and `asciiNoCR`. A module may also
-set `sources = ["Verified.swift", "Verified"]` to select exact files or subdirectories beneath its
-source root.
+Both model keys are optional; the defaults are `mathematical` and `asciiNoCR`. The current Swift
+frontend accepts only `asciiNoCR`. Although the configuration parser recognizes the historical
+`utf8Bytes`, `unicodeNFC`, and `grapheme` names, translation rejects them as pending migration.
+
+A module may set `sources = ["Verified.swift", "Verified"]` to select files or subdirectories
+beneath its source root. See the [CLI reference](/reference/cli/) for compiler-context settings and
+module selection.
 
 ## Next
 
-- [Hello, LemmaSwift](/tutorials/hello-lemmaswift/) — create and verify a first module
-- [CLI reference](/reference/cli/) — commands and flags
-- [Annotations and contracts](/annotations/) — the complete directive language
+- [Hello, LemmaSwift](/tutorials/hello-lemmaswift/) — verify a function, then create a proof workspace
+- [CLI reference](/reference/cli/) — commands, flags, and configuration
+- [Verified Swift subset](/subset/) — supported source constructs

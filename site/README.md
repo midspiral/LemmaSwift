@@ -15,6 +15,9 @@ in the sync script. Other missing repository targets fail the site build in CI.
 
 Generated pages under `src/content/docs/` are git-ignored. The homepage, installation guide,
 workflow overview, CLI reference, and first tutorial are site-owned pages and remain tracked.
+Keep these guides and `public/llms.txt` aligned with `tools/src/`, `tools/Package.swift`, and
+`.github/workflows/ci.yml`. Design and historical pages are separate from the current usage
+reference; do not infer frontend support from an old design or a backend-only model.
 
 ### Surfacing another repository document
 

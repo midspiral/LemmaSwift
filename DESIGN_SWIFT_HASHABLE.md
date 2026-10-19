@@ -1,5 +1,10 @@
 # Swift `Hashable` and keyed-collection semantics
 
+> Historical implementation and future design: the current flat frontend does
+> not translate `Set`, `Dictionary`, or record/enum equality. The stages below
+> describe the previous verifier and proposed extensions. See
+> [SUBSET.md](Docs/SUBSET.md) for current acceptance.
+
 Status (2026-09-04): **Stage 0 and Stage 2 implemented; Stages 1 and 3–6 designed.**
 [PR #47](https://github.com/midspiral/LemmaSwift/pull/47) landed the first collection slice —
 `Set` and `Dictionary` on Dafny's native collections, with set elements and dictionary keys
