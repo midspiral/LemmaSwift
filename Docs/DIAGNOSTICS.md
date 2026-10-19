@@ -10,10 +10,10 @@ The source of the error tells you which part of the pipeline stopped:
 | Dafny verification | The generated contract or safety obligation that could not be proved. Dafny reports locations in the generated proof files. |
 | Proof workspace | Configuration, additions-only merge conflicts, or freshness drift. Preserve authored proof additions when resolving conflicts. |
 
-For example, selecting an unconnected text profile produces:
+For example, asking for a stored-field read through a computed property produces:
 
 ```text
-lemmaswift: Text profile migration is pending: utf8Bytes
+lemmaswift: Record access requires a compiler-bound stored field; computed properties are unsupported
 ```
 
 The current frontend does not promise stable diagnostic codes or a source span

@@ -51,27 +51,14 @@ export default defineConfig({
             { label: "CLI (lemmaswift)", link: "/reference/cli/" },
             { label: "Verified Swift subset", link: "/subset/" },
             { label: "Annotations & contracts", link: "/annotations/" },
+            { label: "Semantic translation", link: "/semantic-translation/" },
             { label: "Diagnostics", link: "/diagnostics/" },
-          ],
-        },
-        {
-          label: "Design & history",
-          items: [
-            { label: "Design rationale", link: "/design/" },
-            { label: "Historical semantic translation", link: "/semantic-translation/" },
-            { label: "Swift-checked integers", link: "/design/swift-checked/" },
-            { label: "String verification", link: "/design/swift-strings/" },
-            { label: "Generic free functions", link: "/design/generic-free-functions/" },
-            { label: "Generic roadmap", link: "/design/swift-generics/" },
-            { label: "Hashable & collections", link: "/design/swift-hashable/" },
           ],
         },
         {
           label: "Under the hood",
           items: [
             { label: "Toolchain architecture", link: "/codebase-map/" },
-            { label: "Generation roadmap", link: "/generation/" },
-            { label: "Talk Timer findings", link: "/case-studies/talk-timer/" },
           ],
         },
       ],

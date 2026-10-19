@@ -12,9 +12,6 @@ const ROOT = join(here, "..", "..")
 const OUT = join(here, "..", "src", "content", "docs")
 const GH = "https://github.com/midspiral/LemmaSwift"
 const BRANCH = "main"
-// Design documents still cite the removed toolchain/ tree. Resolve those links
-// against its last main revision, keeping historical URLs out of the Markdown.
-const HISTORICAL_TOOLCHAIN_REF = "852fa67725d9f0c65521977f2da3fae2ba1a18f6"
 
 // `title` overrides the source H1 when a shorter reader-facing label is useful.
 const DOCS = [
@@ -33,38 +30,6 @@ const DOCS = [
     route: "/codebase-map/",
     title: "Toolchain architecture",
   },
-  { src: "DESIGN.md", out: "design.md", route: "/design/" },
-  {
-    src: "DESIGN_SWIFT_CHECKED.md",
-    out: "design/swift-checked.md",
-    route: "/design/swift-checked/",
-  },
-  {
-    src: "DESIGN_GENERIC_FREE_FUNCTIONS.md",
-    out: "design/generic-free-functions.md",
-    route: "/design/generic-free-functions/",
-  },
-  {
-    src: "DESIGN_SWIFT_GENERICS.md",
-    out: "design/swift-generics.md",
-    route: "/design/swift-generics/",
-  },
-  {
-    src: "DESIGN_SWIFT_HASHABLE.md",
-    out: "design/swift-hashable.md",
-    route: "/design/swift-hashable/",
-  },
-  {
-    src: "DESIGN_SWIFT_STRINGS.md",
-    out: "design/swift-strings.md",
-    route: "/design/swift-strings/",
-  },
-  { src: "GEN.md", out: "generation.md", route: "/generation/", title: "Generation roadmap" },
-  {
-    src: "Docs/TALKTIMER_PAIN_POINTS.md",
-    out: "case-studies/talk-timer.md",
-    route: "/case-studies/talk-timer/",
-  },
 ]
 
 const ROUTES = new Map(DOCS.map(({ src, route }) => [src, route]))
@@ -75,14 +40,6 @@ const LINK_NAMES = new Map([
   ["/semantic-translation/", "Semantic translation"],
   ["/diagnostics/", "Diagnostic output"],
   ["/codebase-map/", "Toolchain architecture"],
-  ["/design/", "Design rationale"],
-  ["/design/swift-checked/", "Swift-checked integer model"],
-  ["/design/generic-free-functions/", "Generic free functions"],
-  ["/design/swift-generics/", "Generic verification roadmap"],
-  ["/design/swift-hashable/", "Hashable and keyed collections"],
-  ["/design/swift-strings/", "String verification"],
-  ["/generation/", "Generation roadmap"],
-  ["/case-studies/talk-timer/", "Talk Timer findings"],
 ])
 
 function titleAndBody(markdown) {
@@ -115,10 +72,6 @@ function rewriteLinks(sourcePath, markdown) {
 
     const absolute = join(ROOT, resolved)
     if (!existsSync(absolute)) {
-      if (resolved.startsWith("toolchain/")) {
-        const kind = resolved.endsWith("/") ? "tree" : "blob"
-        return `](${GH}/${kind}/${HISTORICAL_TOOLCHAIN_REF}/${resolved}${anchor})`
-      }
       broken.push(`${sourcePath} → ${rawPath}`)
       return match
     }
@@ -136,7 +89,21 @@ function rewriteLinks(sourcePath, markdown) {
 
 const escapeTitle = (value) => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
 
-for (const doc of DOCS) rmSync(join(OUT, doc.out), { force: true })
+// Remove generated copies that are no longer published. Canonical repository
+// documents and hand-maintained site pages are not touched.
+const excludedPages = [
+  "design.md",
+  "design/swift-checked.md",
+  "design/generic-free-functions.md",
+  "design/swift-generics.md",
+  "design/swift-hashable.md",
+  "design/swift-strings.md",
+  "generation.md",
+  "case-studies/talk-timer.md",
+]
+for (const page of [...DOCS.map((doc) => doc.out), ...excludedPages]) {
+  rmSync(join(OUT, page), { force: true })
+}
 mkdirSync(OUT, { recursive: true })
 
 for (const doc of DOCS) {

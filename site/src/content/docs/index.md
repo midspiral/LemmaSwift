@@ -58,6 +58,5 @@ boundary.
 - [Hello, LemmaSwift](/tutorials/hello-lemmaswift/) — verify a small Swift function
 - [Verified Swift subset](/subset/) — the exact acceptance and refusal boundary
 
-For the current implementation, read the [toolchain architecture](/codebase-map/). The
-[design documents](/design/) preserve historical architecture and planned work; they are not the
-current acceptance reference.
+Read [semantic translation](/semantic-translation/) for the proof models and
+[toolchain architecture](/codebase-map/) for the implementation flow.

@@ -2,8 +2,7 @@
 
 > LemmaSwift is a verification toolchain for Swift. Contracts are written as `//@` comments,
 > resolved with Swift's compiler and SourceKit, translated to Dafny, and checked with Dafny 4.11.0.
-> Unsupported Swift is rejected rather than approximated. Design pages describe historical
-> architecture and planned work, not the current supported frontend.
+> Unsupported Swift is rejected rather than approximated.
 
 Key facts:
 
@@ -17,7 +16,6 @@ Key facts:
 - Integer models: direct-file `swiftChecked`; configured modules default to `mathematical` and can select `swiftChecked`
 - Current Swift frontend text profile: `asciiNoCR` only
 - `Set` and `Dictionary` are not currently supported
-- Current CLI has no `info`, `--compact`, or `--dafny-arg`
 
 ## Start here
 
@@ -32,16 +30,6 @@ Key facts:
 - https://docs.lemmaswift.org/reference/cli/
 - https://docs.lemmaswift.org/subset/
 - https://docs.lemmaswift.org/annotations/
+- https://docs.lemmaswift.org/semantic-translation/
 - https://docs.lemmaswift.org/diagnostics/
 - https://docs.lemmaswift.org/codebase-map/
-
-## Design and history
-
-- https://docs.lemmaswift.org/design/
-- https://docs.lemmaswift.org/semantic-translation/
-- https://docs.lemmaswift.org/design/swift-checked/
-- https://docs.lemmaswift.org/design/swift-strings/
-- https://docs.lemmaswift.org/design/generic-free-functions/
-- https://docs.lemmaswift.org/design/swift-generics/
-- https://docs.lemmaswift.org/design/swift-hashable/
-- https://docs.lemmaswift.org/generation/

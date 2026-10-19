@@ -130,15 +130,16 @@ Keep authored additions in `.dfy`; do not edit `.dfy.gen` or discard additions
 to resolve a regeneration conflict.
 
 The root `lemmaswift.toml` verifies the Wordle attempt-number rule and has a
-real module/proof-preservation regression test. The full
-[`examples/`](examples/README.md) corpus still includes historical unsupported
-features and is **not** a working configured-verification quick start.
+module/proof-preservation regression test. The full
+[`examples/`](examples/README.md) configuration selects unsupported text profiles
+and collections; use the fixture above for a first proof.
 
 ## Documentation and development
 
 - [Tools guide](tools/README.md): implementation, compilation context, and tests.
 - [Verified subset](Docs/SUBSET.md): current source-to-proof support.
 - [Annotations](Docs/ANNOTATIONS.md): contract syntax and placement.
+- [Semantic translation](Docs/SEMANTIC_TRANSLATION.md): how Swift operations become Dafny obligations.
 - [Codebase map](Docs/CODEBASE_MAP.md): source files and translation flow.
 - [Diagnostics](Docs/DIAGNOSTICS.md): interpreting failures.
 
@@ -147,12 +148,3 @@ focused regression cases. `./tools/check.sh` builds and runs the current test
 gate, including real Dafny proofs. It also requires Bash, jq, Node, and npm for
 the paired LemmaScript tests. CI additionally builds `examples/` and the Wordle
 app; a Swift build is not a proof of every example's contracts.
-
-### Design and migration references
-
-The [historical architecture](DESIGN.md) and
-[historical semantic translation](Docs/SEMANTIC_TRANSLATION.md) describe the
-previous verifier. The [generics](DESIGN_SWIFT_GENERICS.md),
-[strings](DESIGN_SWIFT_STRINGS.md), [Hashable](DESIGN_SWIFT_HASHABLE.md), and
-[generation](GEN.md) documents include proposals and historical/backend work.
-They are not current feature lists; use [SUBSET.md](Docs/SUBSET.md) for that.

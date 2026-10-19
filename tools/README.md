@@ -102,10 +102,7 @@ method, bindings, types, and operators.
 This small total predicate subset lowers through the existing bounded
 existential IR. Arithmetic, indexing, helper calls, local captures, `$0`, other
 element types, and enclosing `//@ pure` functions remain rejected. See the
-[exact subset](../Docs/SUBSET.md#simple-array-contains-predicates) and the
-[roadmap](../Docs/ARRAY_PREDICATES_ROADMAP.md) for separate later slices;
-[PR #84](https://github.com/midspiral/LemmaSwift/pull/84) remains the broader
-reference implementation.
+[exact subset](../Docs/SUBSET.md#simple-array-contains-predicates).
 
 ## Optional values
 
@@ -139,10 +136,9 @@ delete authored proofs to refresh them.
 
 ## Basic stored structs
 
-The frontend now connects local, non-generic structs to the existing Dafny
-datatype backend. This is a small subset, not general Swift struct support:
+Local, non-generic structs translate to Dafny value datatypes with these limits:
 
-- Stored fields may be `Int`, `Bool`, other supported structs/enums, or arrays of those
+- Stored fields may be `Int`, `Bool`, `String`, other supported structs/enums, or arrays of those
   types, including optional fields. Nested type declarations and type-only files in a configured module work.
 - Parameters, results, local copies, and stored-field reads retain compiler
   identities. Contracts can refer to fields, including `\result.duration`.
@@ -177,18 +173,16 @@ Computed-property access, property observers/wrappers, lazy storage, defaulted o
 behavioral construction, generic structs, and reference-valued
 fields remain rejected. Record equality is deliberately still rejected, even
 for synthesized `Equatable`; structural Dafny equality is not evidence of the
-Swift equality operation. Protocol behavior and custom initializer verification
-are separate work.
+Swift equality operation. Protocol behavior and general custom initializer
+verification are unsupported.
 
-`fixtures/structs.swift` includes a reconstruction of the reported Talk Timer
-`LapRecord` failure, nested records, arrays, construction, and copy semantics.
-The original report's repro file was unavailable; this is not an application-wide
-Talk Timer verification claim. `test-structs.sh` exercises refusal cases and real
+`fixtures/structs.swift` covers stored records, nested records, arrays,
+construction, and copy semantics. `test-structs.sh` exercises refusal cases and
 cross-file translation followed by Dafny verification.
 
 ## Basic enums
 
-Local non-generic enums now use Dafny datatypes with one constructor per case.
+Local non-generic enums use Dafny datatypes with one constructor per case.
 For example, `enum TimerAction { case setTime(Int); case reset }` becomes a
 datatype equivalent to `setTime(value: SwiftInt) | reset`. Multiple associated
 values form the fields of their own case; they are not flattened into a common
@@ -209,8 +203,7 @@ This is not full pattern matching: raw/empty/generic enums,
 enum equality, nested/grouped/expression patterns, `where`, `fallthrough`, and
 switch-targeted `break` remain rejected. See [SUBSET.md](../Docs/SUBSET.md#enum-sums-and-associated-value-products)
 for the precise boundary. `fixtures/enums.swift` and `test-enums.sh` cover
-Swift execution, Dafny proofs, and rejection cases. The Talk Timer example is
-a reconstruction of the reported LS-002 shape, not the full application.
+Swift execution, Dafny proofs, and rejection cases.
 
 Both `indirect enum` and `indirect case` are supported, as are recursive arrays
 and mutual record/enum recursion across module files. Swift checks storage
@@ -222,7 +215,7 @@ failures), while `gen` can still emit the unverified program.
 `fixtures/recursive-nominals.swift` demonstrates the supported operations;
 see [recursive value types](../Docs/SUBSET.md#recursive-value-types) for limits.
 
-## Migration status
+## Supported source
 
 The current acceptance boundary is documented in
 [SUBSET.md](../Docs/SUBSET.md). The connected frontend supports selected
@@ -237,15 +230,11 @@ admitted `asciiNoCR` profile. Strings can cross function boundaries and appear
 in stored-record fields, enum payloads, and arrays. Compiler-bound `==`/`!=`
 and `[String].contains` use the profile's explicit equality model; literals are
 decoded by SwiftSyntax and checked against the profile. `Character`, other
-String operations, and the other configured text profiles remain frontend
-work. Set/dictionary backend support is likewise not yet connected to Swift
-source forms.
+String operations, other text profiles, `Set`, and `Dictionary` are unsupported.
 
 Configured workspaces collect complete modules and preserve authored proof
-additions. Old generated proof layouts may require an explicit port; a merge
-conflict does not authorize discarding additions or weakening contracts.
-Passing the focused fixture suite is not evidence that all historical examples
-and case studies pass. Their full migration remains unfinished.
+additions. Resolve regeneration conflicts while preserving those additions and
+source contracts. Test coverage is described below.
 
 ### Compilation context
 
@@ -318,20 +307,18 @@ proof preservation, imports, bridging headers, source selection, and freshness.
 Struct/enum-integration tests also use real Dafny. The shell tools require Bash and jq;
 proofs require Dafny; the default paired reference also requires Node and npm.
 
-The root `example/Proofs` workspace uses the flat generator. Its selected proof is
-`WordRules.attemptNumber`; the existing contracts and all 19 compilation sources
-are unchanged. On the recorded toolchain, run
+The root `example/Proofs` workspace verifies `WordRules.attemptNumber` with all
+19 compilation sources. On the tested toolchain, run
 `scripts/lemmaswift-check.sh lemmaswift.toml` to check freshness
 before verification and reject proof-tree drift. The configuration base is
 recorded as `.` so a different checkout path alone does not make this workspace
 stale; external compiler, SDK, and dependency identities remain tracked.
 
-CI runs the focused suite and builds the Swift examples and Wordle app. The
-`examples/Proofs` migration and combined configured-proof/audit CI gates remain
-unfinished. Passing the root workspace does not establish their coverage.
-In particular, `examples/lemmaswift.toml` selects text profiles and keyed
-collections the current frontend rejects. Use the fixture commands above for
-a first check; do not use that examples configuration as a verification quick start.
+CI runs the focused suite and builds the Swift examples and Wordle app.
+It does not verify the complete `examples/Proofs` workspace:
+`examples/lemmaswift.toml` selects unsupported text profiles and keyed
+collections. Use the fixture commands above for a first check. Building the
+examples is not proof of their contracts.
 
 The paired reference is **LemmaScript 0.6.1**, installed in an isolated temporary
 project with lifecycle scripts disabled. No global installation is changed.

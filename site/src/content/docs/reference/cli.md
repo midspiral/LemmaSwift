@@ -55,7 +55,6 @@ lemmaswift proof-paths [--config <lemmaswift.toml>] [source-or-directory ...]
 the default is 120. Workspace checks use `LEMMASWIFT_DAFNY` when set, otherwise `dafny` on `PATH`.
 Use Dafny 4.11.0, as in CI; the CLI does not enforce the installed version.
 
-There is no `info` command, `--compact` option, or `--dafny-arg` forwarding in the current CLI.
 Unknown commands and options fail.
 
 ### Choosing direct-file or workspace mode

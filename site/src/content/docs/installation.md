@@ -89,9 +89,9 @@ integerModel = "mathematical"
 textProfile = "asciiNoCR"
 ```
 
-Both model keys are optional; the defaults are `mathematical` and `asciiNoCR`. The current Swift
-frontend accepts only `asciiNoCR`. Although the configuration parser recognizes the historical
-`utf8Bytes`, `unicodeNFC`, and `grapheme` names, translation rejects them as pending migration.
+Both model keys are optional; the defaults are `mathematical` and `asciiNoCR`.
+`asciiNoCR` is the supported text profile. `utf8Bytes`, `unicodeNFC`, and `grapheme`
+are not supported by Swift-to-Dafny translation.
 
 A module may set `sources = ["Verified.swift", "Verified"]` to select files or subdirectories
 beneath its source root. See the [CLI reference](/reference/cli/) for compiler-context settings and

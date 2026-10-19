@@ -86,9 +86,9 @@ The backend derives obligations at every reachable position:
 | `Character` (`grapheme`) | the `String` obligation plus `\|Clusters(c)\| == 1` |
 | mutable local crossing a loop | the same obligations as generated loop invariants |
 
-The complete traversal, including recursive carriers, is the table in
-[SEMANTIC_TRANSLATION.md §5](Docs/SEMANTIC_TRANSLATION.md); this one lists the shapes the checked
-audit exercised. Parameters receive `requires` clauses and results receive `ensures` clauses. Calls therefore
+This table lists the shapes the checked audit exercised. For the supported
+source-to-proof models, see [Semantic translation](Docs/SEMANTIC_TRANSLATION.md).
+Parameters receive `requires` clauses and results receive `ensures` clauses. Calls therefore
 transfer the Swift-type facts between generated declarations. Array literals, struct
 construction, local initialization, and assignment must establish the corresponding facts from
 their operands.
