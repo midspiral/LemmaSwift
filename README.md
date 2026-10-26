@@ -142,6 +142,8 @@ and collections; use the fixture above for a first proof.
 - [Semantic translation](Docs/SEMANTIC_TRANSLATION.md): how Swift operations become Dafny obligations.
 - [Codebase map](Docs/CODEBASE_MAP.md): source files and translation flow.
 - [Diagnostics](Docs/DIAGNOSTICS.md): interpreting failures.
+- [Floating-point design](DESIGN_FLOATING_POINT.md): proposed Float/Double semantics,
+  backend prerequisites, and staged implementation; not current support.
 
 `tools/src/` contains the flat Swift implementation; `tools/fixtures/` contains
 focused regression cases. `./tools/check.sh` builds and runs the current test
