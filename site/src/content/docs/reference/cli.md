@@ -1,83 +1,134 @@
 ---
 title: "CLI reference (lemmaswift)"
-description: "Commands, options, configuration discovery, module selection, generation, verification, and freshness."
+description: "Current direct-file and configured-workspace commands, options, and proof ownership."
 ---
 
-The `lemmaswift` executable is the composition root for extraction, proof generation, verification,
-and freshness.
+The executable is built from `tools/`. Use `lemmaswift help` for its built-in usage.
+
+## Direct-file commands
 
 ```text
-lemmaswift extract [options] <file-or-directory> ...
-lemmaswift info [options] <file-or-directory> ...
-lemmaswift proof-paths [options] <file-or-directory> ...
-lemmaswift check [options] [file] ...
-lemmaswift regen [options] [file] ...
-lemmaswift freshness [options]
+lemmaswift bindings <source.swift> [--module <name>]
+lemmaswift extract <source.swift>
+lemmaswift gen <source.swift> [--output <generated.dfy>]
+lemmaswift check <source.swift> [--output <generated.dfy>]
 lemmaswift version
 ```
 
-## Commands
+| Command | What it does |
+|---|---|
+| `bindings` | Queries compiler-resolved declarations and references and prints JSON. |
+| `extract` | Prints selected function names, syntax, and contract annotations as JSON; it does not prove them. |
+| `gen` | Translates one Swift file and prints Dafny, or writes it to `--output`. |
+| `check` | Translates one Swift file and runs Dafny; writes `--output` only after successful verification. |
+| `version`, `--version` | Prints the CLI version string, currently `lemmaswift 0.1.0-flat-tools`. |
+| `help`, `--help`, `-h` | Prints usage. Invoking the CLI without a command also prints usage. |
+
+Direct-file commands take exactly one Swift source, not a directory. Their source path comes
+before the optional flag. `--module` belongs only to `bindings` and defaults to `LemmaSwiftInput`.
+`--output` belongs to direct-file `gen` and `check`: it must name a separate, new `.dfy` file, and
+existing files are never overwritten. Without it, `gen` prints Dafny and `check` prints the prover
+transcript without retaining a proof file.
+
+Direct-file translation uses `swiftChecked` integers and `asciiNoCR` text. Direct-file `check` finds
+`dafny` on `PATH` and passes a 30-second verification time limit.
+
+## Configured-workspace commands
+
+```text
+lemmaswift check [--config <lemmaswift.toml>] [--emit-only] [--timeout <seconds>] [source-or-directory ...]
+lemmaswift gen [--config <lemmaswift.toml>] [source-or-directory ...]
+lemmaswift regen [--config <lemmaswift.toml>] [source-or-directory ...]
+lemmaswift freshness [--config <lemmaswift.toml>] [source-or-directory ...]
+lemmaswift proof-paths [--config <lemmaswift.toml>] [source-or-directory ...]
+```
 
 | Command | What it does |
 |---|---|
-| `extract` | Parses Swift and writes the complete Raw IR bundle as JSON to stdout. |
-| `info` | Writes annotation, contract, and diagnostic summaries as JSON to stdout. |
-| `proof-paths` | Reports source-to-proof path mappings as JSON; requires configuration. |
-| `check` | Regenerates the selected module proof workspaces and runs Dafny once per module. |
-| `regen` | Regenerates proof workspaces without invoking Dafny. |
-| `freshness` | Checks committed proof and manifest hashes without rendering or proving. |
-| `version` | Prints the LemmaSwift version, Raw IR schema, and pinned Dafny target. |
-| `help`, `--help`, `-h` | Prints built-in usage. |
+| `check` | Plans and merges module artifacts, verifies them, then writes the successful update. |
+| `gen`, `regen` | Writes the planned and merged proof workspace without invoking Dafny. |
+| `check --config <path> --emit-only` | Generates and merges without verification, like `regen`. |
+| `freshness` | Typechecks and re-renders Swift, then checks recorded artifacts and manifest without writing or proving. |
+| `proof-paths` | Prints configured source-to-proof mappings as JSON; this is not a verification result. |
 
-`extract` and `info` still print inspectable JSON when malformed annotations make them exit
-nonzero. Unknown commands and options fail rather than being ignored.
+`--timeout` takes positive seconds and controls configured `check`'s Dafny verification time limit;
+the default is 120. Workspace checks use `LEMMASWIFT_DAFNY` when set, otherwise `dafny` on `PATH`.
+Use Dafny 4.11.0, as in CI; the CLI does not enforce the installed version.
 
-## Options
+Unknown commands and options fail.
 
-| Option | Meaning |
+### Choosing direct-file or workspace mode
+
+`extract` and `bindings` always operate on one file. `regen`, `freshness`, and `proof-paths` always
+require configuration. For `gen` and `check`:
+
+- An explicit `--config`, or no arguments, selects workspace mode.
+- A source path owned by a nearby `lemmaswift.toml` selects its whole module, unless `--output`
+  requests direct-file mode.
+- Otherwise the command uses direct-file mode.
+
+Use `--config` explicitly when passing workspace flags before a source path. Configuration is
+discovered upward from the first supplied path, then from the working directory if none is found;
+an explicit `--config` takes precedence. With no paths, all configured modules are selected.
+
+Paths select whole owning modules, not individual proof declarations. A containing directory can
+select multiple modules. For that case, `--config` makes the workspace dispatch explicit.
+
+## Configuration
+
+```toml
+version = 1
+
+[[modules]]
+name = "Core"
+sourceRoot = "Sources/Core"
+proofRoot = "Proofs/Core"
+integerModel = "mathematical"
+textProfile = "asciiNoCR"
+```
+
+Paths in configuration are relative to the configuration file. Module names, source roots, and
+proof roots must be unique. A proof root must not be inside any configured source root. The parser
+supports this limited TOML surface: `version`, module tables, quoted strings, and one-line arrays.
+Unknown and duplicate keys are errors.
+
+| Module key | Meaning |
 |---|---|
-| `--config <path>` | Use an explicit `lemmaswift.toml` instead of nearest-ancestor discovery. |
-| `--module <name>` | Supply a module name when extraction runs without configuration. |
-| `--compact` | Emit compact JSON instead of the default pretty JSON. |
-| `--emit-only` | With `check`, generate proofs but do not invoke Dafny. |
-| `--timeout <seconds>` | Set a positive Dafny timeout for `check`. |
-| `--dafny-arg <argument>` | Pass one argument through to Dafny; repeat to preserve multiple arguments in order. |
+| `name`, `sourceRoot`, `proofRoot` | Required module name, Swift source directory, and proof output directory. |
+| `integerModel` | `mathematical` (default) or `swiftChecked` for 64-bit `Int` obligations. |
+| `textProfile` | Use `asciiNoCR` (default). Other recognized profile names are rejected by current Swift translation. |
+| `sources` | Optional nonempty array of files or subdirectories within `sourceRoot` whose annotations are selected. Defaults to all Swift sources under the root. |
+| `compilationSources` | Optional source selection providing compiler context; must include every verification source. Defaults to `sources`, or the whole root when both are absent. |
+| `compilerArguments` | Optional array of supported Swift compiler arguments for the module's real build context. |
+| `dependencies` | Optional array of additional compilation-input files or directories to hash for freshness. |
 
-Options use a separate following value where one is required. A token beginning with `-` that is
-not listed above is an error.
+Compiler arguments, compiler identity, and tracked dependency content are included in the workspace
+manifest. Non-selected compilation sources provide compiler bindings and value types; their
+annotations are not verification instructions for that run.
 
-## Inputs and module selection
+## Generated files and proof ownership
 
-An explicit `--config` wins. Otherwise LemmaSwift searches upward from the working directory for
-`lemmaswift.toml`. Explicit file/directory arguments win over the configured default paths.
+Workspace generation writes:
 
-With no explicit paths, configured module source roots—or their exact `sources` selections—become
-the inputs. Naming a source for `check` selects its whole owning module; it does not shrink semantic
-resolution or Dafny inputs to one file.
+- a `.dfy.gen` baseline and additions-only `.dfy` proof for each source with selected functions;
+- a shared `__LemmaSwiftSupport.dfy.gen` / `__LemmaSwiftSupport.dfy` pair;
+- an explicit-input `dfyconfig.toml` per module; and
+- `proof-manifest.json` under the common proof parent, or the configuration directory when needed.
 
-`check`, `regen`, `freshness`, and `proof-paths` require configuration. `extract` and `info` can run
-without it when paths are supplied, with `--module` available as a fallback name.
-
-## Generation and proof ownership
-
-`check` and `regen` write:
-
-- one generated-only `__LemmaSwiftSupport.dfy` per module;
-- one `.dfy.gen` baseline and additions-only `.dfy` proof per owning Swift source;
-- one explicit-input `dfyconfig.toml` per module; and
-- `proof-manifest.json`, which records source, dependency, model, profile, generated, and proof
-  freshness inputs.
-
-Do not edit `.dfy.gen`. Put proof additions in `.dfy`, then use `regen` after Swift changes.
+Never edit `.dfy.gen`. Add proof material on separate lines in `.dfy`; do not change, remove, or
+reorder generated lines. `regen` and configured `check` preserve additions with a three-way merge
+and refuse conflicts. Block-comment proof additions are rejected because they could hide generated
+obligations.
 
 ## Exit behavior
 
-Successful commands exit zero. Usage errors, malformed selected input, stale proofs, generation
-failures, timeouts, unfilled proof slots, and unproved Dafny obligations exit nonzero. Dafny's own
-verification transcript is passed through so the original obligation remains visible.
+Success exits zero. Invalid commands, malformed inputs, unsupported syntax, stale workspaces,
+merge conflicts, and failed Dafny verification exit nonzero. Errors are printed to stderr with a
+`lemmaswift:` prefix; compiler and Dafny details are included where available. See
+[Diagnostic output](/diagnostics/).
 
 ## Next
 
-- [Installation](/installation/) — build the CLI
+- [Installation](/installation/) — build the current CLI
 - [How the loop works](/how-the-loop-works/) — understand the generated/manual proof pair
-- [Diagnostic output](/diagnostics/) — source locations and stable message shape
+- [Toolchain architecture](/codebase-map/) — implementation and test locations

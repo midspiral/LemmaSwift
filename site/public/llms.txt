@@ -1,17 +1,21 @@
 # LemmaSwift documentation
 
 > LemmaSwift is a verification toolchain for Swift. Contracts are written as `//@` comments,
-> translated through Raw, Typed, and Verification IR, and proved with Dafny 4.11.0. Unsupported
-> Swift is rejected with a source location rather than approximated.
+> resolved with Swift's compiler and SourceKit, translated to Dafny, and checked with Dafny 4.11.0.
+> Unsupported Swift is rejected rather than approximated.
 
 Key facts:
 
 - Source: https://github.com/midspiral/LemmaSwift
-- Build: SwiftPM from the repository's `toolchain/` package
-- Verify: `lemmaswift check`
-- Dafny: exactly 4.11.0
-- Integer models: `mathematical` (default) and `swiftChecked`
-- Text profiles: `asciiNoCR`, `utf8Bytes`, `unicodeNFC`, and `grapheme`
+- Build: `./scripts/swift-toolchain-build.sh`, using the repository's `tools/` SwiftPM package
+- Executable: `tools/.build/debug/lemmaswift`
+- Platform: macOS 14 minimum; CI uses macOS 26, Swift 6.3.2, and SwiftSyntax 603.0.2
+- Direct file: `lemmaswift gen file.swift` and `lemmaswift check file.swift`
+- Configured workspace: `lemmaswift check`, `regen`, `freshness`, and `proof-paths`
+- Dafny: CI installs and checks 4.11.0; the CLI does not enforce the version
+- Integer models: direct-file `swiftChecked`; configured modules default to `mathematical` and can select `swiftChecked`
+- Current Swift frontend text profile: `asciiNoCR` only
+- `Set` and `Dictionary` are not currently supported
 
 ## Start here
 
@@ -28,14 +32,4 @@ Key facts:
 - https://docs.lemmaswift.org/annotations/
 - https://docs.lemmaswift.org/semantic-translation/
 - https://docs.lemmaswift.org/diagnostics/
-
-## Design and architecture
-
-- https://docs.lemmaswift.org/design/
-- https://docs.lemmaswift.org/design/swift-checked/
-- https://docs.lemmaswift.org/design/swift-strings/
-- https://docs.lemmaswift.org/design/generic-free-functions/
-- https://docs.lemmaswift.org/design/swift-generics/
-- https://docs.lemmaswift.org/design/swift-hashable/
 - https://docs.lemmaswift.org/codebase-map/
-- https://docs.lemmaswift.org/generation/

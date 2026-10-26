@@ -347,9 +347,9 @@ Maps Verification IR to Dafny 4 text. The mapping:
 | enum | datatype with one constructor per case; exhaustive `switch` is `match` |
 | raw-enum `.rawValue` | exhaustive constructor `match` returning the resolved integer or string literal |
 | `Enum(rawValue:)` | finite conditional lookup returning `Option<Enum>`; String lookups compare by the profile's equality |
-| `String` | `string` under the pinned `unicode-char = true`; what `==`, `.count`, and the affix queries mean is the text profile's decision — `asciiNoCR` states its domain as a per-element obligation, the other three restrict nothing and route `==`/`.count` through opaque trusted `NFC`/`Clusters` summaries or refuse them (SEMANTIC_TRANSLATION §6) |
+| `String` | `string` under the pinned `unicode-char = true`; what `==`, `.count`, and the affix queries mean is the text profile's decision — `asciiNoCR` states its domain as a per-element obligation, the other three restrict nothing and route `==`/`.count` through opaque trusted `NFC`/`Clusters` summaries or refuse them |
 | `Character` (`grapheme` only) | `string` carrying `\|Clusters(c)\| == 1` |
-| `Set<E>` / `[K: V]` | native `set<E>` / `map<K, V>`; keys limited to types whose Swift equality is structural; `d[k]` is a membership-guarded `Option` (SEMANTIC_TRANSLATION §7) |
+| `Set<E>` / `[K: V]` | native `set<E>` / `map<K, V>`; keys limited to types whose Swift equality is structural; `d[k]` is a membership-guarded `Option` |
 | struct | `datatype Name = Name(field: T, …)` |
 | function body that is one expression | `function` |
 | imperative body without `pure` | `method … returns (res: T)`; `res'` when `res` would collide |

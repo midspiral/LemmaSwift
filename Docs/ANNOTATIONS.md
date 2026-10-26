@@ -1,6 +1,9 @@
 # Annotation reference
 
 Annotations are `//@` comments. Where they may be written decides what they may talk about.
+This reference describes the current `tools/` frontend. The
+[verified subset](SUBSET.md) lists the Swift types and operations available in
+contracts and function bodies.
 
 ## On a declaration
 
@@ -9,7 +12,6 @@ Annotations are `//@` comments. Where they may be written decides what they may 
 | `//@ contract` | prose | what the declaration is for. Documentation; never proved. |
 | `//@ verify` | — | prove this declaration. Without it, contracts are documentation. |
 | `//@ pure` | — | keep the declaration logically callable. An imperative implementation becomes a Dafny `function by method`. |
-| `//@ extern` | — | trusted: the contract is taken as an axiom and nothing implements it here. |
 | `//@ requires` | expression | a precondition callers must establish. |
 | `//@ ensures` | expression | a postcondition this declaration promises. `\result` names the return value. |
 | `//@ decreases` | integer expression | a measure that strictly decreases on every recursive call. |
@@ -33,23 +35,26 @@ ignored.
 Declaration directives may be written immediately above the declaration or as the uninterrupted
 annotation prefix at the start of its body. Both placements are permanent input forms. If both are
 used, their clauses compose in source order: declaration-leading clauses first, then body-prefix
-clauses. Duplicate singleton directives and duplicate `type` targets remain errors. `extern` is
-the exception: it is valid only above a bodyless protocol requirement.
+clauses. Duplicate singleton directives and duplicate `type` targets remain errors.
 
-Loop `invariant` and `decreases` clauses likewise work immediately before a `while`/`for`, at the
+The annotation reader also recognizes `//@ extern` above bodyless protocol
+requirements, but the current frontend does not translate trusted calls through
+them. It is not a supported verification directive for callable code.
+
+Loop `invariant` and `decreases` clauses likewise work immediately before a `while`, at the
 uninterrupted start of its braced body, or split across both placements. Invariants compose;
-writing two decreases measures for one loop is an error. A `for` loop refuses an explicit
-decreases measure because its range already supplies termination.
+writing two decreases measures for one loop is an error. `for` loops are not
+supported by the current translator, even though the reader can attach annotations to them.
 
 At an exact nested-construct boundary, the enclosing construct owns its body-prefix annotations.
 This is LemmaScript's rule and removes the otherwise unavoidable ambiguity:
 
 ```swift
 while outer < limit {
-  //@ invariant outer <= limit   // outer loop
+  //@ invariant outer <= limit
   while inner < limit {
-    //@ invariant inner <= limit // inner loop
-    // ...
+    //@ invariant inner <= limit
+    inner = inner + 1
   }
 }
 ```
@@ -60,14 +65,17 @@ such an overlap, before-construct and body-prefix placement mean the same thing.
 
 ## Integer refinements
 
-`Int` normally emits as Dafny `int`. A declaration-wide refinement changes the Dafny binding:
+`Int` uses the selected integer model: `swiftChecked` for an unconfigured file,
+or the configured module's model (`mathematical` by default). A declaration-wide
+refinement changes the Dafny binding:
 
 ```swift
 //@ type start nat
 //@ type \result nat
 ```
 
-`nat` is Dafny's nonnegative integer type; `int` is the explicit unbounded integer spelling.
+`nat` adds a nonnegative-integer refinement; `int` follows the selected integer
+model (`SwiftInt` in checked mode, unbounded `int` in mathematical mode).
 Targets may be parameters, `let`/`var` local bindings anywhere in the declaration, or `\result`.
 A target must exist and must have Swift type `Int`; misspelled, duplicate, or non-`Int` targets are
 errors, never ignored. The refinement does not change Swift's runtime type.
@@ -88,28 +96,32 @@ Contract expressions are not Swift. They read close to it, with these difference
 - decimal integer literals may use Swift-style separators, such as `100_000_000`
 - string literals are ordinary single-line `"..."` forms; the escape subset `\n`, `\r`, `\t`,
   `\"`, `\\`, and `\u{...}` is decoded exactly as Swift's compiler decodes it, and the decoded
-  value must then lie in the module's text profile domain (so `"\u{E9}"` is refused under
-  `asciiNoCR` and admitted under the other profiles). Swift's raw `#"..."#` delimiters,
-  multiline `"""` forms, and `\(...)` interpolation are body syntax only and are not accepted
-  in a specification
-- `Int.min`, `Int.max`, `UInt8.min`, and `UInt8.max` are typed constant expressions
-- `.length` and `.count` both mean size
-- calls and struct/enum construction are positional; argument labels are read from the Swift
-  declaration rather than written (a written label is refused with a diagnostic naming this
-  rule). Enum patterns retain their Swift payload labels because those labels identify pattern slots
+  value must lie in the current `asciiNoCR` domain (so `"\u{E9}"` and `"\r"` are refused).
+  Swift's raw `#"..."#` delimiters, multiline `"""` forms, and `\(...)` interpolation
+  are not accepted in a specification; interpolation is also unsupported in bodies
+- `.length` is rewritten to `.count`; only supported array counts are modeled,
+  not arbitrary members or String counts
+- User-defined free-function calls use positional arguments and must target selected `//@ pure` free
+  functions with unlabeled Swift parameters, such as `_ value: Int`.
+  Written argument labels are refused. Struct/enum construction likewise needs
+  a supported Swift initializer/case with unlabeled arguments; the rewrite
+  does not supply missing labels. Enum patterns retain their Swift payload labels
 - an exhaustive `switch` can be the complete specification expression. It tests cases and binds
   associated values without exposing a payload outside the case that owns it; each arm contains
   one expression and uses the supported statement-switch patterns
 - `condition ? thenValue : elseValue` selects one of two values; it binds tighter than `==>` and
   looser than `||`, and a trailing conditional folds to the right
 - comparisons do not chain
-- `&` and `<<` use the same fixed-width integer semantics as verified Swift expressions
+
+Parser recognition alone does not make an operation verifiable: `UInt8`,
+bitwise operators, and shifts are outside the current type/operation subset.
 
 For example, this postcondition states both the selected case and the value of its payload:
 
 ```swift
 enum Lookup { case found(Int); case missing }
 
+//@ verify
 //@ ensures switch input { case .found(let value): \result == value; case .missing: \result == 0 }
 func value(_ input: Lookup) -> Int {
   switch input {
@@ -124,6 +136,6 @@ as a return, throw, or assignment source. Use multiple contract clauses when ano
 fact is needed. `where`, grouped/nested/literal patterns, and non-exhaustive matches remain outside
 the specification subset.
 
-At generation time, a top-level `&&` in `requires`, `ensures`, or `invariant` is emitted as
-separate Dafny clauses in left-to-right order. A conjunction nested under implication,
-quantification, disjunction, or negation remains part of that expression.
+Use separate `//@ requires`, `//@ ensures`, or `//@ invariant` lines when you
+want separate proof clauses. A conjunction written in one expression stays in
+that expression.

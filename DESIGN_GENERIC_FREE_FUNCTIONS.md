@@ -1,9 +1,14 @@
-# Standalone generic free-function verification design
+# Historical standalone generic free-function design
+
+> This is the earlier Stage 0 design, not the current acceptance matrix.
+> The flat frontend also supports compiler-bound generic free-function calls;
+> see [Declarations and calls](Docs/SUBSET.md#declarations-and-calls).
+> The restrictions and implementation paths below record the previous verifier.
 
 Status: Stage 0 merged in [PR #15](https://github.com/midspiral/LemmaSwift/pull/15); constrained generics are not implemented.
 
-This document is the source of truth for the implemented Stage 0 generic declaration boundary in
-LemmaSwift. It records the current proof claim and refusal matrix. The broader design for calls,
+This document records the Stage 0 generic declaration boundary in the previous
+verifier, including its proof claim and refusal matrix. The broader design for calls,
 constraints, conformance evidence, and generic owners lives in
 [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md). For the user-facing language subset, see
 [SUBSET.md](Docs/SUBSET.md). For the complete Swift-to-Dafny translation, see

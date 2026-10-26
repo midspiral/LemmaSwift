@@ -1,39 +1,49 @@
 # LemmaSwift examples
 
-Small, standalone examples of the Swift subset LemmaSwift verifies. This corpus is deliberately
-separate from the Wordle app: each file isolates one translation or proof technique and keeps its
-generated Dafny close enough to inspect as part of emitter development.
+This directory contains annotated Swift examples, Dafny proof workspaces, and
+pinned LemmaScript comparison snapshots.
 
-The initial examples are adapted from the language-neutral cases in LemmaScript. They use ordinary
-Swift structure rather than preserving TypeScript syntax, and TypeScript-specific cases such as
-narrowing, structural unions, JavaScript coercions, and real-valued `number` division are omitted.
-The workspace explicitly selects the default `mathematical` integer model so ordinary arithmetic
-and append stay close to the corresponding LemmaScript Dafny. This profile does not prove Swift
-overflow safety; see the repository README for the exact claim and the `swiftChecked` alternative.
+## Build and verify
 
-[`Comparison/pairs.json`](Comparison/pairs.json) makes that relationship concrete. Every Swift
-source and generated proof is paired with exact, revision-pinned LemmaScript source and Dafny
-snapshots. The manifest also records identifier mappings and known differences, including the
-`AppendOne.swift` pairing with LemmaScript's record-wrapped `nestedPush` append case. See
-[`Comparison/README.md`](Comparison/README.md) for the update rules.
-Normalized goldens are compact signatures in that manifest, not another copy of either output.
-The same manifest records a zero-renaming hand-proof port from LemmaScript's `toposort.dfy` into
-the `IsSorted.dfy` additions-only workspace. Only the proof block under test is ported; the
-upstream hand-written `.dfy` is not copied into another snapshot tree.
-
-From the repository root:
+Compile the Swift packages from the repository root:
 
 ```sh
 swift build --package-path examples
-toolchain/.build/debug/lemmaswift check --config examples/lemmaswift.toml
 ```
 
-`Sources/LemmaSwiftExamples` is the program source, each file paired with a LemmaScript case;
-`Sources/LemmaSwiftTextExamples`, `Sources/LemmaSwiftNFCExamples`, and
-`Sources/LemmaSwiftGraphemeExamples` select the `utf8Bytes`, `unicodeNFC`, and `grapheme` text
-profiles, so the workspace exercises every profile through the same regeneration gate (the NFC
-and grapheme modules also carry a String raw enum, interpolation, and Character slicing); and
-`Sources/LemmaSwiftKeyExamples` holds struct-keyed collections, which have no LemmaScript
-counterpart. Files below `Proofs` are generated as
-additions-only proof workspaces: do not edit `.dfy.gen`; place any necessary proof additions in the
-matching `.dfy` file.
+A Swift build checks the program, not its contracts. The complete
+[`lemmaswift.toml`](lemmaswift.toml) workspace cannot be verified by the current
+frontend: it selects unsupported text profiles and dictionary operations.
+
+For a working first proof, run:
+
+```sh
+swift run --package-path tools lemmaswift check tools/fixtures/contracts.swift
+```
+
+See [the supported subset](../Docs/SUBSET.md) and
+[verification fixtures](../tools/fixtures/) for supported operations and their
+tests.
+
+## Contents
+
+| Source directory | Examples |
+| --- | --- |
+| `Sources/LemmaSwiftExamples` | Arithmetic, array traversal, and append cases paired with LemmaScript |
+| `Sources/LemmaSwiftTextExamples` | UTF-8 byte budgets; selects unsupported `utf8Bytes` |
+| `Sources/LemmaSwiftNFCExamples` | Canonical text and raw enums; selects unsupported `unicodeNFC` |
+| `Sources/LemmaSwiftGraphemeExamples` | Display budgets and initials; selects unsupported `grapheme` |
+| `Sources/LemmaSwiftKeyExamples` | Struct-keyed dictionaries, which are unsupported |
+
+The configuration selects `mathematical` integers. Proofs in this model do not
+establish Swift overflow safety; use `swiftChecked` for that obligation.
+
+[`Comparison/pairs.json`](Comparison/pairs.json) records revision-pinned
+LemmaScript source and Dafny snapshots, identifier mappings, comparison
+signatures, and a hand-written proof port. These are comparison data, not a
+claim that every example verifies. See [the comparison guide](Comparison/README.md)
+for the runnable paired-proof test and snapshot update rules.
+
+Files under `Proofs` are additions-only workspaces. Keep generated `.dfy.gen`
+files unchanged, and put authored proof additions in the matching `.dfy`.
+Preserve those additions and source contracts when regenerating.
