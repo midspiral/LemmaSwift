@@ -1,9 +1,7 @@
 # The verified subset
 
-This page describes the current source-to-Dafny path in `tools/`, reviewed on
-2026-10-19. It is an implementation status document, not a list of migration
-targets. A feature is not supported merely because the annotation reader,
-nominal catalog, verification IR, or Dafny backend recognizes it.
+This page lists the Swift types, operations, and contracts accepted by the
+`tools/` verifier, together with their proof models and limits.
 
 `gen` produces Dafny code for supported Swift. `check` also runs Dafny to verify
 the contracts and generated safety obligations under the selected verification
@@ -51,11 +49,10 @@ exceptions include the array operations documented below.
 | Local, non-generic stored struct | Named Dafny value datatype, subject to the checks below. |
 | Local, non-generic enum | Dafny datatype with one constructor per case and one field per associated value; see limits below. |
 
-The source type mapper does **not** currently connect `Character`, `UInt8` or
-other integer widths, floating point, tuples, closures,
-`Set`, `Dictionary`, classes, actors, or generic nominal types.
-Some have backend implementations or historical designs; they are not current
-source-to-proof support.
+Unsupported types include `Character`, `UInt8` and other integer widths,
+floating point, tuples, function values, `Set`, `Dictionary`, classes, actors,
+and generic nominal types. The narrow inline-closure exception is described
+under [array predicates](#simple-array-contains-predicates).
 
 ### Basic stored structs
 
@@ -176,9 +173,8 @@ unsupported, including synthesized `Equatable` and arrays containing enums.
 `break` are not supported. A loop inside an arm may still use loop `break`;
 `continue` in a switch inside a loop retains its loop target.
 
-[enums.swift](../tools/fixtures/enums.swift) reconstructs the reported Talk Timer
-LS-002 `setTime(Int)` / `reset` shape and exercises the larger subset. It is not
-the original unavailable repro or verification of the full application's reducer.
+[enums.swift](../tools/fixtures/enums.swift) exercises enum construction,
+payload binding, and exhaustive switches.
 
 ### Recursive value types
 
@@ -214,7 +210,7 @@ Responsibilities remain separate:
 
 `Peano.zero` provides a finite base case; `ValueTree(value: 0, children: [])`
 does too. The model is finite **values**, not reference identity or cyclic heaps.
-Existing construction, field reads, copying, and enum switches work unchanged.
+Construction, field reads, copying, and enum switches support these values.
 
 Datatype recursion does not establish function termination. Dafny can infer
 structural descent for a call on a smaller payload; a call with the same value
@@ -286,8 +282,7 @@ array. Admitted predicates always terminate without trapping or changing state,
 so Swift's early exit does not affect their meaning. `$0`, local captures,
 capture lists, arithmetic, indexing, helper calls, mutation, other element
 types, generic enclosing functions, and enclosing `//@ pure` functions are
-rejected. This is not general closure support. See the
-[array predicate roadmap](ARRAY_PREDICATES_ROADMAP.md) for separate future slices.
+rejected. This is not general closure support.
 
 ### Optional values
 
@@ -364,9 +359,8 @@ This supports label matching and tag membership without converting strings to
 byte arrays. Every reachable string still carries the profile's ASCII/no-CR
 premise; LemmaSwift does not insert a runtime validation check.
 
-The complete-module renderer still rejects `utf8Bytes`, `unicodeNFC`, and
-`grapheme` while their frontend migration is pending. `Character`, string
-interpolation, and other String APIs are also outside the current source subset.
+The `utf8Bytes`, `unicodeNFC`, and `grapheme` profiles are unsupported.
+`Character`, string interpolation, and other String APIs are also unsupported.
 
 ## Contracts and trust
 
@@ -414,25 +408,6 @@ The annotation reader recognizes `//@ extern` on bodyless protocol requirements,
 but the current frontend does not connect those requirements to trusted-call
 translation. Do not use the parser's acceptance as a claim of extern support.
 
-## Backend work and future support
-
-The following are separate from the current source subset:
-
-| Existing component or design | What it does not establish |
-| --- | --- |
-| Nominal catalog tests for equality and hashability | Record/enum equality or `Hashable`-based collections in the full translator. |
-| Set/map, range-loop, and text IR/backend cases | Acceptance of the corresponding Swift source forms. |
-| Unicode resources and text-model tests | Swift `String` / `Character` verification, or compatibility with every host's grapheme segmentation. |
-| Annotation tests for additional declaration/loop placements | Support for translating all of those declarations or loops. |
-
-The [historical toolchain design](../DESIGN.md) records the older implementation.
-Broader work is described in the
-[generics](../DESIGN_SWIFT_GENERICS.md),
-[strings](../DESIGN_SWIFT_STRINGS.md), and
-[Hashable](../DESIGN_SWIFT_HASHABLE.md) designs. These are design references,
-not evidence that the current frontend implements every stage. Updating this
-status page does not implement or remove a language feature.
-
 ## Evidence and environment
 
 The current gate is [tools/check.sh](../tools/check.sh):
@@ -459,6 +434,7 @@ The current gate is [tools/check.sh](../tools/check.sh):
 
 The exercised environment is 64-bit macOS, Apple Swift 6.3.2,
 SwiftSyntax 603.0.2, and Dafny 4.11.0. Swift 6.4 and Linux integration have not
-been validated here. Historical example/case-study proof parity remains
-unfinished; passing the focused suite is not a claim that every application
-or historical proof workspace verifies.
+been validated here. CI runs the focused verification suite and the root
+configured proof, and builds the examples and Wordle app. It does not verify
+the complete `examples/` proof workspace, which selects unsupported text
+profiles and collections. Compiling an application does not prove its contracts.

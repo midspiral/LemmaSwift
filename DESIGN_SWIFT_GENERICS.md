@@ -2,8 +2,10 @@
 
 Status (2026-08-26): **proposed expansion beyond the implemented declaration boundary**. This
 document enables no new verification capability. [PR #15](https://github.com/midspiral/LemmaSwift/pull/15)
-merged standalone, source-unconstrained generic free-function verification; the exact current
-boundary is specified in [DESIGN_GENERIC_FREE_FUNCTIONS.md](DESIGN_GENERIC_FREE_FUNCTIONS.md).
+merged standalone, source-unconstrained generic free-function verification.
+[DESIGN_GENERIC_FREE_FUNCTIONS.md](DESIGN_GENERIC_FREE_FUNCTIONS.md) records that
+historical boundary. The current frontend also supports generic free-function
+calls; its acceptance rules are in [SUBSET.md](Docs/SUBSET.md#declarations-and-calls).
 
 ## 1. Problem statement
 

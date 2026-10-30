@@ -1,9 +1,9 @@
 # LemmaSwift codebase map
 
-This map describes the flat `tools/` implementation, reviewed on 2026-09-19.
+This map describes the flat `tools/` implementation.
 [SUBSET.md](SUBSET.md) lists its current source-to-proof support and exclusions.
-Migration of the older verifier's broader features is still incomplete: having
-a model, catalog, or unit test does not establish end-to-end support.
+Language support requires a complete source-to-proof translation, not just a
+model, catalog, or unit test.
 
 ## Where the code lives
 
@@ -148,6 +148,5 @@ overload/identity refusals, cross-file proofs, and one-time operand evaluation.
 proofs and requires Dafny rejection of ungrounded types, non-decreasing recursion,
 and false contracts.
 
-Passing either isolated check is not full documented-subset parity. A migrated
-feature also needs its real source-to-Dafny positive and negative tests and any
-required case-study proofs.
+Feature coverage needs source-to-Dafny positive and negative tests.
+Isolated component checks do not establish application-level verification.

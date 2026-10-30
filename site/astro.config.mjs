@@ -56,22 +56,9 @@ export default defineConfig({
           ],
         },
         {
-          label: "Design",
-          items: [
-            { label: "Design rationale", link: "/design/" },
-            { label: "Swift-checked integers", link: "/design/swift-checked/" },
-            { label: "String verification", link: "/design/swift-strings/" },
-            { label: "Generic free functions", link: "/design/generic-free-functions/" },
-            { label: "Generic roadmap", link: "/design/swift-generics/" },
-            { label: "Hashable & collections", link: "/design/swift-hashable/" },
-          ],
-        },
-        {
           label: "Under the hood",
           items: [
             { label: "Toolchain architecture", link: "/codebase-map/" },
-            { label: "Generation roadmap", link: "/generation/" },
-            { label: "Talk Timer findings", link: "/case-studies/talk-timer/" },
           ],
         },
       ],

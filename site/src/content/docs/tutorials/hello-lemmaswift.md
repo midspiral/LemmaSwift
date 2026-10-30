@@ -1,11 +1,11 @@
 ---
 title: "Hello, LemmaSwift"
-description: "Configure one Swift module, verify a small function, and see a false contract fail."
+description: "Verify a standalone Swift function, create a proof workspace, and see a false contract fail."
 ---
 
-## Create the module
+## Create a Swift file
 
-In a new directory, create `Sources/Core/Clamp.swift`:
+In a new directory outside an existing configured workspace, create `Sources/Core/Clamp.swift`:
 
 ```swift
 //@ contract Clamps a value to the inclusive interval.
@@ -25,8 +25,19 @@ func clamp(_ value: Int, minimum: Int, maximum: Int) -> Int {
 }
 ```
 
-Note the two consecutive `if` statements. An `else if` chain is outside the verified subset and is
-refused with `semantic.if.else-if`; write consecutive `if`s or a nested `else { if … }` instead.
+## Verify the file
+
+With the built `lemmaswift` binary and Dafny 4.11.0 on your `PATH`, run:
+
+```sh
+lemmaswift gen Sources/Core/Clamp.swift
+lemmaswift check Sources/Core/Clamp.swift
+```
+
+`gen` prints the Dafny translation. `check` verifies it without keeping a proof workspace. The
+function verifies because every return path produces a value in the required interval.
+
+## Keep a proof workspace
 
 Create `lemmaswift.toml` beside `Sources/`:
 
@@ -41,17 +52,19 @@ integerModel = "mathematical"
 textProfile = "asciiNoCR"
 ```
 
-## Check it
-
-With the built `lemmaswift` binary on your `PATH`, run:
+Now run:
 
 ```sh
 lemmaswift check
 ```
 
-LemmaSwift creates the generated/manual Dafny pair under `Proofs/Core`, writes the module's explicit
-`dfyconfig.toml` and manifest, and runs Dafny. The function verifies because every return path
-produces a value in the required interval.
+LemmaSwift verifies the planned module artifacts, then writes the `Clamp.dfy.gen` / `Clamp.dfy` pair,
+the shared support pair, and `dfyconfig.toml` under `Proofs/Core`. It records their inputs and hashes
+in `Proofs/proof-manifest.json`.
+
+Use `lemmaswift regen` to generate or merge without proving, and `lemmaswift freshness` to re-render
+and check for drift without writing or invoking Dafny. Add proof material only to `.dfy`, leaving
+the generated lines unchanged.
 
 ## See a false claim fail
 
@@ -62,20 +75,21 @@ Change the first postcondition from `>=` to `>`:
 ```
 
 Run `lemmaswift check` again. Dafny rejects the claim: when `value <= minimum`, the function returns
-exactly `minimum`, not something greater.
+exactly `minimum`, not something greater. The failed check leaves the previous proof artifacts in
+place; it does not make the changed source verified or fresh.
 
 Restore `>=` and check again.
 
 ## What was proved?
 
-The module uses the mathematical integer model, so the contract is proved over unbounded integer
+The configured module uses the mathematical integer model, so the contract is proved over unbounded integer
 arithmetic and does not claim Swift overflow safety. This particular implementation performs only
 comparisons and returns, so it introduces no arithmetic-overflow gap. Selecting `swiftChecked`
-would add the general 64-bit Swift `Int` boundary obligations.
+would add the general 64-bit Swift `Int` boundary obligations. The earlier unconfigured direct-file
+check already uses `swiftChecked`.
 
 ## Next
 
-- [Annotations and contracts](/annotations/) — add invariants, decreases clauses, assertions, and
-  trusted boundaries
+- [Annotations and contracts](/annotations/) — add invariants, decreases clauses, and assertions
 - [Verified Swift subset](/subset/) — know which Swift forms can enter a proof
 - [How the loop works](/how-the-loop-works/) — preserve proof additions as the source changes

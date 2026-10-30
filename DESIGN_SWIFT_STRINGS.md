@@ -1,11 +1,12 @@
 # Swift `String` verification design
 
-Status: **authoritative map for text support.** Stages 0–2 (#19, #21), the second rung
-`utf8-bytes-1`, the third rung `unicode-nfc-1`, the fourth rung `grapheme-1`, and the first
-cut of the higher APIs are implemented; this document records what is proved today, the profile family
-that "strings of various kinds" lands as, and the decisions taken and open. Acceptance rules remain normative in
-[SUBSET.md](Docs/SUBSET.md); lowering remains normative in
-[SEMANTIC_TRANSLATION.md](Docs/SEMANTIC_TRANSLATION.md).
+Status: **historical text-model design and migration reference.** The profile
+implementations and validation results below describe the previous verifier
+and retained backend models. The current frontend admits only `asciiNoCR`,
+with a smaller operation set; it rejects `utf8Bytes`, `unicodeNFC`, and
+`grapheme`. Use [the current string subset](Docs/SUBSET.md#strings) for
+source-to-proof acceptance. This document preserves the broader design and
+its trust assumptions, not a claim that all stages are connected today.
 
 ## 1. Problem: `String` support is several proof capabilities
 
