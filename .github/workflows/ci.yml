@@ -49,6 +49,12 @@ jobs:
             *) echo "Expected Dafny 4.11.0." >&2; exit 1 ;;
           esac
 
+      - name: Ensure ripgrep is available
+        run: |
+          if ! command -v rg >/dev/null 2>&1; then
+            brew install ripgrep
+          fi
+
       # check.sh builds the current tools and runs the fixture/proof suites.
       # Historical proof workspaces still use the pre-migration generator.
       - name: Test Swift toolchain
