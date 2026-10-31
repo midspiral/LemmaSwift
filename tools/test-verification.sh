@@ -57,6 +57,7 @@ verified enums
 verified recursive-nominals
 verified optionals
 verified contains
+verified all-satisfy
 verified string-frontend
 
 rejected bad-postcondition postcondition

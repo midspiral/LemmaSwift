@@ -32,7 +32,7 @@ struct ExpressionTranslator {
       return try optionalChain(syntax, startingAt: chain)
     }
     if let construction = try enumConstruction(syntax) { return construction }
-    if let call = syntax.as(FunctionCallExprSyntax.self), let contains = try arrayContains(call) { return contains }
+    if let call = syntax.as(FunctionCallExprSyntax.self), let predicate = try arrayPredicate(call) { return predicate }
     if syntax.is(SwitchExprSyntax.self) {
       throw TranslationError(inSpecification
         ? "A specification switch requires a contextual result type"
@@ -281,33 +281,38 @@ struct ExpressionTranslator {
   }
 
   // A deliberately total subset: no callback can trap, diverge, or change state, so
-  // Swift's early-exit scan and a bounded existential have the same observable result.
+  // Swift's early-exit scan and a bounded quantifier have the same observable result.
   // Keep the compiler identities; never substitute a closure parameter by its spelling.
-  private func arrayContains(_ call: FunctionCallExprSyntax) throws -> VerificationExpression? {
+  private func arrayPredicate(_ call: FunctionCallExprSyntax) throws -> VerificationExpression? {
     guard let member = call.calledExpression.as(MemberAccessExprSyntax.self),
-      member.declName.baseName.identifier?.name == "contains", let base = member.base,
+      let operation = member.declName.baseName.identifier?.name,
+      ["contains", "allSatisfy"].contains(operation), let base = member.base,
       call.trailingClosure != nil || call.arguments.first?.expression.is(ClosureExprSyntax.self) == true
     else { return nil }
+    let universal = operation == "allSatisfy"
     guard !inSpecification, generics.isEmpty, let function = proofs?.function,
       !pureFunctions.contains(function.id), sourceOwner(function.raw.syntax) == nil else {
-      throw TranslationError("Array.contains predicates require an ordinary non-generic verified function body")
+      throw TranslationError("Array.\(operation) predicates require an ordinary non-generic verified function body")
     }
     let parameters = Dictionary(uniqueKeysWithValues: function.parameters.map { ($0.id, $0.type) })
     guard base.is(DeclReferenceExprSyntax.self), case .variable(let receiver, _) = try expression(base),
       parameters[receiver] == .sequence(.int), try compilerType(ExprSyntax(call)) == .bool else {
-      throw TranslationError("Array.contains requires an immutable [Int] function parameter")
+      throw TranslationError("Array.\(operation) requires an immutable [Int] function parameter")
     }
     let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-    guard binding.moduleName == "Swift",
-      binding.usr == "s:STsE8contains5whereS2b7ElementQzKXE_tKF::SYNTHESIZED::s:Sa" else {
-      throw TranslationError("contains is not the supported Swift.Array.contains(where:) operation")
+    let standardUSR = universal
+      ? "s:STsE10allSatisfyyS2b7ElementQzKXEKF::SYNTHESIZED::s:Sa"
+      : "s:STsE8contains5whereS2b7ElementQzKXE_tKF::SYNTHESIZED::s:Sa"
+    guard binding.moduleName == "Swift", binding.usr == standardUSR else {
+      let signature = universal ? "allSatisfy(_:)" : "contains(where:)"
+      throw TranslationError("\(operation) is not the supported Swift.Array.\(signature) operation")
     }
     let closure: ClosureExprSyntax
     if let trailing = call.trailingClosure, call.arguments.isEmpty { closure = trailing }
     else if call.trailingClosure == nil, call.arguments.count == 1,
-      let argument = call.arguments.first, argument.label?.text == "where",
+      let argument = call.arguments.first, argument.label?.text == (universal ? nil : "where"),
       let inline = argument.expression.as(ClosureExprSyntax.self) { closure = inline }
-    else { throw TranslationError("Array.contains requires one inline predicate") }
+    else { throw TranslationError("Array.\(operation) requires one inline predicate") }
     guard call.additionalTrailingClosures.isEmpty, let signature = closure.signature,
       signature.capture == nil, signature.attributes.isEmpty, signature.effectSpecifiers == nil,
       signature.returnClause == nil,
@@ -316,11 +321,11 @@ struct ExpressionTranslator {
       closure.statements.count == 1, let item = closure.statements.first,
       let body = item.item.as(ReturnStmtSyntax.self)?.expression
         ?? item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression else {
-      throw TranslationError("Array.contains requires one named parameter and one expression without captures or effects")
+      throw TranslationError("Array.\(operation) requires one named parameter and one expression without captures or effects")
     }
     let element = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
     guard try verificationType(element.type, generics: [], nominals: nominals) == .int else {
-      throw TranslationError("Array.contains predicate parameter must be Swift.Int")
+      throw TranslationError("Array.\(operation) predicate parameter must be Swift.Int")
     }
     var scope = self
     scope.variables = parameters.filter { $0.value == .int || $0.value == .bool }
@@ -330,16 +335,20 @@ struct ExpressionTranslator {
     let input = VerificationExpression.variable(receiver, .sequence(.int))
     // Constant predicates need no quantified witness to establish emptiness.
     if case .boolean(let constant) = predicate {
+      if universal { return constant ? .boolean(true) : .binary("==", .count(input), .integer("0"), .bool) }
       return constant ? .binary(">", .count(input), .integer("0"), .bool) : .boolean(false)
     }
-    let index = VerificationParameter(id: "#contains-index:\(call.positionAfterSkippingLeadingTrivia.utf8Offset)", type: .int)
+    let index = VerificationParameter(id: "#\(operation)-index:\(call.positionAfterSkippingLeadingTrivia.utf8Offset)", type: .int)
     let position = VerificationExpression.variable(index.id, .int)
     let value = VerificationExpression.index(input, position, .int)
     let substituted = try substitutePredicate(predicate, parameter: element.usr, value: value)
     let bounds = VerificationExpression.binary("&&",
       .binary("<=", .integer("0"), position, .bool),
       .binary("<", position, .count(input), .bool), .bool)
-    return .quantified(.exists, [index], .binary("&&", bounds, substituted, .bool))
+    // Match the specification dialect's normalized implication: !bounds || predicate.
+    let quantifiedBody = universal ? VerificationExpression.binary("||", .unary("!", bounds, .bool), substituted, .bool)
+      : .binary("&&", bounds, substituted, .bool)
+    return .quantified(universal ? .forall : .exists, [index], quantifiedBody)
   }
 
   private func requireTotalPredicate(_ syntax: ExprSyntax) throws {
@@ -360,7 +369,7 @@ struct ExpressionTranslator {
       try requireTotalPredicate(binary.leftOperand)
       return try requireTotalPredicate(binary.rightOperand)
     }
-    throw TranslationError("Array.contains predicates support only scalar parameter comparisons and Boolean logic")
+    throw TranslationError("Array predicates support only scalar parameter comparisons and Boolean logic")
   }
 
   private func substitutePredicate(_ expression: VerificationExpression, parameter: String,
@@ -373,7 +382,7 @@ struct ExpressionTranslator {
     case .binary(let op, let lhs, let rhs, let type):
       return .binary(op, try substitutePredicate(lhs, parameter: parameter, value: value),
         try substitutePredicate(rhs, parameter: parameter, value: value), type)
-    default: throw TranslationError("Array.contains predicate has no total scalar model")
+    default: throw TranslationError("Array predicate has no total scalar model")
     }
   }
 

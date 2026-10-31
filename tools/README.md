@@ -94,14 +94,17 @@ premises, not runtime checks inserted into the source.
 
 An ordinary, non-generic `//@ verify` free function can use
 `values.contains { value in value >= lower && value <= upper }` when `values`
-is an immutable `[Int]` function parameter. The single-expression predicate
-supports integer comparisons and Boolean logic, with immutable `Int` / `Bool`
+is an immutable `[Int]` function parameter.
+`values.allSatisfy { value in value >= lower }` uses the same subset. The
+single-expression predicate supports integer comparisons and Boolean logic, with immutable `Int` / `Bool`
 function-parameter captures. Compiler evidence identifies the standard-library
 method, bindings, types, and operators.
 
-This small total predicate subset lowers through the existing bounded
-existential IR. Arithmetic, indexing, helper calls, local captures, `$0`, other
-element types, and enclosing `//@ pure` functions remain rejected. See the
+This small total predicate subset lowers through the existing quantifier IR:
+a bounded existential for `contains` and a bounded universal for `allSatisfy`.
+`allSatisfy` returns `true` for an empty array. Arithmetic, indexing, helper calls,
+local captures, `$0`, other element types, and enclosing `//@ pure` functions remain
+rejected. See the
 [exact subset](../Docs/SUBSET.md#simple-array-contains-predicates).
 
 ## Optional values
@@ -297,7 +300,7 @@ module. `regen`, `freshness`, and `proof-paths` operate on configured workspaces
 
 `check.sh` builds and runs compiler-binding, verification, backend-naming, annotation, workspace,
 nominal-catalog, struct/enum-integration, text-model, and paired LemmaScript tests.
-The contains, struct, enum, optional, and annotation scripts share `run-swift-test.sh`
+The contains, all-satisfy, struct, enum, optional, and annotation scripts share `run-swift-test.sh`
 for compiler setup, linking, and temporary-executable cleanup. It takes fixture
 filenames followed by optional `--` runtime arguments; the test cases stay in
 `fixtures/`. Tests of isolated components keep their smaller source sets.

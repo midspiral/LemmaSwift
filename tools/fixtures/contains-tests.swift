@@ -67,7 +67,7 @@ import Foundation
       ("capture list", "values.contains { [limit] value in value == limit }"),
       ("callback variable", "let predicate = { (value: Int) in value == limit }; return values.contains(where: predicate)"),
       ("ternary", "values.contains { value in value == limit ? true : false }"),
-      ("other operation", "values.allSatisfy { value in value == limit }"),
+      ("other operation", "values.firstIndex(where: { value in value == limit }) != nil"),
       ("nested callback", "values.contains { value in values.contains { other in other == value } }"),
     ]
     for (name, body) in bodies {
