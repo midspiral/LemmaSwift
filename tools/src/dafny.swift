@@ -303,6 +303,18 @@ extension DafnyContext {
       // Some valid source formulas have no useful SMT trigger (e.g. exists i ::
       // i == 0). Suppress that advisory locally, not axiom warnings or proof errors.
       return "(\(kind.rawValue) \(bindings) {:nowarn} :: \(try scope.expression(body)))"
+    case .sequenceMap(let input, let index, let body):
+      var scope = self
+      let position = scope.fresh("i")
+      scope.substitutions[index.id] = position
+      let source = try scope.expression(input, execution: execution)
+      // This map subset has no arithmetic or trapping operations. Its logical
+      // scalar term has the same value; the explicit element type still proves
+      // checked Int bounds without helper calls inside the constructor lambda.
+      let mapped = try scope.expression(body)
+      // The constructor fixes length and every element, including duplicates.
+      // Its bounded lambda establishes indexing and checked-result obligations.
+      return "(seq<\(scope.type(body.type))>(|\(source)|, \(position) requires 0 <= \(position) < |\(source)| => \(mapped)))"
     case .slice(let sequence, let lower, let upper, _):
       return "\(try self.expression(sequence, execution: execution))[\(try lower.map { try self.expression($0, execution: execution) } ?? "")..\(try upper.map { try self.expression($0, execution: execution) } ?? "")]"
     case .construct(let id, let arguments, _, let fieldOrder):

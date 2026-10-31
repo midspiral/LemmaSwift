@@ -1,8 +1,9 @@
-# Array predicate support and roadmap
+# Array predicate and map support roadmap
 
 The supported slices are deliberately small: `Array<Int>.contains(where:)` and
-`allSatisfy(_:)` with a total Boolean predicate in an ordinary, non-generic
-`//@ verify` free function.
+`allSatisfy(_:)` with a total Boolean predicate, plus `map(_:)` with a total
+scalar transformation returning `Int` or `Bool`. All require an ordinary,
+non-generic `//@ verify` free function.
 The [current subset](SUBSET.md#simple-array-contains-predicates) is the acceptance
 boundary. The later slices below are proposals, not supported APIs.
 
@@ -38,7 +39,8 @@ parameter is substituted by compiler identity, preserving shadowing.
 
 These slices exclude `$0`, local captures, capture lists, arithmetic, indexing,
 helper calls, mutation, optional/record/generic elements, and enclosing
-`//@ pure` functions. Other collection callbacks remain unsupported.
+`//@ pure` functions. The additional `map` slice is described below; other
+collection callbacks remain unsupported.
 
 The translation uses the existing quantifier IR, conceptually:
 
@@ -69,11 +71,45 @@ The translation boundary is not a proof-automation guarantee. Dafny's quantifier
 splitting can require proof hints for compound predicates, even when two universal
 formulas are equivalent; extending that automation is not part of these slices.
 
+## Supported slice: simple scalar `map`
+
+```swift
+//@ verify
+func lowerBoundMask(_ values: [Int], _ lower: Int) -> [Bool] {
+  values.map { value in value >= lower }
+}
+```
+
+`map(_:)` uses the same direct immutable `[Int]` receiver and named, untyped,
+single-expression closure boundary. It accepts a trailing closure or one
+unlabeled inline closure argument, with an optional `return` in the body.
+The output is `[Int]` or `[Bool]`: the expression can return the element, a
+literal, an immutable scalar function parameter, or a supported comparison/
+Boolean expression. For example, `values.map { value in value }` preserves
+the input, and `values.map { value in -1 }` fills the result with `-1`.
+
+The model specifies the output length and every element. For the mask above:
+
+```dafny
+|result| == |values|
+forall i: int :: 0 <= i < |values| ==> result[i] == (values[i] >= lower)
+```
+
+The sequence construction preserves positions and duplicates; an empty input
+produces an empty output. It does not reduce the result to a set or membership
+condition. Tests must cover these properties, compiler identities, captures,
+shadowing, false contracts, and unsupported transformations.
+
+Arithmetic, including doubling, remains deferred. Indexing, helper calls,
+ternaries, local captures, mutation, shorthand/typed closure parameters,
+non-`Int` input elements, non-scalar results, and calls in contracts or enclosing
+`//@ pure` functions remain rejected. This slice adds no general callback model.
+
 ## Later slices, each in a separate PR
 
-1. **`map`:** select a small total transformation subset and define sequence
-   length and element correspondence. Do not introduce general callbacks just
-   to share a framework with queries.
+1. **Richer `map` transformations:** add arithmetic separately, with safety
+   obligations for every evaluated element under the selected integer model.
+   Extend result/input types or closure syntax only for a concrete consumer.
 2. **`filter`:** preserve input order and duplicates. Membership alone is not
    an adequate model; test repeated equal values and interleaved matches.
 3. **`firstIndex`:** model the optional index, prove it is valid and the first

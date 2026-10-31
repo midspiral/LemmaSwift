@@ -58,6 +58,7 @@ verified recursive-nominals
 verified optionals
 verified contains
 verified all-satisfy
+verified map
 verified string-frontend
 
 rejected bad-postcondition postcondition
@@ -127,4 +128,4 @@ for action in gen check; do
 done
 cmp -s "$tools_dir/fixtures/contracts.swift" "$test_dir/existing.dfy" || fail "proof additions were lost"
 
-echo "Verification fixtures passed: 18 positive, 21 negative, reproducible emission and proof-file preservation."
+echo "Verification fixtures passed: 21 positive, 21 negative, reproducible emission and proof-file preservation."

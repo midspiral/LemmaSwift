@@ -107,6 +107,21 @@ local captures, `$0`, other element types, and enclosing `//@ pure` functions re
 rejected. See the
 [exact subset](../Docs/SUBSET.md#simple-array-contains-predicates).
 
+## Simple scalar array `map`
+
+`values.map { value in value >= lower }` produces a Boolean mask;
+`values.map { value in value }` preserves the input. The receiver must be a
+direct immutable `[Int]` function parameter in an ordinary, non-generic verified
+free function. The named single-expression closure returns `Int` or `Bool`,
+using literals, immutable scalar function parameters, comparisons, and Boolean
+logic. Swift must identify the standard-library operation and its bindings.
+
+The result has the input's length and the transformed value at each position,
+preserving order and duplicates. Empty inputs produce empty outputs. Arithmetic,
+including doubling, remains unsupported in the closure, as do indexing, helper
+calls, ternaries, local captures, `$0`, and calls in contracts or pure functions.
+See the [exact map subset](../Docs/SUBSET.md#simple-scalar-array-map).
+
 ## Optional values
 
 Optional values use Dafny's `Option<T> = None | Some(value: T)` model. The subset
@@ -300,7 +315,7 @@ module. `regen`, `freshness`, and `proof-paths` operate on configured workspaces
 
 `check.sh` builds and runs compiler-binding, verification, backend-naming, annotation, workspace,
 nominal-catalog, struct/enum-integration, text-model, and paired LemmaScript tests.
-The contains, all-satisfy, struct, enum, optional, and annotation scripts share `run-swift-test.sh`
+The contains, all-satisfy, map, struct, enum, optional, and annotation scripts share `run-swift-test.sh`
 for compiler setup, linking, and temporary-executable cleanup. It takes fixture
 filenames followed by optional `--` runtime arguments; the test cases stay in
 `fixtures/`. Tests of isolated components keep their smaller source sets.

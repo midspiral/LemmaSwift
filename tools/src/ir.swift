@@ -92,6 +92,8 @@ indirect enum VerificationExpression {
   case optionalMatch(VerificationOptionalMatch<VerificationExpression>)
   case matched(VerificationMatch<VerificationExpression>, VerificationType)
   case quantified(QuantifierKind, [VerificationParameter], VerificationExpression)
+  // The body is a total scalar expression at each valid index of the input.
+  case sequenceMap(VerificationExpression, VerificationParameter, VerificationExpression)
   case slice(VerificationExpression, VerificationExpression?, VerificationExpression?, VerificationType)
   // Arguments stay in source evaluation order. fieldOrder maps each datatype
   // field to its argument position for supported reordered memberwise inits.
@@ -108,6 +110,7 @@ indirect enum VerificationExpression {
       .matched(_, let type): type
     case .integer, .count: .int
     case .optionalMatch(let match): match.present.type
+    case .sequenceMap(_, _, let body): .sequence(body.type)
     case .boolean, .quantified: .bool
     case .text: .text
     }

@@ -188,7 +188,7 @@ struct DafnyLowering {
         lowering.write("\(result) := \(value);")
       }
       return result
-    case .slice, .quantified, .matched:
+    case .slice, .quantified, .matched, .sequenceMap:
       return try context.expression(value, execution: true)
     case .construct(let id, let values, let type, let fieldOrder):
       var arguments: [String] = []

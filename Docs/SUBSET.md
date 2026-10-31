@@ -233,6 +233,7 @@ an ungrounded datatype, a non-decreasing recursive function, and a false contrac
 | Selected free-function calls | Compiler-bound targets, including the generic calls described above. |
 | Array literals, `.count`, integer subscripts | Bounds are proof obligations, not assumed valid. |
 | `[Int].contains(where:)`, `.allSatisfy(_:)` with a simple total predicate | Direct immutable array parameters in ordinary non-generic functions; see the exact boundary below. |
+| `[Int].map(_:)` with a simple total scalar transformation | Same receiver/closure boundary; returns `[Int]` or `[Bool]`, preserving length and position. Arithmetic remains unsupported inside the closure. |
 | Stored-record construction and field reads | Only the basic struct subset above. |
 | Enum construction and `switch` | Statement switches use the enum subset above and optional `.none` / `.some(binding)` cases. Proof expressions can use a complete exhaustive switch for case tests and guarded payload access; no general pattern matching. |
 | Initialized single `let` / `var` bindings and local reassignment | Optional `var` declarations can use Swift's default `nil`; other uninitialized locals and tuple destructuring are unsupported. |
@@ -283,6 +284,35 @@ so Swift's early exit does not affect their meaning. `$0`, local captures,
 capture lists, arithmetic, indexing, helper calls, mutation, other element
 types, generic enclosing functions, and enclosing `//@ pure` functions are
 rejected. This is not general closure support.
+
+### Simple scalar array `map`
+
+An ordinary, non-generic `//@ verify` free function can call standard-library
+`map(_:)` on a direct, immutable `[Int]` function parameter:
+
+```swift
+//@ verify
+func lowerBoundMask(_ values: [Int], _ lower: Int) -> [Bool] {
+  values.map { value in value >= lower }
+}
+```
+
+The closure has one untyped named parameter and one expression, optionally
+preceded by `return`. A trailing closure or one unlabeled inline closure argument
+is accepted. Its result must be `Int` or `Bool`: the element itself, a literal,
+an immutable non-`inout` `Int` / `Bool` function parameter, or an expression using
+the comparisons and Boolean logic listed above. Compiler evidence must identify
+the standard-library method, each binding, each type, and each operator.
+
+The Dafny sequence has the same length as the input, and each output position
+contains the transformed input at that position. Order and duplicates are
+preserved; an empty input produces an empty output.
+
+Arithmetic (including `value * 2`), variable negation, indexing, helper calls,
+ternaries, local captures/capture lists, mutation, `$0`, typed closure parameters,
+other input element types, and optional/record/generic results remain rejected.
+Calls in contracts, enclosing `//@ pure` functions, and generic enclosing
+functions are unsupported. This is a small scalar transformation subset.
 
 ### Optional values
 
