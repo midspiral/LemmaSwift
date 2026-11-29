@@ -155,6 +155,7 @@ indirect enum VerificationExpression {
 }
 
 indirect enum VerificationStatement {
+  case declare(String, VerificationType)
   case bind(String, VerificationType, VerificationExpression)
   case assign(String, VerificationExpression)
   case pathUpdate(String, [VerificationPathStep], VerificationExpression)

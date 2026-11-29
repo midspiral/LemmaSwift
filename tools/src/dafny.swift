@@ -93,7 +93,7 @@ struct DafnyContext {
   private mutating func bind(_ body: [VerificationStatement]) {
     for statement in body {
       switch statement {
-      case .bind(let id, _, _), .refinedBind(let id, _, _), .ghostBind(let id, _, _): bind(id)
+      case .declare(let id, _), .bind(let id, _, _), .refinedBind(let id, _, _), .ghostBind(let id, _, _): bind(id)
       case .mutatingCall(_, _, _, _, let result):
         if let result { bind(result.id) }
       case .branch(_, let yes, let no): bind(yes); bind(no)
@@ -226,7 +226,7 @@ private let dafnyKeywords: Set<String> = [
   "GraphemeCount", "HasPrefix", "HasSuffix", "ClustersOfPrefix", "ClustersOfSuffix", "MinInt",
   "PrefixClusters", "DropFirstClusters", "DropLastClusters", "FirstCluster", "LastCluster",
   "ContainsIn", "ContainsInIff", "ContainsCluster", "TextSequenceContains",
-  "DropFirst", "PrefixSeq", "SuffixSeq", "SeqFilter", "SeqFirst", "SeqFirstIndex", "Perm",
+  "DropFirst", "PrefixSeq", "SuffixSeq", "SeqMap", "SeqFilter", "SeqFirst", "SeqFirstIndex", "Perm",
 ]
 
 func dafnySourceName(_ source: String) -> String {
@@ -448,44 +448,152 @@ extension DafnyContext {
   }
 }
 
-// Symbolic substitution derives a logical expression only from supported source
-// statements. Function-by-method subsequently proves agreement with execution.
+private func isAtomicLogicalExpression(_ expr: VerificationExpression) -> Bool {
+  switch expr {
+  case .variable, .integer, .typedInteger, .text, .boolean: return true
+  default: return false
+  }
+}
+
+private func countUses(_ id: String, in expr: VerificationExpression) -> Int {
+  switch expr {
+  case .variable(let name, _): return name == id ? 1 : 0
+  case .integer, .typedInteger, .text, .boolean: return 0
+  case .unary(_, let operand, _), .count(let operand), .project(let operand, _, _):
+    return countUses(id, in: operand)
+  case .binary(_, let lhs, let rhs, _), .index(let lhs, let rhs, _):
+    return countUses(id, in: lhs) + countUses(id, in: rhs)
+  case .call(_, let args, _), .array(let args, _), .construct(_, let args, _, _), .builtin(_, let args, _):
+    return args.reduce(0) { $0 + countUses(id, in: $1) }
+  case .conditional(let c, let y, let n, _):
+    return countUses(id, in: c) + countUses(id, in: y) + countUses(id, in: n)
+  case .optionalMatch(let m):
+    let inPresent = m.binding?.id == id ? 0 : countUses(id, in: m.present)
+    return countUses(id, in: m.input) + inPresent + countUses(id, in: m.absent)
+  case .matched(let m, _):
+    return countUses(id, in: m.input) + m.cases.reduce(0) { acc, c in
+      c.bindings.contains(where: { $0?.id == id }) ? acc : acc + countUses(id, in: c.body)
+    }
+  case .quantified(_, let params, let body):
+    return params.contains(where: { $0.id == id }) ? 0 : countUses(id, in: body)
+  case .slice(let seq, let lo, let hi, _):
+    return countUses(id, in: seq) + (lo.map { countUses(id, in: $0) } ?? 0) + (hi.map { countUses(id, in: $0) } ?? 0)
+  case .collectionClosure(_, let seq, let param, let body, _):
+    return countUses(id, in: seq) + (param.id == id ? 0 : countUses(id, in: body))
+  }
+}
+
+private func countUses(_ id: String, in statements: [VerificationStatement]) -> Int {
+  var total = 0
+  for (index, stmt) in statements.enumerated() {
+    switch stmt {
+    case .returned(let v):
+      if let v { total += countUses(id, in: v) }
+      return total
+    case .declare(let target, _):
+      if target == id { return total }
+    case .bind(let target, _, let v), .refinedBind(let target, _, let v), .assign(let target, let v):
+      total += countUses(id, in: v)
+      if target == id { return total }
+    case .pathUpdate(let target, let steps, let v):
+      if target == id { total += 1 }
+      for step in steps {
+        if case .index(let idx, _) = step { total += countUses(id, in: idx) }
+      }
+      total += countUses(id, in: v)
+      if target == id { return total }
+    case .update(let target, let idx, let v), .insert(let target, let v, let idx):
+      if target == id { total += 1 }
+      total += countUses(id, in: idx) + countUses(id, in: v)
+      if target == id { return total }
+    case .remove(let target, let v), .append(let target, let v),
+      .setInsert(let target, let v), .setRemove(let target, let v),
+      .dictionaryRemove(let target, let v):
+      if target == id { total += 1 }
+      total += countUses(id, in: v)
+      if target == id { return total }
+    case .dictionaryUpdate(let target, let k, let v):
+      if target == id { total += 1 }
+      total += countUses(id, in: k) + countUses(id, in: v)
+      if target == id { return total }
+    case .branch(let c, let yes, let no):
+      let after = Array(statements.dropFirst(index + 1))
+      return total + countUses(id, in: c) + countUses(id, in: yes + after) + countUses(id, in: no + after)
+    case .matched(let m):
+      let after = Array(statements.dropFirst(index + 1))
+      var branchTotal = total + countUses(id, in: m.input)
+      for c in m.cases {
+        if !c.bindings.contains(where: { $0?.id == id }) {
+          branchTotal += countUses(id, in: c.body + after)
+        }
+      }
+      return branchTotal
+    case .optionalMatch(let m):
+      let after = Array(statements.dropFirst(index + 1))
+      let inPresent = m.binding?.id == id ? 0 : countUses(id, in: m.present + after)
+      return total + countUses(id, in: m.input) + inPresent + countUses(id, in: m.absent + after)
+    default: break
+    }
+  }
+  return total
+}
+
+// Symbolic derivation lowers supported pure statements into a linear Dafny
+// expression using `var` let-bindings whenever a non-atomic local is referenced
+// more than once along derived control paths, preventing exponential blowup while
+// avoiding unnecessary nested `var` wrappers on single-use temporaries.
 func derivedLogicalBody(_ body: [VerificationStatement], context: DafnyContext) throws -> String? {
   guard let first = body.first else { return nil }
   let rest = Array(body.dropFirst())
   var scope = context
+
+  func bindValue(_ id: String, rhs: String, atomic: Bool = false) throws -> String? {
+    let uses = countUses(id, in: rest)
+    if atomic || uses <= 1 {
+      scope.substitutions[id] = rhs
+      return try derivedLogicalBody(rest, context: scope)
+    }
+    let bound = scope.fresh(scope.options.names[id] ?? "v")
+    scope.substitutions[id] = bound
+    guard let tail = try derivedLogicalBody(rest, context: scope) else { return nil }
+    return "(var \(bound) := \(rhs); \(tail))"
+  }
+
   switch first {
   case .returned(let value):
     guard let value else { return nil }
     return try scope.expression(value)
+  case .declare:
+    break
   case .bind(let id, _, let value), .refinedBind(let id, _, let value), .assign(let id, let value):
-    scope.substitutions[id] = try scope.expression(value)
+    return try bindValue(id, rhs: try scope.expression(value), atomic: isAtomicLogicalExpression(value))
   case .pathUpdate(let id, let steps, let value):
     let rhs = try scope.expression(value)
-    scope.substitutions[id] = try functionalPathUpdate(root: scope.variable(id), steps: steps, rhs: rhs, context: scope)
+    let updated = try functionalPathUpdate(root: scope.variable(id), steps: steps, rhs: rhs, context: scope)
+    return try bindValue(id, rhs: updated)
   case .mutatingCall:
     return nil
   case .update(let id, let index, let value):
-    scope.substitutions[id] = "\(scope.variable(id))[\(try scope.expression(index)) := \(try scope.expression(value))]"
+    return try bindValue(id, rhs: "\(scope.variable(id))[\(try scope.expression(index)) := \(try scope.expression(value))]")
   case .insert(let id, let value, let index):
     let base = scope.variable(id)
     let position = try scope.expression(index)
     let inserted = try scope.expression(value)
-    scope.substitutions[id] = "(\(base)[..\(position)] + [\(inserted)] + \(base)[\(position)..])"
+    return try bindValue(id, rhs: "(\(base)[..\(position)] + [\(inserted)] + \(base)[\(position)..])")
   case .remove(let id, let index):
     let base = scope.variable(id)
     let position = try scope.expression(index)
-    scope.substitutions[id] = "(\(base)[..\(position)] + \(base)[\(position) + 1..])"
+    return try bindValue(id, rhs: "(\(base)[..\(position)] + \(base)[\(position) + 1..])")
   case .append(let id, let value):
-    scope.substitutions[id] = "(\(scope.variable(id)) + [\(try scope.expression(value))])"
+    return try bindValue(id, rhs: "(\(scope.variable(id)) + [\(try scope.expression(value))])")
   case .setInsert(let id, let value):
-    scope.substitutions[id] = "(\(scope.variable(id)) + {\(try scope.expression(value))})"
+    return try bindValue(id, rhs: "(\(scope.variable(id)) + {\(try scope.expression(value))})")
   case .setRemove(let id, let value):
-    scope.substitutions[id] = "(\(scope.variable(id)) - {\(try scope.expression(value))})"
+    return try bindValue(id, rhs: "(\(scope.variable(id)) - {\(try scope.expression(value))})")
   case .dictionaryUpdate(let id, let key, let value):
-    scope.substitutions[id] = "\(scope.variable(id))[\(try scope.expression(key)) := \(try scope.expression(value))]"
+    return try bindValue(id, rhs: "\(scope.variable(id))[\(try scope.expression(key)) := \(try scope.expression(value))]")
   case .dictionaryRemove(let id, let key):
-    scope.substitutions[id] = "(\(scope.variable(id)) - {\(try scope.expression(key))})"
+    return try bindValue(id, rhs: "(\(scope.variable(id)) - {\(try scope.expression(key))})")
   case .branch(let condition, let yes, let no):
     guard let positive = try derivedLogicalBody(yes + rest, context: scope),
       let negative = try derivedLogicalBody(no + rest, context: scope) else { return nil }

@@ -122,3 +122,38 @@ func allocateId(_ n: Int) -> Int {
 func wrapBox<T: Equatable>(_ v: T) -> Box<T> {
   return Box(value: v)
 }
+
+//@ verify
+//@ pure
+//@ requires -1000000 <= x && x <= 1000000
+//@ ensures \result >= x
+func definiteInitLet(_ x: Int, _ floor: Int?) -> Int {
+  let chosen: Int
+  if let f = floor {
+    chosen = x < f ? f : x
+  } else {
+    chosen = x
+  }
+  return chosen
+}
+
+//@ verify
+//@ pure
+//@ ensures \result.count <= ids.count
+func filterPositiveLookup(_ ids: [Int], _ table: [Int: Int]) -> [Int] {
+  ids.filter { id in
+    if let v = table[id] {
+      return v > 0
+    } else {
+      return false
+    }
+  }
+}
+
+//@ verify
+//@ pure
+//@ requires xs.allSatisfy { -1000000 <= $0 && $0 <= 1000000 }
+//@ ensures \result.count == xs.count
+func pureMapIncrement(_ xs: [Int]) -> [Int] {
+  xs.map { $0 + 1 }
+}

@@ -336,27 +336,91 @@ struct ExpressionTranslator {
     return try wrapInOptionalIfNeeded(value, to: expected)
   }
 
+  private func singleArmExpression(_ block: CodeBlockSyntax) -> ExprSyntax? {
+    guard block.statements.count == 1, let item = block.statements.first else { return nil }
+    return item.item.as(ReturnStmtSyntax.self)?.expression
+      ?? item.item.as(ExprSyntax.self)
+      ?? item.item.as(ExpressionStmtSyntax.self)?.expression
+  }
+
   private func ifExpression(_ branch: IfExprSyntax, resultType: VerificationType) throws -> VerificationExpression {
-    guard branch.conditions.count == 1, let condExpr = branch.conditions.first?.condition.as(ExprSyntax.self),
-      branch.body.statements.count == 1,
-      let thenItem = branch.body.statements.first,
-      let thenSyntax = thenItem.item.as(ExprSyntax.self) ?? thenItem.item.as(ExpressionStmtSyntax.self)?.expression,
+    guard !branch.conditions.isEmpty,
+      let thenSyntax = singleArmExpression(branch.body),
       let elseBody = branch.elseBody else {
-      throw TranslationError("if expressions require a single Boolean condition, single-expression arms, and an else branch")
+      throw TranslationError("if expressions require single-expression arms and an else branch")
     }
-    let cond = try expression(condExpr, expected: .bool)
-    let yes = try expression(thenSyntax, expected: resultType)
-    let no: VerificationExpression
+    let elseExpr: VerificationExpression
     if let elseIf = elseBody.as(IfExprSyntax.self) {
-      no = try ifExpression(elseIf, resultType: resultType)
-    } else if let block = elseBody.as(CodeBlockSyntax.self), block.statements.count == 1,
-      let elseItem = block.statements.first,
-      let elseSyntax = elseItem.item.as(ExprSyntax.self) ?? elseItem.item.as(ExpressionStmtSyntax.self)?.expression {
-      no = try expression(elseSyntax, expected: resultType)
+      elseExpr = try ifExpression(elseIf, resultType: resultType)
+    } else if let block = elseBody.as(CodeBlockSyntax.self), let elseSyntax = singleArmExpression(block) {
+      elseExpr = try expression(elseSyntax, expected: resultType)
     } else {
       throw TranslationError("if expression else arm must contain one expression")
     }
-    return .conditional(cond, yes, no, resultType)
+    return try ifExpressionConditions(Array(branch.conditions)[...], thenSyntax: thenSyntax,
+      elseExpr: elseExpr, resultType: resultType)
+  }
+
+  private func ifExpressionConditions(
+    _ conditions: ArraySlice<ConditionElementSyntax>,
+    thenSyntax: ExprSyntax,
+    elseExpr: VerificationExpression,
+    resultType: VerificationType
+  ) throws -> VerificationExpression {
+    guard let first = conditions.first else {
+      return try expression(thenSyntax, expected: resultType)
+    }
+    let rest = conditions.dropFirst()
+    switch first.condition {
+    case .expression(let condExpr):
+      let cond = try expression(condExpr, expected: .bool)
+      let yes = try ifExpressionConditions(rest, thenSyntax: thenSyntax, elseExpr: elseExpr, resultType: resultType)
+      return .conditional(cond, yes, elseExpr, resultType)
+    case .optionalBinding(let binding):
+      guard let pattern = binding.pattern.as(IdentifierPatternSyntax.self),
+        pattern.identifier.identifier != nil else {
+        throw TranslationError("if-let expressions require a simple identifier binding")
+      }
+      let symbol = try session.symbol(at: pattern.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
+      let wrapped = try verificationType(symbol.type, generics: generics, nominals: nominals)
+      let input: VerificationExpression
+      if let initializer = binding.initializer {
+        input = try expression(initializer.value, expected: .optional(wrapped))
+      } else {
+        guard let sourceName = pattern.identifier.identifier?.name,
+          let existing = variables.first(where: { (aliases[$0.key] ?? $0.key) == sourceName || $0.key == symbol.usr }) else {
+          // Shorthand `if let x`: resolve the outer variable referenced at the pattern token.
+          let outer = try expression(ExprSyntax(DeclReferenceExprSyntax(baseName: pattern.identifier)))
+          guard case .optional(let inner) = outer.type, inner == wrapped else {
+            throw TranslationError("Shorthand if-let expression requires an Optional variable")
+          }
+          var scope = self
+          scope.variables[symbol.usr] = wrapped
+          let present = try scope.ifExpressionConditions(rest, thenSyntax: thenSyntax, elseExpr: elseExpr, resultType: resultType)
+          return .optionalMatch(VerificationOptionalMatch(
+            input: outer,
+            binding: VerificationParameter(id: symbol.usr, type: wrapped),
+            present: present,
+            absent: elseExpr
+          ))
+        }
+        guard case .optional(let inner) = existing.value, inner == wrapped else {
+          throw TranslationError("Shorthand if-let expression requires an Optional variable")
+        }
+        input = .variable(aliases[existing.key] ?? existing.key, existing.value)
+      }
+      var scope = self
+      scope.variables[symbol.usr] = wrapped
+      let present = try scope.ifExpressionConditions(rest, thenSyntax: thenSyntax, elseExpr: elseExpr, resultType: resultType)
+      return .optionalMatch(VerificationOptionalMatch(
+        input: input,
+        binding: VerificationParameter(id: symbol.usr, type: wrapped),
+        present: present,
+        absent: elseExpr
+      ))
+    default:
+      throw TranslationError("Unsupported condition in if expression")
+    }
   }
 
   // The source declaration authorizes IUO conversion; the destination/callee

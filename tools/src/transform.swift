@@ -16,6 +16,9 @@ struct DafnyLowering {
   mutating func statements(_ body: [VerificationStatement]) throws {
     for statement in body {
       switch statement {
+      case .declare(let id, let type):
+        localTypes[id] = type
+        write("var \(context.variable(id)): \(context.type(type));")
       case .bind(let id, let type, let value):
         let lowered = try expression(value)
         localTypes[id] = type

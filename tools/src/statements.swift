@@ -43,18 +43,31 @@ extension ExpressionTranslator {
             let mutatingStmt = try mutatingMethodStatement(call, bindResult: VerificationParameter(id: symbol.usr, type: type)) {
             variables[symbol.usr] = type
             output.append(mutatingStmt)
-          } else {
-            let value: VerificationExpression
-            if let initializer = binding.initializer { value = try expression(initializer.value, expected: type) }
-            else if declaration.bindingSpecifier.tokenKind == .keyword(.var), case .optional = type {
-              value = .builtin("optional.none", [], type)
-            } else { throw TranslationError("Only initialized locals or default-nil optional variables are supported") }
+          } else if let initializer = binding.initializer {
+            let value = try expression(initializer.value, expected: type)
             variables[symbol.usr] = type
             if binding.typeAnnotation?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true {
               implicitUnwraps.insert(symbol.usr)
             }
             if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, value)) }
             else { output.append(.bind(symbol.usr, type, value)) }
+          } else if declaration.bindingSpecifier.tokenKind == .keyword(.var), case .optional = type {
+            let value = VerificationExpression.builtin("optional.none", [], type)
+            variables[symbol.usr] = type
+            if binding.typeAnnotation?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true {
+              implicitUnwraps.insert(symbol.usr)
+            }
+            if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, value)) }
+            else { output.append(.bind(symbol.usr, type, value)) }
+          } else {
+            guard refinements[symbol.usr] == nil else {
+              throw TranslationError("Refined locals require an initializer")
+            }
+            variables[symbol.usr] = type
+            if binding.typeAnnotation?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true {
+              implicitUnwraps.insert(symbol.usr)
+            }
+            output.append(.declare(symbol.usr, type))
           }
         } else if let loop = item.item.as(WhileStmtSyntax.self) {
           output.append(try whileStatement(loop, resultType: resultType))
