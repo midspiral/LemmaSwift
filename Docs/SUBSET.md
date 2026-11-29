@@ -74,7 +74,10 @@ Supported operations:
 - Call `//@ verify` instance methods, `static` methods, and `mutating` methods.
 
 Computed properties without `//@ verify`, property wrappers/observers, `lazy`
-storage, custom `static func ==`, and reference-valued fields are rejected.
+storage, custom `static func ==`, conditional extensions with members, and
+reference-valued fields are rejected. Empty conditional conformance extensions
+(such as `extension Box: Codable where T: Codable {}`) are permitted when their
+inherited protocols are standard synthesized/marker conformances.
 Nominal boundary checks are scoped per modeled nominal type; benign Swift
 attributes (`@frozen`, `@usableFromInline`, `@inlinable`, `@discardableResult`,
 `@Sendable`, `@available`, `@MainActor`) are permitted.
@@ -109,7 +112,7 @@ are rejected.
 | `Array` operations | Literals, `.count`, `.isEmpty`, `.first`, `.last`, subscripts, `+`, `append`, `insert(_:at:)`, `remove(at:)`, `Array(a.dropFirst(...))`, `Array(a.prefix(...))`, `Array(a.suffix(...))`, `Array(a[lo..<hi])`, `.contains(x)`. |
 | Pure array closures | `map`, `filter`, `allSatisfy`, `contains(where:)`, `first(where:)`, `firstIndex(where:)` with inline total closures (see below). |
 | `Set<T>` operations | Literals, `Set()`, `Set(arr)`, `Set(dict.keys)`, `.count`, `.isEmpty`, `.contains`, `.union`, `.intersection`, `.subtracting`, `.insert`, `.remove`. |
-| `Dictionary<K, V>` operations | `[:]`, `[k: v]`, `d[k]`, `d[k] = v`, `d[k] = nil`, `.removeValue(forKey:)`, `.count`, `.isEmpty`, `.keys.contains(k)`. |
+| `Dictionary<K, V>` operations | `[:]`, `[k: v]`, `d[k]`, `d[k] = v`, `d[k] = nil`, `.removeValue(forKey:)`, `.count`, `.isEmpty`, `.keys.contains(k)`, `.merging(_:uniquingKeysWith:)` (inline total 2-arg closure). |
 | `String` (`opaque` / `asciiNoCR`) | Under `opaque`: any Unicode literal, `==`, `!=`, `.isEmpty`, `Set`/`Dictionary`/array membership. Under `asciiNoCR`: adds `.count`, `+`, `.hasPrefix`, `.hasSuffix`. |
 | Tuples | `(a, b, ...)` construction and `.0`, `.1`, ... projection. |
 | `Optional` operations | `nil`, `.none`, `.some(v)`, `Optional(v)`, implicit wrapping, `if let`/`guard let`/`while let`, `!`, `?.`/`?[]`, `??`, optional `switch`. |

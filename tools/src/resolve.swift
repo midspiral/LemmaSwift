@@ -213,6 +213,7 @@ func propertySignature(_ raw: RawComputedProperty, owner: Int, specifications: S
   let isStatic = raw.decl.modifiers.contains { $0.name.text == "static" }
   let ownerTypeID = nominals.catalog.owners[property.usr]
   let ownerGenerics = ownerTypeID.flatMap { nominals.catalog.types[$0]?.genericParameters } ?? []
+  let ownerEquatableGenerics = ownerTypeID.flatMap { nominals.catalog.types[$0]?.equatableGenerics } ?? []
   let scope = Set(ownerGenerics)
   var parameters: [VerificationParameter] = []
   var receiverID: String? = nil
@@ -233,7 +234,7 @@ func propertySignature(_ raw: RawComputedProperty, owner: Int, specifications: S
   let resultSymbol = try session.symbol(at: resultName.positionAfterSkippingLeadingTrivia.utf8Offset)
   let resultType = try verificationType(resultSymbol.type, generics: scope, nominals: nominals)
   return FunctionSignature(raw: nil, rawProperty: raw, id: property.usr, sourceName: raw.name.text,
-    generics: ownerGenerics, equatableGenerics: [], parameters: parameters, resultType: resultType,
+    generics: ownerGenerics, equatableGenerics: ownerEquatableGenerics, parameters: parameters, resultType: resultType,
     ownerTypeID: ownerTypeID, isStatic: isStatic, isMutating: false,
     isComputedProperty: true, receiverID: receiverID, contracts: raw.contracts)
 }

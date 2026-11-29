@@ -191,7 +191,8 @@ final class NominalModels {
         return VerificationConstructor(id: enumCase.id, name: enumCase.name, fields: fields)
       }
     }
-    let model = VerificationDatatype(id: id, name: shape.declaration.name, generics: typeParams, constructors: constructors)
+    let model = VerificationDatatype(id: id, name: shape.declaration.name, generics: typeParams,
+      equatableGenerics: shape.declaration.equatableGenerics, constructors: constructors)
     models[id] = model
     declarations.append(model)
     names[id] = shape.declaration.name
@@ -233,13 +234,16 @@ final class NominalModels {
     }
   }
 
-  func supportsStructuralHashability(_ typeID: String, arguments: [VerificationType] = [], visiting: Set<String> = []) -> Bool {
+  func supportsStructuralHashability(_ typeID: String, arguments: [VerificationType] = [],
+    equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
     if visiting.contains(typeID) { return true }
     guard let shape = try? catalog.shape(for: typeID), shape.hashabilityReason == nil,
       let constructors = try? substitutedConstructors(for: typeID, arguments: arguments) else { return false }
     let nextVisiting = visiting.union([typeID])
     return constructors.allSatisfy { constructor in
-      constructor.fields.allSatisfy { supportsHashability($0.type, nominals: self, visiting: nextVisiting) }
+      constructor.fields.allSatisfy {
+        supportsHashability($0.type, nominals: self, equatableGenerics: equatableGenerics, visiting: nextVisiting)
+      }
     }
   }
 
@@ -272,18 +276,19 @@ func supportsEquality(_ type: VerificationType, nominals: NominalModels? = nil,
 }
 
 func supportsHashability(_ type: VerificationType, nominals: NominalModels? = nil,
-  visiting: Set<String> = []) -> Bool {
+  equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
   switch type {
   case .int, .natural, .bool, .uint8, .text: true
-  case .void, .character, .parameter: false
+  case .void, .character: false
+  case .parameter(let name): equatableGenerics.contains(name)
   case .sequence(let element), .optional(let element), .set(let element):
-    supportsHashability(element, nominals: nominals, visiting: visiting)
+    supportsHashability(element, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
   case .dictionary(let key, let value):
-    supportsHashability(key, nominals: nominals, visiting: visiting)
-      && supportsHashability(value, nominals: nominals, visiting: visiting)
+    supportsHashability(key, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
+      && supportsHashability(value, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
   case .tuple(let elements):
-    elements.allSatisfy { supportsHashability($0, nominals: nominals, visiting: visiting) }
+    elements.allSatisfy { supportsHashability($0, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting) }
   case .nominal(let id, let args):
-    nominals?.supportsStructuralHashability(id, arguments: args, visiting: visiting) == true
+    nominals?.supportsStructuralHashability(id, arguments: args, equatableGenerics: equatableGenerics, visiting: visiting) == true
   }
 }

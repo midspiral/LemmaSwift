@@ -109,7 +109,13 @@ final class NominalCatalog {
           continue
         }
         extensions[target, default: []].append((ext, session))
-        if ext.genericWhereClause != nil { unsupportedOwners[target] = "conditional extensions are unsupported" }
+        // Empty conditional extensions (e.g. `extension Box: Codable where T: Codable {}`)
+        // declare only synthesized/marker conformances and add no members; `nominalShape`
+        // validates every inherited conformance and `supportsStructuralEquality`/`Hashability`
+        // checks every substituted field type.
+        if ext.genericWhereClause != nil && !ext.memberBlock.members.isEmpty {
+          unsupportedOwners[target] = "conditional extensions with members are unsupported"
+        }
         for member in ext.memberBlock.members {
           try collect(member.decl, session: session, parent: target, genericParent: types[target]?.generic ?? true)
         }

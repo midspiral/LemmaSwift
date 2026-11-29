@@ -31,6 +31,7 @@ struct VerificationDatatype {
   let id: String
   let name: String
   var generics: [String] = []
+  var equatableGenerics: Set<String> = []
   let constructors: [VerificationConstructor]
 }
 
@@ -137,6 +138,9 @@ indirect enum VerificationExpression {
   case project(VerificationExpression, String, VerificationType)
   case collectionClosure(CollectionClosureOp, sequence: VerificationExpression,
     parameter: VerificationParameter, body: VerificationExpression, type: VerificationType)
+  case dictionaryMerge(lhs: VerificationExpression, rhs: VerificationExpression,
+    leftParam: VerificationParameter, rightParam: VerificationParameter,
+    body: VerificationExpression, type: VerificationType)
   case builtin(String, [VerificationExpression], VerificationType)
 
   var type: VerificationType {
@@ -145,7 +149,8 @@ indirect enum VerificationExpression {
       .call(_, _, let type), .index(_, _, let type), .array(_, let type),
       .conditional(_, _, _, let type), .slice(_, _, _, let type), .typedInteger(_, let type),
       .construct(_, _, let type, _), .project(_, _, let type), .builtin(_, _, let type),
-      .matched(_, let type), .collectionClosure(_, _, _, _, let type): type
+      .matched(_, let type), .collectionClosure(_, _, _, _, let type),
+      .dictionaryMerge(_, _, _, _, _, let type): type
     case .integer, .count: .int
     case .optionalMatch(let match): match.present.type
     case .boolean, .quantified: .bool

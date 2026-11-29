@@ -395,6 +395,22 @@ extension DafnyContext {
         let bodyExpr = try scope.expression(body, execution: false)
         return "SeqFirstIndex(\(seqExpr), (\(paramName): \(scope.type(parameter.type))) => \(bodyExpr))"
       }
+    case .dictionaryMerge(let lhs, let rhs, let leftParam, let rightParam, let body, _):
+      var scope = self
+      let a = try scope.expression(lhs, execution: execution)
+      let b = try scope.expression(rhs, execution: execution)
+      let k = scope.fresh("k")
+      let x = scope.fresh("x")
+      let y = scope.fresh("y")
+      scope.substitutions[leftParam.id] = x
+      scope.substitutions[rightParam.id] = y
+      let combined = try scope.expression(body, execution: false)
+      let comp = "(map \(k) | \(k) in (\(a)).Keys + (\(b)).Keys :: if \(k) in (\(a)) && \(k) in (\(b)) then (var \(x) := (\(a))[\(k)]; var \(y) := (\(b))[\(k)]; \(combined)) else if \(k) in (\(a)) then (\(a))[\(k)] else (\(b))[\(k)])"
+      if checked {
+        let m = scope.fresh("m")
+        return "(var \(m) := \(comp); MapKeysUnionBound(\(m), \(a), \(b)); \(m))"
+      }
+      return comp
     case .builtin(let operation, let arguments, let type):
       return try builtin(operation, arguments: arguments.map { try self.expression($0, execution: execution) }, type: type,
         execution: execution)
@@ -480,6 +496,9 @@ private func countUses(_ id: String, in expr: VerificationExpression) -> Int {
     return countUses(id, in: seq) + (lo.map { countUses(id, in: $0) } ?? 0) + (hi.map { countUses(id, in: $0) } ?? 0)
   case .collectionClosure(_, let seq, let param, let body, _):
     return countUses(id, in: seq) + (param.id == id ? 0 : countUses(id, in: body))
+  case .dictionaryMerge(let lhs, let rhs, let lp, let rp, let body, _):
+    return countUses(id, in: lhs) + countUses(id, in: rhs)
+      + ((lp.id == id || rp.id == id) ? 0 : countUses(id, in: body))
   }
 }
 
@@ -753,7 +772,10 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
     if shape.generics.isEmpty {
       dtGenerics = ""
     } else {
-      let params = shape.generics.map { dtContext.names.allocate(.typeParameter($0), preferred: $0) }
+      let params = shape.generics.map { generic in
+        let name = dtContext.names.allocate(.typeParameter(generic), preferred: generic)
+        return shape.equatableGenerics.contains(generic) ? "\(name)(==)" : name
+      }
       dtGenerics = "<\(params.joined(separator: ", "))>"
     }
     let constructors = shape.constructors.map { constructor in
@@ -768,6 +790,14 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
     type SwiftArray<T> = value: seq<T> | |value| <= \(swiftIntMaximum) witness []
     type SwiftSet<T> = value: set<T> | |value| <= \(swiftIntMaximum) witness {}
     type SwiftMap<K, V> = value: map<K, V> | |value| <= \(swiftIntMaximum) witness map[]
+    lemma MapKeysUnionBound<K, V>(m: map<K, V>, a: map<K, V>, b: map<K, V>)
+      requires m.Keys == a.Keys + b.Keys
+      ensures |m| <= |a| + |b|
+    {
+      assert |m| == |m.Keys|;
+      assert |a.Keys + b.Keys| <= |a.Keys| + |b.Keys|;
+      assert |a| == |a.Keys| && |b| == |b.Keys|;
+    }
     ghost predicate InInt64(value: int) { \(swiftIntMinimum) <= value <= \(swiftIntMaximum) }
     function AsInt64(value: int): SwiftInt requires InInt64(value) { value }
     function NegateInt64(value: int): SwiftInt requires InInt64(value) requires InInt64(-value) { -value }

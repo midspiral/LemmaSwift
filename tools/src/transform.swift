@@ -266,6 +266,20 @@ struct DafnyLowering {
       let result = temporary()
       write("var \(result): \(context.type(type)) := \(term);")
       return result
+    case .dictionaryMerge(let lhs, let rhs, let leftParam, let rightParam, let body, let type):
+      let aVar = try expression(lhs)
+      let bVar = try expression(rhs)
+      if context.checked { write("assert |(\(aVar)).Keys + (\(bVar)).Keys| <= \(swiftIntMaximum);") }
+      let aPlaceholder = VerificationExpression.variable("#merge-a", lhs.type)
+      let bPlaceholder = VerificationExpression.variable("#merge-b", rhs.type)
+      var scoped = context
+      scoped.substitutions["#merge-a"] = aVar
+      scoped.substitutions["#merge-b"] = bVar
+      let term = try scoped.expression(.dictionaryMerge(lhs: aPlaceholder, rhs: bPlaceholder,
+        leftParam: leftParam, rightParam: rightParam, body: body, type: type))
+      let result = temporary()
+      write("var \(result): \(context.type(type)) := \(term);")
+      return result
     case .builtin(let operation, let values, let type):
       var arguments: [String] = []
       for value in values { arguments.append(try expression(value)) }

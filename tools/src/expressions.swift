@@ -21,6 +21,7 @@ struct ExpressionTranslator {
   var selfParam: (id: String, ownerTypeID: String, type: VerificationType)? = nil
   var equatableGenerics: Set<String> = []
   var shorthandClosureParam: (id: String, type: VerificationType)? = nil
+  var shorthandClosureParam2: (id: String, type: VerificationType)? = nil
   var permHelperUSR: String? = nil
   var ghostNames: [String: String] = [:]
 
@@ -46,6 +47,7 @@ struct ExpressionTranslator {
     }
     if let construction = try enumConstruction(syntax) { return construction }
     if let call = syntax.as(FunctionCallExprSyntax.self), let closureOp = try collectionClosureExpression(call) { return closureOp }
+    if let call = syntax.as(FunctionCallExprSyntax.self), let mergeOp = try dictionaryMergeExpression(call) { return mergeOp }
     if let match = syntax.as(SwitchExprSyntax.self) {
       guard let type = try? compilerType(syntax) else {
         throw TranslationError("A switch expression requires a contextual result type")
@@ -80,6 +82,9 @@ struct ExpressionTranslator {
     if let name = syntax.as(DeclReferenceExprSyntax.self) {
       if name.baseName.text == "$0", let shorthand = shorthandClosureParam {
         return .variable(shorthand.id, shorthand.type)
+      }
+      if name.baseName.text == "$1", let shorthand2 = shorthandClosureParam2 {
+        return .variable(shorthand2.id, shorthand2.type)
       }
       if name.baseName.text == "self", let selfParam {
         return .variable(selfParam.id, selfParam.type)
@@ -281,7 +286,7 @@ struct ExpressionTranslator {
       subscriptCall.trailingClosure == nil, subscriptCall.additionalTrailingClosures.isEmpty {
       let base = try memberReceiver(subscriptCall.calledExpression)
       if case .dictionary(let keyType, let valType) = base.type {
-        guard supportsHashability(keyType, nominals: nominals) else {
+        guard supportsHashability(keyType, nominals: nominals, equatableGenerics: equatableGenerics) else {
           throw TranslationError("Dictionary lookup requires a Hashable key type")
         }
         let key = try expression(argument.expression, expected: keyType)
@@ -304,7 +309,7 @@ struct ExpressionTranslator {
         return .array(values, type)
       }
       if case .set(let element) = type {
-        guard supportsHashability(element, nominals: nominals) else {
+        guard supportsHashability(element, nominals: nominals, equatableGenerics: equatableGenerics) else {
           throw TranslationError("Set requires a Hashable element type")
         }
         let values = try array.elements.map { try expression($0.expression, expected: element) }
@@ -312,7 +317,7 @@ struct ExpressionTranslator {
       }
     }
     if let dict = syntax.as(DictionaryExprSyntax.self), case .dictionary(let keyType, let valType) = type {
-      guard supportsHashability(keyType, nominals: nominals) else {
+      guard supportsHashability(keyType, nominals: nominals, equatableGenerics: equatableGenerics) else {
         throw TranslationError("Dictionary requires a Hashable key type")
       }
       var pairs: [VerificationExpression] = []
@@ -633,7 +638,7 @@ struct ExpressionTranslator {
       let calleeName = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text
         ?? call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text
       if calleeName == "Set" {
-        guard supportsHashability(element, nominals: nominals) else {
+        guard supportsHashability(element, nominals: nominals, equatableGenerics: equatableGenerics) else {
           throw TranslationError("Set requires a Hashable element type")
         }
         if call.arguments.isEmpty { return .builtin("set.literal", [], type) }
@@ -674,6 +679,88 @@ struct ExpressionTranslator {
       return .builtin("set.contains", [receiver, try expression(arg.expression, expected: element)], .bool)
     }
     return .builtin("set.\(op)", [receiver, try expression(arg.expression, expected: receiver.type)], receiver.type)
+  }
+
+  // Deterministic Swift.Dictionary.merging(_:uniquingKeysWith:) with a pure total combiner.
+  private func dictionaryMergeExpression(_ call: FunctionCallExprSyntax) throws -> VerificationExpression? {
+    guard let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.identifier?.name == "merging",
+      let base = member.base else { return nil }
+    let lhs = try memberReceiver(base)
+    guard case .dictionary(_, let valueType) = lhs.type else { return nil }
+    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift" else {
+      throw TranslationError("merging is not the Swift.Dictionary standard-library operation")
+    }
+    let rhsExpr: ExprSyntax
+    let closure: ClosureExprSyntax
+    let args = Array(call.arguments)
+    if let trailing = call.trailingClosure, call.additionalTrailingClosures.isEmpty,
+      args.count == 1, args[0].label == nil {
+      rhsExpr = args[0].expression
+      closure = trailing
+    } else if call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      args.count == 2, args[0].label == nil, args[1].label?.text == "uniquingKeysWith",
+      let inline = args[1].expression.as(ClosureExprSyntax.self) {
+      rhsExpr = args[0].expression
+      closure = inline
+    } else {
+      throw TranslationError("Dictionary.merging requires one dictionary and one inline combiner closure")
+    }
+    guard closure.statements.count == 1, let item = closure.statements.first,
+      let bodySyntax = item.item.as(ReturnStmtSyntax.self)?.expression
+        ?? item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression else {
+      throw TranslationError("Dictionary.merging requires a single-expression combiner closure")
+    }
+    let rhs = try expression(rhsExpr, expected: lhs.type)
+    let leftID: String
+    let rightID: String
+    var scope = self
+    if let signature = closure.signature {
+      guard signature.capture == nil, signature.attributes.isEmpty, signature.effectSpecifiers == nil else {
+        throw TranslationError("Dictionary.merging closure does not support capture lists or effects")
+      }
+      if let shorthand = signature.parameterClause?.as(ClosureShorthandParameterListSyntax.self),
+        shorthand.count == 2 {
+        let params = Array(shorthand)
+        guard params[0].name.identifier != nil, params[1].name.identifier != nil else {
+          throw TranslationError("Dictionary.merging requires two named parameters")
+        }
+        leftID = try session.symbol(at: params[0].name.positionAfterSkippingLeadingTrivia.utf8Offset).usr
+        rightID = try session.symbol(at: params[1].name.positionAfterSkippingLeadingTrivia.utf8Offset).usr
+        scope.variables[leftID] = valueType
+        scope.variables[rightID] = valueType
+      } else if let clause = signature.parameterClause?.as(ClosureParameterClauseSyntax.self),
+        clause.parameters.count == 2 {
+        let params = Array(clause.parameters)
+        let t0 = params[0].secondName ?? params[0].firstName
+        let t1 = params[1].secondName ?? params[1].firstName
+        guard t0.identifier != nil, t1.identifier != nil else {
+          throw TranslationError("Dictionary.merging requires two named parameters")
+        }
+        leftID = try session.symbol(at: t0.positionAfterSkippingLeadingTrivia.utf8Offset).usr
+        rightID = try session.symbol(at: t1.positionAfterSkippingLeadingTrivia.utf8Offset).usr
+        scope.variables[leftID] = valueType
+        scope.variables[rightID] = valueType
+      } else {
+        throw TranslationError("Dictionary.merging requires two parameters or $0/$1")
+      }
+    } else {
+      let off = closure.positionAfterSkippingLeadingTrivia.utf8Offset
+      leftID = "#merge-lhs:\(off)"
+      rightID = "#merge-rhs:\(off)"
+      scope.shorthandClosureParam = (leftID, valueType)
+      scope.shorthandClosureParam2 = (rightID, valueType)
+    }
+    scope.inSpecification = true
+    let bodyExpr = try scope.expression(bodySyntax, expected: valueType)
+    try requireTotalClosureBody(bodyExpr)
+    return .dictionaryMerge(
+      lhs: lhs, rhs: rhs,
+      leftParam: VerificationParameter(id: leftID, type: valueType),
+      rightParam: VerificationParameter(id: rightID, type: valueType),
+      body: bodyExpr, type: lhs.type
+    )
   }
 
   // General compositional lowering for total single-expression collection closures:
@@ -789,6 +876,8 @@ struct ExpressionTranslator {
       for a in args { try requireTotalClosureBody(a) }
     case .collectionClosure(_, let seq, _, let body, _):
       try requireTotalClosureBody(seq); try requireTotalClosureBody(body)
+    case .dictionaryMerge(let lhs, let rhs, _, _, let body, _):
+      try requireTotalClosureBody(lhs); try requireTotalClosureBody(rhs); try requireTotalClosureBody(body)
     case .quantified(_, _, let body):
       try requireTotalClosureBody(body)
     case .index, .slice:

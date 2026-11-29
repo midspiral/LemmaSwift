@@ -157,3 +157,35 @@ func filterPositiveLookup(_ ids: [Int], _ table: [Int: Int]) -> [Int] {
 func pureMapIncrement(_ xs: [Int]) -> [Int] {
   xs.map { $0 + 1 }
 }
+
+struct TaggedBag<K: Hashable>: Equatable {
+  let entries: [K: Int]
+  let keys: Set<K>
+
+  //@ verify
+  //@ pure
+  static var empty: TaggedBag<K> {
+    TaggedBag(entries: [:], keys: [])
+  }
+
+  //@ verify
+  //@ pure
+  //@ requires entries.count + other.entries.count <= 1000000
+  //@ requires keys.count + other.keys.count <= 1000000
+  func merge(with other: TaggedBag<K>) -> TaggedBag<K> {
+    TaggedBag(
+      entries: entries.merging(other.entries) { a, b in a >= b ? a : b },
+      keys: keys.union(other.keys)
+    )
+  }
+}
+
+extension TaggedBag: Codable where K: Codable {}
+
+//@ verify
+//@ pure
+//@ requires a.count + b.count <= 1000000
+//@ ensures \result.keys.contains(k) <==> (a.keys.contains(k) || b.keys.contains(k))
+func mergeMaxCounts(_ a: [Int: Int], _ b: [Int: Int], _ k: Int) -> [Int: Int] {
+  a.merging(b) { $0 >= $1 ? $0 : $1 }
+}
