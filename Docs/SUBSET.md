@@ -103,17 +103,17 @@ are rejected.
 | --- | --- |
 | Integer and Boolean literals; parameter/local references | Integer separators and signed `Int.min` literal spelling are supported. |
 | `+ - * / %`, unary `-`, integer comparisons | Standard-library integer operations; see the integer model below. |
-| `&&`, `||`, `!`, `condition ? a : b`, `if` / `switch` expressions | Short-circuit evaluation is preserved. |
+| `&&`, `||`, `!`, `condition ? a : b`, `if` / `if let` / `switch` expressions | Short-circuit evaluation is preserved. |
 | `==` / `!=` | `Int`, `Bool`, `String`, `Equatable`-constrained generics, synthesized-`Equatable` structs/enums, tuples, arrays, sets, dictionaries, and optionals. Custom `==` is rejected. |
 | Calls | Compiler-bound free functions, instance/`static`/`mutating` methods, and verified computed properties. |
 | `Array` operations | Literals, `.count`, `.isEmpty`, `.first`, `.last`, subscripts, `+`, `append`, `insert(_:at:)`, `remove(at:)`, `Array(a.dropFirst(...))`, `Array(a.prefix(...))`, `Array(a.suffix(...))`, `Array(a[lo..<hi])`, `.contains(x)`. |
 | Pure array closures | `map`, `filter`, `allSatisfy`, `contains(where:)`, `first(where:)`, `firstIndex(where:)` with inline total closures (see below). |
 | `Set<T>` operations | Literals, `Set()`, `Set(arr)`, `Set(dict.keys)`, `.count`, `.isEmpty`, `.contains`, `.union`, `.intersection`, `.subtracting`, `.insert`, `.remove`. |
 | `Dictionary<K, V>` operations | `[:]`, `[k: v]`, `d[k]`, `d[k] = v`, `d[k] = nil`, `.removeValue(forKey:)`, `.count`, `.isEmpty`, `.keys.contains(k)`. |
-| `String` (`asciiNoCR`) | Non-interpolated ASCII/no-CR literals, `==`, `!=`, `.count`, `.isEmpty`, `+`, `.hasPrefix`, `.hasSuffix`. |
+| `String` (`opaque` / `asciiNoCR`) | Under `opaque`: any Unicode literal, `==`, `!=`, `.isEmpty`, `Set`/`Dictionary`/array membership. Under `asciiNoCR`: adds `.count`, `+`, `.hasPrefix`, `.hasSuffix`. |
 | Tuples | `(a, b, ...)` construction and `.0`, `.1`, ... projection. |
 | `Optional` operations | `nil`, `.none`, `.some(v)`, `Optional(v)`, implicit wrapping, `if let`/`guard let`/`while let`, `!`, `?.`/`?[]`, `??`, optional `switch`. |
-| Bindings & mutation | `let`/`var`, reassignment, compound assignment (`+=`, `-=`, `*=`), local struct/array path updates. |
+| Bindings & mutation | `let`/`var` (including definite-init uninitialized locals), reassignment, compound assignment (`+=`, `-=`, `*=`), local struct/array path updates. |
 | Control flow | `if`/`else if`/`else`, `guard`, `switch`, `while`, `for i in lo..<hi`, `for i in lo...hi`, `for x in xs`, unlabelled `break`/`continue`, `return` / implicit return. |
 
 `repeat`, labelled loop control, `defer`, throwing, bitwise/shift operators,
@@ -197,6 +197,10 @@ Configured workspaces (`lemmaswift.toml`) support:
 - Additions-only `ProofMerge` anchored by declaration signature so authored
   proofs (including companion `*_ensures` lemmas and `*_pure` slots) survive
   regeneration while preventing generated obligations from being weakened.
+  (`//@ pure` postconditions are emitted on companion `lemma <name>_ensures`
+  rather than on `function <name>` so postconditions that require induction or
+  case splits can be proved in `.dfy`; callers can invoke `<name>_ensures` or
+  add `ensures` in `.dfy` when needed.)
 - Source-located frontend diagnostics (`file:line:column`) and Dafny failure
   mapping back to `proofRoot` and enclosing Swift declarations.
 
@@ -206,6 +210,6 @@ The verification gate is [tools/check.sh](../tools/check.sh), covering compiler
 bindings, positive/negative verification fixtures (including
 [value-core.swift](../tools/fixtures/value-core.swift)), naming, annotations,
 workspace planning/merge/freshness, compiler contexts, root proofs, nominals,
-structs, enums, optionals, `contains`, `allSatisfy`, and `asciiNoCR` text.
+structs, enums, optionals, `contains`, `allSatisfy`, and `asciiNoCR`/`opaque` text.
 Validated on 64-bit macOS with Apple Swift 6.4.2, SwiftSyntax 603.0.2, and
 Dafny 4.11.0.
