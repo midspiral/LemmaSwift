@@ -69,8 +69,10 @@ for the selected code and its contracts, subject to the modeled semantics and an
 assumptions or handwritten proof additions.
 
 Mathematical integers do not establish Swift overflow safety. Configured `swiftChecked` modules
-add 64-bit `Int` obligations. The current frontend supports `asciiNoCR` text only. Unsupported
-constructs stop translation before a proof can be claimed.
+add 64-bit `Int` obligations. The current frontend supports `asciiNoCR` (default) and `opaque`
+(full canonical Unicode without length/concatenation premises) text profiles, plus standalone
+authored `proofFiles` alongside generated `.dfy` units. Unsupported constructs stop translation
+before a proof can be claimed.
 
 A failure can mean a false contract, an unmet call precondition, a possible modeled trap, an
 insufficient proof, a merge conflict, or unsupported Swift. The [diagnostics guide](/diagnostics/)

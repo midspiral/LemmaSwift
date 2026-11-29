@@ -30,10 +30,10 @@ tests.
 | Source directory | Examples |
 | --- | --- |
 | `Sources/LemmaSwiftExamples` | Arithmetic, array traversal, and append cases paired with LemmaScript |
-| `Sources/LemmaSwiftTextExamples` | UTF-8 byte budgets; selects unsupported `utf8Bytes` |
-| `Sources/LemmaSwiftNFCExamples` | Canonical text and raw enums; selects unsupported `unicodeNFC` |
-| `Sources/LemmaSwiftGraphemeExamples` | Display budgets and initials; selects unsupported `grapheme` |
-| `Sources/LemmaSwiftKeyExamples` | Struct-keyed dictionaries, which are unsupported |
+| `Sources/LemmaSwiftTextExamples` | UTF-8 byte budgets; selects unmigrated `utf8Bytes` |
+| `Sources/LemmaSwiftNFCExamples` | Canonical text and raw enums; selects unmigrated `unicodeNFC` (see `textProfile = "opaque"` for canonical NFC equality) |
+| `Sources/LemmaSwiftGraphemeExamples` | Display budgets and initials; selects unmigrated `grapheme` |
+| `Sources/LemmaSwiftKeyExamples` | Struct-keyed dictionaries (`[Sku: Int]`), supported by the Value-Semantics Core |
 
 The configuration selects `mathematical` integers. Proofs in this model do not
 establish Swift overflow safety; use `swiftChecked` for that obligation.

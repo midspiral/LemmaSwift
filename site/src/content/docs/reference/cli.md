@@ -96,7 +96,8 @@ Unknown and duplicate keys are errors.
 |---|---|
 | `name`, `sourceRoot`, `proofRoot` | Required module name, Swift source directory, and proof output directory. |
 | `integerModel` | `mathematical` (default) or `swiftChecked` for 64-bit `Int` obligations. |
-| `textProfile` | Use `asciiNoCR` (default). Other recognized profile names are rejected by current Swift translation. |
+| `textProfile` | `asciiNoCR` (default) or `opaque` (canonical Unicode equality/membership with zero caller premise). Other profile names are rejected fail-closed. |
+| `proofFiles` | Optional array of relative `.dfy` files inside `proofRoot` for standalone authored lemmas/theorems included in `dfyconfig.toml`, `check`, and `freshness`. |
 | `sources` | Optional nonempty array of files or subdirectories within `sourceRoot` whose annotations are selected. Defaults to all Swift sources under the root. |
 | `compilationSources` | Optional source selection providing compiler context; must include every verification source. Defaults to `sources`, or the whole root when both are absent. |
 | `compilerArguments` | Optional array of supported Swift compiler arguments for the module's real build context. |

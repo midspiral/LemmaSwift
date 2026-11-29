@@ -52,20 +52,28 @@ reported by `swift build --package-path tools --show-bin-path` to your `PATH`.
 
 ## What is supported?
 
-- Selected free functions, including unconstrained generic parameters and calls
-  to selected free functions.
-- `Int`, `Bool`, restricted `String`, arrays, optionals, local stored structs,
-  and enum associated values, including supported recursive value types.
-- Arithmetic, branches, `while` loops, local mutation, and selected array
-  operations. A small `contains(where:)` predicate subset is supported; this is
-  not general closure or higher-order-function support.
+- Selected free functions, `struct`/`enum` instance, `static`, and `mutating`
+  methods, verified computed properties (`//@ verify` on getters), and
+  `//@ extern` trusted boundaries.
+- `Int`, `Bool`, `String` (`opaque` canonical Unicode or `asciiNoCR`),
+  arrays (`[T]`), `Set<T>`, `Dictionary<K, V>`, tuples, optionals (`T?`),
+  local stored `struct`s, and `enum`s (fieldless, associated-value, raw-value
+  `Int`/`String`, generic, and recursive `indirect` value types).
+- Unconstrained and `Equatable`/`Hashable`-constrained generics, synthesized
+  structural `==`/`!=`, and empty conditional conformance extensions
+  (`extension Box: Codable where T: Codable {}`).
+- Arithmetic, short-circuit logic, `if`/`if let`/`switch` expressions, `while`
+  and `for` loops, definite-init locals, tuple destructuring `let (a, b) = ...`,
+  local value-path mutation, and pure inline collection closures (`map`,
+  `filter`, `allSatisfy`, `contains(where:)`, `first(where:)`,
+  `firstIndex(where:)`, and `Dictionary.merging(_:uniquingKeysWith:)`).
 - Preconditions, postconditions, assertions, invariants, termination measures,
-  quantifiers, and selected `//@ pure` functions callable from contracts.
+  ghost variables, quantifiers (`forall`/`exists`), `perm`, `//@ pure`
+  functions/methods callable from contracts, and standalone `proofFiles`.
 
-`Set`/`Dictionary`, raw enums, generic constraints, general method dispatch,
-`for` loops, and general closures are not accepted by the current frontend.
-The [subset reference](Docs/SUBSET.md) gives the limits of each supported feature
-and links to its regression tests.
+See the [verified subset](Docs/SUBSET.md) for exact limits and explicit
+refusals, and [proof patterns](Docs/PROOF_PATTERNS.md) for practical
+verification recipes.
 
 ### What a proof means
 
@@ -79,10 +87,14 @@ mathematical in both. A successful check proves the translated contracts and
 safety obligations for inputs satisfying the preconditions and model domains.
 `//@ assume` adds a trusted premise; it is not proved. `gen` alone is not a proof.
 
-The only frontend text profile is `asciiNoCR`: strings must contain ASCII
-without carriage return. This is a proof-domain restriction, not a runtime check
-inserted into Swift. Supported string operations include literals, equality,
-and `[String].contains`; other text profiles and `Character` remain unsupported.
+Two frontend text profiles are supported:
+- `textProfile = "opaque"` ([design doc](Docs/DESIGN_OPAQUE.md)): models any
+  valid Swift Unicode `String` by its canonical NFC scalar sequence with zero
+  caller premise and zero axioms (admits `==`, `!=`, `.isEmpty`, `Set`/`Dictionary`/array
+  membership; rejects `.count`, `+`, `.hasPrefix`, `.hasSuffix`).
+- `textProfile = "asciiNoCR"` (default): models ASCII strings without `\r` with
+  additive `.count`, `+`, `.hasPrefix`, and `.hasSuffix` (requires callers to
+  uphold the ASCII/no-CR premise at the boundary).
 
 ## Commands
 
@@ -138,6 +150,8 @@ and collections; use the fixture above for a first proof.
 
 - [Tools guide](tools/README.md): implementation, compilation context, and tests.
 - [Verified subset](Docs/SUBSET.md): current source-to-proof support.
+- [Proof patterns](Docs/PROOF_PATTERNS.md): practical Dafny proof & `swiftChecked` recipes.
+- [Opaque Unicode text](Docs/DESIGN_OPAQUE.md): canonical-NFC text profile design.
 - [Annotations](Docs/ANNOTATIONS.md): contract syntax and placement.
 - [Semantic translation](Docs/SEMANTIC_TRANSLATION.md): how Swift operations become Dafny obligations.
 - [Codebase map](Docs/CODEBASE_MAP.md): source files and translation flow.

@@ -38,6 +38,7 @@ predicate Perm<T(==)>(a: seq<T>, b: seq<T>)
 function SeqFilter<T>(s: seq<T>, p: T -> bool): seq<T>
   ensures |SeqFilter(s, p)| <= |s|
   ensures forall x {:nowarn} :: x in SeqFilter(s, p) ==> x in s && p(x)
+  ensures forall x {:nowarn} :: x in s && p(x) ==> x in SeqFilter(s, p)
   decreases |s|
 {
   if |s| == 0 then []
