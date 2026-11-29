@@ -10,6 +10,7 @@ struct ModuleConfiguration: Codable, Equatable {
   let compilationSources: [String]?
   let compilerArguments: [String]?
   let dependencies: [String]?
+  let proofFiles: [String]?
 }
 
 struct WorkspaceConfiguration {
@@ -87,7 +88,7 @@ func parseWorkspaceConfiguration(_ source: String) throws -> [ModuleConfiguratio
   var tables: [[String: String]] = []
   var version: Int?
   let allowed = Set(["name", "sourceRoot", "proofRoot", "integerModel", "textProfile", "sources",
-    "compilationSources", "compilerArguments", "dependencies"])
+    "compilationSources", "compilerArguments", "dependencies", "proofFiles"])
   for (index, original) in source.components(separatedBy: .newlines).enumerated() {
     let line = configurationLine(original).trimmingCharacters(in: .whitespaces)
     if line.isEmpty { continue }
@@ -130,8 +131,8 @@ func parseWorkspaceConfiguration(_ source: String) throws -> [ModuleConfiguratio
     guard ["mathematical", "swiftChecked"].contains(integer) else {
       throw TranslationError("Unsupported integerModel '\(integer)'")
     }
-    guard ["asciiNoCR", "utf8Bytes", "unicodeNFC", "grapheme"].contains(text) else {
-      throw TranslationError("Unsupported textProfile '\(text)'")
+    guard text == "asciiNoCR" else {
+      throw TranslationError("Unsupported textProfile '\(text)' (supported: asciiNoCR)")
     }
     func strings(_ key: String, insideSourceRoot: Bool = false) throws -> [String]? {
       guard let raw = table[key] else { return nil }
@@ -146,7 +147,8 @@ func parseWorkspaceConfiguration(_ source: String) throws -> [ModuleConfiguratio
     return ModuleConfiguration(name: name, sourceRoot: try string("sourceRoot"), proofRoot: try string("proofRoot"),
       integerModel: integer, textProfile: text, sources: try strings("sources", insideSourceRoot: true),
       compilationSources: try strings("compilationSources", insideSourceRoot: true),
-      compilerArguments: try strings("compilerArguments"), dependencies: try strings("dependencies"))
+      compilerArguments: try strings("compilerArguments"), dependencies: try strings("dependencies"),
+      proofFiles: try strings("proofFiles", insideSourceRoot: true))
   }
   guard Set(modules.map(\.name)).count == modules.count else {
     throw TranslationError("Module names must be unique")

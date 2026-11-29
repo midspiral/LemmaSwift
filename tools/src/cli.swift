@@ -113,7 +113,7 @@ func runTranslation(command: String, arguments: [String]) throws {
   }
   let source = try String(contentsOf: sourceURL, encoding: .utf8)
   if command == "extract" {
-    let module = try extractModule(source: source)
+    let module = try extractModule(source: source, file: file)
     let declarations = module.functions.map { function -> [String: Any] in
       ["name": function.syntax.name.text, "syntax": function.syntax.trimmedDescription,
        "contracts": function.contracts.map { ["kind": $0.kind, "expression": $0.text] }]
@@ -123,7 +123,7 @@ func runTranslation(command: String, arguments: [String]) throws {
     print("")
     return
   }
-  let translated = try translateSource(source, moduleName: "LemmaSwiftInput")
+  let translated = try translateSource(source, moduleName: "LemmaSwiftInput", file: file)
   var options = DafnyOptions()
   options.datatypes = translated.datatypes
   options.names = translated.names

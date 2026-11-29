@@ -388,7 +388,9 @@ final class CompilerSession {
       let name = response["key.name"] as? String,
       let displayType = response["key.typename"] as? String,
       let kind = response["key.kind"] as? String else {
-      throw SwiftCompilerError("SourceKit has no complete symbol at UTF-8 offset \(offset)")
+      let end = min(snapshot.count, offset + 24)
+      let snippet = String(decoding: snapshot[offset..<end], as: UTF8.self).replacingOccurrences(of: "\n", with: "\\n")
+      throw SwiftCompilerError("SourceKit has no complete symbol at UTF-8 offset \(offset) near '\(snippet)'")
     }
     let declarationOffset = response["key.offset"] as? Int
     // Cursor display types erase qualification: both generic <Int> and Swift.Int

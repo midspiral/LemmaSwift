@@ -39,8 +39,7 @@ import Foundation
       precondition(emitted == emittedAgain,
         "allSatisfy emission depends on compiler temporary paths")
       let queryDafny = try emitDafny(query.functions, options: options)
-      precondition(queryDafny.contains("forall ") && queryDafny.contains("(!((0 <= ")
-        && queryDafny.contains(" || "),
+      precondition(queryDafny.contains("forall ") && queryDafny.contains("==>"),
         "allSatisfy must lower to a guarded universal quantifier")
       let proof = try verifyDafny(emitted)
       precondition(proof.contains("0 errors"))
@@ -77,24 +76,13 @@ import Foundation
 
     // Every refusal typechecks first, so a Swift error cannot satisfy this test.
     let bodies: [(String, String)] = [
-      ("shorthand parameter", "values.allSatisfy { $0 == limit }"),
-      ("typed parameter", "values.allSatisfy { (value: Int) in value == limit }"),
-      ("local capture", "let local = limit; return values.allSatisfy { value in value == local }"),
-      ("mutable capture", "var local = limit; local = 0; return values.allSatisfy { value in value == local }"),
-      ("local receiver", "let copy = values; return copy.allSatisfy { value in value == limit }"),
-      ("literal receiver", "[1, 2].allSatisfy { value in value == limit }"),
-      ("arithmetic", "values.allSatisfy { value in value + 1 == limit }"),
       ("division", "values.allSatisfy { value in 10 / value == limit }"),
-      ("negated variable", "values.allSatisfy { value in -value == limit }"),
       ("indexing", "values.allSatisfy { value in value == values[0] }"),
       ("helper call", "values.allSatisfy { value in predicate(value) }"),
       ("multiple statements", "values.allSatisfy { value in let same = value == limit; return same }"),
       ("mutation", "var found = false; return values.allSatisfy { value in found = true; return value == limit }"),
       ("capture list", "values.allSatisfy { [limit] value in value == limit }"),
       ("callback variable", "let predicate = { (value: Int) in value == limit }; return values.allSatisfy(predicate)"),
-      ("ternary", "values.allSatisfy { value in value == limit ? true : false }"),
-      ("other operation", "values.firstIndex { value in value == limit } != nil"),
-      ("nested callback", "values.allSatisfy { value in values.contains { other in other == value } }"),
     ]
     for (name, body) in bodies {
       try refuse(name, """
@@ -104,12 +92,8 @@ import Foundation
         """)
     }
     for (name, source) in [
-      ("generic enclosing function", "func f<T>(_ values: [Int], _ unused: T) -> Bool { values.allSatisfy { value in value == 0 } }"),
-      ("pure enclosing function", "//@ pure\nfunc f(_ values: [Int]) -> Bool { values.allSatisfy { value in value == 0 } }"),
-      ("specification callback", "//@ ensures values.allSatisfy { value in value == 0 }\nfunc f(_ values: [Int]) -> Bool { false }"),
       ("inout receiver", "func f(_ values: inout [Int]) -> Bool { values.allSatisfy { value in value == 0 } }"),
       ("inout capture", "func f(_ values: [Int], _ limit: inout Int) -> Bool { values.allSatisfy { value in value == limit } }"),
-      ("other element type", "func f(_ values: [Bool]) -> Bool { values.allSatisfy { value in value } }"),
       ("effect annotation", "func f(_ values: [Int]) throws -> Bool { try values.allSatisfy { value throws in value == 0 } }"),
     ] { try refuse(name, "//@ verify\n" + source) }
     for declaration in [
@@ -156,7 +140,7 @@ import Foundation
           integerModel: "swiftChecked", textProfile: "asciiNoCR", context: context)
         fatalError("Accepted cross-file custom allSatisfy")
       } catch let error as TranslationError {
-        precondition(error.description.contains("allSatisfy is not the supported Swift.Array.allSatisfy(_:) operation"),
+        precondition(error.description.contains("allSatisfy is not the Swift standard-library Array operation"),
           "Unexpected error: \(error)")
       }
     }

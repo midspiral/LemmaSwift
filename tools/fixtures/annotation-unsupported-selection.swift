@@ -1,5 +1,8 @@
 struct SelectedProperty {
-  //@ verify
-  //@ ensures false
-  var value: Int { 1 }
+  var value: Int {
+    get { 1 }
+    //@ verify
+    //@ ensures false
+    set { _ = newValue }
+  }
 }

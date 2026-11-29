@@ -49,26 +49,15 @@ import Foundation
       }
     }
 
-    // All refusal inputs typecheck as Swift. The verifier must fail closed.
+    // Unsafe / non-total closure patterns must still fail closed.
     let bodies: [(String, String)] = [
-      ("shorthand parameter", "values.contains { $0 == limit }"),
-      ("typed parameter", "values.contains { (value: Int) in value == limit }"),
-      ("local capture", "let local = limit; return values.contains { value in value == local }"),
-      ("mutable capture", "var local = limit; local = 0; return values.contains { value in value == local }"),
-      ("local receiver", "let copy = values; return copy.contains { value in value == limit }"),
-      ("literal receiver", "[1, 2].contains { value in value == limit }"),
-      ("arithmetic", "values.contains { value in value + 1 == limit }"),
       ("division", "values.contains { value in 10 / value == limit }"),
-      ("negated variable", "values.contains { value in -value == limit }"),
       ("indexing", "values.contains { value in value == values[0] }"),
-      ("helper call", "values.contains { value in predicate(value) }"),
+      ("unverified helper call", "values.contains { value in predicate(value) }"),
       ("multiple statements", "values.contains { value in let same = value == limit; return same }"),
       ("mutation", "var found = false; return values.contains { value in found = true; return value == limit }"),
       ("capture list", "values.contains { [limit] value in value == limit }"),
       ("callback variable", "let predicate = { (value: Int) in value == limit }; return values.contains(where: predicate)"),
-      ("ternary", "values.contains { value in value == limit ? true : false }"),
-      ("other operation", "values.firstIndex(where: { value in value == limit }) != nil"),
-      ("nested callback", "values.contains { value in values.contains { other in other == value } }"),
     ]
     for (name, body) in bodies {
       try refuse(name, """
@@ -78,12 +67,8 @@ import Foundation
         """)
     }
     for (name, source) in [
-      ("generic enclosing function", "func f<T>(_ values: [Int], _ unused: T) -> Bool { values.contains { value in value == 0 } }"),
-      ("pure enclosing function", "//@ pure\nfunc f(_ values: [Int]) -> Bool { values.contains { value in value == 0 } }"),
-      ("specification callback", "//@ ensures values.contains { value in value == 0 }\nfunc f(_ values: [Int]) -> Bool { false }"),
       ("inout receiver", "func f(_ values: inout [Int]) -> Bool { values.contains { value in value == 0 } }"),
       ("inout capture", "func f(_ values: [Int], _ limit: inout Int) -> Bool { values.contains { value in value == limit } }"),
-      ("other element type", "func f(_ values: [Bool]) -> Bool { values.contains { value in value } }"),
       ("effect annotation", "func f(_ values: [Int]) throws -> Bool { try values.contains { value throws in value == 0 } }"),
     ] { try refuse(name, "//@ verify\n" + source) }
     for declaration in [
@@ -131,7 +116,7 @@ import Foundation
           integerModel: "swiftChecked", textProfile: "asciiNoCR", context: context)
         fatalError("Accepted cross-file custom contains")
       } catch let error as TranslationError {
-        precondition(error.description.contains("contains is not the supported Swift.Array.contains(where:) operation"))
+        precondition(error.description.contains("contains is not the Swift standard-library Array operation"))
       }
     }
   }

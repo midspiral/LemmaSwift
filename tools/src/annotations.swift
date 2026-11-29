@@ -19,29 +19,32 @@ final class SourceAnnotations {
   let all: [SourceAnnotation]
   var declarations: [Int: [SourceAnnotation]] = [:]
   var statements: [Int: [SourceAnnotation]] = [:]
+  var blockTrailing: [Int: [SourceAnnotation]] = [:]
   var loops: [Int: [SourceAnnotation]] = [:]
   var consumed = Set<Int>()
   private let byOffset: [Int: SourceAnnotation]
 
-  init(source: String, tree: SourceFileSyntax) throws {
+  init(source: String, tree: SourceFileSyntax, file: String = "<input>") throws {
     var annotations: [SourceAnnotation] = []
     for token in tree.tokens(viewMode: .sourceAccurate) {
-      annotations += try Self.read(token.leadingTrivia, at: token.position)
-      annotations += try Self.read(token.trailingTrivia, at: token.endPositionBeforeTrailingTrivia)
+      annotations += try Self.read(token.leadingTrivia, at: token.position, tree: tree, file: file)
+      annotations += try Self.read(token.trailingTrivia, at: token.endPositionBeforeTrailingTrivia, tree: tree, file: file)
     }
     all = annotations.sorted { $0.offset < $1.offset }
     byOffset = Dictionary(uniqueKeysWithValues: all.map { ($0.offset, $0) })
     for annotation in all {
       let line = source.utf8.prefix(annotation.offset).reversed().prefix { $0 != 10 && $0 != 13 }
       guard line.allSatisfy({ $0 == 32 || $0 == 9 }) else {
-        throw TranslationError("specifications must appear on their own lines")
+        throw TranslationError("specifications must appear on their own lines",
+          span: sourceSpan(at: annotation.offset, in: tree, file: file))
       }
     }
-    let scanner = AnnotationScanner(annotations: self)
+    let scanner = AnnotationScanner(annotations: self, file: file)
     scanner.walk(tree)
     if let error = scanner.error { throw error }
     if let orphan = all.first(where: { !consumed.contains($0.offset) }) {
-      throw TranslationError("orphan specification: //@ \(orphan.kind) is not directly attached to a declaration, loop, or statement")
+      throw TranslationError("orphan specification: //@ \(orphan.kind) is not directly attached to a declaration, loop, or statement",
+        span: sourceSpan(at: orphan.offset, in: tree, file: file))
     }
   }
 
@@ -50,6 +53,9 @@ final class SourceAnnotations {
   }
   func statement(_ syntax: some SyntaxProtocol) -> [SourceAnnotation] {
     statements[syntax.positionAfterSkippingLeadingTrivia.utf8Offset] ?? []
+  }
+  func trailing(_ block: CodeBlockSyntax) -> [SourceAnnotation] {
+    blockTrailing[block.rightBrace.positionAfterSkippingLeadingTrivia.utf8Offset] ?? []
   }
   func loop(_ syntax: some SyntaxProtocol) -> [SourceAnnotation] {
     loops[syntax.positionAfterSkippingLeadingTrivia.utf8Offset] ?? []
@@ -103,27 +109,30 @@ final class SourceAnnotations {
     }
   }
 
-  private static func read(_ trivia: Trivia, at start: AbsolutePosition) throws -> [SourceAnnotation] {
+  private static func read(_ trivia: Trivia, at start: AbsolutePosition,
+    tree: SourceFileSyntax, file: String) throws -> [SourceAnnotation] {
     var offset = start.utf8Offset
     var result: [SourceAnnotation] = []
     for piece in trivia {
+      let pieceOffset = offset
       defer { offset += piece.sourceLength.utf8Length }
       guard case .lineComment(let comment) = piece, comment.hasPrefix("//@") else { continue }
+      let span = sourceSpan(at: pieceOffset, in: tree, file: file)
       let words = comment.dropFirst(3).split(maxSplits: 1, whereSeparator: \.isWhitespace)
       let kind = words.first.map(String.init) ?? ""
       let text = words.dropFirst().first.map(String.init)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       let markers: Set<String> = ["verify", "pure", "extern"]
-      let clauses: Set<String> = ["contract", "requires", "ensures", "decreases", "type", "invariant", "assert", "assume"]
+      let clauses: Set<String> = ["contract", "requires", "ensures", "decreases", "type", "invariant", "assert", "assume", "ghost"]
       guard markers.contains(kind) || clauses.contains(kind) else {
-        throw TranslationError("unsupported specification directive: //@ \(kind)")
+        throw TranslationError("unsupported specification directive: //@ \(kind)", span: span)
       }
       guard markers.contains(kind) ? text.isEmpty : !text.isEmpty else {
-        throw TranslationError("//@ \(kind) \(markers.contains(kind) ? "does not accept arguments" : "needs an argument")")
+        throw TranslationError("//@ \(kind) \(markers.contains(kind) ? "does not accept arguments" : "needs an argument")", span: span)
       }
-      let annotation = SourceAnnotation(offset: offset, kind: kind, text: text)
+      let annotation = SourceAnnotation(offset: pieceOffset, kind: kind, text: text)
       if kind == "type" {
         guard let refinement = annotation.refinement, ["int", "nat"].contains(refinement.type) else {
-          throw TranslationError("//@ type requires a binding name followed by int or nat")
+          throw TranslationError("//@ type requires a binding name followed by int or nat", span: span)
         }
       }
       result.append(annotation)
@@ -134,11 +143,13 @@ final class SourceAnnotations {
 
 final class AnnotationScanner: SyntaxVisitor {
   let annotations: SourceAnnotations
+  let file: String
   var error: Error?
   let declarationKinds: Set<String> = ["contract", "verify", "pure", "extern", "requires", "ensures", "decreases", "type"]
 
-  init(annotations: SourceAnnotations) {
+  init(annotations: SourceAnnotations, file: String = "<input>") {
     self.annotations = annotations
+    self.file = file
     super.init(viewMode: .sourceAccurate)
   }
 
@@ -151,13 +162,18 @@ final class AnnotationScanner: SyntaxVisitor {
       if combined.contains(where: { $0.kind == "verify" }), node.body == nil {
         throw TranslationError("verified declarations require an implementation body")
       }
-      if combined.contains(where: { $0.kind == "extern" }) {
-        guard !prefix.contains(where: { $0.kind == "extern" }), node.body == nil,
-          node.parent?.parent?.parent?.parent?.is(ProtocolDeclSyntax.self) == true else {
-          throw TranslationError("extern is valid only above a bodyless protocol requirement")
-        }
+      if combined.contains(where: { $0.kind == "extern" }), prefix.contains(where: { $0.kind == "extern" }) {
+        throw TranslationError("extern must be placed above the function declaration")
       }
       annotations.declarations[node.positionAfterSkippingLeadingTrivia.utf8Offset] = combined
+    }
+    return .visitChildren
+  }
+
+  override func visit(_ node: CodeBlockSyntax) -> SyntaxVisitorContinueKind {
+    let trailing = annotations.take(annotations.attached(to: node.rightBrace), kinds: ["assert", "assume", "ghost"])
+    if !trailing.isEmpty {
+      annotations.blockTrailing[node.rightBrace.positionAfterSkippingLeadingTrivia.utf8Offset] = trailing
     }
     return .visitChildren
   }
@@ -166,7 +182,7 @@ final class AnnotationScanner: SyntaxVisitor {
     guard node.parent?.parent?.is(CodeBlockSyntax.self) == true
       || node.parent?.parent?.is(AccessorBlockSyntax.self) == true
       || node.parent?.parent?.is(SwitchCaseSyntax.self) == true else { return .visitChildren }
-    let clauses = annotations.take(annotations.attached(to: node.firstToken(viewMode: .sourceAccurate)), kinds: ["assert", "assume"])
+    let clauses = annotations.take(annotations.attached(to: node.firstToken(viewMode: .sourceAccurate)), kinds: ["assert", "assume", "ghost"])
     annotations.statements[node.positionAfterSkippingLeadingTrivia.utf8Offset] = clauses
     return .visitChildren
   }

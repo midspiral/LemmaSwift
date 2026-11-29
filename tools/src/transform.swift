@@ -27,12 +27,37 @@ struct DafnyLowering {
       case .assign(let id, let value):
         let lowered = try expression(value)
         write("\(context.variable(id)) := \(lowered);")
+      case .pathUpdate(let id, let steps, let value):
+        try emitPathUpdate(rootID: id, steps: steps, rhsExpr: value)
+      case .mutatingCall(let targetID, let path, let calleeID, let arguments, let bindResult):
+        var loweredArgs: [String] = []
+        let (targetValue, loweredSteps) = try evaluatePathForRead(rootID: targetID, steps: path)
+        for arg in arguments { loweredArgs.append(try expression(arg)) }
+        let newSelf = temporary()
+        let selfType = path.last.map { step -> VerificationType in
+          switch step { case .field(_, let t), .index(_, let t): t }
+        } ?? localTypes[targetID]!
+        let callArgs = ([targetValue] + loweredArgs).joined(separator: ", ")
+        if let bindResult {
+          localTypes[bindResult.id] = bindResult.type
+          write("var \(newSelf): \(context.type(selfType)), \(context.variable(bindResult.id)): \(context.type(bindResult.type)) := \(context.callable(calleeID))(\(callArgs));")
+        } else {
+          write("var \(newSelf): \(context.type(selfType)) := \(context.callable(calleeID))(\(callArgs));")
+        }
+        applyPathWrite(rootID: targetID, loweredSteps: loweredSteps, newValue: newSelf)
       case .update(let id, let index, let value):
         let position = try expression(index)
         let replacement = try expression(value)
         let sequence = context.variable(id)
         write("assert 0 <= \(position) < |\(sequence)|;")
         write("\(sequence) := \(sequence)[\(position) := \(replacement)];")
+      case .insert(let id, let value, let index):
+        let inserted = try expression(value)
+        let position = try expression(index)
+        let sequence = context.variable(id)
+        write("assert 0 <= \(position) <= |\(sequence)|;")
+        if context.checked { write("assert |\(sequence)| < \(swiftIntMaximum);") }
+        write("\(sequence) := \(sequence)[..\(position)] + [\(inserted)] + \(sequence)[\(position)..];")
       case .remove(let id, let index):
         let position = try expression(index)
         let sequence = context.variable(id)
@@ -72,9 +97,13 @@ struct DafnyLowering {
       case .optionalMatch(let match):
         try optionalMatch(match) { lowering, body in try lowering.statements(body) }
       case .returned(let value):
-        let lowered = try expression(value)
-        if directReturns { write("return \(lowered);") }
-        else { write("\(context.result) := \(lowered);"); write("return;") }
+        if let value {
+          let lowered = try expression(value)
+          if directReturns { write("return \(lowered);") }
+          else { write("\(context.result) := \(lowered);"); write("return;") }
+        } else {
+          write("return;")
+        }
       case .append(let id, let value):
         let lowered = try expression(value)
         let sequence = context.variable(id)
@@ -95,6 +124,11 @@ struct DafnyLowering {
         write("\(context.variable(id)) := \(context.variable(id)) - {\(loweredKey)};")
       case .asserted(let value): write("assert \(try context.expression(value));")
       case .assumed(let value): write("assume {:axiom} \(try context.expression(value));")
+      case .ghostBind(let id, let type, let value):
+        localTypes[id] = type
+        write("ghost var \(context.variable(id)): \(context.type(type)) := \(try context.expression(value));")
+      case .ghostAssign(let id, let value):
+        write("\(context.variable(id)) := \(try context.expression(value));")
       case .broken: write("break;")
       case .continued: write("continue;")
       case .loop(let condition, let invariants, let decreases, let body):
@@ -188,7 +222,21 @@ struct DafnyLowering {
         lowering.write("\(result) := \(value);")
       }
       return result
-    case .slice, .quantified, .matched:
+    case .slice(let sequence, let lower, let upper, let type):
+      let base = try expression(sequence)
+      let lo = try lower.map { try expression($0) }
+      let hi = try upper.map { try expression($0) }
+      if let lo, let hi {
+        write("assert 0 <= \(lo) && \(lo) <= \(hi) && \(hi) <= |\(base)|;")
+      } else if let lo {
+        write("assert 0 <= \(lo) && \(lo) <= |\(base)|;")
+      } else if let hi {
+        write("assert 0 <= \(hi) && \(hi) <= |\(base)|;")
+      }
+      let result = temporary()
+      write("var \(result): \(context.type(type)) := \(base)[\(lo ?? "")..\(hi ?? "")];")
+      return result
+    case .quantified, .matched:
       return try context.expression(value, execution: true)
     case .construct(let id, let values, let type, let fieldOrder):
       var arguments: [String] = []
@@ -200,11 +248,33 @@ struct DafnyLowering {
     case .project(let base, let id, let type):
       let lowered = try expression(base)
       let result = temporary()
-      write("var \(result): \(context.type(type)) := (\(lowered)).\(context.variable(id));")
+      if id.hasPrefix("tuple#") {
+        write("var \(result): \(context.type(type)) := (\(lowered)).\(id.dropFirst("tuple#".count));")
+      } else {
+        write("var \(result): \(context.type(type)) := (\(lowered)).\(context.variable(id));")
+      }
+      return result
+    case .collectionClosure(let op, let sequence, let parameter, let body, let type):
+      let seqVar = try expression(sequence)
+      let seqPlaceholder = VerificationExpression.variable("#seq-eval", sequence.type)
+      var scoped = context
+      scoped.substitutions["#seq-eval"] = seqVar
+      let term = try scoped.expression(.collectionClosure(op, sequence: seqPlaceholder, parameter: parameter, body: body, type: type))
+      let result = temporary()
+      write("var \(result): \(context.type(type)) := \(term);")
       return result
     case .builtin(let operation, let values, let type):
       var arguments: [String] = []
       for value in values { arguments.append(try expression(value)) }
+      if operation == "array.concat", context.checked, arguments.count == 2 {
+        write("assert |\(arguments[0])| + |\(arguments[1])| <= \(swiftIntMaximum);")
+      }
+      if ["array.dropFirst", "array.prefix", "array.suffix"].contains(operation), arguments.count == 2 {
+        write("assert \(arguments[1]) >= 0;")
+      }
+      if operation == "text.concat", arguments.count == 2 {
+        write("assert |\(arguments[0])| + |\(arguments[1])| <= \(swiftIntMaximum);")
+      }
       let result = temporary()
       let term = try context.builtin(operation, arguments: arguments, type: type, execution: true)
       write("var \(result): \(context.type(type)) := \(term);")
@@ -332,5 +402,61 @@ extension DafnyLowering {
     indentation -= 1
     write("}")
     localTypes = savedTypes
+  }
+
+  private enum LoweredPathStep {
+    case field(String)
+    case index(String)
+  }
+
+  private mutating func evaluatePathForRead(rootID: String, steps: [VerificationPathStep]) throws -> (String, [LoweredPathStep]) {
+    var current = context.variable(rootID)
+    var lowered: [LoweredPathStep] = []
+    for step in steps {
+      switch step {
+      case .field(let fieldID, _):
+        current = "(\(current)).\(context.variable(fieldID))"
+        lowered.append(.field(fieldID))
+      case .index(let indexExpr, _):
+        let idx = try expression(indexExpr)
+        write("assert 0 <= \(idx) < |\(current)|;")
+        current = "(\(current))[\(idx)]"
+        lowered.append(.index(idx))
+      }
+    }
+    return (current, lowered)
+  }
+
+  private mutating func applyPathWrite(rootID: String, loweredSteps: [LoweredPathStep], newValue: String) {
+    let root = context.variable(rootID)
+    if loweredSteps.isEmpty {
+      write("\(root) := \(newValue);")
+      return
+    }
+    var prefixes = [root]
+    for step in loweredSteps {
+      let parent = prefixes.last!
+      switch step {
+      case .field(let fieldID): prefixes.append("(\(parent)).\(context.variable(fieldID))")
+      case .index(let idx): prefixes.append("(\(parent))[\(idx)]")
+      }
+    }
+    var current = newValue
+    for i in stride(from: loweredSteps.count - 1, through: 0, by: -1) {
+      let parent = prefixes[i]
+      switch loweredSteps[i] {
+      case .field(let fieldID):
+        current = "(\(parent)).(\(context.variable(fieldID)) := \(current))"
+      case .index(let idx):
+        current = "(\(parent))[\(idx) := \(current)]"
+      }
+    }
+    write("\(root) := \(current);")
+  }
+
+  private mutating func emitPathUpdate(rootID: String, steps: [VerificationPathStep], rhsExpr: VerificationExpression) throws {
+    let (_, loweredSteps) = try evaluatePathForRead(rootID: rootID, steps: steps)
+    let rhs = try expression(rhsExpr)
+    applyPathWrite(rootID: rootID, loweredSteps: loweredSteps, newValue: rhs)
   }
 }

@@ -12,6 +12,8 @@ struct NominalDeclaration {
   let session: CompilerSession
   let parent: String?
   let generic: Bool
+  let genericParameters: [String]
+  let equatableGenerics: Set<String>
   let members: MemberBlockItemListSyntax
   let inheritance: InheritanceClauseSyntax?
 }
@@ -94,10 +96,6 @@ final class NominalCatalog {
   init(sessions: [CompilerSession]) throws {
     let files = try sessions.map { ($0, try parseSwiftSyntax($0.sourceText)) }
     for (session, file) in files {
-      let boundary = NominalBoundaryVisitor()
-      boundary.walk(file)
-      if let reason = boundary.reason { equalityBoundaryReason = reason }
-      if let reason = boundary.shapeReason { shapeBoundaryReason = reason }
       for item in file.statements {
         if let declaration = item.item.as(DeclSyntax.self), !declaration.is(ExtensionDeclSyntax.self) {
           try collect(declaration, session: session, parent: nil, genericParent: false)
@@ -108,11 +106,9 @@ final class NominalCatalog {
       for item in file.statements {
         guard let ext = item.item.as(ExtensionDeclSyntax.self) else { continue }
         guard let target = try? typeIdentity(ext.extendedType, session: session) else {
-          equalityBoundaryReason = "an extension target has no compiler-bound local nominal identity"
           continue
         }
         extensions[target, default: []].append((ext, session))
-        if types[target] == nil { equalityBoundaryReason = "the module extends a nonlocal type or protocol" }
         if ext.genericWhereClause != nil { unsupportedOwners[target] = "conditional extensions are unsupported" }
         for member in ext.memberBlock.members {
           try collect(member.decl, session: session, parent: target, genericParent: types[target]?.generic ?? true)
@@ -141,13 +137,25 @@ final class NominalCatalog {
 
   private func collect(_ syntax: DeclSyntax, session: CompilerSession, parent: String?, genericParent: Bool) throws {
     if let structure = syntax.as(StructDeclSyntax.self) {
+      let gp = try structure.genericParameterClause?.parameters.map { try swiftIdentifier($0.name) } ?? []
+      let eqGp = Set((structure.genericParameterClause?.parameters ?? []).compactMap { p -> String? in
+        guard let inherited = p.inheritedType?.trimmedDescription,
+          ["Equatable", "Swift.Equatable", "Hashable", "Swift.Hashable"].contains(inherited) else { return nil }
+        return try? swiftIdentifier(p.name)
+      })
       try add(syntax, name: structure.name, kind: .structure, members: structure.memberBlock.members,
-        inherited: structure.inheritanceClause, generic: genericParent || structure.genericParameterClause != nil,
-        session: session, parent: parent)
+        inherited: structure.inheritanceClause, generic: genericParent || !gp.isEmpty,
+        genericParameters: gp, equatableGenerics: eqGp, session: session, parent: parent)
     } else if let enumeration = syntax.as(EnumDeclSyntax.self) {
+      let gp = try enumeration.genericParameterClause?.parameters.map { try swiftIdentifier($0.name) } ?? []
+      let eqGp = Set((enumeration.genericParameterClause?.parameters ?? []).compactMap { p -> String? in
+        guard let inherited = p.inheritedType?.trimmedDescription,
+          ["Equatable", "Swift.Equatable", "Hashable", "Swift.Hashable"].contains(inherited) else { return nil }
+        return try? swiftIdentifier(p.name)
+      })
       try add(syntax, name: enumeration.name, kind: .enumeration, members: enumeration.memberBlock.members,
-        inherited: enumeration.inheritanceClause, generic: genericParent || enumeration.genericParameterClause != nil,
-        session: session, parent: parent)
+        inherited: enumeration.inheritanceClause, generic: genericParent || !gp.isEmpty,
+        genericParameters: gp, equatableGenerics: eqGp, session: session, parent: parent)
     } else if let owner = syntax.as(ClassDeclSyntax.self) {
       try unsupported(syntax, name: owner.name, members: owner.memberBlock.members,
         generic: genericParent || owner.genericParameterClause != nil, session: session)
@@ -176,7 +184,8 @@ final class NominalCatalog {
   }
 
   private func add(_ syntax: DeclSyntax, name: TokenSyntax, kind: NominalKind, members: MemberBlockItemListSyntax,
-    inherited: InheritanceClauseSyntax?, generic: Bool, session: CompilerSession, parent: String?) throws {
+    inherited: InheritanceClauseSyntax?, generic: Bool, genericParameters: [String] = [],
+    equatableGenerics: Set<String> = [], session: CompilerSession, parent: String?) throws {
     let symbol = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
     let parsed = Parser.parse(source: "typealias __Nominal = \(symbol.type)")
     guard let alias = parsed.statements.first?.item.as(TypeAliasDeclSyntax.self),
@@ -184,9 +193,14 @@ final class NominalCatalog {
       let module = symbol.moduleName else {
       throw TranslationError("SourceKit did not provide a canonical nominal metatype: \(symbol.name)")
     }
-    let canonical = module + "." + metatype.baseType.trimmedDescription
+    var baseSpelling = metatype.baseType.trimmedDescription
+    if let angle = baseSpelling.firstIndex(of: "<") {
+      baseSpelling = String(baseSpelling[..<angle])
+    }
+    let canonical = module + "." + baseSpelling
     types[symbol.usr] = NominalDeclaration(id: symbol.usr, name: symbol.name, canonicalName: canonical, kind: kind,
-      syntax: syntax, session: session, parent: parent, generic: generic, members: members, inheritance: inherited)
+      syntax: syntax, session: session, parent: parent, generic: generic, genericParameters: genericParameters,
+      equatableGenerics: equatableGenerics, members: members, inheritance: inherited)
     canonicalIdentities[canonical, default: []].insert(symbol.usr)
     for member in members { try collect(member.decl, session: session, parent: symbol.usr, genericParent: generic) }
   }
@@ -210,15 +224,22 @@ final class NominalCatalog {
 }
 
 
-// Declaration-boundary evidence, not a claim to expose compiler witness tables.
-// External extensions, macros, and custom global equality can change witnesses.
+// Declaration-boundary evidence, checked per modeled nominal rather than
+// poisoning the whole module over unrelated UI/app attributes.
+private let benignNominalAttributes: Set<String> = [
+  "frozen", "usableFromInline", "inlinable", "discardableResult", "Sendable", "available", "MainActor",
+]
+
 final class NominalBoundaryVisitor: SyntaxVisitor {
   var reason: String?
   var shapeReason: String?
   init() { super.init(viewMode: .sourceAccurate) }
   override func visit(_ node: AttributeSyntax) -> SyntaxVisitorContinueKind {
-    reason = "attribute syntax may alter stored shape or provide a custom witness"
-    shapeReason = reason
+    let name = node.attributeName.trimmedDescription
+    if !benignNominalAttributes.contains(name) {
+      reason = "attribute syntax '@\(name)' may alter stored shape or provide a custom witness"
+      shapeReason = reason
+    }
     return .skipChildren
   }
   override func visit(_ node: MacroExpansionDeclSyntax) -> SyntaxVisitorContinueKind {
@@ -231,28 +252,23 @@ final class NominalBoundaryVisitor: SyntaxVisitor {
     shapeReason = reason
     return .skipChildren
   }
-  override func visit(_ node: ImportDeclSyntax) -> SyntaxVisitorContinueKind {
-    if !["Swift", "Foundation"].contains(node.path.trimmedDescription) {
-      reason = "imports outside Swift/Foundation can supply unmodeled equality witnesses"
-    }
-    return .skipChildren
-  }
-  override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
-    if node.name.text == "==" { reason = "a custom equality declaration may replace synthesized equality" }
-    return .visitChildren
-  }
 }
 
 
 func nominalShape(_ declaration: NominalDeclaration, catalog: NominalCatalog) throws -> NominalShape {
-  if let reason = catalog.shapeBoundaryReason { throw TranslationError("Cannot model \(declaration.name): \(reason)") }
-  guard !declaration.generic else { throw TranslationError("Generic nominal types are unsupported: \(declaration.name)") }
+  let localBoundary = NominalBoundaryVisitor()
+  localBoundary.walk(declaration.syntax)
+  for (ext, _) in catalog.extensions[declaration.id] ?? [] { localBoundary.walk(ext) }
+  if let reason = localBoundary.shapeReason { throw TranslationError("Cannot model \(declaration.name): \(reason)") }
+  if declaration.generic && declaration.genericParameters.isEmpty {
+    throw TranslationError("Nested types inside generic nominal declarations are unsupported: \(declaration.name)")
+  }
   if let reason = catalog.unsupportedOwners[declaration.id] { throw TranslationError(reason) }
   let session = declaration.session
   var fields: [NominalField] = []
   var cases: [NominalCase] = []
   var primaryInitializer = false
-  var witnessReason = catalog.equalityBoundaryReason
+  var witnessReason = localBoundary.reason
   var inherited = Set<String>()
   var markers = Set<String>()
   var rawType: TypeSyntax?

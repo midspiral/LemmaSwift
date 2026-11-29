@@ -1,9 +1,24 @@
 import SwiftSyntax
 
 indirect enum VerificationType: Equatable {
-  case int, natural, bool, sequence(VerificationType), parameter(String)
+  case int, natural, bool, void, sequence(VerificationType), parameter(String)
   case uint8, text, character, optional(VerificationType), set(VerificationType)
-  case dictionary(key: VerificationType, value: VerificationType), nominal(String)
+  case dictionary(key: VerificationType, value: VerificationType), nominal(String, [VerificationType] = [])
+  case tuple([VerificationType])
+
+  func substituting(_ map: [String: VerificationType]) -> VerificationType {
+    guard !map.isEmpty else { return self }
+    switch self {
+    case .parameter(let name): return map[name] ?? self
+    case .sequence(let e): return .sequence(e.substituting(map))
+    case .optional(let e): return .optional(e.substituting(map))
+    case .set(let e): return .set(e.substituting(map))
+    case .dictionary(let k, let v): return .dictionary(key: k.substituting(map), value: v.substituting(map))
+    case .nominal(let id, let args): return .nominal(id, args.map { $0.substituting(map) })
+    case .tuple(let elems): return .tuple(elems.map { $0.substituting(map) })
+    default: return self
+    }
+  }
 }
 
 struct VerificationConstructor {
@@ -15,7 +30,12 @@ struct VerificationConstructor {
 struct VerificationDatatype {
   let id: String
   let name: String
+  var generics: [String] = []
   let constructors: [VerificationConstructor]
+}
+
+enum CollectionClosureOp: String {
+  case map, filter, allSatisfy, containsWhere, firstWhere, firstIndexWhere
 }
 
 enum VerificationIntegerModel: String { case mathematical, swiftChecked }
@@ -29,9 +49,18 @@ struct RawFunction {
   let contracts: [(kind: String, text: String)]
 }
 
+struct RawComputedProperty {
+  let decl: VariableDeclSyntax
+  let binding: PatternBindingSyntax
+  let name: TokenSyntax
+  let getter: CodeBlockItemListSyntax
+  let contracts: [(kind: String, text: String)]
+}
+
 struct RawModule {
   let source: String
   let functions: [RawFunction]
+  var computedProperties: [RawComputedProperty] = []
 }
 
 struct VerificationParameter {
@@ -71,9 +100,18 @@ struct VerificationFunction {
   let ensures: [VerificationExpression]
   let body: [VerificationStatement]
   var isPure = false
+  var isExtern = false
+  var isMutating = false
+  var receiverID: String? = nil
+  var equatableGenerics: Set<String> = []
   var decreases: [VerificationExpression] = []
   var refinements: [String: VerificationType] = [:]
   var names: [String: String] = [:]
+}
+
+enum VerificationPathStep {
+  case field(String, VerificationType)
+  case index(VerificationExpression, VerificationType)
 }
 
 indirect enum VerificationExpression {
@@ -97,6 +135,8 @@ indirect enum VerificationExpression {
   // field to its argument position for supported reordered memberwise inits.
   case construct(String, [VerificationExpression], VerificationType, fieldOrder: [Int]? = nil)
   case project(VerificationExpression, String, VerificationType)
+  case collectionClosure(CollectionClosureOp, sequence: VerificationExpression,
+    parameter: VerificationParameter, body: VerificationExpression, type: VerificationType)
   case builtin(String, [VerificationExpression], VerificationType)
 
   var type: VerificationType {
@@ -105,7 +145,7 @@ indirect enum VerificationExpression {
       .call(_, _, let type), .index(_, _, let type), .array(_, let type),
       .conditional(_, _, _, let type), .slice(_, _, _, let type), .typedInteger(_, let type),
       .construct(_, _, let type, _), .project(_, _, let type), .builtin(_, _, let type),
-      .matched(_, let type): type
+      .matched(_, let type), .collectionClosure(_, _, _, _, let type): type
     case .integer, .count: .int
     case .optionalMatch(let match): match.present.type
     case .boolean, .quantified: .bool
@@ -117,18 +157,24 @@ indirect enum VerificationExpression {
 indirect enum VerificationStatement {
   case bind(String, VerificationType, VerificationExpression)
   case assign(String, VerificationExpression)
+  case pathUpdate(String, [VerificationPathStep], VerificationExpression)
+  case mutatingCall(targetID: String, path: [VerificationPathStep], calleeID: String,
+    arguments: [VerificationExpression], bindResult: VerificationParameter?)
   case update(String, VerificationExpression, VerificationExpression)
+  case insert(String, VerificationExpression, VerificationExpression)
   case remove(String, VerificationExpression)
   case branch(VerificationExpression, [VerificationStatement], [VerificationStatement])
   case matched(VerificationMatch<[VerificationStatement]>)
   case optionalMatch(VerificationOptionalMatch<[VerificationStatement]>)
-  case returned(VerificationExpression)
+  case returned(VerificationExpression?)
   case append(String, VerificationExpression)
   case refinedBind(String, VerificationType, VerificationExpression)
   case loop(VerificationExpression, invariants: [VerificationExpression],
     decreases: [VerificationExpression], body: [VerificationStatement])
   case asserted(VerificationExpression)
   case assumed(VerificationExpression)
+  case ghostBind(String, VerificationType, VerificationExpression)
+  case ghostAssign(String, VerificationExpression)
   case broken, continued
   case forRange(String, lower: VerificationExpression, upper: VerificationExpression,
     inclusive: Bool, invariants: [VerificationExpression], body: [VerificationStatement])
@@ -140,7 +186,42 @@ indirect enum VerificationStatement {
   case dictionaryRemove(String, VerificationExpression)
 }
 
+struct SourceSpan: Equatable {
+  let file: String
+  let line: Int
+  let column: Int
+}
+
 struct TranslationError: Error, CustomStringConvertible {
-  let description: String
-  init(_ description: String) { self.description = description }
+  let message: String
+  let span: SourceSpan?
+
+  init(_ message: String, span: SourceSpan? = nil) {
+    self.message = message
+    self.span = span
+  }
+
+  var description: String {
+    if let span { return "\(span.file):\(span.line):\(span.column): \(message)" }
+    return message
+  }
+}
+
+func sourceSpan(of node: some SyntaxProtocol, file: String) -> SourceSpan {
+  let location = SourceLocationConverter(fileName: file, tree: node.root)
+    .location(for: node.positionAfterSkippingLeadingTrivia)
+  return SourceSpan(file: file, line: location.line, column: location.column)
+}
+
+func sourceSpan(at offset: Int, in tree: SourceFileSyntax, file: String) -> SourceSpan {
+  let location = SourceLocationConverter(fileName: file, tree: tree)
+    .location(for: AbsolutePosition(utf8Offset: max(0, offset)))
+  return SourceSpan(file: file, line: location.line, column: location.column)
+}
+
+func locating<T>(_ node: some SyntaxProtocol, file: String, _ body: () throws -> T) throws -> T {
+  do { return try body() }
+  catch let error as TranslationError where error.span == nil {
+    throw TranslationError(error.message, span: sourceSpan(of: node, file: file))
+  }
 }

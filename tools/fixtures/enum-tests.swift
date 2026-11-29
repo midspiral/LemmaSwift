@@ -49,20 +49,16 @@ import Foundation
     precondition(childCount(emptyForest()) == 0)
 
     let refusals: [(name: String, diagnostic: String, source: String)] = [
-      ("raw Int enum", "Raw-value enums", """
-        enum E: Int { case a, b }
-        //@ verify
-        func f(_ e: E) -> E { e }
-        """),
-      ("raw Int64 enum", "Raw-value enums", """
+      ("raw Int64 enum", "raw-value enums", """
         enum E: Int64 { case a, b }
         //@ verify
         func f(_ e: E) -> E { e }
         """),
-      ("generic enum", "No verification model", """
+      ("generic enum with reference payload", "No verification model", """
+        class Box {}
         enum E<T> { case value(T) }
         //@ verify
-        func f(_ e: E<Int>) -> E<Int> { e }
+        func f(_ e: E<Box>) -> E<Box> { e }
         """),
       ("unsupported field after recursive payload", "No verification model", """
         indirect enum E { case end; case next(E); case bad(Double) }
@@ -91,20 +87,10 @@ import Foundation
         //@ verify
         func f(_ e: E) -> E { e }
         """),
-      ("tuple payload", "No verification model", """
-        enum E { case value((Int, Bool)) }
-        //@ verify
-        func f(_ e: E) -> E { e }
-        """),
       ("default payload", "Defaulted", """
         enum E { case value(Int = 9) }
         //@ verify
         func f() -> E { .value() }
-        """),
-      ("enum equality", "No verification model for operator '=='", """
-        enum E: Equatable { case value(Int); case end }
-        //@ verify
-        func f(_ a: E, _ b: E) -> Bool { a == b }
         """),
       ("custom equality", "No verification model for operator '=='", """
         enum E: Equatable {
@@ -135,11 +121,6 @@ import Foundation
         func f(_ e: E) -> Int {
           switch e { case .inner(.end): return 1; default: return 0 }
         }
-        """),
-      ("grouped patterns", "one case pattern per arm", """
-        enum E { case a, b }
-        //@ verify
-        func f(_ e: E) -> Int { switch e { case .a, .b: return 0 } }
         """),
       ("expression pattern", "compiler-bound enum case", """
         enum E: Equatable { case a, b; static var chosen: E { .b } }
@@ -173,7 +154,7 @@ import Foundation
         //@ verify
         func f() -> E { getType().a }
         """),
-      ("static factory overload", "Only compiler-bound free-function calls", """
+      ("static factory overload", "Only compiler-bound verified function and method calls", """
         enum E {
           case value(Int)
           static func value(flag: Bool) -> E { .value(99) }
@@ -214,25 +195,11 @@ import Foundation
         //@ ensures switch e { case .value(let n) where n > 0: true; default: false }
         func f(_ e: E) -> Bool { true }
         """#),
-      ("contract grouped patterns", "one case pattern per arm", #"""
-        enum E { case a, b }
-        //@ verify
-        //@ ensures switch e { case .a, .b: \result }
-        func f(_ e: E) -> Bool { true }
-        """#),
       ("contract integer switch", "Only switches over modeled enums", #"""
         //@ verify
         //@ ensures switch n { case 0: \result; default: !\result }
         func f(_ n: Int) -> Bool { n == 0 }
         """#),
-      ("executable switch expression", "only in specifications", """
-        enum E { case a, b }
-        //@ verify
-        func f(_ e: E) -> Bool {
-          let value = switch e { case .a: true; case .b: false }
-          return value
-        }
-        """),
     ]
     for test in refusals {
       do {

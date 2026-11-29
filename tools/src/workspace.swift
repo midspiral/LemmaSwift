@@ -128,6 +128,8 @@ enum ProofMerge {
         target = after
       } else if let slot = emptyBody(gap: gap, old: oldLines, new: newLines) {
         target = slot
+      } else if let slot = bodylessSlotAnchor(gap: gap, old: oldLines, new: newLines) {
+        target = slot
       } else {
         throw TranslationError("Proof merge conflict near generated line \(gap + 1): manual additions need an explicit port")
       }
@@ -171,24 +173,72 @@ enum ProofMerge {
     lines.filter { $0 == line }.count == 1
   }
 
+  private static func declarationKey(_ line: String) -> String? {
+    let trimmed = line.trimmingCharacters(in: .whitespaces)
+    let prefixes = ["function ", "lemma ", "method ", "predicate ", "least predicate ", "ghost predicate "]
+    guard let prefix = prefixes.first(where: { trimmed.hasPrefix($0) }) else { return nil }
+    let remainder = trimmed.dropFirst(prefix.count)
+    let name = remainder.prefix { $0.isLetter || $0.isNumber || $0 == "_" }
+    guard !name.isEmpty else { return nil }
+    return prefix + String(name)
+  }
+
   private static func emptyBody(gap: Int, old: [String], new: [String]) -> Int? {
     guard old[gap - 1].trimmingCharacters(in: .whitespaces) == "{",
       old[gap].trimmingCharacters(in: .whitespaces) == "}", gap > 1 else { return nil }
     var start = gap - 2
-    let prefixes = ["function ", "lemma ", "method ", "predicate ", "least predicate ", "ghost predicate "]
     while true {
       let line = old[start].trimmingCharacters(in: .whitespaces)
-      if prefixes.contains(where: line.hasPrefix) { break }
+      if declarationKey(line) != nil { break }
       if start == 0 || line.isEmpty || line.contains("{") || line.contains("}") { return nil }
       start -= 1
     }
     let declaration = Array(old[start...gap])
-    guard declaration.count <= new.count else { return nil }
-    let positions = (0...(new.count - declaration.count)).filter {
-      Array(new[$0..<($0 + declaration.count)]) == declaration
+    if declaration.count <= new.count {
+      let positions = (0...(new.count - declaration.count)).filter {
+        Array(new[$0..<($0 + declaration.count)]) == declaration
+      }
+      if positions.count == 1 { return positions[0] + gap - start }
     }
-    guard positions.count == 1 else { return nil }
-    return positions[0] + gap - start
+    // Fall back to unique declaration-name anchor when signature formatting or
+    // parameter names changed across regeneration.
+    guard let key = declarationKey(old[start]) else { return nil }
+    let headers = new.indices.filter { declarationKey(new[$0]) == key }
+    guard headers.count == 1, let header = headers.first else { return nil }
+    var cursor = header + 1
+    while cursor + 1 < new.count {
+      let line = new[cursor].trimmingCharacters(in: .whitespaces)
+      if line == "{" && new[cursor + 1].trimmingCharacters(in: .whitespaces) == "}" {
+        return cursor + 1
+      }
+      if line.isEmpty || line.contains("{") || line.contains("}") { return nil }
+      cursor += 1
+    }
+    return nil
+  }
+
+  // Anchor additions attached to a bodyless declaration (such as a `_pure` slot
+  // with `requires` clauses whose clause text repeats on `_ensures`).
+  private static func bodylessSlotAnchor(gap: Int, old: [String], new: [String]) -> Int? {
+    guard gap > 0 else { return nil }
+    var start = gap - 1
+    while start > 0 && old[start].trimmingCharacters(in: .whitespaces).isEmpty { start -= 1 }
+    while true {
+      let line = old[start].trimmingCharacters(in: .whitespaces)
+      if declarationKey(line) != nil { break }
+      if start == 0 || line.isEmpty || line.contains("{") || line.contains("}") { return nil }
+      start -= 1
+    }
+    guard let key = declarationKey(old[start]) else { return nil }
+    let headers = new.indices.filter { declarationKey(new[$0]) == key }
+    guard headers.count == 1, let header = headers.first else { return nil }
+    var cursor = header + 1
+    while cursor < new.count {
+      let line = new[cursor].trimmingCharacters(in: .whitespaces)
+      if line.isEmpty || line.contains("{") || line.contains("}") || declarationKey(line) != nil { break }
+      cursor += 1
+    }
+    return cursor
   }
 }
 
@@ -420,6 +470,24 @@ private func planModule(_ module: ModuleConfiguration, rendered: [String: String
     writes += [WorkspaceWrite(url: generatedURL, old: oldGenerated, data: Data(generated.utf8)),
       WorkspaceWrite(url: proofURL, old: oldProof, data: Data(proof.utf8))]
   }
+  for extra in module.proofFiles ?? [] {
+    guard safeRelativePath(extra), extra.hasSuffix(".dfy") else {
+      throw TranslationError("Module '\(module.name)' proofFiles entry must be a safe relative .dfy path: \(extra)")
+    }
+    guard artifacts[extra] == nil else {
+      throw TranslationError("Module '\(module.name)' proofFiles collides with generated artifact: \(extra)")
+    }
+    let extraURL = root.appendingPathComponent(extra)
+    guard extraURL.resolvingSymlinksInPath().path.hasPrefix(root.path + "/") else {
+      throw TranslationError("Module '\(module.name)' proofFiles entry escapes proofRoot: \(extra)")
+    }
+    guard let extraData = try workspaceRead(extraURL),
+      let extraText = String(data: extraData, encoding: .utf8) else {
+      throw TranslationError("Module '\(module.name)' proofFiles entry not found or not UTF-8: \(extraURL.path)")
+    }
+    artifacts[extra] = extraText
+    proofHashes[extra] = workspaceHash(extraData)
+  }
   let project = try workspaceProject(paths: artifacts.keys.sorted())
   let projectURL = root.appendingPathComponent("dfyconfig.toml")
   writes.append(WorkspaceWrite(url: projectURL, old: try workspaceRead(projectURL), data: Data(project.utf8)))
@@ -470,9 +538,45 @@ func verifyWorkspaceModule(_ plan: WorkspaceModulePlan, timeout: Int) throws -> 
   process.waitUntilExit()
   let transcript = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
   guard process.terminationReason == .exit, process.terminationStatus == 0 else {
-    throw TranslationError("Dafny rejected module '\(plan.module.name)':\n\(transcript)")
+    let rewritten = annotateDafnyFailure(transcript, stagingDirectory: directory.path,
+      proofRoot: plan.module.proofRoot, artifacts: plan.artifacts)
+    throw TranslationError("Dafny rejected module '\(plan.module.name)':\n\(rewritten)")
   }
   return transcript
+}
+
+private func annotateDafnyFailure(_ transcript: String, stagingDirectory: String,
+  proofRoot: String, artifacts: [String: String]) -> String {
+  let prefix = stagingDirectory.hasSuffix("/") ? stagingDirectory : stagingDirectory + "/"
+  let displayPrefix = proofRoot.hasSuffix("/") ? proofRoot : proofRoot + "/"
+  var lines: [String] = []
+  for rawLine in transcript.components(separatedBy: .newlines) {
+    let line = rawLine.replacingOccurrences(of: prefix, with: displayPrefix)
+    if let range = line.range(of: ".dfy("),
+       let close = line[range.upperBound...].firstIndex(of: ")"),
+       let lineNum = Int(line[range.upperBound..<close].split(separator: ",").first ?? "") {
+      let filePart = String(line[..<range.upperBound].dropLast(1))
+      let relPath = filePart.hasPrefix(displayPrefix) ? String(filePart.dropFirst(displayPrefix.count)) : filePart
+      if let text = artifacts[relPath], let owner = enclosingSwiftFunction(in: text, atLine: lineNum) {
+        lines.append("\(line) [Swift: \(owner)]")
+        continue
+      }
+    }
+    lines.append(line)
+  }
+  return lines.joined(separator: "\n")
+}
+
+private func enclosingSwiftFunction(in dafnyText: String, atLine targetLine: Int) -> String? {
+  var current: String?
+  for (index, line) in dafnyText.components(separatedBy: .newlines).enumerated() {
+    if index + 1 > targetLine { break }
+    let trimmed = line.trimmingCharacters(in: .whitespaces)
+    if trimmed.hasPrefix("// Swift: ") {
+      current = String(trimmed.dropFirst("// Swift: ".count))
+    }
+  }
+  return current
 }
 
 

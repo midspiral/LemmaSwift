@@ -6,15 +6,15 @@
       "compilation" : {
         "arguments" : [
           "-sdk",
-          "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk",
+          "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk",
           "-working-directory",
           "."
         ],
         "dependencyHashes" : {
-          "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk/SDKSettings.json" : "1706b9c395b432fc05d318eab6b384eaa454a133cc1ceb541adee83cb8266432",
-          "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk/SDKSettings.plist" : "3db562e06b6b779c4d79e60df5fd88694434287a8932c20cd629316680395ed4"
+          "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk/SDKSettings.json" : "b393ee9043146a150d048a9448ccae6b940fe1c2fc56a4e761cd9bba4c796410",
+          "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk/SDKSettings.plist" : "f69745f01cd38a021ed9cd8048f6324f312036abff36798e9f4f7267cf41379f"
         },
-        "toolchain" : "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc\nswift-driver version: 1.148.6 Apple Swift version 6.3.2 (swiftlang-6.3.2.1.108 clang-2100.1.1.101)\nTarget: arm64-apple-macosx26.0"
+        "toolchain" : "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc\nswift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)\nTarget: arm64-apple-macosx26.0"
       },
       "configuration" : {
         "integerModel" : "mathematical",
@@ -25,12 +25,12 @@
       },
       "generatedHashes" : {
         "Features/WordGame/Core/Models/WordGameAttemptRules.dfy" : "ceeb50b7b2951653e8b9e634f1e2d322758938c93c5e64bd9a8ec45249a8fcbf",
-        "__LemmaSwiftSupport.dfy" : "9c578c3d60ae93ae67ad6696d01030c8f56fd2b7df16f33247ee415210462385"
+        "__LemmaSwiftSupport.dfy" : "6a27b491d63bd132e6d891119b30d7a74b81903d2198ca5570a02a30d0b11936"
       },
       "projectHash" : "63b8ac134b1e3e23f6432029338201c80df96823d55dbe9de9ce9989c0638894",
       "proofHashes" : {
         "Features/WordGame/Core/Models/WordGameAttemptRules.dfy" : "ceeb50b7b2951653e8b9e634f1e2d322758938c93c5e64bd9a8ec45249a8fcbf",
-        "__LemmaSwiftSupport.dfy" : "9c578c3d60ae93ae67ad6696d01030c8f56fd2b7df16f33247ee415210462385"
+        "__LemmaSwiftSupport.dfy" : "6a27b491d63bd132e6d891119b30d7a74b81903d2198ca5570a02a30d0b11936"
       },
       "sourceHashes" : {
         "App/Actions/AppAction.swift" : "132407f77630a566ffe1455cb8a886fe9fc04f275d7b75b753e803ac86d94460",

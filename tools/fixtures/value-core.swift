@@ -1,0 +1,124 @@
+// Comprehensive positive verification fixture for the principled Value-Semantics Core.
+
+enum Priority: String, Equatable, Hashable {
+  case low
+  case high
+}
+
+struct TaskItem: Equatable, Hashable {
+  let id: Int
+  var priority: Priority
+  var tags: Set<String>
+}
+
+struct Box<T: Equatable>: Equatable {
+  var value: T
+}
+
+//@ extern
+//@ pure
+//@ requires n >= 0
+//@ ensures \result >= n
+func trustedNextId(_ n: Int) -> Int {
+  return n + 1
+}
+
+extension TaskItem {
+  //@ verify
+  //@ pure
+  var isUrgent: Bool {
+    return priority == .high
+  }
+
+  //@ verify
+  //@ ensures self.priority == p
+  mutating func reprioritize(to p: Priority) {
+    self.priority = p
+  }
+}
+
+//@ verify
+//@ pure
+//@ ensures \result.priority == .high
+func promote(_ item: TaskItem) -> TaskItem {
+  var copy = item
+  copy.priority = .high
+  return copy
+}
+
+//@ verify
+//@ requires -1000000 <= a && a <= 1000000 && -1000000 <= b && b <= 1000000
+//@ ensures \result.0 == a + b && \result.1 == a - b
+func sumAndDiff(_ a: Int, _ b: Int) -> (Int, Int) {
+  return (a + b, a - b)
+}
+
+//@ verify
+//@ pure
+//@ ensures \result.count == items.count
+func extractIds(_ items: [TaskItem]) -> [Int] {
+  return items.map { $0.id }
+}
+
+//@ verify
+//@ pure
+//@ ensures \result.count <= items.count
+func urgentOnly(_ items: [TaskItem]) -> [TaskItem] {
+  return items.filter { $0.isUrgent }
+}
+
+//@ verify
+//@ ensures \result >= 0
+func countPositive(_ xs: [Int]) -> Int {
+  var total = 0
+  //@ ghost let steps = 0
+  for i in 0..<xs.count {
+    //@ invariant 0 <= total && total <= i
+    //@ invariant steps == i
+    if xs[i] > 0 {
+      total += 1
+    }
+    //@ ghost steps = steps + 1
+  }
+  return total
+}
+
+//@ verify
+//@ pure
+//@ requires a.count + b.count <= 1000000
+//@ ensures perm(\result, a + b)
+func concatPreservesPerm(_ a: [Int], _ b: [Int]) -> [Int] {
+  return a + b
+}
+
+//@ verify
+//@ requires initial.count < 1000000
+//@ ensures \result.contains("verified")
+func addVerifiedTag(_ initial: Set<String>) -> Set<String> {
+  var s = initial
+  s.insert("verified")
+  return s
+}
+
+//@ verify
+//@ requires initial.count < 1000000
+//@ ensures \result["k"] == 42
+func putFortyTwo(_ initial: [String: Int]) -> [String: Int] {
+  var m = initial
+  m["k"] = 42
+  return m
+}
+
+//@ verify
+//@ requires n >= 0
+//@ ensures \result >= n
+func allocateId(_ n: Int) -> Int {
+  return trustedNextId(n)
+}
+
+//@ verify
+//@ pure
+//@ ensures \result.value == v
+func wrapBox<T: Equatable>(_ v: T) -> Box<T> {
+  return Box(value: v)
+}

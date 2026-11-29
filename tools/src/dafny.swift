@@ -43,28 +43,27 @@ struct DafnyContext {
     case .int: checked ? "SwiftInt" : "int"
     case .natural: "nat"
     case .bool: "bool"
+    case .void: "()"
     case .uint8: checked ? "SwiftUInt8" : "int"
     case .text: "SwiftText"
     case .character: "SwiftCharacter"
     case .optional(let value): "Option<\(self.type(value))>"
     case .set(let element): "\(checked ? "SwiftSet" : "set")<\(self.type(element))>"
     case .dictionary(let key, let value): "\(checked ? "SwiftMap" : "map")<\(self.type(key)), \(self.type(value))>"
-    case .nominal(let id): datatype(id)
+    case .nominal(let id, let args):
+      args.isEmpty ? datatype(id) : "\(datatype(id))<\(args.map { self.type($0) }.joined(separator: ", "))>"
     case .parameter(let name): names.name(.typeParameter(name))
     case .sequence(let element): "\(checked ? "SwiftArray" : "seq")<\(self.type(element))>"
+    case .tuple(let elements): "(\(elements.map { self.type($0) }.joined(separator: ", ")))"
     }
   }
 
   func validity(_ value: String, type: VerificationType) -> String? {
-    if type == .text || type == .character {
-      return dafnyTextValidity(value, isCharacter: type == .character, profile: options.textProfile)
-    }
     guard checked else { return nil }
     switch type {
     case .int, .natural: return "(\(swiftIntMinimum) <= \(value) <= \(swiftIntMaximum))"
     case .uint8: return "(0 <= \(value) <= 255)"
-    case .bool, .parameter: return nil
-    case .text, .character, .optional, .nominal: return nil
+    case .bool, .void, .parameter, .text, .character, .optional, .nominal, .tuple: return nil
     case .set, .dictionary: return "(|\(value)| <= \(swiftIntMaximum))"
     case .sequence(let element):
       let length = "(|\(value)| <= \(swiftIntMaximum))"
@@ -78,6 +77,7 @@ struct DafnyContext {
   mutating func fresh(_ prefix: String = "tmp") -> String { names.fresh(prefix) }
 
   mutating func prepare(_ function: VerificationFunction) {
+    names.resetCounter()
     for generic in function.generics { names.allocate(.typeParameter(generic), preferred: generic) }
     for parameter in function.parameters { bind(parameter.id) }
     bind(function.body)
@@ -93,7 +93,9 @@ struct DafnyContext {
   private mutating func bind(_ body: [VerificationStatement]) {
     for statement in body {
       switch statement {
-      case .bind(let id, _, _), .refinedBind(let id, _, _): bind(id)
+      case .bind(let id, _, _), .refinedBind(let id, _, _), .ghostBind(let id, _, _): bind(id)
+      case .mutatingCall(_, _, _, _, let result):
+        if let result { bind(result.id) }
       case .branch(_, let yes, let no): bind(yes); bind(no)
       case .matched(let match):
         for arm in match.cases {
@@ -142,6 +144,17 @@ struct DafnyNameAllocator {
     }
   }
 
+  mutating func resetCounter() {
+    counter = 0
+  }
+
+  /// Allocate a datatype destructor/field name scoped to its owning datatype.
+  /// It does not occupy the global function/local namespace, and constructors of
+  /// the same datatype share a destructor spelling when their Dafny types match.
+  mutating func registerField(_ id: DafnyNameID, name: String) {
+    assigned[id] = name
+  }
+
   func name(_ id: DafnyNameID) -> String {
     guard let name = assigned[id] else { preconditionFailure("Unallocated Dafny identity: \(id)") }
     return name
@@ -154,8 +167,32 @@ func dafnyGlobalNames(_ functions: [VerificationFunction], options: DafnyOptions
     names.allocate(.declaration(shape.id), preferred: options.names[shape.id] ?? shape.name)
     for constructor in shape.constructors {
       names.allocate(.declaration(constructor.id), preferred: options.names[constructor.id] ?? constructor.name)
+    }
+    // Datatype destructors are scoped per datatype in Dafny, not globally.
+    var destructorTypes: [String: VerificationType] = [:]
+    var datatypeCounter = 0
+    for constructor in shape.constructors {
+      var usedInConstructor = Set<String>()
       for field in constructor.fields {
-        names.allocate(.declaration(field.id), preferred: options.names[field.id] ?? "field")
+        let base = dafnySourceName(options.names[field.id] ?? "field")
+        let chosen: String
+        if !usedInConstructor.contains(base),
+           (destructorTypes[base] == nil || destructorTypes[base] == field.type) {
+          chosen = base
+        } else {
+          var candidate = "\(base)\(datatypeCounter)"
+          datatypeCounter += 1
+          while usedInConstructor.contains(candidate)
+            || (destructorTypes[candidate] != nil && destructorTypes[candidate] != field.type)
+            || dafnyKeywords.contains(candidate) {
+            candidate = "\(base)\(datatypeCounter)"
+            datatypeCounter += 1
+          }
+          chosen = candidate
+        }
+        usedInConstructor.insert(chosen)
+        destructorTypes[chosen] = field.type
+        names.registerField(.declaration(field.id), name: chosen)
       }
     }
   }
@@ -189,6 +226,7 @@ private let dafnyKeywords: Set<String> = [
   "GraphemeCount", "HasPrefix", "HasSuffix", "ClustersOfPrefix", "ClustersOfSuffix", "MinInt",
   "PrefixClusters", "DropFirstClusters", "DropLastClusters", "FirstCluster", "LastCluster",
   "ContainsIn", "ContainsInIff", "ContainsCluster", "TextSequenceContains",
+  "DropFirst", "PrefixSeq", "SuffixSeq", "SeqFilter", "SeqFirst", "SeqFirstIndex", "Perm",
 ]
 
 func dafnySourceName(_ source: String) -> String {
@@ -310,7 +348,53 @@ extension DafnyContext {
       let ordered = fieldOrder.map { order in order.map { values[$0] } } ?? values
       return "\(constructor(id))(\(ordered.joined(separator: ", ")))"
     case .project(let base, let id, _):
-      return "(\(try self.expression(base, execution: execution))).\(variable(id))"
+      let receiver = try self.expression(base, execution: execution)
+      if id.hasPrefix("tuple#") {
+        return "(\(receiver)).\(id.dropFirst("tuple#".count))"
+      }
+      return "(\(receiver)).\(variable(id))"
+    case .collectionClosure(let op, let sequence, let parameter, let body, _):
+      var scope = self
+      let seqExpr = try scope.expression(sequence, execution: execution)
+      switch op {
+      case .allSatisfy:
+        if case .boolean(let constant) = body {
+          return constant ? "true" : "(|\(seqExpr)| == 0)"
+        }
+        let idx = scope.fresh("i")
+        scope.substitutions[parameter.id] = "(\(seqExpr))[\(idx)]"
+        let bodyExpr = try scope.expression(body, execution: false)
+        return "(forall \(idx): int {:nowarn} :: 0 <= \(idx) < |\(seqExpr)| ==> \(bodyExpr))"
+      case .containsWhere:
+        if case .boolean(let constant) = body {
+          return constant ? "(|\(seqExpr)| > 0)" : "false"
+        }
+        let idx = scope.fresh("i")
+        scope.substitutions[parameter.id] = "(\(seqExpr))[\(idx)]"
+        let bodyExpr = try scope.expression(body, execution: false)
+        return "(exists \(idx): int {:nowarn} :: 0 <= \(idx) < |\(seqExpr)| && \(bodyExpr))"
+      case .map:
+        let idx = scope.fresh("i")
+        let paramName = scope.fresh("x")
+        scope.substitutions[parameter.id] = paramName
+        let bodyExpr = try scope.expression(body, execution: false)
+        return "seq(|\(seqExpr)|, \(idx) requires 0 <= \(idx) < |\(seqExpr)| => var \(paramName) := (\(seqExpr))[\(idx)]; \(bodyExpr))"
+      case .filter:
+        let paramName = scope.fresh("x")
+        scope.substitutions[parameter.id] = paramName
+        let bodyExpr = try scope.expression(body, execution: false)
+        return "SeqFilter(\(seqExpr), (\(paramName): \(scope.type(parameter.type))) => \(bodyExpr))"
+      case .firstWhere:
+        let paramName = scope.fresh("x")
+        scope.substitutions[parameter.id] = paramName
+        let bodyExpr = try scope.expression(body, execution: false)
+        return "SeqFirst(\(seqExpr), (\(paramName): \(scope.type(parameter.type))) => \(bodyExpr))"
+      case .firstIndexWhere:
+        let paramName = scope.fresh("x")
+        scope.substitutions[parameter.id] = paramName
+        let bodyExpr = try scope.expression(body, execution: false)
+        return "SeqFirstIndex(\(seqExpr), (\(paramName): \(scope.type(parameter.type))) => \(bodyExpr))"
+      }
     case .builtin(let operation, let arguments, let type):
       return try builtin(operation, arguments: arguments.map { try self.expression($0, execution: execution) }, type: type,
         execution: execution)
@@ -330,7 +414,11 @@ extension DafnyContext {
     case "uint8.convert" where a.count == 1: return "AsUInt8(\(a[0]))"
     case "int.convert" where a.count == 1: return "(\(a[0]) as int)"
     case "set.literal": return "{\(a.joined(separator: ", "))}"
+    case "set.fromSeq" where a.count == 1: return "(set x | x in \(a[0]))"
     case "set.contains" where a.count == 2: return "(\(a[1]) in \(a[0]))"
+    case "set.union" where a.count == 2: return "(\(a[0]) + \(a[1]))"
+    case "set.intersection" where a.count == 2: return "(\(a[0]) * \(a[1]))"
+    case "set.subtracting" where a.count == 2: return "(\(a[0]) - \(a[1]))"
     case "dictionary.literal":
       guard a.count % 2 == 0 else { throw TranslationError("dictionary literal requires key/value pairs") }
       var map = "map[]"
@@ -344,6 +432,17 @@ extension DafnyContext {
     case "dictionary.keys" where a.count == 1: return "(\(a[0])).Keys"
     case "dictionary.contains" where a.count == 2: return "(\(a[1]) in \(a[0]))"
     case "collection.isEmpty" where a.count == 1: return "(|\(a[0])| == 0)"
+    case "collection.count" where a.count == 1:
+      return execution && checked ? "AsInt64(|\(a[0])|)" : "|\(a[0])|"
+    case "array.concat" where a.count == 2: return "(\(a[0]) + \(a[1]))"
+    case "array.first" where a.count == 1: return "(if |\(a[0])| > 0 then Some(\(a[0])[0]) else None)"
+    case "array.last" where a.count == 1: return "(if |\(a[0])| > 0 then Some(\(a[0])[|\(a[0])| - 1]) else None)"
+    case "array.contains" where a.count == 2: return "(\(a[1]) in \(a[0]))"
+    case "array.dropFirst" where a.count == 2: return "DropFirst(\(a[0]), \(a[1]))"
+    case "array.prefix" where a.count == 2: return "PrefixSeq(\(a[0]), \(a[1]))"
+    case "array.suffix" where a.count == 2: return "SuffixSeq(\(a[0]), \(a[1]))"
+    case "tuple.make": return "(\(a.joined(separator: ", ")))"
+    case "seq.perm" where a.count == 2: return "Perm(\(a[0]), \(a[1]))"
     default: throw TranslationError("unsupported modeled operation '\(operation)'")
     }
   }
@@ -356,11 +455,23 @@ func derivedLogicalBody(_ body: [VerificationStatement], context: DafnyContext) 
   let rest = Array(body.dropFirst())
   var scope = context
   switch first {
-  case .returned(let value): return try scope.expression(value)
+  case .returned(let value):
+    guard let value else { return nil }
+    return try scope.expression(value)
   case .bind(let id, _, let value), .refinedBind(let id, _, let value), .assign(let id, let value):
     scope.substitutions[id] = try scope.expression(value)
+  case .pathUpdate(let id, let steps, let value):
+    let rhs = try scope.expression(value)
+    scope.substitutions[id] = try functionalPathUpdate(root: scope.variable(id), steps: steps, rhs: rhs, context: scope)
+  case .mutatingCall:
+    return nil
   case .update(let id, let index, let value):
     scope.substitutions[id] = "\(scope.variable(id))[\(try scope.expression(index)) := \(try scope.expression(value))]"
+  case .insert(let id, let value, let index):
+    let base = scope.variable(id)
+    let position = try scope.expression(index)
+    let inserted = try scope.expression(value)
+    scope.substitutions[id] = "(\(base)[..\(position)] + [\(inserted)] + \(base)[\(position)..])"
   case .remove(let id, let index):
     let base = scope.variable(id)
     let position = try scope.expression(index)
@@ -399,10 +510,38 @@ func derivedLogicalBody(_ body: [VerificationStatement], context: DafnyContext) 
     if let binding = match.binding { scope.substitutions[binding.id] = value + ".value" }
     guard let present = try derivedLogicalBody(match.present + rest, context: scope) else { return nil }
     return "(var \(value) := \(input); if \(value).Some? then \(present) else \(absent))"
-  case .asserted, .assumed: break
+  case .asserted, .assumed, .ghostBind, .ghostAssign: break
   case .loop, .forRange, .forSequence, .broken, .continued: return nil
   }
   return try derivedLogicalBody(rest, context: scope)
+}
+
+func functionalPathUpdate(root: String, steps: [VerificationPathStep], rhs: String, context: DafnyContext) throws -> String {
+  var prefixes = [root]
+  var loweredIndices: [String?] = []
+  for step in steps {
+    let parent = prefixes.last!
+    switch step {
+    case .field(let fieldID, _):
+      prefixes.append("(\(parent)).\(context.variable(fieldID))")
+      loweredIndices.append(nil)
+    case .index(let indexExpr, _):
+      let idx = try context.expression(indexExpr)
+      prefixes.append("(\(parent))[\(idx)]")
+      loweredIndices.append(idx)
+    }
+  }
+  var current = rhs
+  for i in stride(from: steps.count - 1, through: 0, by: -1) {
+    let parent = prefixes[i]
+    switch steps[i] {
+    case .field(let fieldID, _):
+      current = "(\(parent)).(\(context.variable(fieldID)) := \(current))"
+    case .index:
+      current = "(\(parent))[\(loweredIndices[i]!) := \(current)]"
+    }
+  }
+  return current
 }
 
 // The truncating definitions retain LemmaScript's names for portable proof additions.
@@ -423,6 +562,75 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
       if a < 0 then -r else r
     }
 
+    function DropFirst<T>(s: seq<T>, n: int): seq<T>
+      requires n >= 0
+    {
+      if n >= |s| then [] else s[n..]
+    }
+
+    function PrefixSeq<T>(s: seq<T>, n: int): seq<T>
+      requires n >= 0
+    {
+      if n >= |s| then s else s[..n]
+    }
+
+    function SuffixSeq<T>(s: seq<T>, n: int): seq<T>
+      requires n >= 0
+    {
+      if n >= |s| then s else s[|s| - n..]
+    }
+
+    predicate Perm<T(==)>(a: seq<T>, b: seq<T>)
+    {
+      multiset(a) == multiset(b)
+    }
+
+    function SeqFilter<T>(s: seq<T>, p: T -> bool): seq<T>
+      ensures |SeqFilter(s, p)| <= |s|
+      ensures forall x {:nowarn} :: x in SeqFilter(s, p) ==> x in s && p(x)
+      decreases |s|
+    {
+      if |s| == 0 then []
+      else if p(s[0]) then [s[0]] + SeqFilter(s[1..], p)
+      else SeqFilter(s[1..], p)
+    }
+
+    function SeqFirst<T>(s: seq<T>, p: T -> bool): Option<T>
+      ensures SeqFirst(s, p).Some? ==> SeqFirst(s, p).value in s && p(SeqFirst(s, p).value)
+      ensures SeqFirst(s, p).None? ==> forall i {:nowarn} :: 0 <= i < |s| ==> !p(s[i])
+      decreases |s|
+    {
+      if |s| == 0 then None
+      else if p(s[0]) then Some(s[0])
+      else SeqFirst(s[1..], p)
+    }
+
+    function SeqFirstIndexFrom<T>(s: seq<T>, p: T -> bool, start: int): Option<int>
+      requires 0 <= start <= |s|
+      ensures SeqFirstIndexFrom(s, p, start).Some? ==>
+        start <= SeqFirstIndexFrom(s, p, start).value < |s|
+        && p(s[SeqFirstIndexFrom(s, p, start).value])
+        && (forall j {:nowarn} :: start <= j < SeqFirstIndexFrom(s, p, start).value ==> !p(s[j]))
+      ensures SeqFirstIndexFrom(s, p, start).None? ==>
+        forall i {:nowarn} :: start <= i < |s| ==> !p(s[i])
+      decreases |s| - start
+    {
+      if start == |s| then None
+      else if p(s[start]) then Some(start)
+      else SeqFirstIndexFrom(s, p, start + 1)
+    }
+
+    function SeqFirstIndex<T>(s: seq<T>, p: T -> bool): Option<int>
+      ensures SeqFirstIndex(s, p).Some? ==>
+        0 <= SeqFirstIndex(s, p).value < |s|
+        && p(s[SeqFirstIndex(s, p).value])
+        && (forall j {:nowarn} :: 0 <= j < SeqFirstIndex(s, p).value ==> !p(s[j]))
+      ensures SeqFirstIndex(s, p).None? ==>
+        forall i {:nowarn} :: 0 <= i < |s| ==> !p(s[i])
+    {
+      SeqFirstIndexFrom(s, p, 0)
+    }
+
     """
   result += "datatype Option<T> = None | Some(value: T)\n\n"
   result += "function MapAddUnique<K, V>(values: map<K, V>, key: K, value: V): map<K, V>\n"
@@ -430,14 +638,21 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
   result += try dafnyTextSupport(profile: options.textProfile, literals: options.textLiterals)
   result += "type SwiftUInt8 = value: int | 0 <= value <= 255 witness 0\n"
   result += "function AsUInt8(value: int): SwiftUInt8 requires 0 <= value <= 255 { value }\n\n"
-  let context = DafnyContext(options: options, names: names)
   for shape in options.datatypes {
     guard !shape.constructors.isEmpty else { continue }
-    let constructors = shape.constructors.map { constructor in
-      let fields = constructor.fields.map { "\(context.variable($0.id)): \(context.type($0.type))" }.joined(separator: ", ")
-      return context.constructor(constructor.id) + (fields.isEmpty ? "" : "(\(fields))")
+    var dtContext = DafnyContext(options: options, names: names)
+    let dtGenerics: String
+    if shape.generics.isEmpty {
+      dtGenerics = ""
+    } else {
+      let params = shape.generics.map { dtContext.names.allocate(.typeParameter($0), preferred: $0) }
+      dtGenerics = "<\(params.joined(separator: ", "))>"
     }
-    result += "datatype \(context.datatype(shape.id)) = \(constructors.joined(separator: " | "))\n\n"
+    let constructors = shape.constructors.map { constructor in
+      let fields = constructor.fields.map { "\(dtContext.variable($0.id)): \(dtContext.type($0.type))" }.joined(separator: ", ")
+      return dtContext.constructor(constructor.id) + (fields.isEmpty ? "" : "(\(fields))")
+    }
+    result += "datatype \(dtContext.datatype(shape.id))\(dtGenerics) = \(constructors.joined(separator: " | "))\n\n"
   }
   guard options.integerModel == .swiftChecked else { return result }
   result += """
@@ -482,36 +697,88 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
   for function in functions {
     var context = DafnyContext(options: options, names: globalNames)
     context.prepare(function)
-    let parameters = function.parameters.map {
-      "\(context.variable($0.id)): \(context.type(function.refinements[$0.id] ?? $0.type))"
-    }.joined(separator: ", ")
-    let generics = function.generics.isEmpty ? "" : "<" + function.generics.map {
+    let generics = function.generics.isEmpty ? "" : "<" + function.generics.map { generic in
+      let name = context.type(.parameter(generic))
+      return function.equatableGenerics.contains(generic) ? "\(name)(==)" : name
+    }.joined(separator: ", ") + ">"
+    let ghostGenerics = function.generics.isEmpty ? "" : "<" + function.generics.map {
       context.type(.parameter($0))
     }.joined(separator: ", ") + ">"
     let name = context.callable(function.id)
     let outputType = context.type(function.refinements["result"] ?? function.resultType)
-    let signature = "\(name)\(generics)(\(parameters))"
+    let mutatingInSelf = function.isMutating ? context.fresh("self_in") : nil
+    let parameterList = function.parameters.enumerated().map { idx, param -> String in
+      let paramName = (function.isMutating && idx == 0) ? mutatingInSelf! : context.variable(param.id)
+      return "\(paramName): \(context.type(function.refinements[param.id] ?? param.type))"
+    }.joined(separator: ", ")
+    let signature = "\(name)\(generics)(\(parameterList))"
     let application = "\(name)(\(function.parameters.map { context.variable($0.id) }.joined(separator: ", ")))"
-    var lines = ["// Swift: \(function.sourceName)"]
-    lines.append(function.isPure ? "function \(signature): \(outputType)"
-      : "method \(signature) returns (\(context.result): \(outputType))")
+    var lines = ["// Swift: \(function.sourceName)\(function.isExtern ? " (extern)" : "")"]
+    if function.isExtern {
+      if function.isPure {
+        lines.append("function {:axiom} \(signature): \(outputType)")
+      } else if function.resultType == .void {
+        lines.append("method {:axiom} \(signature)")
+      } else {
+        lines.append("method {:axiom} \(signature) returns (\(context.result): \(outputType))")
+      }
+      var requirements: [String] = []
+      for parameter in function.parameters {
+        if let domain = context.validity(context.variable(parameter.id), type: parameter.type) {
+          requirements.append("  requires \(domain)")
+        }
+      }
+      for requirement in function.requires {
+        requirements.append("  requires \(try context.expression(requirement))")
+      }
+      lines += requirements
+      var contractContext = context
+      if function.isPure { contractContext.result = application }
+      if function.resultType != .void, let domain = contractContext.validity(contractContext.result, type: function.resultType) {
+        lines.append("  ensures \(domain)")
+      }
+      for postcondition in function.ensures {
+        lines.append("  ensures \(try contractContext.expression(postcondition))")
+      }
+      declarations.append(lines.joined(separator: "\n"))
+      continue
+    }
+    if function.isPure {
+      lines.append("function \(signature): \(outputType)")
+    } else if function.isMutating, let receiverID = function.receiverID, let selfType = function.parameters.first?.type {
+      let selfOut = context.variable(receiverID)
+      if function.resultType == .void {
+        lines.append("method \(signature) returns (\(selfOut): \(context.type(selfType)))")
+      } else {
+        lines.append("method \(signature) returns (\(selfOut): \(context.type(selfType)), \(context.result): \(outputType))")
+      }
+    } else if function.resultType == .void {
+      lines.append("method \(signature)")
+    } else {
+      lines.append("method \(signature) returns (\(context.result): \(outputType))")
+    }
+    var reqContext = context
+    if function.isMutating, let receiverID = function.receiverID, let mutatingInSelf {
+      reqContext.substitutions[receiverID] = mutatingInSelf
+    }
     var requirements: [String] = []
-    for parameter in function.parameters {
-      if let domain = context.validity(context.variable(parameter.id), type: parameter.type) {
+    for (idx, parameter) in function.parameters.enumerated() {
+      let pName = (function.isMutating && idx == 0) ? mutatingInSelf! : context.variable(parameter.id)
+      if let domain = reqContext.validity(pName, type: parameter.type) {
         requirements.append("  requires \(domain)")
       }
     }
     for requirement in function.requires {
-      requirements.append("  requires \(try context.expression(requirement))")
+      requirements.append("  requires \(try reqContext.expression(requirement))")
     }
     lines += requirements
     if !function.decreases.isEmpty {
-      lines.append("  decreases \(try function.decreases.map { try context.expression($0) }.joined(separator: ", "))")
+      lines.append("  decreases \(try function.decreases.map { try reqContext.expression($0) }.joined(separator: ", "))")
     }
     var contractContext = context
     if function.isPure { contractContext.result = application }
     var postconditions: [String] = []
-    if let domain = contractContext.validity(contractContext.result, type: function.resultType) {
+    if function.resultType != .void, let domain = contractContext.validity(contractContext.result, type: function.resultType) {
       postconditions.append("  ensures \(domain)")
     }
     for postcondition in function.ensures { postconditions.append("  ensures \(try contractContext.expression(postcondition))") }
@@ -525,18 +792,23 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
     }
     var lowering = DafnyLowering(context: context, directReturns: function.isPure)
     lowering.localTypes = Dictionary(uniqueKeysWithValues: function.parameters.map { ($0.id, $0.type) })
+    if function.isMutating, let receiverID = function.receiverID, let mutatingInSelf {
+      lowering.write("\(context.variable(receiverID)) := \(mutatingInSelf);")
+    }
     try lowering.statements(function.body)
-    // The compiler requires a return on every terminating path. Preserve that
-    // obligation instead of accepting Dafny's automatically initialized result.
-    lowering.write("assert false;")
+    if function.resultType != .void {
+      // The compiler requires a return on every terminating path. Preserve that
+      // obligation instead of accepting Dafny's automatically initialized result.
+      lowering.write("assert false;")
+    }
     lines += lowering.lines
     lines.append("}")
     if usesSlot {
-      lines += ["", "function \(context.names.name(.pure(function.id)))\(generics)(\(parameters)): \(outputType)"] + requirements
+      lines += ["", "function \(context.names.name(.pure(function.id)))\(generics)(\(parameterList)): \(outputType)"] + requirements
       if let body = options.logicalBodies[function.id] { lines += ["{", body, "}"] }
     }
     if function.isPure && !postconditions.isEmpty {
-      lines += ["", "lemma \(context.names.name(.ensures(function.id)))\(generics)(\(parameters))"] + requirements + postconditions + ["{", "}"]
+      lines += ["", "lemma \(context.names.name(.ensures(function.id)))\(ghostGenerics)(\(parameterList))"] + requirements + postconditions + ["{", "}"]
     }
     declarations.append(lines.joined(separator: "\n"))
   }
@@ -554,8 +826,9 @@ func verifyDafny(_ source: String) throws -> String {
   let input = directory.appendingPathComponent("verification.dfy")
   try source.write(to: input, atomically: true, encoding: .utf8)
   let process = Process()
-  process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-  process.arguments = ["dafny", "verify", "--verification-time-limit", "30", input.path]
+  let binary = ProcessInfo.processInfo.environment["LEMMASWIFT_DAFNY"]
+  process.executableURL = URL(fileURLWithPath: binary ?? "/usr/bin/env")
+  process.arguments = (binary == nil ? ["dafny"] : []) + ["verify", "--verification-time-limit", "30", input.path]
   process.currentDirectoryURL = directory
   let output = Pipe()
   process.standardOutput = output

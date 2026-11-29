@@ -161,8 +161,17 @@ final class SpecificationRewriter: SyntaxRewriter {
   override func visit(_ node: FunctionCallExprSyntax) -> ExprSyntax {
     let rewritten = super.visit(node)
     guard let call = rewritten.as(FunctionCallExprSyntax.self),
-      let name = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text,
-      let kind = QuantifierKind(rawValue: name) else { return rewritten }
+      let name = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text else { return rewritten }
+    if name == "perm" {
+      guard call.arguments.count == 2, call.trailingClosure == nil,
+        call.arguments.allSatisfy({ $0.label == nil }) else {
+        error = TranslationError("perm requires two array arguments")
+        return rewritten
+      }
+      let args = Array(call.arguments)
+      return expression("\(helperPrefix)_perm(\(args[0].expression.trimmedDescription), \(args[1].expression.trimmedDescription))", fallback: rewritten)
+    }
+    guard let kind = QuantifierKind(rawValue: name) else { return rewritten }
     guard call.arguments.count == 2, call.trailingClosure == nil,
       let binder = call.arguments.first, let body = call.arguments.last,
       body.label == nil,
@@ -205,6 +214,13 @@ final class SpecificationValidation: SyntaxVisitor {
     return .skipChildren
   }
   override func visit(_ node: ClosureExprSyntax) -> SyntaxVisitorContinueKind {
+    // Allow inline closures passed to modeled pure collection combinators.
+    let call = node.parent?.as(FunctionCallExprSyntax.self)
+      ?? node.parent?.as(LabeledExprSyntax.self)?.parent?.parent?.as(FunctionCallExprSyntax.self)
+    if let call, let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      ["map", "filter", "allSatisfy", "contains", "first", "firstIndex"].contains(member.declName.baseName.text) {
+      return .visitChildren
+    }
     reason = "write forall/exists binders instead of Swift closures in specifications"
     return .skipChildren
   }
@@ -213,12 +229,6 @@ final class SpecificationValidation: SyntaxVisitor {
     return .skipChildren
   }
   override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
-    let name = node.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text
-    let isQuantifier = name.flatMap { QuantifierKind(rawValue: $0) } != nil
-    let isEnumPattern = node.parent?.is(ExpressionPatternSyntax.self) == true
-    if !isQuantifier, !isEnumPattern, node.arguments.contains(where: { $0.label != nil }) {
-      reason = "specification calls are positional; argument labels come from the Swift declaration"
-    }
     return .visitChildren
   }
   override func visit(_ node: StringLiteralExprSyntax) -> SyntaxVisitorContinueKind {

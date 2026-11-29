@@ -1,26 +1,33 @@
 import Foundation
 import SwiftSyntax
 
-private func validateDeclaration(_ function: FunctionDeclSyntax, selected: Bool) throws {
+private func validateDeclaration(_ function: FunctionDeclSyntax, selected: Bool, isExtern: Bool = false) throws {
   guard selected else { return }
   guard case .identifier = function.name.tokenKind else {
     throw TranslationError("custom operator functions are unsupported")
   }
-  let access = ["private", "fileprivate", "internal", "public", "package", "static"]
-  guard function.attributes.isEmpty,
+  let access = ["private", "fileprivate", "internal", "public", "package", "static", "mutating"]
+  let allowedAttrs: Set<String> = ["discardableResult", "inlinable", "usableFromInline", "available", "Sendable", "MainActor"]
+  let attrsOK = function.attributes.allSatisfy { element in
+    guard let attr = element.as(AttributeSyntax.self) else { return false }
+    return allowedAttrs.contains(attr.attributeName.trimmedDescription)
+  }
+  guard attrsOK,
     function.modifiers.allSatisfy({ access.contains($0.name.text) && $0.detail == nil })
   else {
     throw TranslationError("function attributes and non-access modifiers are unsupported")
   }
   try validateFunctionOwner(function)
-  guard function.body != nil, function.signature.effectSpecifiers == nil,
+  guard (isExtern || function.body != nil), function.signature.effectSpecifiers == nil,
     function.genericWhereClause == nil
   else {
     throw TranslationError("verified functions need a body and cannot have effects or where requirements")
   }
   for parameter in function.genericParameterClause?.parameters ?? [] {
-    guard parameter.attributes.isEmpty, parameter.specifier == nil, parameter.inheritedType == nil else {
-      throw TranslationError("only unconstrained, non-pack generic parameters are supported")
+    let inheritedOK = parameter.inheritedType == nil
+      || ["Equatable", "Swift.Equatable", "Hashable", "Swift.Hashable"].contains(parameter.inheritedType!.trimmedDescription)
+    guard parameter.attributes.isEmpty, parameter.specifier == nil, inheritedOK else {
+      throw TranslationError("only unconstrained or Equatable/Hashable generic parameters are supported")
     }
   }
   for parameter in function.signature.parameterClause.parameters {
@@ -50,45 +57,89 @@ private final class UnsupportedSyntax: SyntaxVisitor {
   }
 }
 
-func extractModule(source: String) throws -> RawModule {
+func extractModule(source: String, file: String = "<input>") throws -> RawModule {
   let parsed = try parseSwiftSyntax(source)
   var functions: [RawFunction] = []
-  let attachment = try SourceAnnotations(source: source, tree: parsed)
+  let attachment = try SourceAnnotations(source: source, tree: parsed, file: file)
   let declarations = FunctionSyntaxCollector()
   declarations.walk(parsed)
   for function in declarations.functions {
     let annotations = attachment.declaration(function)
+    let isExtern = annotations.contains { $0.kind == "extern" }
+    let inProtocol = isInsideProtocol(function)
+    let selected = annotations.contains { $0.kind == "verify" } || (isExtern && !inProtocol)
+    try locating(function, file: file) {
+      try validateDeclaration(function, selected: selected, isExtern: isExtern && !inProtocol)
+      if selected {
+        if !isExtern {
+          let unsupported = UnsupportedSyntax()
+          unsupported.walk(function)
+          if let reason = unsupported.reason { throw TranslationError(reason) }
+        }
+        functions.append(RawFunction(syntax: function,
+          contracts: annotations.map { (kind: $0.kind, text: $0.text) }))
+      }
+    }
+  }
+  var computedProperties: [RawComputedProperty] = []
+  let properties = PropertySyntaxCollector()
+  properties.walk(parsed)
+  for property in properties.properties {
+    let annotations = attachment.declaration(property)
     let selected = annotations.contains { $0.kind == "verify" }
-    try validateDeclaration(function, selected: selected)
-    if selected {
+    guard selected else { continue }
+    try locating(property, file: file) {
+      try validateFunctionOwner(property)
+      guard property.bindings.count == 1, let binding = property.bindings.first,
+        let pattern = binding.pattern.as(IdentifierPatternSyntax.self),
+        binding.typeAnnotation != nil,
+        let accessors = binding.accessorBlock else {
+        throw TranslationError("verified computed properties require a single typed getter")
+      }
+      let getter: CodeBlockItemListSyntax
+      if let list = accessors.accessors.as(CodeBlockItemListSyntax.self) {
+        getter = list
+      } else if let decls = accessors.accessors.as(AccessorDeclListSyntax.self),
+        decls.count == 1, let only = decls.first, only.accessorSpecifier.text == "get",
+        let body = only.body {
+        getter = body.statements
+      } else {
+        throw TranslationError("verified computed properties support only a single getter")
+      }
       let unsupported = UnsupportedSyntax()
-      unsupported.walk(function)
+      unsupported.walk(property)
       if let reason = unsupported.reason { throw TranslationError(reason) }
-      functions.append(RawFunction(syntax: function,
+      computedProperties.append(RawComputedProperty(decl: property, binding: binding,
+        name: pattern.identifier, getter: getter,
         contracts: annotations.map { (kind: $0.kind, text: $0.text) }))
     }
   }
   let selectedOffsets = Set(functions.map { $0.syntax.positionAfterSkippingLeadingTrivia.utf8Offset })
+    .union(computedProperties.map { $0.decl.positionAfterSkippingLeadingTrivia.utf8Offset })
   for (offset, annotations) in attachment.declarations {
     if annotations.contains(where: { $0.kind == "verify" }), !selectedOffsets.contains(offset) {
-      throw TranslationError("Selected declaration is not yet supported; only functions can be verified")
+      throw TranslationError("Selected declaration is not yet supported; only functions and computed properties can be verified",
+        span: sourceSpan(at: offset, in: parsed, file: file))
     }
   }
-  return RawModule(source: source, functions: functions)
+  return RawModule(source: source, functions: functions, computedProperties: computedProperties)
 }
 
-private func validateFunctionOwner(_ function: FunctionDeclSyntax) throws {
-  var parent = function.parent
+private func isInsideProtocol(_ node: some SyntaxProtocol) -> Bool {
+  var parent = node.parent
+  while let current = parent {
+    if current.is(ProtocolDeclSyntax.self) { return true }
+    parent = current.parent
+  }
+  return false
+}
+
+private func validateFunctionOwner(_ node: some SyntaxProtocol) throws {
+  var parent = node.parent
   while let node = parent {
     if node.is(ClassDeclSyntax.self) || node.is(ActorDeclSyntax.self) || node.is(ProtocolDeclSyntax.self)
       || node.is(FunctionDeclSyntax.self) || node.is(IfConfigDeclSyntax.self) {
       throw TranslationError("Selected callable has an unsupported owner or conditional declaration")
-    }
-    if let type = node.as(StructDeclSyntax.self), type.genericParameterClause != nil {
-      throw TranslationError("Generic nominal owners are unsupported")
-    }
-    if let type = node.as(EnumDeclSyntax.self), type.genericParameterClause != nil {
-      throw TranslationError("Generic nominal owners are unsupported")
     }
     if let type = node.as(ExtensionDeclSyntax.self), type.genericWhereClause != nil {
       throw TranslationError("Constrained extensions are unsupported")
@@ -98,9 +149,9 @@ private func validateFunctionOwner(_ function: FunctionDeclSyntax) throws {
 }
 
 // This is a source owner spelling for placing compiler-checked helpers, not type lookup.
-func sourceOwner(_ function: FunctionDeclSyntax) -> String? {
+func sourceOwner(_ node: some SyntaxProtocol) -> String? {
   var parts: [String] = []
-  var parent = function.parent
+  var parent = node.parent
   while let node = parent {
     if let type = node.as(StructDeclSyntax.self) { parts.insert(type.name.text, at: 0) }
     if let type = node.as(EnumDeclSyntax.self) { parts.insert(type.name.text, at: 0) }
@@ -117,6 +168,17 @@ final class FunctionSyntaxCollector: SyntaxVisitor {
   init() { super.init(viewMode: .sourceAccurate) }
   override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
     functions.append(node)
+    return .visitChildren
+  }
+}
+
+final class PropertySyntaxCollector: SyntaxVisitor {
+  var properties: [VariableDeclSyntax] = []
+  init() { super.init(viewMode: .sourceAccurate) }
+  override func visit(_ node: VariableDeclSyntax) -> SyntaxVisitorContinueKind {
+    if node.bindings.contains(where: { $0.accessorBlock != nil }) {
+      properties.append(node)
+    }
     return .visitChildren
   }
 }

@@ -59,6 +59,7 @@ verified optionals
 verified contains
 verified all-satisfy
 verified string-frontend
+verified value-core
 
 rejected bad-postcondition postcondition
 rejected overflow assertion

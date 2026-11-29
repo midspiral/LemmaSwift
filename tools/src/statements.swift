@@ -7,66 +7,116 @@ extension ExpressionTranslator {
     for (index, item) in items.enumerated() {
       if let proofs {
         for annotation in proofs.source.annotations.statement(item) {
+          if annotation.kind == "ghost" {
+            output.append(try proofs.ghost(annotation, translator: &self))
+          } else {
+            let value = try proofs.value(annotation, translator: self)
+            output.append(annotation.kind == "assert" ? .asserted(value) : .assumed(value))
+          }
+        }
+      }
+      if let guarded = item.item.as(GuardStmtSyntax.self) {
+        let rest = try locating(guarded, file: displayPath) { () throws -> [VerificationStatement] in
+          var branch = self
+          let failure = try branch.statements(guarded.body.statements, resultType: resultType)
+          // Put the continuation in the successful branch so optional bindings
+          // keep their scope. Swift has already checked that the else arm exits.
+          return try conditions(Array(guarded.conditions), failure: failure) { context in
+            var continuation = context
+            return try continuation.statements(items.dropFirst(index + 1), resultType: resultType)
+          }
+        }
+        output += rest
+        return output
+      }
+      try locating(item, file: displayPath) {
+        if let declaration = item.item.as(VariableDeclSyntax.self) {
+          guard declaration.attributes.isEmpty, declaration.modifiers.isEmpty, declaration.bindings.count == 1,
+            let binding = declaration.bindings.first, binding.accessorBlock == nil,
+            let pattern = binding.pattern.as(IdentifierPatternSyntax.self) else {
+            throw TranslationError("Only initialized single local bindings are supported")
+          }
+          let symbol = try session.symbol(at: pattern.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
+          let type = try verificationType(symbol.type, generics: generics, nominals: nominals)
+          if let initializer = binding.initializer,
+            let call = initializer.value.as(FunctionCallExprSyntax.self),
+            let mutatingStmt = try mutatingMethodStatement(call, bindResult: VerificationParameter(id: symbol.usr, type: type)) {
+            variables[symbol.usr] = type
+            output.append(mutatingStmt)
+          } else {
+            let value: VerificationExpression
+            if let initializer = binding.initializer { value = try expression(initializer.value, expected: type) }
+            else if declaration.bindingSpecifier.tokenKind == .keyword(.var), case .optional = type {
+              value = .builtin("optional.none", [], type)
+            } else { throw TranslationError("Only initialized locals or default-nil optional variables are supported") }
+            variables[symbol.usr] = type
+            if binding.typeAnnotation?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true {
+              implicitUnwraps.insert(symbol.usr)
+            }
+            if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, value)) }
+            else { output.append(.bind(symbol.usr, type, value)) }
+          }
+        } else if let loop = item.item.as(WhileStmtSyntax.self) {
+          output.append(try whileStatement(loop, resultType: resultType))
+        } else if let forLoop = item.item.as(ForStmtSyntax.self) {
+          output.append(try forStatement(forLoop, resultType: resultType))
+        } else if let statement = item.item.as(BreakStmtSyntax.self), statement.label == nil {
+          guard !breakTargetsSwitch else { throw TranslationError("break from a switch is unsupported") }
+          output.append(.broken)
+        } else if let statement = item.item.as(ContinueStmtSyntax.self), statement.label == nil {
+          output.append(.continued)
+        } else if let returned = item.item.as(ReturnStmtSyntax.self) {
+          if let value = returned.expression {
+            let expression = try expression(value, expected: resultType)
+            output.append(.returned(expression))
+          } else {
+            guard resultType == .void else { throw TranslationError("Non-Void function return requires a value") }
+            output.append(.returned(nil))
+          }
+        } else if let syntax = item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression {
+          if let branch = syntax.as(IfExprSyntax.self) {
+            output += try conditional(branch, resultType: resultType, implicitReturn: implicitReturn && items.count == 1)
+          } else if let match = syntax.as(SwitchExprSyntax.self) {
+            output.append(try switchStatement(match, resultType: resultType, implicitReturn: implicitReturn && items.count == 1))
+          } else if let assignment = syntax.as(InfixOperatorExprSyntax.self), assignment.operator.is(AssignmentExprSyntax.self) {
+            output.append(try assignmentStatement(assignment))
+          } else if let compound = syntax.as(InfixOperatorExprSyntax.self),
+            let op = compound.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
+            ["+=", "-=", "*="].contains(op) {
+            output.append(try compoundAssignmentStatement(compound, op: String(op.dropLast())))
+          } else if implicitReturn && items.count == 1 {
+            let value = try expression(syntax, expected: resultType)
+            output.append(.returned(value))
+          } else if let call = syntax.as(FunctionCallExprSyntax.self) {
+            if let mutatingStmt = try mutatingMethodStatement(call, bindResult: nil) {
+              output.append(mutatingStmt)
+            } else if call.calledExpression.is(MemberAccessExprSyntax.self) {
+              output.append(try mutationStatement(call))
+            } else {
+              throw TranslationError("Unsupported expression statement: \(syntax.trimmedDescription)")
+            }
+          } else {
+            throw TranslationError("Unsupported expression statement: \(syntax.trimmedDescription)")
+          }
+        } else {
+          throw TranslationError("Unsupported statement: \(item.trimmedDescription)")
+        }
+      }
+    }
+    return output
+  }
+
+  mutating func blockStatements(_ block: CodeBlockSyntax, resultType: VerificationType,
+    implicitReturn: Bool = false) throws -> [VerificationStatement] {
+    var output = try statements(block.statements, resultType: resultType, implicitReturn: implicitReturn)
+    if let proofs {
+      for annotation in proofs.source.annotations.trailing(block) {
+        if annotation.kind == "ghost" {
+          output.append(try proofs.ghost(annotation, translator: &self))
+        } else {
           let value = try proofs.value(annotation, translator: self)
           output.append(annotation.kind == "assert" ? .asserted(value) : .assumed(value))
         }
-      }
-      if let declaration = item.item.as(VariableDeclSyntax.self) {
-        guard declaration.attributes.isEmpty, declaration.modifiers.isEmpty, declaration.bindings.count == 1,
-          let binding = declaration.bindings.first, binding.accessorBlock == nil,
-          let pattern = binding.pattern.as(IdentifierPatternSyntax.self) else {
-          throw TranslationError("Only initialized single local bindings are supported")
-        }
-        let symbol = try session.symbol(at: pattern.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
-        let type = try verificationType(symbol.type, generics: generics, nominals: nominals)
-        let value: VerificationExpression
-        if let initializer = binding.initializer { value = try expression(initializer.value, expected: type) }
-        else if declaration.bindingSpecifier.tokenKind == .keyword(.var), case .optional = type {
-          value = .builtin("optional.none", [], type)
-        } else { throw TranslationError("Only initialized locals or default-nil optional variables are supported") }
-        variables[symbol.usr] = type
-        if binding.typeAnnotation?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true {
-          implicitUnwraps.insert(symbol.usr)
-        }
-        if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, value)) }
-        else { output.append(.bind(symbol.usr, type, value)) }
-      } else if let loop = item.item.as(WhileStmtSyntax.self) {
-        output.append(try whileStatement(loop, resultType: resultType))
-      } else if let guarded = item.item.as(GuardStmtSyntax.self) {
-        var branch = self
-        let failure = try branch.statements(guarded.body.statements, resultType: resultType)
-        // Put the continuation in the successful branch so optional bindings
-        // keep their scope. Swift has already checked that the else arm exits.
-        output += try conditions(Array(guarded.conditions), failure: failure) { context in
-          var continuation = context
-          return try continuation.statements(items.dropFirst(index + 1), resultType: resultType)
-        }
-        return output
-      } else if let statement = item.item.as(BreakStmtSyntax.self), statement.label == nil {
-        guard !breakTargetsSwitch else { throw TranslationError("break from a switch is unsupported") }
-        output.append(.broken)
-      } else if let statement = item.item.as(ContinueStmtSyntax.self), statement.label == nil {
-        output.append(.continued)
-      } else if let returned = item.item.as(ReturnStmtSyntax.self), let value = returned.expression {
-        let expression = try expression(value, expected: resultType)
-        output.append(.returned(expression))
-      } else if let syntax = item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression {
-        if let branch = syntax.as(IfExprSyntax.self) {
-          output += try conditional(branch, resultType: resultType, implicitReturn: implicitReturn && items.count == 1)
-        } else if let match = syntax.as(SwitchExprSyntax.self) {
-          output.append(try switchStatement(match, resultType: resultType, implicitReturn: implicitReturn && items.count == 1))
-        } else if let assignment = syntax.as(InfixOperatorExprSyntax.self), assignment.operator.is(AssignmentExprSyntax.self) {
-          output.append(try assignmentStatement(assignment))
-        } else if implicitReturn && items.count == 1 {
-          let value = try expression(syntax, expected: resultType)
-          output.append(.returned(value))
-        } else if let call = syntax.as(FunctionCallExprSyntax.self), call.calledExpression.is(MemberAccessExprSyntax.self) {
-          output.append(try mutationStatement(call))
-        } else {
-          throw TranslationError("Unsupported expression statement: \(syntax.trimmedDescription)")
-        }
-      } else {
-        throw TranslationError("Unsupported statement: \(item.trimmedDescription)")
       }
     }
     return output
@@ -79,15 +129,49 @@ extension ExpressionTranslator {
     context.breakTargetsSwitch = false
     if syntax.conditions.count == 1, let condition = syntax.conditions.first?.condition.as(ExprSyntax.self) {
       return .loop(try expression(condition, expected: .bool), invariants: invariants, decreases: decreases,
-        body: try context.statements(syntax.body.statements, resultType: resultType))
+        body: try context.blockStatements(syntax.body, resultType: resultType))
     }
     // The condition executes at the top of every iteration, including after
     // continue. Binding failure exits this loop; bindings stay inside its body.
     let body = try context.conditions(Array(syntax.conditions), failure: [.broken]) { branch in
       var branch = branch
-      return try branch.statements(syntax.body.statements, resultType: resultType)
+      return try branch.blockStatements(syntax.body, resultType: resultType)
     }
     return .loop(.boolean(true), invariants: invariants, decreases: decreases, body: body)
+  }
+
+  private func forStatement(_ syntax: ForStmtSyntax, resultType: VerificationType) throws -> VerificationStatement {
+    guard syntax.tryKeyword == nil, syntax.awaitKeyword == nil, syntax.whereClause == nil else {
+      throw TranslationError("for loops do not support try, await, or where clauses")
+    }
+    let iterID: String
+    if let ident = syntax.pattern.as(IdentifierPatternSyntax.self) {
+      iterID = try session.symbol(at: ident.identifier.positionAfterSkippingLeadingTrivia.utf8Offset).usr
+    } else if syntax.pattern.is(WildcardPatternSyntax.self) {
+      iterID = "#for-wild:\(syntax.pattern.positionAfterSkippingLeadingTrivia.utf8Offset)"
+    } else {
+      throw TranslationError("for loops support only simple identifier or wildcard patterns")
+    }
+    var context = self
+    context.breakTargetsSwitch = false
+    if let range = syntax.sequence.as(InfixOperatorExprSyntax.self),
+      let op = range.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
+      op == "..<" || op == "..." {
+      let lo = try expression(range.leftOperand, expected: .int)
+      let hi = try expression(range.rightOperand, expected: .int)
+      context.variables[iterID] = .int
+      let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
+      return .forRange(iterID, lower: lo, upper: hi, inclusive: op == "...",
+        invariants: invariants, body: try context.blockStatements(syntax.body, resultType: resultType))
+    }
+    let seq = try expression(syntax.sequence)
+    guard case .sequence(let elemType) = seq.type else {
+      throw TranslationError("for loops support only integer ranges (..< / ...) and arrays")
+    }
+    context.variables[iterID] = elemType
+    let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
+    return .forSequence(iterID, type: elemType, sequence: seq,
+      invariants: invariants, body: try context.blockStatements(syntax.body, resultType: resultType))
   }
 
   private func switchStatement(_ syntax: SwitchExprSyntax, resultType: VerificationType,
@@ -145,6 +229,24 @@ extension ExpressionTranslator {
         }
         continue
       }
+      if let label = arm.label.as(SwitchCaseLabelSyntax.self), label.caseItems.count > 1 {
+        let armBody = try translate(&branch, arm)
+        for item in label.caseItems {
+          guard item.whereClause == nil else {
+            throw TranslationError("Switch case where clauses are unsupported")
+          }
+          let pattern = try switchPatternItem(item, type: subject.type, constructors: constructors)
+          guard pattern.payloads.isEmpty else {
+            throw TranslationError("Multi-case switch arms cannot bind associated-value payloads")
+          }
+          guard covered.insert(pattern.constructor.id).inserted else {
+            throw TranslationError("Repeated enum cases are unsupported")
+          }
+          cases.append(VerificationMatchCase(constructorID: pattern.constructor.id,
+            bindings: pattern.constructor.fields.map { _ in nil }, body: armBody))
+        }
+        continue
+      }
       let pattern = try switchPattern(arm, type: subject.type, constructors: constructors)
       guard covered.insert(pattern.constructor.id).inserted else {
         throw TranslationError("Repeated enum cases are unsupported")
@@ -164,8 +266,8 @@ extension ExpressionTranslator {
       return [VerificationConstructor(id: "optional.none", name: "None", fields: []),
         VerificationConstructor(id: "optional.some", name: "Some", fields: [VerificationParameter(id: "optional.value", type: wrapped)])]
     }
-    if case .nominal(let typeID) = type, nominals.catalog.types[typeID]?.kind == .enumeration {
-      return try nominals.model(typeID).constructors
+    if case .nominal(let typeID, let typeArgs) = type, nominals.catalog.types[typeID]?.kind == .enumeration {
+      return try nominals.substitutedConstructors(for: typeID, arguments: typeArgs)
     }
     throw TranslationError("Only switches over modeled enums are supported")
   }
@@ -176,6 +278,11 @@ extension ExpressionTranslator {
       let item = label.caseItems.first, item.whereClause == nil else {
       throw TranslationError("Enum switches require one case pattern per arm, without where clauses")
     }
+    return try switchPatternItem(item, type: type, constructors: constructors)
+  }
+
+  private func switchPatternItem(_ item: SwitchCaseItemSyntax, type: VerificationType,
+    constructors: [VerificationConstructor]) throws -> (constructor: VerificationConstructor, payloads: [ExprSyntax]) {
     let pattern = item.pattern.as(ValueBindingPatternSyntax.self)?.pattern ?? item.pattern
     guard let expression = pattern.as(ExpressionPatternSyntax.self)?.expression else {
       throw TranslationError("Only enum case patterns are supported; use default for a catch-all")
@@ -194,8 +301,8 @@ extension ExpressionTranslator {
         caseID = try optionalCase(session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset))
       } else { caseID = nil }
       constructor = constructors.first { $0.id == caseID }
-    } else if case .nominal(let typeID) = type, let member {
-      constructor = try nominals.enumCase(at: member, typeID: typeID, session: session)
+    } else if case .nominal(let typeID, let typeArgs) = type, let member {
+      constructor = try nominals.enumCase(at: member, typeID: typeID, arguments: typeArgs, session: session)
     } else { constructor = nil }
     guard let constructor else { throw TranslationError("Switch pattern is not a compiler-bound enum case") }
     let payloads: [ExprSyntax]
@@ -241,11 +348,11 @@ extension ExpressionTranslator {
     if let branch = syntax.elseBody?.as(IfExprSyntax.self) {
       elseBody = try elseContext.conditional(branch, resultType: resultType, implicitReturn: implicitReturn)
     } else if let body = syntax.elseBody?.as(CodeBlockSyntax.self) {
-      elseBody = try elseContext.statements(body.statements, resultType: resultType, implicitReturn: implicitReturn)
+      elseBody = try elseContext.blockStatements(body, resultType: resultType, implicitReturn: implicitReturn)
     } else { elseBody = [] }
     return try conditions(Array(syntax.conditions), failure: elseBody) { context in
       var branch = context
-      return try branch.statements(syntax.body.statements, resultType: resultType, implicitReturn: implicitReturn)
+      return try branch.blockStatements(syntax.body, resultType: resultType, implicitReturn: implicitReturn)
     }
   }
 
@@ -297,46 +404,172 @@ extension ExpressionTranslator {
   }
 
   private func local(_ syntax: ExprSyntax) throws -> (String, VerificationType) {
-    guard let reference = syntax.as(DeclReferenceExprSyntax.self) else {
-      throw TranslationError("Mutation requires a local variable")
+    if let reference = syntax.as(DeclReferenceExprSyntax.self) {
+      if reference.baseName.text == "self", let selfParam {
+        return (selfParam.id, selfParam.type)
+      }
+      let symbol = try session.symbol(at: reference.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard let type = variables[symbol.usr] else { throw TranslationError("Mutation target lacks a local compiler binding") }
+      return (symbol.usr, type)
     }
-    let symbol = try session.symbol(at: reference.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-    guard let type = variables[symbol.usr] else { throw TranslationError("Mutation target lacks a local compiler binding") }
-    return (symbol.usr, type)
+    throw TranslationError("Mutation requires a local variable")
+  }
+
+  private func mutablePath(_ syntax: ExprSyntax) throws -> (rootID: String, steps: [VerificationPathStep], targetType: VerificationType) {
+    if let reference = syntax.as(DeclReferenceExprSyntax.self) {
+      if reference.baseName.text == "self", let selfParam {
+        return (selfParam.id, [], selfParam.type)
+      }
+      let symbol = try session.symbol(at: reference.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      if let type = variables[symbol.usr] {
+        return (symbol.usr, [], type)
+      }
+      if let selfParam, case .nominal(let ownerID, let ownerArgs) = selfParam.type,
+        nominals.catalog.types[ownerID]?.kind == .structure,
+        let constructors = try? nominals.substitutedConstructors(for: ownerID, arguments: ownerArgs),
+        let field = constructors[0].fields.first(where: { $0.id == symbol.usr }) {
+        return (selfParam.id, [.field(field.id, field.type)], field.type)
+      }
+      throw TranslationError("Mutation target lacks a local compiler binding")
+    }
+    if let member = syntax.as(MemberAccessExprSyntax.self), let base = member.base {
+      let (rootID, steps, baseType) = try mutablePath(base)
+      guard case .nominal(let typeID, let typeArgs) = baseType, nominals.catalog.types[typeID]?.kind == .structure else {
+        throw TranslationError("Field mutation requires a modeled struct")
+      }
+      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      let constructors = try nominals.substitutedConstructors(for: typeID, arguments: typeArgs)
+      guard let field = constructors[0].fields.first(where: { $0.id == binding.usr }) else {
+        throw TranslationError("Field mutation requires a stored struct field")
+      }
+      return (rootID, steps + [.field(field.id, field.type)], field.type)
+    }
+    if let sub = syntax.as(SubscriptCallExprSyntax.self),
+      sub.arguments.count == 1, let arg = sub.arguments.first, arg.label == nil {
+      let (rootID, steps, baseType) = try mutablePath(sub.calledExpression)
+      guard case .sequence(let element) = baseType else {
+        throw TranslationError("Subscript path mutation requires an array")
+      }
+      let index = try expression(arg.expression, expected: .int)
+      return (rootID, steps + [.index(index, element)], element)
+    }
+    throw TranslationError("Unsupported mutation target: \(syntax.trimmedDescription)")
   }
 
   private func assignmentStatement(_ assignment: InfixOperatorExprSyntax) throws -> VerificationStatement {
     if let subscriptCall = assignment.leftOperand.as(SubscriptCallExprSyntax.self),
-      subscriptCall.arguments.count == 1, let argument = subscriptCall.arguments.first, argument.label == nil {
+      subscriptCall.arguments.count == 1, let argument = subscriptCall.arguments.first, argument.label == nil,
+      subscriptCall.calledExpression.is(DeclReferenceExprSyntax.self) {
       let (id, type) = try local(subscriptCall.calledExpression)
-      let index = try expression(argument.expression)
-      guard case .sequence(let element) = type, index.type == .int else {
-        throw TranslationError("Unsupported subscript assignment")
+      if case .sequence(let element) = type {
+        let index = try expression(argument.expression, expected: .int)
+        let value = try expression(assignment.rightOperand, expected: element)
+        return .update(id, index, value)
       }
-      let value = try expression(assignment.rightOperand, expected: element)
-      return .update(id, index, value)
+      if case .dictionary(let keyType, let valType) = type {
+        let key = try expression(argument.expression, expected: keyType)
+        if assignment.rightOperand.is(NilLiteralExprSyntax.self) {
+          return .dictionaryRemove(id, key)
+        }
+        let value = try expression(assignment.rightOperand, expected: valType)
+        return .dictionaryUpdate(id, key, value)
+      }
     }
-    let (id, type) = try local(assignment.leftOperand)
-    let value = try expression(assignment.rightOperand, expected: type)
-    return .assign(id, value)
+    let (rootID, steps, targetType) = try mutablePath(assignment.leftOperand)
+    let value = try expression(assignment.rightOperand, expected: targetType)
+    if steps.isEmpty { return .assign(rootID, value) }
+    return .pathUpdate(rootID, steps, value)
+  }
+
+  private func compoundAssignmentStatement(_ assignment: InfixOperatorExprSyntax, op: String) throws -> VerificationStatement {
+    let (rootID, steps, targetType) = try mutablePath(assignment.leftOperand)
+    guard targetType == .int else { throw TranslationError("Compound assignment '\(op)=' is supported only on Int") }
+    let current = try expression(assignment.leftOperand, expected: .int)
+    let delta = try expression(assignment.rightOperand, expected: .int)
+    let combined = VerificationExpression.binary(op, current, delta, .int)
+    if steps.isEmpty { return .assign(rootID, combined) }
+    return .pathUpdate(rootID, steps, combined)
+  }
+
+  private func mutatingMethodStatement(_ call: FunctionCallExprSyntax,
+    bindResult: VerificationParameter?) throws -> VerificationStatement? {
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+    let token: TokenSyntax
+    let targetPath: (rootID: String, steps: [VerificationPathStep], targetType: VerificationType)
+    if let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base {
+      token = member.declName.baseName
+      let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard let sig = signaturesByID[binding.usr], sig.isMutating else { return nil }
+      targetPath = try mutablePath(base)
+    } else if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), let selfParam {
+      token = ref.baseName
+      let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard let sig = signaturesByID[binding.usr], sig.isMutating, sig.ownerTypeID == selfParam.ownerTypeID else { return nil }
+      targetPath = (selfParam.id, [], selfParam.type)
+    } else { return nil }
+    let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard let sig = signaturesByID[binding.usr], sig.isMutating else { return nil }
+    if sig.resultType == .void {
+      guard bindResult == nil else { throw TranslationError("Cannot bind result of a Void mutating method") }
+    } else if bindResult == nil {
+      throw TranslationError("Discarding the result of a non-Void mutating method is unsupported")
+    }
+    let fnType = try compilerFunctionType(call.calledExpression)
+    guard fnType.parameters.count == call.arguments.count else {
+      throw TranslationError("Call argument count differs from compiler signature")
+    }
+    let args = try zip(call.arguments, fnType.parameters).map { argument, parameter in
+      try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
+        generics: generics, nominals: nominals))
+    }
+    return .mutatingCall(targetID: targetPath.rootID, path: targetPath.steps, calleeID: sig.id,
+      arguments: args, bindResult: bindResult)
   }
 
   private func mutationStatement(_ call: FunctionCallExprSyntax) throws -> VerificationStatement {
     guard let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base,
-      call.arguments.count == 1, let argument = call.arguments.first, call.trailingClosure == nil,
-      call.additionalTrailingClosures.isEmpty else { throw TranslationError("Unsupported collection mutation") }
+      call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else {
+      throw TranslationError("Unsupported collection mutation")
+    }
     let (id, type) = try local(base)
     let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-    guard case .sequence(let element) = type, binding.usr.hasPrefix("s:Sa") else {
-      throw TranslationError("Mutation is not a modeled Swift.Array operation")
-    }
-    if member.declName.baseName.identifier?.name == "append", argument.label == nil {
-      return .append(id, try expression(argument.expression, expected: element))
-    }
-    let value = try expression(argument.expression)
-    guard member.declName.baseName.identifier?.name == "remove", argument.label?.identifier?.name == "at", value.type == .int else {
+    let name = member.declName.baseName.identifier?.name
+    if case .sequence(let element) = type {
+      guard binding.usr.hasPrefix("s:Sa") || binding.moduleName == "Swift" else {
+        throw TranslationError("Mutation is not a modeled Swift.Array operation")
+      }
+      if name == "append", call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil {
+        return .append(id, try expression(argument.expression, expected: element))
+      }
+      if name == "insert", call.arguments.count == 2 {
+        let args = Array(call.arguments)
+        guard args[0].label == nil, args[1].label?.identifier?.name == "at" else {
+          throw TranslationError("Unsupported Swift.Array.insert signature")
+        }
+        return .insert(id, try expression(args[0].expression, expected: element),
+          try expression(args[1].expression, expected: .int))
+      }
+      if name == "remove", call.arguments.count == 1, let argument = call.arguments.first,
+        argument.label?.identifier?.name == "at" {
+        return .remove(id, try expression(argument.expression, expected: .int))
+      }
       throw TranslationError("Unsupported Swift.Array mutation")
     }
-    return .remove(id, value)
+    if case .set(let element) = type {
+      guard binding.moduleName == "Swift", call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil else {
+        throw TranslationError("Unsupported Swift.Set mutation")
+      }
+      if name == "insert" { return .setInsert(id, try expression(argument.expression, expected: element)) }
+      if name == "remove" { return .setRemove(id, try expression(argument.expression, expected: element)) }
+      throw TranslationError("Unsupported Swift.Set mutation")
+    }
+    if case .dictionary(let keyType, _) = type {
+      guard binding.moduleName == "Swift", name == "removeValue", call.arguments.count == 1,
+        let argument = call.arguments.first, argument.label?.identifier?.name == "forKey" else {
+        throw TranslationError("Unsupported Swift.Dictionary mutation")
+      }
+      return .dictionaryRemove(id, try expression(argument.expression, expected: keyType))
+    }
+    throw TranslationError("Mutation is not a modeled Swift collection operation")
   }
 }

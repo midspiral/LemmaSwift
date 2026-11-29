@@ -83,7 +83,8 @@ func parseSwiftSyntax(_ source: String) throws -> SourceFileSyntax {
     try fails { _ = try rejected.construction(at: offset("Altered(value: 1", in: negative), session: negative, argumentCount: 1) }
     try fails { _ = try rejected.shape(for: rejected.identity(forCompilerSpelling: "NominalNegative.Observed")!) }
     let generic = rejected.types.values.first { $0.name == "Generic" }!
-    try fails { _ = try rejected.shape(for: generic.id) }
+    let genericShape = try rejected.shape(for: generic.id)
+    precondition(genericShape.declaration.genericParameters == ["T"])
     try fails { _ = try rejected.construction(at: offset("Defaulted(value: 2", in: negative), session: negative, argumentCount: 1) }
     let witnesses = try session("NominalWitnesses", """
       struct Key: Hashable {

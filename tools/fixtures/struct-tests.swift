@@ -68,19 +68,14 @@ import Foundation
         func identity(_ record: Record) -> Record { record }
         """),
       ("generic record", "No verification model for type", """
+        class Box {}
         struct Record<T> { let value: T }
         //@ verify
-        func read(_ record: Record<Int>) -> Int { record.value }
+        func read(_ record: Record<Box>) -> Box { record.value }
         """),
       ("reference storage", "No verification model for type", """
         class Box { var value: Int = 0 }
         struct Record { let box: Box }
-        //@ verify
-        func identity(_ record: Record) -> Record { record }
-        """),
-      ("raw enum storage", "Raw-value enums are unsupported", """
-        enum Value: Int { case number }
-        struct Record { let value: Value }
         //@ verify
         func identity(_ record: Record) -> Record { record }
         """),
@@ -89,11 +84,6 @@ import Foundation
         //@ verify
         func identity(_ node: Node) -> Node { node }
         """),
-      ("record equality", "No verification model for operator '=='", """
-        struct Record: Equatable { let value: Int }
-        //@ verify
-        func equal(_ a: Record, _ b: Record) -> Bool { a == b }
-        """),
       ("custom equality", "No verification model for operator '=='", """
         struct Record: Equatable {
           let value: Int
@@ -101,11 +91,6 @@ import Foundation
         }
         //@ verify
         func equal(_ a: Record, _ b: Record) -> Bool { a == b }
-        """),
-      ("array-of-record equality", "No verification model for operator '=='", """
-        struct Record: Equatable { let value: Int }
-        //@ verify
-        func equal(_ a: [Record], _ b: [Record]) -> Bool { a == b }
         """),
       ("out-of-profile string literal", "asciiNoCR rejects", """
         //@ verify
@@ -134,15 +119,6 @@ import Foundation
         //@ verify
         //@ ensures "a" == "a"
         func constant() -> Bool { true }
-        """),
-      ("field mutation", "Mutation requires a local variable", """
-        struct Record { var value: Int }
-        //@ verify
-        func update(_ original: Record) -> Record {
-          var copy = original
-          copy.value = 1
-          return copy
-        }
         """),
       ("property wrapper", "attribute syntax", """
         @propertyWrapper struct Wrapped {

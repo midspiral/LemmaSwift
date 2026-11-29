@@ -19,11 +19,50 @@ func verificationType(_ spelling: String, generics: Set<String>, nominals: Nomin
 }
 
 private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: NominalModels) throws -> VerificationType {
+  if let attributed = syntax.as(AttributedTypeSyntax.self) {
+    return try mapType(attributed.baseType, generics: generics, nominals: nominals)
+  }
+  if let tuple = syntax.as(TupleTypeSyntax.self) {
+    if tuple.elements.isEmpty { return .void }
+    if tuple.elements.count == 1, let only = tuple.elements.first {
+      return try mapType(only.type, generics: generics, nominals: nominals)
+    }
+    return .tuple(try tuple.elements.map { try mapType($0.type, generics: generics, nominals: nominals) })
+  }
   if let id = try nominals.catalog.identity(forCompilerSpelling: syntax.trimmedDescription) {
     return try nominals.reference(id)
   }
+  if let member = syntax.as(MemberTypeSyntax.self), let args = member.genericArgumentClause {
+    let baseSpelling = member.with(\.genericArgumentClause, nil).trimmedDescription
+    if let id = try nominals.catalog.identity(forCompilerSpelling: baseSpelling) {
+      let mapped = try args.arguments.map { arg -> VerificationType in
+        guard let t = arg.argument.as(TypeSyntax.self) else {
+          throw TranslationError("Generic type argument must be a type")
+        }
+        return try mapType(t, generics: generics, nominals: nominals)
+      }
+      return try nominals.reference(id, arguments: mapped)
+    }
+  }
+  if let ident = syntax.as(IdentifierTypeSyntax.self), let args = ident.genericArgumentClause {
+    let baseSpelling = ident.with(\.genericArgumentClause, nil).trimmedDescription
+    if let id = try nominals.catalog.identity(forCompilerSpelling: baseSpelling) {
+      let mapped = try args.arguments.map { arg -> VerificationType in
+        guard let t = arg.argument.as(TypeSyntax.self) else {
+          throw TranslationError("Generic type argument must be a type")
+        }
+        return try mapType(t, generics: generics, nominals: nominals)
+      }
+      return try nominals.reference(id, arguments: mapped)
+    }
+  }
   if let array = syntax.as(ArrayTypeSyntax.self) {
     return .sequence(try mapType(array.element, generics: generics, nominals: nominals))
+  }
+  if let dict = syntax.as(DictionaryTypeSyntax.self) {
+    return .dictionary(
+      key: try mapType(dict.key, generics: generics, nominals: nominals),
+      value: try mapType(dict.value, generics: generics, nominals: nominals))
   }
   if let optional = syntax.as(OptionalTypeSyntax.self) {
     return .optional(try mapType(optional.wrappedType, generics: generics, nominals: nominals))
@@ -48,18 +87,30 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
     guard arguments == nil else { throw TranslationError("Generic parameters cannot have type arguments") }
     return .parameter(name)
   }
-  if ["Array", "Optional"].contains(name), let arguments, arguments.arguments.count == 1 {
+  if ["Array", "Optional", "Set"].contains(name), let arguments, arguments.arguments.count == 1 {
     guard let element = arguments.arguments.first?.argument.as(TypeSyntax.self) else {
       throw TranslationError("\(name) requires a type argument")
     }
     let value = try mapType(element, generics: generics, nominals: nominals)
-    return name == "Array" ? .sequence(value) : .optional(value)
+    if name == "Array" { return .sequence(value) }
+    if name == "Set" { return .set(value) }
+    return .optional(value)
+  }
+  if name == "Dictionary", let arguments, arguments.arguments.count == 2 {
+    let args = Array(arguments.arguments)
+    guard let k = args[0].argument.as(TypeSyntax.self), let v = args[1].argument.as(TypeSyntax.self) else {
+      throw TranslationError("Dictionary requires key and value type arguments")
+    }
+    return .dictionary(
+      key: try mapType(k, generics: generics, nominals: nominals),
+      value: try mapType(v, generics: generics, nominals: nominals))
   }
   guard arguments == nil else { throw TranslationError("Generic nominal types are not supported") }
   switch name {
   case "Int": return .int
   case "Bool": return .bool
   case "String": return .text
+  case "Void": return .void
   default:
     throw TranslationError("No verification model for type '\(name)'")
   }
@@ -81,9 +132,26 @@ final class NominalModels {
   // A field may refer back to a type whose fields we are still visiting. The
   // outer model call must finish (or throw) before translation can emit anything.
   // No placeholder datatype is returned or cached; Dafny checks inhabitation.
-  func reference(_ typeID: String) throws -> VerificationType {
+  func reference(_ typeID: String, arguments: [VerificationType] = []) throws -> VerificationType {
     if !building.contains(typeID) { _ = try model(typeID) }
-    return .nominal(typeID)
+    if let decl = catalog.types[typeID], decl.genericParameters.count != arguments.count {
+      throw TranslationError("Generic argument count mismatch for \(decl.name)")
+    }
+    return .nominal(typeID, arguments)
+  }
+
+  func substitutedConstructors(for typeID: String, arguments: [VerificationType]) throws -> [VerificationConstructor] {
+    let datatype = try model(typeID)
+    guard !arguments.isEmpty else { return datatype.constructors }
+    guard datatype.generics.count == arguments.count else {
+      throw TranslationError("Generic argument count mismatch for \(datatype.name)")
+    }
+    let map = Dictionary(uniqueKeysWithValues: zip(datatype.generics, arguments))
+    return datatype.constructors.map { c in
+      VerificationConstructor(id: c.id, name: c.name, fields: c.fields.map {
+        VerificationParameter(id: $0.id, type: $0.type.substituting(map))
+      })
+    }
   }
 
   func model(_ id: String) throws -> VerificationDatatype {
@@ -91,19 +159,24 @@ final class NominalModels {
     building.insert(id)
     defer { building.remove(id) }
     let shape = try catalog.shape(for: id)
+    let typeParams = shape.declaration.genericParameters
+    let typeParamSet = Set(typeParams)
     let constructors: [VerificationConstructor]
     switch shape.declaration.kind {
     case .structure:
       let fields = try shape.fields.map { field in
         VerificationParameter(id: field.id,
-          type: try verificationType(field.compilerType, generics: [], nominals: self))
+          type: try verificationType(field.compilerType, generics: typeParamSet, nominals: self))
       }
       // Synthetic record constructor key, distinct from compiler USRs.
       constructors = [VerificationConstructor(id: id + "#record", name: "Make" + shape.declaration.name, fields: fields)]
       for field in shape.fields { names[field.id] = field.name }
     case .enumeration:
-      guard shape.rawType == nil, shape.cases.allSatisfy({ $0.rawValue == nil }) else {
-        throw TranslationError("Raw-value enums are unsupported")
+      if let rawType = shape.rawType {
+        let rawName = rawType.trimmedDescription
+        guard ["Int", "Swift.Int", "String", "Swift.String"].contains(rawName) else {
+          throw TranslationError("Only Int and String raw-value enums are supported")
+        }
       }
       guard !shape.cases.isEmpty else { throw TranslationError("Empty enums are unsupported") }
       constructors = try shape.cases.map { enumCase in
@@ -113,37 +186,61 @@ final class NominalModels {
           let fieldID = enumCase.id + "#payload\(index)"
           names[fieldID] = payload.label ?? "value\(index)"
           return VerificationParameter(id: fieldID,
-            type: try verificationType(payload.compilerType, generics: [], nominals: self))
+            type: try verificationType(payload.compilerType, generics: typeParamSet, nominals: self))
         }
         return VerificationConstructor(id: enumCase.id, name: enumCase.name, fields: fields)
       }
     }
-    let model = VerificationDatatype(id: id, name: shape.declaration.name, constructors: constructors)
+    let model = VerificationDatatype(id: id, name: shape.declaration.name, generics: typeParams, constructors: constructors)
     models[id] = model
     declarations.append(model)
     names[id] = shape.declaration.name
     return model
   }
 
-  func enumCase(at member: MemberAccessExprSyntax, typeID: String, session: CompilerSession) throws -> VerificationConstructor? {
+  func enumCase(at member: MemberAccessExprSyntax, typeID: String, arguments: [VerificationType] = [], session: CompilerSession) throws -> VerificationConstructor? {
     let token = member.declName.baseName
     let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
     guard binding.kind.hasSuffix(".enumelement") else { return nil }
     if let base = member.base {
       // Never drop evaluation of a computed metatype receiver such as
       // getType().someCase. Only a compiler-bound type qualifier is inert.
-      let qualifier = base.as(DeclReferenceExprSyntax.self)?.baseName
-        ?? base.as(MemberAccessExprSyntax.self)?.declName.baseName
-      guard isTypeQualifier(base), let qualifier,
+      let baseNoGen = base.as(GenericSpecializationExprSyntax.self)?.expression ?? base
+      let qualifier = baseNoGen.as(DeclReferenceExprSyntax.self)?.baseName
+        ?? baseNoGen.as(MemberAccessExprSyntax.self)?.declName.baseName
+      guard isTypeQualifier(baseNoGen), let qualifier,
         try session.symbol(at: qualifier.positionAfterSkippingLeadingTrivia.utf8Offset).usr == typeID else {
         throw TranslationError("Enum cases require a static type qualifier or contextual .case syntax")
       }
     }
     guard catalog.owners[binding.usr] == typeID,
-      let constructor = try model(typeID).constructors.first(where: { $0.id == binding.usr }) else {
+      let constructor = try substitutedConstructors(for: typeID, arguments: arguments).first(where: { $0.id == binding.usr }) else {
       throw TranslationError("Enum case does not belong to the compiler-resolved subject type")
     }
     return constructor
+  }
+
+  func supportsStructuralEquality(_ typeID: String, arguments: [VerificationType] = [],
+    equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
+    if visiting.contains(typeID) { return true }
+    guard let shape = try? catalog.shape(for: typeID), shape.equalityReason == nil,
+      let constructors = try? substitutedConstructors(for: typeID, arguments: arguments) else { return false }
+    let nextVisiting = visiting.union([typeID])
+    return constructors.allSatisfy { constructor in
+      constructor.fields.allSatisfy {
+        supportsEquality($0.type, nominals: self, equatableGenerics: equatableGenerics, visiting: nextVisiting)
+      }
+    }
+  }
+
+  func supportsStructuralHashability(_ typeID: String, arguments: [VerificationType] = [], visiting: Set<String> = []) -> Bool {
+    if visiting.contains(typeID) { return true }
+    guard let shape = try? catalog.shape(for: typeID), shape.hashabilityReason == nil,
+      let constructors = try? substitutedConstructors(for: typeID, arguments: arguments) else { return false }
+    let nextVisiting = visiting.union([typeID])
+    return constructors.allSatisfy { constructor in
+      constructor.fields.allSatisfy { supportsHashability($0.type, nominals: self, visiting: nextVisiting) }
+    }
   }
 
   private func isTypeQualifier(_ syntax: ExprSyntax) -> Bool {
@@ -155,12 +252,38 @@ final class NominalModels {
   }
 }
 
-func supportsEquality(_ type: VerificationType) -> Bool {
+func supportsEquality(_ type: VerificationType, nominals: NominalModels? = nil,
+  equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
   switch type {
-  case .int, .natural, .bool, .uint8: true
-  case .sequence(let element), .optional(let element), .set(let element): supportsEquality(element)
-  case .dictionary(let key, let value): supportsEquality(key) && supportsEquality(value)
-  // These need profile/conformance evidence before using structural equality.
-  case .text, .character, .nominal, .parameter: false
+  case .int, .natural, .bool, .uint8, .text: true
+  case .void, .character: false
+  case .sequence(let element), .optional(let element), .set(let element):
+    supportsEquality(element, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
+  case .dictionary(let key, let value):
+    supportsEquality(key, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
+      && supportsEquality(value, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
+  case .tuple(let elements):
+    elements.allSatisfy { supportsEquality($0, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting) }
+  case .nominal(let id, let args):
+    nominals?.supportsStructuralEquality(id, arguments: args, equatableGenerics: equatableGenerics, visiting: visiting) == true
+  case .parameter(let name):
+    equatableGenerics.contains(name)
+  }
+}
+
+func supportsHashability(_ type: VerificationType, nominals: NominalModels? = nil,
+  visiting: Set<String> = []) -> Bool {
+  switch type {
+  case .int, .natural, .bool, .uint8, .text: true
+  case .void, .character, .parameter: false
+  case .sequence(let element), .optional(let element), .set(let element):
+    supportsHashability(element, nominals: nominals, visiting: visiting)
+  case .dictionary(let key, let value):
+    supportsHashability(key, nominals: nominals, visiting: visiting)
+      && supportsHashability(value, nominals: nominals, visiting: visiting)
+  case .tuple(let elements):
+    elements.allSatisfy { supportsHashability($0, nominals: nominals, visiting: visiting) }
+  case .nominal(let id, let args):
+    nominals?.supportsStructuralHashability(id, arguments: args, visiting: visiting) == true
   }
 }
