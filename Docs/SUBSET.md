@@ -150,10 +150,23 @@ when given a single-expression inline closure (named parameter or `$0`).
 
 ### Strings
 
-`textProfile = "asciiNoCR"` is the single supported text profile. Every string
-is modeled as `SwiftText` (ASCII without `\r`, bounded UTF-8 length), supporting
-`==`, `!=`, `.count`, `.isEmpty`, `+`, `.hasPrefix`, and `.hasSuffix`.
-Non-ASCII or `\r` literals, `Character`, and string interpolation are rejected.
+Two text profiles are supported in `lemmaswift.toml`:
+
+- `textProfile = "opaque"` (see [DESIGN_OPAQUE.md](DESIGN_OPAQUE.md)): models any
+  valid Swift Unicode `String` (including smart quotes, accents, CJK, Arabic,
+  emoji, and `\r\n`) by its canonical NFC scalar sequence with **zero caller
+  premise**, zero Unicode tables, and zero Dafny axioms. Admits `==`, `!=`,
+  `.isEmpty`, `Set<String>`, `Dictionary<String, V>`, `[String].contains`, and
+  arbitrary non-interpolated Unicode string literals (NFC-normalized at
+  translation time). Rejects `.count`, `+`, `.hasPrefix`, and `.hasSuffix`
+  fail-closed.
+- `textProfile = "asciiNoCR"` (current default): models ASCII strings without
+  `\r` and with bounded UTF-8 length. Admits `==`, `!=`, `.count`, `.isEmpty`,
+  `+`, `.hasPrefix`, and `.hasSuffix` with additive length semantics; rejects
+  non-ASCII and `\r` literals and requires callers to uphold the ASCII/no-CR
+  premise at the boundary.
+
+`Character` and string interpolation are rejected under both profiles.
 
 ## Contracts, ghost state, and workspaces
 

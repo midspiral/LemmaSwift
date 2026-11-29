@@ -131,8 +131,8 @@ func parseWorkspaceConfiguration(_ source: String) throws -> [ModuleConfiguratio
     guard ["mathematical", "swiftChecked"].contains(integer) else {
       throw TranslationError("Unsupported integerModel '\(integer)'")
     }
-    guard text == "asciiNoCR" else {
-      throw TranslationError("Unsupported textProfile '\(text)' (supported: asciiNoCR)")
+    guard ["asciiNoCR", "opaque"].contains(text) else {
+      throw TranslationError("Unsupported textProfile '\(text)' (supported: asciiNoCR, opaque)")
     }
     func strings(_ key: String, insideSourceRoot: Bool = false) throws -> [String]? {
       guard let raw = table[key] else { return nil }

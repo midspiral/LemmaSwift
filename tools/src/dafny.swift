@@ -226,7 +226,7 @@ private let dafnyKeywords: Set<String> = [
   "GraphemeCount", "HasPrefix", "HasSuffix", "ClustersOfPrefix", "ClustersOfSuffix", "MinInt",
   "PrefixClusters", "DropFirstClusters", "DropLastClusters", "FirstCluster", "LastCluster",
   "ContainsIn", "ContainsInIff", "ContainsCluster", "TextSequenceContains",
-  "DropFirst", "PrefixSeq", "SuffixSeq", "SeqMap", "SeqFilter", "SeqFirst", "SeqFirstIndex", "Perm",
+  "DropFirst", "PrefixSeq", "SuffixSeq", "SeqMap", "SeqFilter", "SeqFirst", "SeqFirstIndex", "Perm", "OpaqueText",
 ]
 
 func dafnySourceName(_ source: String) -> String {
@@ -269,7 +269,7 @@ extension DafnyContext {
     case .typedInteger(let value, let type):
       let literal = try dafnyInteger(value)
       return execution && checked ? "\(type == .uint8 ? "AsUInt8" : "AsInt64")(\(literal))" : literal
-    case .text(let value): return dafnyTextLiteral(value)
+    case .text(let value): return dafnyTextLiteral(value, profile: options.textProfile)
     case .boolean(let value): return value ? "true" : "false"
     case .unary(let operation, let operand, _):
       guard ["!", "-"].contains(operation) else { throw TranslationError("unsupported unary operator '\(operation)'") }

@@ -28,7 +28,7 @@ struct TranslationResult {
   let names: [String: String]
 }
 
-func translateSource(_ source: String, moduleName: String, file: String = "<input>") throws -> TranslationResult {
+func translateSource(_ source: String, moduleName: String, file: String = "<input>", textProfile: String = "asciiNoCR") throws -> TranslationResult {
   let raw = try extractModule(source: source, file: file)
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent("LemmaSwift-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -52,7 +52,7 @@ func translateSource(_ source: String, moduleName: String, file: String = "<inpu
   }
   let signatures = functionSigs + propertySigs
   let functions = try translateFunctions(raw: raw, specifications: specifications, session: session,
-    signatures: signatures, allSignatures: signatures, nominals: nominals, textProfile: "asciiNoCR", file: file)
+    signatures: signatures, allSignatures: signatures, nominals: nominals, textProfile: textProfile, file: file)
   return TranslationResult(functions: functions, datatypes: nominals.declarations, names: nominals.names)
 }
 
@@ -251,7 +251,9 @@ func translateModule(sources: [TranslationInput], moduleName: String,
   guard let integer = VerificationIntegerModel(rawValue: integerModel) else {
     throw TranslationError("Unknown integer model: \(integerModel)")
   }
-  guard textProfile == "asciiNoCR" else { throw TranslationError("Text profile migration is pending: \(textProfile)") }
+  guard ["asciiNoCR", "opaque"].contains(textProfile) else {
+    throw TranslationError("Unsupported textProfile '\(textProfile)' (supported: asciiNoCR, opaque)")
+  }
   let compilerContext = try SwiftCompiler.resolvedContext(context)
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent("LemmaSwiftModule-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)

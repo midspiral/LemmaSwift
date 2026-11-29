@@ -97,8 +97,8 @@ func translateModule(sources: [TranslationInput], moduleName: String,
     let pureSupplied = "function f_pure(x: int): int\n  requires x >= 0\n{\n  x + 1\n}\n"
     let pureMerged = try ProofMerge.merge(generated: pureSlot, proof: pureSupplied, replacing: "// updated\n" + pureSlot)
     precondition(pureMerged.contains("  x + 1\n"))
-    let withProofFiles = try parseWorkspaceConfiguration(configText + "\nproofFiles = [\"ExtraProofs.dfy\"]\n")
-    precondition(withProofFiles[0].proofFiles == ["ExtraProofs.dfy"])
+    let withProofFiles = try parseWorkspaceConfiguration(configText + "\nproofFiles = [\"ExtraProofs.dfy\"]\ntextProfile = \"opaque\"\n")
+    precondition(withProofFiles[0].proofFiles == ["ExtraProofs.dfy"] && withProofFiles[0].textProfile == "opaque")
     try fails { _ = try ProofMerge.merge(generated: slot, proof: "/*\n" + slot + "*/\n", replacing: slot) }
     try fails { _ = try parseWorkspaceConfiguration(configText + "\nunknown = \"x\"\n") }
     try fails { _ = try parseWorkspaceConfiguration(configText + "\nname = \"Duplicate\"\n") }

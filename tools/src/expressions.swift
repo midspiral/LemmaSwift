@@ -265,8 +265,14 @@ struct ExpressionTranslator {
         if value.type == .text {
           let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
           guard binding.moduleName == "Swift" else { throw TranslationError("\(propName) is not a Swift.String property") }
-          if propName == "count" { return .builtin("text.count", [value], .int) }
-          if propName == "isEmpty" { return .builtin("text.isEmpty", [value], .bool) }
+          if propName == "count" {
+            try TextProfile(validating: textProfile).require("text.count")
+            return .builtin("text.count", [value], .int)
+          }
+          if propName == "isEmpty" {
+            try TextProfile(validating: textProfile).require("text.isEmpty")
+            return .builtin("text.isEmpty", [value], .bool)
+          }
         }
       }
     }
@@ -580,6 +586,7 @@ struct ExpressionTranslator {
     let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
     guard binding.moduleName == "Swift" || binding.moduleName == "Foundation" else { return nil }
     let other = try expression(arg.expression, expected: .text)
+    try TextProfile(validating: textProfile).require("text.\(op)")
     return .builtin("text.\(op)", [receiver, other], .bool)
   }
 
@@ -1012,6 +1019,7 @@ struct ExpressionTranslator {
       let lhs = try expression(syntax.leftOperand, expected: .text)
       let rhs = try expression(syntax.rightOperand, expected: .text)
       try requireSwiftOperator(op)
+      try TextProfile(validating: textProfile).require("text.concat")
       return .builtin("text.concat", [lhs, rhs], .text)
     }
     let operandType: VerificationType = ["&&", "||"].contains(spelling) ? .bool : .int
