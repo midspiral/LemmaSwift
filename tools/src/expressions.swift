@@ -23,6 +23,7 @@ struct ExpressionTranslator {
   var shorthandClosureParam: (id: String, type: VerificationType)? = nil
   var shorthandClosureParam2: (id: String, type: VerificationType)? = nil
   var permHelperUSR: String? = nil
+  var specLengthUSRs: Set<String> = []
   var ghostNames: [String: String] = [:]
 
   func compilerType(_ expression: ExprSyntax) throws -> VerificationType {
@@ -242,6 +243,9 @@ struct ExpressionTranslator {
             }
             return .count(value)
           }
+          if propName == "length", inSpecification, specLengthUSRs.contains(binding.usr) {
+            return .count(value)
+          }
           if propName == "isEmpty" {
             guard binding.moduleName == "Swift" else { throw TranslationError("isEmpty is not Swift.Array.isEmpty") }
             return .builtin("collection.isEmpty", [value], .bool)
@@ -257,18 +261,28 @@ struct ExpressionTranslator {
         }
         if case .set = value.type {
           let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+          if propName == "length", inSpecification, specLengthUSRs.contains(binding.usr) {
+            return .builtin("collection.count", [value], .int)
+          }
           guard binding.moduleName == "Swift" else { throw TranslationError("\(propName) is not a Swift.Set property") }
           if propName == "count" { return .builtin("collection.count", [value], .int) }
           if propName == "isEmpty" { return .builtin("collection.isEmpty", [value], .bool) }
         }
         if case .dictionary = value.type {
           let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+          if propName == "length", inSpecification, specLengthUSRs.contains(binding.usr) {
+            return .builtin("collection.count", [value], .int)
+          }
           guard binding.moduleName == "Swift" else { throw TranslationError("\(propName) is not a Swift.Dictionary property") }
           if propName == "count" { return .builtin("collection.count", [value], .int) }
           if propName == "isEmpty" { return .builtin("collection.isEmpty", [value], .bool) }
         }
         if value.type == .text {
           let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+          if propName == "length", inSpecification, specLengthUSRs.contains(binding.usr) {
+            try TextProfile(validating: textProfile).require("text.count")
+            return .builtin("text.count", [value], .int)
+          }
           guard binding.moduleName == "Swift" else { throw TranslationError("\(propName) is not a Swift.String property") }
           if propName == "count" {
             try TextProfile(validating: textProfile).require("text.count")
@@ -678,7 +692,20 @@ struct ExpressionTranslator {
     if op == "contains" {
       return .builtin("set.contains", [receiver, try expression(arg.expression, expected: element)], .bool)
     }
-    return .builtin("set.\(op)", [receiver, try expression(arg.expression, expected: receiver.type)], receiver.type)
+    let rhsRaw = try expression(arg.expression)
+    let rhsSet: VerificationExpression
+    if rhsRaw.type == receiver.type {
+      rhsSet = rhsRaw
+    } else if rhsRaw.type == .sequence(element) {
+      if case .array(let elems, _) = rhsRaw {
+        rhsSet = .builtin("set.literal", elems, receiver.type)
+      } else {
+        rhsSet = .builtin("set.fromSeq", [rhsRaw], receiver.type)
+      }
+    } else {
+      throw TranslationError("Set.\(op) requires a Set or Array of matching element type")
+    }
+    return .builtin("set.\(op)", [receiver, rhsSet], receiver.type)
   }
 
   // Deterministic Swift.Dictionary.merging(_:uniquingKeysWith:) with a pure total combiner.

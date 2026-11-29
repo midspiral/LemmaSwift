@@ -71,6 +71,7 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
     quantifiers[symbol.usr] = helper
   }
   let permHelperUSR = try session.symbol(at: specifications.permHelperOffset).usr
+  let specLengthUSRs = Set(try specifications.specLengthOffsets.map { try session.symbol(at: $0).usr })
   let names = sourceFunctionNames(allSignatures)
   let result = try signatures.enumerated().map { index, function in
     let ownerNode: SwiftSyntax.SyntaxProtocol = function.raw?.syntax ?? function.rawProperty!.decl
@@ -85,6 +86,7 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
       translator.signaturesByID = signaturesByID
       translator.equatableGenerics = function.equatableGenerics
       translator.permHelperUSR = permHelperUSR
+      translator.specLengthUSRs = specLengthUSRs
       if let receiverID = function.receiverID, let ownerTypeID = function.ownerTypeID,
         let selfType = function.parameters.first?.type {
         translator.selfParam = (receiverID, ownerTypeID, selfType)
@@ -373,6 +375,7 @@ struct SpecificationSource {
   let helpers: [Helper]
   let quantifierHelpers: [GeneratedQuantifier]
   let permHelperOffset: Int
+  let specLengthOffsets: [Int]
   let annotations: SourceAnnotations
   let prefix: String
   let originalTree: SourceFileSyntax
@@ -408,6 +411,18 @@ struct SpecificationSource {
     }
     permHelperOffset = source.utf8.count + permFn.name.positionAfterSkippingLeadingTrivia.utf8Offset
     source += permDecl
+    var lengthOffsets: [Int] = []
+    for stdType in ["Swift.Array", "Swift.Set", "Swift.Dictionary", "Swift.String"] {
+      let extDecl = "\nprivate extension \(stdType) { var length: Swift.Int { 0 } }\n"
+      let extTree = try parseSwiftSyntax(extDecl)
+      if let ext = extTree.statements.first?.item.as(ExtensionDeclSyntax.self),
+        let prop = ext.memberBlock.members.first?.decl.as(VariableDeclSyntax.self),
+        let pattern = prop.bindings.first?.pattern.as(IdentifierPatternSyntax.self) {
+        lengthOffsets.append(source.utf8.count + pattern.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
+      }
+      source += extDecl
+    }
+    specLengthOffsets = lengthOffsets
     for (owner, function) in raw.functions.enumerated() {
       let isExtern = function.contracts.contains { $0.kind == "extern" }
       let sites = ProofSites(function: function.syntax, annotations: annotations, includeBody: !isExtern)

@@ -32,42 +32,72 @@ extension ExpressionTranslator {
       try locating(item, file: displayPath) {
         if let declaration = item.item.as(VariableDeclSyntax.self) {
           guard declaration.attributes.isEmpty, declaration.modifiers.isEmpty, declaration.bindings.count == 1,
-            let binding = declaration.bindings.first, binding.accessorBlock == nil,
-            let pattern = binding.pattern.as(IdentifierPatternSyntax.self) else {
+            let binding = declaration.bindings.first, binding.accessorBlock == nil else {
             throw TranslationError("Only initialized single local bindings are supported")
           }
-          let symbol = try session.symbol(at: pattern.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
-          let type = try verificationType(symbol.type, generics: generics, nominals: nominals)
-          if let initializer = binding.initializer,
-            let call = initializer.value.as(FunctionCallExprSyntax.self),
-            let mutatingStmt = try mutatingMethodStatement(call, bindResult: VerificationParameter(id: symbol.usr, type: type)) {
-            variables[symbol.usr] = type
-            output.append(mutatingStmt)
-          } else if let initializer = binding.initializer {
-            let value = try expression(initializer.value, expected: type)
-            variables[symbol.usr] = type
-            if binding.typeAnnotation?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true {
-              implicitUnwraps.insert(symbol.usr)
+          if let tuplePattern = binding.pattern.as(TuplePatternSyntax.self) {
+            guard let initializer = binding.initializer else {
+              throw TranslationError("Tuple destructuring bindings require an initializer")
             }
-            if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, value)) }
-            else { output.append(.bind(symbol.usr, type, value)) }
-          } else if declaration.bindingSpecifier.tokenKind == .keyword(.var), case .optional = type {
-            let value = VerificationExpression.builtin("optional.none", [], type)
-            variables[symbol.usr] = type
-            if binding.typeAnnotation?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true {
-              implicitUnwraps.insert(symbol.usr)
+            let rhs = try expression(initializer.value)
+            guard case .tuple(let elementTypes) = rhs.type, elementTypes.count == tuplePattern.elements.count else {
+              throw TranslationError("Tuple destructuring pattern does not match initializer tuple arity")
             }
-            if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, value)) }
-            else { output.append(.bind(symbol.usr, type, value)) }
+            let tupleID = "#tuple:\(binding.positionAfterSkippingLeadingTrivia.utf8Offset)"
+            variables[tupleID] = rhs.type
+            output.append(.bind(tupleID, rhs.type, rhs))
+            for (slot, elem) in tuplePattern.elements.enumerated() {
+              let unwrapped = elem.pattern.as(ValueBindingPatternSyntax.self)?.pattern ?? elem.pattern
+              if unwrapped.is(WildcardPatternSyntax.self) { continue }
+              guard let ident = unwrapped.as(IdentifierPatternSyntax.self) else {
+                throw TranslationError("Tuple destructuring supports only identifier and wildcard elements")
+              }
+              let symbol = try session.symbol(at: ident.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
+              let elemType = try verificationType(symbol.type, generics: generics, nominals: nominals)
+              guard elemType == elementTypes[slot] else {
+                throw TranslationError("Tuple destructuring binding type mismatch")
+              }
+              variables[symbol.usr] = elemType
+              let projected = VerificationExpression.project(.variable(tupleID, rhs.type), "tuple#\(slot)", elemType)
+              if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, projected)) }
+              else { output.append(.bind(symbol.usr, elemType, projected)) }
+            }
+          } else if let pattern = binding.pattern.as(IdentifierPatternSyntax.self) {
+            let symbol = try session.symbol(at: pattern.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
+            let type = try verificationType(symbol.type, generics: generics, nominals: nominals)
+            if let initializer = binding.initializer,
+              let call = initializer.value.as(FunctionCallExprSyntax.self),
+              let mutatingStmt = try mutatingMethodStatement(call, bindResult: VerificationParameter(id: symbol.usr, type: type)) {
+              variables[symbol.usr] = type
+              output.append(mutatingStmt)
+            } else if let initializer = binding.initializer {
+              let value = try expression(initializer.value, expected: type)
+              variables[symbol.usr] = type
+              if binding.typeAnnotation?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true {
+                implicitUnwraps.insert(symbol.usr)
+              }
+              if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, value)) }
+              else { output.append(.bind(symbol.usr, type, value)) }
+            } else if declaration.bindingSpecifier.tokenKind == .keyword(.var), case .optional = type {
+              let value = VerificationExpression.builtin("optional.none", [], type)
+              variables[symbol.usr] = type
+              if binding.typeAnnotation?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true {
+                implicitUnwraps.insert(symbol.usr)
+              }
+              if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, value)) }
+              else { output.append(.bind(symbol.usr, type, value)) }
+            } else {
+              guard refinements[symbol.usr] == nil else {
+                throw TranslationError("Refined locals require an initializer")
+              }
+              variables[symbol.usr] = type
+              if binding.typeAnnotation?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true {
+                implicitUnwraps.insert(symbol.usr)
+              }
+              output.append(.declare(symbol.usr, type))
+            }
           } else {
-            guard refinements[symbol.usr] == nil else {
-              throw TranslationError("Refined locals require an initializer")
-            }
-            variables[symbol.usr] = type
-            if binding.typeAnnotation?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true {
-              implicitUnwraps.insert(symbol.usr)
-            }
-            output.append(.declare(symbol.usr, type))
+            throw TranslationError("Only initialized single local bindings and tuple destructuring are supported")
           }
         } else if let loop = item.item.as(WhileStmtSyntax.self) {
           output.append(try whileStatement(loop, resultType: resultType))
@@ -249,7 +279,15 @@ extension ExpressionTranslator {
             throw TranslationError("Switch case where clauses are unsupported")
           }
           let pattern = try switchPatternItem(item, type: subject.type, constructors: constructors)
-          guard pattern.payloads.isEmpty else {
+          let allWildcards = pattern.payloads.allSatisfy { expr in
+            if expr.is(DiscardAssignmentExprSyntax.self) { return true }
+            if let p = expr.as(PatternExprSyntax.self)?.pattern {
+              let unwrapped = p.as(ValueBindingPatternSyntax.self)?.pattern ?? p
+              return unwrapped.is(WildcardPatternSyntax.self)
+            }
+            return false
+          }
+          guard allWildcards else {
             throw TranslationError("Multi-case switch arms cannot bind associated-value payloads")
           }
           guard covered.insert(pattern.constructor.id).inserted else {

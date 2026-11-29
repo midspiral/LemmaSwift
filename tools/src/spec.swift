@@ -149,15 +149,6 @@ final class SpecificationRewriter: SyntaxRewriter {
     return super.visit(node)
   }
 
-  override func visit(_ node: MemberAccessExprSyntax) -> ExprSyntax {
-    guard let member = super.visit(node).as(MemberAccessExprSyntax.self) else { return ExprSyntax(node) }
-    if member.declName.baseName.text == "length" {
-      return ExprSyntax(member.with(\.declName.baseName,
-        member.declName.baseName.with(\.tokenKind, .identifier("count"))))
-    }
-    return ExprSyntax(member)
-  }
-
   override func visit(_ node: FunctionCallExprSyntax) -> ExprSyntax {
     let rewritten = super.visit(node)
     guard let call = rewritten.as(FunctionCallExprSyntax.self),

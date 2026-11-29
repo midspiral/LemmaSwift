@@ -189,3 +189,58 @@ extension TaggedBag: Codable where K: Codable {}
 func mergeMaxCounts(_ a: [Int: Int], _ b: [Int: Int], _ k: Int) -> [Int: Int] {
   a.merging(b) { $0 >= $1 ? $0 : $1 }
 }
+
+struct SpanRecord: Equatable {
+  let length: Int
+}
+
+enum TokenTree: Equatable {
+  case none
+  case single(Int)
+  case pair(Int, Int)
+}
+
+//@ verify
+//@ pure
+//@ requires span.length >= 0 && values.length >= 0
+//@ ensures \result == span.length + values.count
+//@ requires span.length <= 1000000 && values.count <= 1000000
+func spanPlusArrayLength(_ span: SpanRecord, _ values: [Int]) -> Int {
+  span.length + values.count
+}
+
+//@ verify
+//@ pure
+//@ requires -1000000 <= a && a <= 1000000 && -1000000 <= b && b <= 1000000
+//@ ensures \result == a + b
+func destructurePairSum(_ a: Int, _ b: Int) -> Int {
+  let (x, y) = (a, b)
+  let (_, z) = (x, y)
+  return x + z
+}
+
+//@ verify
+//@ pure
+func isNonEmptyToken(_ t: TokenTree) -> Bool {
+  switch t {
+  case .none:
+    return false
+  case .single(_), .pair(_, _):
+    return true
+  }
+}
+
+//@ verify
+//@ pure
+//@ requires s.count < 1000000
+//@ ensures \result.contains(x)
+func unionArrayLiteral(_ s: Set<Int>, _ x: Int) -> Set<Int> {
+  s.union([x])
+}
+
+//@ verify
+//@ pure
+//@ ensures forall(i: int, 0 <= i && i < xs.count && xs[i] > 0 ==> \result.contains(xs[i]))
+func filterPositivesComplete(_ xs: [Int]) -> [Int] {
+  xs.filter { $0 > 0 }
+}
