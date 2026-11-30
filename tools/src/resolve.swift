@@ -10,12 +10,18 @@ struct FunctionSignature {
   let equatableGenerics: Set<String>
   let parameters: [VerificationParameter]
   let resultType: VerificationType
+  let errorType: VerificationType?
   let ownerTypeID: String?
   let isStatic: Bool
   let isMutating: Bool
   let isComputedProperty: Bool
   let receiverID: String?
   let contracts: [(kind: String, text: String)]
+
+  var dafnyResultType: VerificationType {
+    if let errorType { return .result(success: resultType, failure: errorType) }
+    return resultType
+  }
 
   var syntaxNode: SyntaxProtocol { raw.map { SyntaxProtocol($0.syntax) } ?? rawProperty!.decl }
 }
@@ -87,6 +93,7 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
       translator.equatableGenerics = function.equatableGenerics
       translator.permHelperUSR = permHelperUSR
       translator.specLengthUSRs = specLengthUSRs
+      translator.currentErrorType = function.errorType
       if let receiverID = function.receiverID, let ownerTypeID = function.ownerTypeID,
         let selfType = function.parameters.first?.type {
         translator.selfParam = (receiverID, ownerTypeID, selfType)
@@ -127,6 +134,7 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
       result.isExtern = isExtern
       result.isMutating = function.isMutating
       result.receiverID = function.receiverID
+      result.errorType = function.errorType
       result.equatableGenerics = function.equatableGenerics
       result.decreases = decreases
       result.refinements = translator.refinements
@@ -188,9 +196,31 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
     let binding = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
     return VerificationParameter(id: binding.usr, type: try verificationType(binding.type, generics: scope, nominals: nominals))
   }
+  let hasThrows = syntax.signature.effectSpecifiers?.throwsClause != nil
+  if isMutating && hasThrows {
+    throw TranslationError("mutating throwing methods are unsupported")
+  }
   let resultType: VerificationType
-  if syntax.signature.returnClause == nil {
+  let errorType: VerificationType?
+  if hasThrows {
+    let collector = FunctionSyntaxCollector()
+    collector.walk(try parseSwiftSyntax(specifications.source))
+    guard let probe = specifications.helpers.first(where: { $0.owner == owner && $0.annotation.offset < 0 }),
+      let declaration = collector.functions.first(where: { $0.name.text == probe.name }),
+      let result = declaration.signature.parameterClause.parameters.last else {
+      throw TranslationError("Missing compiler result-type probe for throwing function")
+    }
+    let resultName = result.secondName ?? result.firstName
+    let resultSymbol = try session.symbol(at: resultName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    let probed = try verificationType(resultSymbol.type, generics: scope, nominals: nominals)
+    guard case .result(let success, let failure) = probed else {
+      throw TranslationError("Compiler probe for throwing function did not resolve to Swift.Result")
+    }
+    resultType = success
+    errorType = failure
+  } else if syntax.signature.returnClause == nil {
     resultType = .void
+    errorType = nil
   } else {
     let collector = FunctionSyntaxCollector()
     collector.walk(try parseSwiftSyntax(specifications.source))
@@ -202,10 +232,11 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
     let resultName = result.secondName ?? result.firstName
     let resultSymbol = try session.symbol(at: resultName.positionAfterSkippingLeadingTrivia.utf8Offset)
     resultType = try verificationType(resultSymbol.type, generics: scope, nominals: nominals)
+    errorType = nil
   }
   return FunctionSignature(raw: raw, rawProperty: nil, id: function.usr, sourceName: syntax.name.text,
     generics: generics, equatableGenerics: equatableGenerics, parameters: parameters,
-    resultType: resultType, ownerTypeID: ownerTypeID, isStatic: isStatic, isMutating: isMutating,
+    resultType: resultType, errorType: errorType, ownerTypeID: ownerTypeID, isStatic: isStatic, isMutating: isMutating,
     isComputedProperty: false, receiverID: receiverID, contracts: raw.contracts)
 }
 
@@ -237,7 +268,7 @@ func propertySignature(_ raw: RawComputedProperty, owner: Int, specifications: S
   let resultType = try verificationType(resultSymbol.type, generics: scope, nominals: nominals)
   return FunctionSignature(raw: nil, rawProperty: raw, id: property.usr, sourceName: raw.name.text,
     generics: ownerGenerics, equatableGenerics: ownerEquatableGenerics, parameters: parameters, resultType: resultType,
-    ownerTypeID: ownerTypeID, isStatic: isStatic, isMutating: false,
+    errorType: nil, ownerTypeID: ownerTypeID, isStatic: isStatic, isMutating: false,
     isComputedProperty: true, receiverID: receiverID, contracts: raw.contracts)
 }
 
@@ -428,7 +459,7 @@ struct SpecificationSource {
       let sites = ProofSites(function: function.syntax, annotations: annotations, includeBody: !isExtern)
       // A compiler-typed value probe supplies the result type without parsing
       // SourceKit's display signature or resolving a source type name ourselves.
-      if function.syntax.signature.returnClause != nil {
+      if function.syntax.signature.returnClause != nil || function.syntax.signature.effectSpecifiers?.throwsClause != nil {
         sites.clauses.insert((SourceAnnotation(offset: -owner - 1, kind: "ensures", text: "true"), nil), at: 0)
       }
       var ghosts: [GhostClause] = []
@@ -613,6 +644,10 @@ struct SpecificationSource {
         edits.append(SourceEdit(range: off..<off, replacement: text))
       }
     } else {
+      if let effects = function.signature.effectSpecifiers {
+        edits.append(SourceEdit(range: range(effects), replacement: ""))
+      }
+      let throwsType = function.signature.effectSpecifiers?.throwsClause?.type
       let bodyEnd = function.endPositionBeforeTrailingTrivia.utf8Offset - start
       if let result = function.signature.returnClause {
         edits.append(SourceEdit(range: range(result.type), replacement: expectedType))
@@ -625,8 +660,9 @@ struct SpecificationSource {
           let parameters = function.signature.parameterClause
           let offset = parameters.rightParen.positionAfterSkippingLeadingTrivia.utf8Offset - start
           let separator = parameters.parameters.isEmpty ? "" : ", "
-          let resultType = result.type.as(ImplicitlyUnwrappedOptionalTypeSyntax.self)
+          let baseResultType = result.type.as(ImplicitlyUnwrappedOptionalTypeSyntax.self)
             .map { $0.wrappedType.trimmedDescription + "?" } ?? result.type.trimmedDescription
+          let resultType = throwsType.map { "Swift.Result<\(baseResultType), \($0.trimmedDescription)>" } ?? baseResultType
           edits.append(SourceEdit(range: offset..<offset,
             replacement: "\(separator)\(resultName): \(resultType)"))
         }
@@ -635,6 +671,13 @@ struct SpecificationSource {
           edits.append(SourceEdit(range: range(body), replacement: "-> \(expectedType) { return \(expression.trimmedDescription) }"))
         } else {
           edits.append(SourceEdit(range: bodyEnd..<bodyEnd, replacement: " -> \(expectedType) { return \(expression.trimmedDescription) }"))
+        }
+        if annotation.kind == "ensures", let throwsType {
+          let parameters = function.signature.parameterClause
+          let offset = parameters.rightParen.positionAfterSkippingLeadingTrivia.utf8Offset - start
+          let separator = parameters.parameters.isEmpty ? "" : ", "
+          edits.append(SourceEdit(range: offset..<offset,
+            replacement: "\(separator)\(resultName): Swift.Result<Swift.Void, \(throwsType.trimmedDescription)>"))
         }
       }
     }
@@ -735,11 +778,11 @@ struct ProofContext {
         translator.aliases[cloned.usr] = ghostID
       }
     }
-    if helper.annotation.kind == "ensures", function.resultType != .void,
+    if helper.annotation.kind == "ensures", function.dafnyResultType != .void,
       let parameter = declaration.signature.parameterClause.parameters.last {
       let name = parameter.secondName ?? parameter.firstName
       let binding = try original.session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
-      translator.variables[binding.usr] = function.resultType
+      translator.variables[binding.usr] = function.dafnyResultType
       translator.aliases[binding.usr] = "result"
     }
     let expression: ExprSyntax

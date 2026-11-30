@@ -4,6 +4,7 @@ indirect enum VerificationType: Equatable {
   case int, natural, bool, void, sequence(VerificationType), parameter(String)
   case uint8, text, character, optional(VerificationType), set(VerificationType)
   case dictionary(key: VerificationType, value: VerificationType), nominal(String, [VerificationType] = [])
+  case result(success: VerificationType, failure: VerificationType)
   case tuple([VerificationType])
 
   func substituting(_ map: [String: VerificationType]) -> VerificationType {
@@ -15,6 +16,7 @@ indirect enum VerificationType: Equatable {
     case .set(let e): return .set(e.substituting(map))
     case .dictionary(let k, let v): return .dictionary(key: k.substituting(map), value: v.substituting(map))
     case .nominal(let id, let args): return .nominal(id, args.map { $0.substituting(map) })
+    case .result(let s, let f): return .result(success: s.substituting(map), failure: f.substituting(map))
     case .tuple(let elems): return .tuple(elems.map { $0.substituting(map) })
     default: return self
     }
@@ -104,10 +106,16 @@ struct VerificationFunction {
   var isExtern = false
   var isMutating = false
   var receiverID: String? = nil
+  var errorType: VerificationType? = nil
   var equatableGenerics: Set<String> = []
   var decreases: [VerificationExpression] = []
   var refinements: [String: VerificationType] = [:]
   var names: [String: String] = [:]
+
+  var dafnyResultType: VerificationType {
+    if let errorType { return .result(success: resultType, failure: errorType) }
+    return resultType
+  }
 }
 
 enum VerificationPathStep {
@@ -141,6 +149,8 @@ indirect enum VerificationExpression {
   case dictionaryMerge(lhs: VerificationExpression, rhs: VerificationExpression,
     leftParam: VerificationParameter, rightParam: VerificationParameter,
     body: VerificationExpression, type: VerificationType)
+  case tryPropagate(VerificationExpression, successType: VerificationType, errorType: VerificationType)
+  case tryOptional(VerificationExpression, resultType: VerificationType, flatten: Bool)
   case builtin(String, [VerificationExpression], VerificationType)
 
   var type: VerificationType {
@@ -150,7 +160,8 @@ indirect enum VerificationExpression {
       .conditional(_, _, _, let type), .slice(_, _, _, let type), .typedInteger(_, let type),
       .construct(_, _, let type, _), .project(_, _, let type), .builtin(_, _, let type),
       .matched(_, let type), .collectionClosure(_, _, _, _, let type),
-      .dictionaryMerge(_, _, _, _, _, let type): type
+      .dictionaryMerge(_, _, _, _, _, let type), .tryPropagate(_, let type, _),
+      .tryOptional(_, let type, _): type
     case .integer, .count: .int
     case .optionalMatch(let match): match.present.type
     case .boolean, .quantified: .bool
@@ -190,6 +201,9 @@ indirect enum VerificationStatement {
   case setRemove(String, VerificationExpression)
   case dictionaryUpdate(String, VerificationExpression, VerificationExpression)
   case dictionaryRemove(String, VerificationExpression)
+  case thrown(VerificationExpression)
+  case doCatch(body: [VerificationStatement], errorParam: VerificationParameter, catchBody: [VerificationStatement])
+  case discard(VerificationExpression)
 }
 
 struct SourceSpan: Equatable {

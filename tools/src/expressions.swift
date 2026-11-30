@@ -25,6 +25,10 @@ struct ExpressionTranslator {
   var permHelperUSR: String? = nil
   var specLengthUSRs: Set<String> = []
   var ghostNames: [String: String] = [:]
+  var currentErrorType: VerificationType? = nil
+  var implicitCatchError: (id: String, type: VerificationType)? = nil
+  var inTryContext = false
+  var inTryOptional = false
 
   func compilerType(_ expression: ExprSyntax) throws -> VerificationType {
     let start = expression.positionAfterSkippingLeadingTrivia.utf8Offset
@@ -45,6 +49,9 @@ struct ExpressionTranslator {
     if let value = chainBindings[syntax.id] { return value }
     if let chain = firstOptionalChain(syntax) {
       return try optionalChain(syntax, startingAt: chain)
+    }
+    if let tryExpr = syntax.as(TryExprSyntax.self) {
+      return try translateTryExpression(tryExpr)
     }
     if let construction = try enumConstruction(syntax) { return construction }
     if let call = syntax.as(FunctionCallExprSyntax.self), let closureOp = try collectionClosureExpression(call) { return closureOp }
@@ -90,6 +97,13 @@ struct ExpressionTranslator {
       if name.baseName.text == "self", let selfParam {
         return .variable(selfParam.id, selfParam.type)
       }
+      if name.baseName.text == "error", let catchErr = implicitCatchError, type == catchErr.type {
+        if let existing = try? session.symbol(at: name.baseName.positionAfterSkippingLeadingTrivia.utf8Offset),
+          variables[existing.usr] == type {
+          return .variable(aliases[existing.usr] ?? existing.usr, type)
+        }
+        return .variable(catchErr.id, catchErr.type)
+      }
       let binding = try session.symbol(at: name.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
       if variables[binding.usr] == type {
         return .variable(aliases[binding.usr] ?? binding.usr, type)
@@ -112,6 +126,9 @@ struct ExpressionTranslator {
       throw TranslationError("Reference is not a compiler-bound local or parameter: \(name.trimmedDescription)")
     }
     if let tuple = syntax.as(TupleExprSyntax.self) {
+      if tuple.elements.isEmpty, type == .void {
+        return .builtin("void.unit", [], .void)
+      }
       if tuple.elements.count == 1, let element = tuple.elements.first, element.label == nil {
         return try expression(element.expression)
       }
@@ -159,6 +176,7 @@ struct ExpressionTranslator {
         let construction = try recordConstruction(call, typeID: typeID, typeArguments: typeArgs) {
         return construction
       }
+      if let resultGet = try resultGetCall(call, type: type) { return resultGet }
       if let memberCall = try verifiedMemberCall(call, type: type) { return memberCall }
       guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
         let callee = call.calledExpression.as(DeclReferenceExprSyntax.self) else {
@@ -196,11 +214,18 @@ struct ExpressionTranslator {
         try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
           generics: generics, nominals: nominals))
       }
+      let allArgs: [VerificationExpression]
       if let sig = signaturesByID[binding.usr], sig.receiverID != nil, let selfParam {
         let selfExpr = VerificationExpression.variable(selfParam.id, selfParam.type)
-        return .call(binding.usr, [selfExpr] + arguments, type)
+        allArgs = [selfExpr] + arguments
+      } else {
+        allArgs = arguments
       }
-      return .call(binding.usr, arguments, type)
+      if let sig = signaturesByID[binding.usr], let calleeErr = sig.errorType {
+        return try wrapThrowingCall(calleeID: binding.usr, sourceName: sig.sourceName,
+          arguments: allArgs, successType: type, declaredError: calleeErr, functionType: signature)
+      }
+      return .call(binding.usr, allArgs, type)
     }
     if let member = syntax.as(MemberAccessExprSyntax.self) {
       if let base = member.base {
@@ -629,19 +654,114 @@ struct ExpressionTranslator {
       try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
         generics: generics, nominals: nominals))
     }
+    let allArgs: [VerificationExpression]
     if sig.isStatic {
       if let base = member.base {
         guard isStaticTypeQualifier(base) else {
           throw TranslationError("Static method call requires a static type qualifier")
         }
       }
-      return .call(sig.id, args, type)
+      allArgs = args
+    } else {
+      guard let base = member.base else {
+        throw TranslationError("Instance method call requires a receiver")
+      }
+      let receiver = try memberReceiver(base)
+      allArgs = [receiver] + args
     }
-    guard let base = member.base else {
-      throw TranslationError("Instance method call requires a receiver")
+    if let calleeErr = sig.errorType {
+      return try wrapThrowingCall(calleeID: sig.id, sourceName: sig.sourceName,
+        arguments: allArgs, successType: type, declaredError: calleeErr, functionType: signature)
     }
+    return .call(sig.id, allArgs, type)
+  }
+
+  private func translateTryExpression(_ tryExpr: TryExprSyntax) throws -> VerificationExpression {
+    if tryExpr.questionOrExclamationMark?.tokenKind == .exclamationMark {
+      throw TranslationError("'try!' is unsupported; use typed 'try', 'try?', or 'do/catch'")
+    }
+    if tryExpr.questionOrExclamationMark?.tokenKind == .postfixQuestionMark {
+      let optType = try compilerType(ExprSyntax(tryExpr))
+      guard case .optional = optType else {
+        throw TranslationError("'try?' expression did not resolve to an Optional type")
+      }
+      var scope = self
+      scope.inTryContext = true
+      scope.inTryOptional = true
+      let inner = try scope.expression(tryExpr.expression)
+      guard case .tryPropagate(let resultExpr, let successType, _) = inner else {
+        throw TranslationError("'try?' currently supports a direct throwing call or Result.get()")
+      }
+      if optType == successType {
+        return .tryOptional(resultExpr, resultType: optType, flatten: true)
+      }
+      guard optType == .optional(successType) else {
+        throw TranslationError("'try?' result type does not match throwing call success type")
+      }
+      return .tryOptional(resultExpr, resultType: optType, flatten: false)
+    }
+    guard currentErrorType != nil else {
+      throw TranslationError("'try' requires an enclosing typed throwing function or do/catch block")
+    }
+    var scope = self
+    scope.inTryContext = true
+    scope.inTryOptional = false
+    return try scope.expression(tryExpr.expression)
+  }
+
+  private func resultGetCall(_ call: FunctionCallExprSyntax,
+    type: VerificationType) throws -> VerificationExpression? {
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      call.arguments.isEmpty,
+      let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.identifier?.name == "get",
+      let base = member.base else { return nil }
     let receiver = try memberReceiver(base)
-    return .call(sig.id, [receiver] + args, type)
+    guard case .result(let successType, let failureType) = receiver.type else { return nil }
+    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift" else {
+      throw TranslationError("get() is not Swift.Result.get()")
+    }
+    guard !inSpecification else {
+      throw TranslationError("Result.get() cannot be called in specifications; use switch on Result")
+    }
+    guard inTryContext else {
+      throw TranslationError("Result.get() requires 'try'")
+    }
+    if !inTryOptional {
+      guard currentErrorType == failureType else {
+        throw TranslationError("Result.get() error type does not match enclosing typed throws/do-catch error type")
+      }
+    }
+    guard successType == type else {
+      throw TranslationError("Result.get() success type mismatch")
+    }
+    return .tryPropagate(receiver, successType: successType, errorType: failureType)
+  }
+
+  private func wrapThrowingCall(calleeID: String, sourceName: String,
+    arguments: [VerificationExpression], successType: VerificationType,
+    declaredError: VerificationType, functionType: FunctionTypeSyntax) throws -> VerificationExpression {
+    guard !inSpecification else {
+      throw TranslationError("Throwing function '\(sourceName)' cannot be called in specifications")
+    }
+    guard inTryContext else {
+      throw TranslationError("Call to throwing function '\(sourceName)' requires 'try'")
+    }
+    let resolvedError: VerificationType
+    if let specErrorSyntax = functionType.effectSpecifiers?.throwsClause?.type,
+      let mapped = try? verificationType(specErrorSyntax.trimmedDescription, generics: generics, nominals: nominals) {
+      resolvedError = mapped
+    } else {
+      resolvedError = declaredError
+    }
+    if !inTryOptional {
+      guard currentErrorType == resolvedError else {
+        throw TranslationError("Thrown error type from '\(sourceName)' does not match enclosing typed throws/do-catch error type")
+      }
+    }
+    let rawCall = VerificationExpression.call(calleeID, arguments, .result(success: successType, failure: resolvedError))
+    return .tryPropagate(rawCall, successType: successType, errorType: resolvedError)
   }
 
   private func setOrDictionaryCall(_ call: FunctionCallExprSyntax,
@@ -909,6 +1029,8 @@ struct ExpressionTranslator {
       try requireTotalClosureBody(body)
     case .index, .slice:
       throw TranslationError("Potentially trapping indexing/slicing is not supported inside collection closures")
+    case .tryPropagate, .tryOptional:
+      throw TranslationError("Throwing expressions are not supported inside collection closures")
     }
   }
 
@@ -942,6 +1064,13 @@ struct ExpressionTranslator {
     return nil
   }
 
+  func resultCase(_ binding: CompilerSymbol) -> String? {
+    guard binding.moduleName == "Swift", binding.kind.hasSuffix(".enumelement") else { return nil }
+    if binding.usr.hasPrefix("s:s6ResultO7success") { return "result.success" }
+    if binding.usr.hasPrefix("s:s6ResultO7failure") { return "result.failure" }
+    return nil
+  }
+
   private func enumConstruction(_ syntax: ExprSyntax) throws -> VerificationExpression? {
     let call = syntax.as(FunctionCallExprSyntax.self)
     guard let member = (call?.calledExpression ?? syntax).as(MemberAccessExprSyntax.self),
@@ -961,6 +1090,21 @@ struct ExpressionTranslator {
         throw TranslationError("Optional.some requires one payload")
       }
       return .builtin(operation, [try expression(argument.expression, expected: wrapped)], type)
+    }
+    if let operation = resultCase(binding) {
+      let type = try compilerType(syntax)
+      guard case .result(let successType, let failureType) = type else {
+        throw TranslationError("Result case lacks its compiler type")
+      }
+      if let base = member.base {
+        guard isStaticTypeQualifier(base) else { throw TranslationError("Result cases require a static type qualifier") }
+      }
+      guard let call, call.arguments.count == 1, let argument = call.arguments.first,
+        call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else {
+        throw TranslationError("Result case requires one payload")
+      }
+      let expected = operation == "result.success" ? successType : failureType
+      return .builtin(operation, [try expression(argument.expression, expected: expected)], type)
     }
     // A case's declaration identity fixes its result type. SourceKit can spell
     // contextual array elements as Array<E>.ArrayLiteralElement, so do not

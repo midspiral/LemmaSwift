@@ -31,9 +31,15 @@ See the [tools guide](../tools/README.md) for commands and the
   methods, or verified computed properties. Both labeled and unlabeled arguments
   are supported.
 
-Function effects (`async`, `throws`), `where` clauses beyond `Equatable`/`Hashable`,
-parameter packs, `inout` parameters, variadic parameters, default parameter
-values, and class/actor/protocol/nested-function owners are rejected.
+- Selected declarations may use Swift 6 typed throws (`throws(MyError)` where
+  `MyError` is a modeled value type conforming to `Error`), including `//@ pure`
+  throwing functions and non-mutating methods. In `//@ ensures`, `\result` has
+  type `Result<ReturnType, MyError>`.
+
+Function effects (`async`, untyped `throws`, `rethrows`, `mutating` + `throws`),
+`where` clauses beyond `Equatable`/`Hashable`, parameter packs, `inout`
+parameters, variadic parameters, default parameter values, and
+class/actor/protocol/nested-function owners are rejected.
 
 ## Types
 
@@ -48,6 +54,7 @@ values, and class/actor/protocol/nested-function owners are rejected.
 | `Dictionary<K, V>` | Dafny finite `map<K, V>` for any modeled `Hashable` key and modeled value type. |
 | Tuples `(A, B, ...)` | Dafny tuples with positional projection (`.0`, `.1`, ...). |
 | `T?` / `Swift.Optional<T>` | `Option<T> = None \| Some(value: T)` for any supported wrapped type, including nested optionals. |
+| `Result<T, E>` | `SwiftResult<T, E> = Ok(value: T) \| Err(error: E)` for any supported success and error value types. |
 | Local stored `struct` (non-generic or generic) | Named Dafny value datatype with compiler-identified stored fields. |
 | Local `enum` (non-generic or generic) | Dafny datatype: associated-value sums, recursive `indirect` enums, and `Int`/`String` raw-value enums. |
 
@@ -116,11 +123,12 @@ are rejected.
 | `String` (`opaque` / `asciiNoCR`) | Under `opaque`: any Unicode literal, `==`, `!=`, `.isEmpty`, `Set`/`Dictionary`/array membership. Under `asciiNoCR`: adds `.count`, `+`, `.hasPrefix`, `.hasSuffix`. |
 | Tuples | `(a, b, ...)` construction and `.0`, `.1`, ... projection. |
 | `Optional` operations | `nil`, `.none`, `.some(v)`, `Optional(v)`, implicit wrapping, `if let`/`guard let`/`while let`, `!`, `?.`/`?[]`, `??`, optional `switch`. |
-| Bindings & mutation | `let`/`var` (including definite-init uninitialized locals and tuple destructuring `let (a, b) = ...`), reassignment, compound assignment (`+=`, `-=`, `*=`), local struct/array path updates. |
+| `Result` & typed `throws(E)` | `.success(v)`, `.failure(e)`, `Result.get()`, exhaustive `switch` on `Result`, `throw e`, `try expr`, `try? expr`, `do { ... } catch ...` (catch-all, `catch let e`, implicit `error`, and enum case patterns with automatic rethrow). |
+| Bindings & mutation | `let`/`var` (including definite-init uninitialized locals, `let _ = ...`, and tuple destructuring `let (a, b) = ...`), reassignment, compound assignment (`+=`, `-=`, `*=`), local struct/array path updates. |
 | Control flow | `if`/`else if`/`else`, `guard`, `switch`, `while`, `for i in lo..<hi`, `for i in lo...hi`, `for x in xs`, unlabelled `break`/`continue`, `return` / implicit return. |
 
-`repeat`, labelled loop control, `defer`, throwing, bitwise/shift operators,
-and escaping or mutating closures are rejected.
+`repeat`, labelled loop control, `defer`, untyped `throws`, `try!`, bitwise/shift
+operators, and escaping or mutating closures are rejected.
 
 ### Pure inline collection closures
 

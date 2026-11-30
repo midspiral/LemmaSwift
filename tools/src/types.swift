@@ -105,6 +105,15 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
       key: try mapType(k, generics: generics, nominals: nominals),
       value: try mapType(v, generics: generics, nominals: nominals))
   }
+  if name == "Result", let arguments, arguments.arguments.count == 2 {
+    let args = Array(arguments.arguments)
+    guard let s = args[0].argument.as(TypeSyntax.self), let f = args[1].argument.as(TypeSyntax.self) else {
+      throw TranslationError("Result requires success and failure type arguments")
+    }
+    return .result(
+      success: try mapType(s, generics: generics, nominals: nominals),
+      failure: try mapType(f, generics: generics, nominals: nominals))
+  }
   guard arguments == nil else { throw TranslationError("Generic nominal types are not supported") }
   switch name {
   case "Int": return .int
@@ -266,6 +275,9 @@ func supportsEquality(_ type: VerificationType, nominals: NominalModels? = nil,
   case .dictionary(let key, let value):
     supportsEquality(key, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
       && supportsEquality(value, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
+  case .result(let success, let failure):
+    supportsEquality(success, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
+      && supportsEquality(failure, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
   case .tuple(let elements):
     elements.allSatisfy { supportsEquality($0, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting) }
   case .nominal(let id, let args):
@@ -286,6 +298,9 @@ func supportsHashability(_ type: VerificationType, nominals: NominalModels? = ni
   case .dictionary(let key, let value):
     supportsHashability(key, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
       && supportsHashability(value, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
+  case .result(let success, let failure):
+    supportsHashability(success, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
+      && supportsHashability(failure, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
   case .tuple(let elements):
     elements.allSatisfy { supportsHashability($0, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting) }
   case .nominal(let id, let args):

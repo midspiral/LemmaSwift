@@ -18,10 +18,21 @@ private func validateDeclaration(_ function: FunctionDeclSyntax, selected: Bool,
     throw TranslationError("function attributes and non-access modifiers are unsupported")
   }
   try validateFunctionOwner(function)
-  guard (isExtern || function.body != nil), function.signature.effectSpecifiers == nil,
-    function.genericWhereClause == nil
-  else {
-    throw TranslationError("verified functions need a body and cannot have effects or where requirements")
+  guard (isExtern || function.body != nil), function.genericWhereClause == nil else {
+    throw TranslationError("verified functions need a body and cannot have where requirements")
+  }
+  if let effects = function.signature.effectSpecifiers {
+    guard effects.asyncSpecifier == nil else {
+      throw TranslationError("async verified functions are unsupported")
+    }
+    if let throwsClause = effects.throwsClause {
+      guard throwsClause.throwsSpecifier.text == "throws" else {
+        throw TranslationError("rethrows verified functions are unsupported")
+      }
+      guard throwsClause.type != nil else {
+        throw TranslationError("untyped 'throws' is unsupported; use Swift 6 typed throws 'throws(MyError)' or Result<T, MyError>")
+      }
+    }
   }
   for parameter in function.genericParameterClause?.parameters ?? [] {
     let inheritedOK = parameter.inheritedType == nil

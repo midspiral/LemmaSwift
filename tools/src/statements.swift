@@ -96,6 +96,12 @@ extension ExpressionTranslator {
               }
               output.append(.declare(symbol.usr, type))
             }
+          } else if binding.pattern.is(WildcardPatternSyntax.self) {
+            guard let initializer = binding.initializer else {
+              throw TranslationError("Wildcard binding requires an initializer")
+            }
+            let value = try expression(initializer.value)
+            output.append(.discard(value))
           } else {
             throw TranslationError("Only initialized single local bindings and tuple destructuring are supported")
           }
@@ -116,6 +122,14 @@ extension ExpressionTranslator {
             guard resultType == .void else { throw TranslationError("Non-Void function return requires a value") }
             output.append(.returned(nil))
           }
+        } else if let thrown = item.item.as(ThrowStmtSyntax.self) {
+          guard let errorType = currentErrorType else {
+            throw TranslationError("'throw' requires an enclosing typed throwing function or do/catch block")
+          }
+          let value = try expression(thrown.expression, expected: errorType)
+          output.append(.thrown(value))
+        } else if let doStmt = item.item.as(DoStmtSyntax.self) {
+          output.append(try doCatchStatement(doStmt, resultType: resultType))
         } else if let syntax = item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression {
           if let branch = syntax.as(IfExprSyntax.self) {
             output += try conditional(branch, resultType: resultType, implicitReturn: implicitReturn && items.count == 1)
@@ -130,6 +144,12 @@ extension ExpressionTranslator {
           } else if implicitReturn && items.count == 1 {
             let value = try expression(syntax, expected: resultType)
             output.append(.returned(value))
+          } else if let tryExpr = syntax.as(TryExprSyntax.self) {
+            let lowered = try expression(ExprSyntax(tryExpr))
+            guard lowered.type == .void else {
+              throw TranslationError("Discarding the result of a non-Void throwing call is unsupported; bind it or use 'let _ ='")
+            }
+            output.append(.discard(lowered))
           } else if let call = syntax.as(FunctionCallExprSyntax.self) {
             if let mutatingStmt = try mutatingMethodStatement(call, bindResult: nil) {
               output.append(mutatingStmt)
@@ -215,6 +235,172 @@ extension ExpressionTranslator {
     let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
     return .forSequence(iterID, type: elemType, sequence: seq,
       invariants: invariants, body: try context.blockStatements(syntax.body, resultType: resultType))
+  }
+
+  private func doCatchStatement(_ syntax: DoStmtSyntax, resultType: VerificationType) throws -> VerificationStatement {
+    guard !syntax.catchClauses.isEmpty else {
+      throw TranslationError("do statements without catch clauses are unsupported")
+    }
+    let caughtErrorType = try inferDoCatchErrorType(syntax)
+    var doContext = self
+    doContext.currentErrorType = caughtErrorType
+    doContext.breakTargetsSwitch = false
+    let doBody = try doContext.blockStatements(syntax.body, resultType: resultType)
+    let errorParamID = "#catch-err:\(syntax.positionAfterSkippingLeadingTrivia.utf8Offset)"
+    let errorParam = VerificationParameter(id: errorParamID, type: caughtErrorType)
+    let clauses = Array(syntax.catchClauses)
+    if clauses.count == 1, let single = clauses.first, isCatchAllClause(single) {
+      let catchBody = try translateCatchAllBody(single, errorParam: errorParam, resultType: resultType)
+      return .doCatch(body: doBody, errorParam: errorParam, catchBody: catchBody)
+    }
+    // Pattern-matching catch clauses over a modeled enum error type.
+    guard case .nominal(let typeID, let typeArgs) = caughtErrorType,
+      nominals.catalog.types[typeID]?.kind == .enumeration else {
+      throw TranslationError("Pattern catch clauses require a modeled enum error type")
+    }
+    let constructors = try nominals.substitutedConstructors(for: typeID, arguments: typeArgs)
+    var covered = Set<String>()
+    var matchCases: [VerificationMatchCase<[VerificationStatement]>] = []
+    var sawCatchAll = false
+    for clause in clauses {
+      guard !sawCatchAll else {
+        throw TranslationError("Catch clauses after a catch-all clause are unsupported")
+      }
+      if isCatchAllClause(clause) {
+        sawCatchAll = true
+        let body = try translateCatchAllBody(clause, errorParam: errorParam, resultType: resultType)
+        for constructor in constructors where !covered.contains(constructor.id) {
+          matchCases.append(VerificationMatchCase(constructorID: constructor.id,
+            bindings: constructor.fields.map { _ in nil }, body: body))
+          covered.insert(constructor.id)
+        }
+        continue
+      }
+      guard clause.catchItems.count == 1, let item = clause.catchItems.first,
+        item.whereClause == nil, let rawPattern = item.pattern else {
+        throw TranslationError("Catch clauses support single case patterns without where clauses, or a catch-all")
+      }
+      let pattern = rawPattern.as(ValueBindingPatternSyntax.self)?.pattern ?? rawPattern
+      guard let expr = pattern.as(ExpressionPatternSyntax.self)?.expression else {
+        throw TranslationError("Catch pattern must be an enum case or catch-all binding")
+      }
+      let call = expr.as(FunctionCallExprSyntax.self)
+      guard let member = (call?.calledExpression ?? expr).as(MemberAccessExprSyntax.self),
+        let constructor = try nominals.enumCase(at: member, typeID: typeID, arguments: typeArgs, session: session) else {
+        throw TranslationError("Catch pattern is not a compiler-bound case of the caught error enum")
+      }
+      guard covered.insert(constructor.id).inserted else {
+        throw TranslationError("Repeated catch case patterns are unsupported")
+      }
+      let payloads: [ExprSyntax]
+      if let call {
+        guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+          call.arguments.count == constructor.fields.count else {
+          throw TranslationError("Catch enum pattern arguments do not match associated values")
+        }
+        payloads = call.arguments.map(\.expression)
+      } else {
+        payloads = []
+      }
+      var branch = self
+      let bindings = try branch.switchBindings(payloads, fields: constructor.fields)
+      let body = try branch.blockStatements(clause.body, resultType: resultType)
+      matchCases.append(VerificationMatchCase(constructorID: constructor.id, bindings: bindings, body: body))
+    }
+    let uncovered = constructors.filter { !covered.contains($0.id) }
+    if !uncovered.isEmpty {
+      guard currentErrorType == caughtErrorType else {
+        throw TranslationError("Non-exhaustive catch clauses require an enclosing throwing function with matching error type")
+      }
+      for constructor in uncovered {
+        matchCases.append(VerificationMatchCase(constructorID: constructor.id,
+          bindings: constructor.fields.map { _ in nil },
+          body: [.thrown(.variable(errorParam.id, caughtErrorType))]))
+      }
+    }
+    let matchStmt = VerificationStatement.matched(VerificationMatch(
+      input: .variable(errorParam.id, caughtErrorType), cases: matchCases))
+    return .doCatch(body: doBody, errorParam: errorParam, catchBody: [matchStmt])
+  }
+
+  private func isCatchAllClause(_ clause: CatchClauseSyntax) -> Bool {
+    if clause.catchItems.isEmpty { return true }
+    guard clause.catchItems.count == 1, let item = clause.catchItems.first, item.whereClause == nil else {
+      return false
+    }
+    guard let pattern = item.pattern else { return true }
+    let unwrapped = pattern.as(ValueBindingPatternSyntax.self)?.pattern ?? pattern
+    return unwrapped.is(IdentifierPatternSyntax.self) || unwrapped.is(WildcardPatternSyntax.self)
+  }
+
+  private func translateCatchAllBody(_ clause: CatchClauseSyntax, errorParam: VerificationParameter,
+    resultType: VerificationType) throws -> [VerificationStatement] {
+    var branch = self
+    if let item = clause.catchItems.first, let pattern = item.pattern {
+      let unwrapped = pattern.as(ValueBindingPatternSyntax.self)?.pattern ?? pattern
+      if let ident = unwrapped.as(IdentifierPatternSyntax.self) {
+        let sym = try session.symbol(at: ident.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
+        branch.variables[sym.usr] = errorParam.type
+        branch.aliases[sym.usr] = errorParam.id
+      }
+    } else {
+      // Implicit `error` binding in bare `catch { ... }`.
+      branch.implicitCatchError = (errorParam.id, errorParam.type)
+    }
+    return try branch.blockStatements(clause.body, resultType: resultType)
+  }
+
+  private func inferDoCatchErrorType(_ syntax: DoStmtSyntax) throws -> VerificationType {
+    if let throwsType = syntax.throwsClause?.type {
+      if let id = try? typeIdentity(throwsType, session: session) {
+        return try nominals.reference(id)
+      }
+      return try verificationType(throwsType.trimmedDescription, generics: generics, nominals: nominals)
+    }
+    for clause in syntax.catchClauses {
+      for item in clause.catchItems {
+        guard let rawPattern = item.pattern else { continue }
+        let pattern = rawPattern.as(ValueBindingPatternSyntax.self)?.pattern ?? rawPattern
+        if let ident = pattern.as(IdentifierPatternSyntax.self),
+          let sym = try? session.symbol(at: ident.identifier.positionAfterSkippingLeadingTrivia.utf8Offset),
+          let mapped = try? verificationType(sym.type, generics: generics, nominals: nominals) {
+          return mapped
+        }
+        if let expr = pattern.as(ExpressionPatternSyntax.self)?.expression {
+          let call = expr.as(FunctionCallExprSyntax.self)
+          if let member = (call?.calledExpression ?? expr).as(MemberAccessExprSyntax.self),
+            let sym = try? session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset),
+            let ownerID = nominals.catalog.owners[sym.usr] {
+            return try nominals.reference(ownerID)
+          }
+        }
+      }
+      if clause.catchItems.isEmpty {
+        let finder = ImplicitErrorFinder()
+        finder.walk(clause.body)
+        for token in finder.tokens {
+          if let sym = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset),
+            sym.kind.hasSuffix(".var.local"),
+            let mapped = try? verificationType(sym.type, generics: generics, nominals: nominals) {
+            return mapped
+          }
+        }
+      }
+    }
+    // Inspect calls/throws in the do body for a compiler-known typed error.
+    let bodyFinder = DoBodyErrorFinder()
+    bodyFinder.walk(syntax.body)
+    for token in bodyFinder.callTokens {
+      if let sym = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset),
+        let sig = signaturesByID[sym.usr], let errType = sig.errorType {
+        return errType
+      }
+    }
+    for expr in bodyFinder.thrownExprs {
+      if let t = try? compilerType(expr) { return t }
+    }
+    if let currentErrorType { return currentErrorType }
+    throw TranslationError("Cannot determine typed error for do/catch; write 'do throws(MyError)' or bind the caught error")
   }
 
   private func switchStatement(_ syntax: SwitchExprSyntax, resultType: VerificationType,
@@ -317,10 +503,16 @@ extension ExpressionTranslator {
       return [VerificationConstructor(id: "optional.none", name: "None", fields: []),
         VerificationConstructor(id: "optional.some", name: "Some", fields: [VerificationParameter(id: "optional.value", type: wrapped)])]
     }
+    if case .result(let successType, let failureType) = type {
+      return [
+        VerificationConstructor(id: "result.success", name: "Ok", fields: [VerificationParameter(id: "result.value", type: successType)]),
+        VerificationConstructor(id: "result.failure", name: "Err", fields: [VerificationParameter(id: "result.error", type: failureType)]),
+      ]
+    }
     if case .nominal(let typeID, let typeArgs) = type, nominals.catalog.types[typeID]?.kind == .enumeration {
       return try nominals.substitutedConstructors(for: typeID, arguments: typeArgs)
     }
-    throw TranslationError("Only switches over modeled enums are supported")
+    throw TranslationError("Only switches over modeled enums, Optional, and Result are supported")
   }
 
   private func switchPattern(_ arm: SwitchCaseSyntax, type: VerificationType,
@@ -351,6 +543,9 @@ extension ExpressionTranslator {
       else if let member {
         caseID = try optionalCase(session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset))
       } else { caseID = nil }
+      constructor = constructors.first { $0.id == caseID }
+    } else if case .result = type, let member {
+      let caseID = try resultCase(session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset))
       constructor = constructors.first { $0.id == caseID }
     } else if case .nominal(let typeID, let typeArgs) = type, let member {
       constructor = try nominals.enumCase(at: member, typeID: typeID, arguments: typeArgs, session: session)
@@ -623,4 +818,33 @@ extension ExpressionTranslator {
     }
     throw TranslationError("Mutation is not a modeled Swift collection operation")
   }
+}
+
+private final class ImplicitErrorFinder: SyntaxVisitor {
+  var tokens: [TokenSyntax] = []
+  init() { super.init(viewMode: .sourceAccurate) }
+  override func visit(_ node: DeclReferenceExprSyntax) -> SyntaxVisitorContinueKind {
+    if node.baseName.text == "error" { tokens.append(node.baseName) }
+    return .visitChildren
+  }
+  override func visit(_ node: DoStmtSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
+}
+
+private final class DoBodyErrorFinder: SyntaxVisitor {
+  var callTokens: [TokenSyntax] = []
+  var thrownExprs: [ExprSyntax] = []
+  init() { super.init(viewMode: .sourceAccurate) }
+  override func visit(_ node: ThrowStmtSyntax) -> SyntaxVisitorContinueKind {
+    thrownExprs.append(node.expression)
+    return .visitChildren
+  }
+  override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+    if let ref = node.calledExpression.as(DeclReferenceExprSyntax.self) {
+      callTokens.append(ref.baseName)
+    } else if let member = node.calledExpression.as(MemberAccessExprSyntax.self) {
+      callTokens.append(member.declName.baseName)
+    }
+    return .visitChildren
+  }
+  override func visit(_ node: DoStmtSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
 }

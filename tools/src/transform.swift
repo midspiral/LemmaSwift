@@ -1,12 +1,26 @@
 struct DafnyLowering {
   var context = DafnyContext(options: DafnyOptions())
   var directReturns = false
+  var wrappingOk = false
+  var catchStack: [(label: String, errorVar: String)] = []
   private(set) var lines: [String] = []
   var indentation = 1
   var localTypes: [String: VerificationType] = [:]
 
   mutating func write(_ line: String) {
     lines.append(String(repeating: "  ", count: indentation) + line)
+  }
+
+  mutating func emitThrow(_ loweredError: String) {
+    if let active = catchStack.last {
+      write("\(active.errorVar) := Some(\(loweredError));")
+      write("break \(active.label);")
+    } else if directReturns {
+      write("return Err(\(loweredError));")
+    } else {
+      write("\(context.result) := Err(\(loweredError));")
+      write("return;")
+    }
   }
 
   mutating func temporary() -> String {
@@ -100,13 +114,44 @@ struct DafnyLowering {
       case .optionalMatch(let match):
         try optionalMatch(match) { lowering, body in try lowering.statements(body) }
       case .returned(let value):
-        if let value {
+        if wrappingOk {
+          let payload = try value.map { try expression($0) } ?? "()"
+          if directReturns { write("return Ok(\(payload));") }
+          else { write("\(context.result) := Ok(\(payload));"); write("return;") }
+        } else if let value {
           let lowered = try expression(value)
           if directReturns { write("return \(lowered);") }
           else { write("\(context.result) := \(lowered);"); write("return;") }
         } else {
           write("return;")
         }
+      case .thrown(let value):
+        let lowered = try expression(value)
+        emitThrow(lowered)
+      case .discard(let value):
+        _ = try expression(value)
+      case .doCatch(let body, let errorParam, let catchBody):
+        let errVar = temporary()
+        let label = context.fresh("do_block")
+        write("var \(errVar): Option<\(context.type(errorParam.type))> := None;")
+        write("label \(label): {")
+        indentation += 1
+        catchStack.append((label: label, errorVar: errVar))
+        let savedTypes = localTypes
+        try statements(body)
+        catchStack.removeLast()
+        localTypes = savedTypes
+        indentation -= 1
+        write("}")
+        write("if \(errVar).Some? {")
+        indentation += 1
+        context.names.allocate(.declaration(errorParam.id), preferred: context.options.names[errorParam.id] ?? "error")
+        localTypes[errorParam.id] = errorParam.type
+        write("var \(context.variable(errorParam.id)): \(context.type(errorParam.type)) := \(errVar).value;")
+        try statements(catchBody)
+        localTypes = savedTypes
+        indentation -= 1
+        write("}")
       case .append(let id, let value):
         let lowered = try expression(value)
         let sequence = context.variable(id)
@@ -296,6 +341,23 @@ struct DafnyLowering {
       let term = try context.builtin(operation, arguments: arguments, type: type, execution: true)
       write("var \(result): \(context.type(type)) := \(term);")
       return result
+    case .tryPropagate(let inner, let successType, _):
+      let res = try expression(inner)
+      write("if (\(res)).Err? {")
+      indentation += 1
+      emitThrow("(\(res)).error")
+      indentation -= 1
+      write("}")
+      if successType == .void { return "()" }
+      let unwrapped = temporary()
+      write("var \(unwrapped): \(context.type(successType)) := (\(res)).value;")
+      return unwrapped
+    case .tryOptional(let inner, let resultType, let flatten):
+      let res = try expression(inner)
+      let out = temporary()
+      let okValue = flatten ? "(\(res)).value" : "Some((\(res)).value)"
+      write("var \(out): \(context.type(resultType)) := if (\(res)).Ok? then \(okValue) else None;")
+      return out
     }
   }
 

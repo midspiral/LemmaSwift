@@ -35,6 +35,8 @@ struct DafnyContext {
   func constructor(_ id: String) -> String {
     if id == "optional.some" { return "Some" }
     if id == "optional.none" { return "None" }
+    if id == "result.success" { return "Ok" }
+    if id == "result.failure" { return "Err" }
     return names.name(.declaration(id))
   }
 
@@ -48,6 +50,7 @@ struct DafnyContext {
     case .text: "SwiftText"
     case .character: "SwiftCharacter"
     case .optional(let value): "Option<\(self.type(value))>"
+    case .result(let success, let failure): "SwiftResult<\(self.type(success)), \(self.type(failure))>"
     case .set(let element): "\(checked ? "SwiftSet" : "set")<\(self.type(element))>"
     case .dictionary(let key, let value): "\(checked ? "SwiftMap" : "map")<\(self.type(key)), \(self.type(value))>"
     case .nominal(let id, let args):
@@ -63,7 +66,7 @@ struct DafnyContext {
     switch type {
     case .int, .natural: return "(\(swiftIntMinimum) <= \(value) <= \(swiftIntMaximum))"
     case .uint8: return "(0 <= \(value) <= 255)"
-    case .bool, .void, .parameter, .text, .character, .optional, .nominal, .tuple: return nil
+    case .bool, .void, .parameter, .text, .character, .optional, .result, .nominal, .tuple: return nil
     case .set, .dictionary: return "(|\(value)| <= \(swiftIntMaximum))"
     case .sequence(let element):
       let length = "(|\(value)| <= \(swiftIntMaximum))"
@@ -108,6 +111,8 @@ struct DafnyContext {
       case .loop(_, _, _, let body): bind(body)
       case .forRange(let id, _, _, _, _, let body), .forSequence(let id, _, _, _, let body):
         bind(id); bind(body)
+      case .doCatch(let body, let errorParam, let catchBody):
+        bind(body); bind(errorParam.id); bind(catchBody)
       default: break
       }
     }
@@ -218,7 +223,7 @@ private let dafnyKeywords: Set<String> = [
   "trait", "true", "twostate", "type", "unchanged", "var", "while", "witness", "yield",
   "SwiftInt", "SwiftArray", "InInt64", "AsInt64", "JSTruncDiv", "JSRem", "AddInt64",
   "SubtractInt64", "MultiplyInt64", "DivideInt64", "RemainderInt64", "NegateInt64",
-  "SwiftSet", "SwiftMap", "SwiftUInt8", "Option", "Some", "None", "MapAddUnique",
+  "SwiftSet", "SwiftMap", "SwiftUInt8", "Option", "Some", "None", "SwiftResult", "Ok", "Err", "MapAddUnique",
   "AsUInt8", "AddUInt8", "SubtractUInt8", "MultiplyUInt8", "IsASCII", "IsASCIIWithoutCR",
   "UTF8ScalarLength", "UTF8Length", "UTF8LengthAdditive", "NFC", "IsNFC", "NFCConcatCongruence",
   "ConcatString", "SwiftText", "SwiftCharacter", "IsDecimalText", "DigitChar", "NatToString",
@@ -414,6 +419,14 @@ extension DafnyContext {
     case .builtin(let operation, let arguments, let type):
       return try builtin(operation, arguments: arguments.map { try self.expression($0, execution: execution) }, type: type,
         execution: execution)
+    case .tryPropagate:
+      throw TranslationError("try propagation requires statement-level lowering")
+    case .tryOptional(let inner, _, let flatten):
+      var scope = self
+      let tmp = scope.fresh()
+      let innerStr = try scope.expression(inner, execution: execution)
+      let okVal = flatten ? "\(tmp).value" : "Some(\(tmp).value)"
+      return "(var \(tmp) := \(innerStr); if \(tmp).Ok? then \(okVal) else None)"
     }
   }
 }
@@ -423,10 +436,16 @@ extension DafnyContext {
     execution: Bool = false) throws -> String {
     if let text = try dafnyTextOperation(operation, a, profile: options.textProfile) { return text }
     switch operation {
+    case "void.unit" where a.isEmpty: return "()"
     case "optional.none" where a.isEmpty: return "None"
     case "optional.some" where a.count == 1: return "Some(\(a[0]))"
     case "optional.isSome" where a.count == 1: return "(\(a[0])).Some?"
     case "optional.value" where a.count == 1: return "(\(a[0])).value"
+    case "result.success" where a.count == 1: return "Ok(\(a[0]))"
+    case "result.failure" where a.count == 1: return "Err(\(a[0]))"
+    case "result.isSuccess" where a.count == 1: return "(\(a[0])).Ok?"
+    case "result.value" where a.count == 1: return "(\(a[0])).value"
+    case "result.error" where a.count == 1: return "(\(a[0])).error"
     case "uint8.convert" where a.count == 1: return "AsUInt8(\(a[0]))"
     case "int.convert" where a.count == 1: return "(\(a[0]) as int)"
     case "set.literal": return "{\(a.joined(separator: ", "))}"
@@ -499,6 +518,143 @@ private func countUses(_ id: String, in expr: VerificationExpression) -> Int {
   case .dictionaryMerge(let lhs, let rhs, let lp, let rp, let body, _):
     return countUses(id, in: lhs) + countUses(id, in: rhs)
       + ((lp.id == id || rp.id == id) ? 0 : countUses(id, in: body))
+  case .tryPropagate(let inner, _, _), .tryOptional(let inner, _, _):
+    return countUses(id, in: inner)
+  }
+}
+
+private func containsTryPropagate(_ expr: VerificationExpression) -> Bool {
+  switch expr {
+  case .tryPropagate: return true
+  case .variable, .integer, .typedInteger, .text, .boolean: return false
+  case .unary(_, let op, _), .count(let op), .project(let op, _, _), .tryOptional(let op, _, _):
+    return containsTryPropagate(op)
+  case .binary(_, let l, let r, _), .index(let l, let r, _):
+    return containsTryPropagate(l) || containsTryPropagate(r)
+  case .call(_, let args, _), .array(let args, _), .construct(_, let args, _, _), .builtin(_, let args, _):
+    return args.contains(where: containsTryPropagate)
+  case .conditional(let c, let y, let n, _):
+    return containsTryPropagate(c) || containsTryPropagate(y) || containsTryPropagate(n)
+  case .optionalMatch(let m):
+    return containsTryPropagate(m.input) || containsTryPropagate(m.present) || containsTryPropagate(m.absent)
+  case .matched(let m, _):
+    return containsTryPropagate(m.input) || m.cases.contains { containsTryPropagate($0.body) }
+  case .quantified(_, _, let body):
+    return containsTryPropagate(body)
+  case .slice(let seq, let lo, let hi, _):
+    return containsTryPropagate(seq) || (lo.map(containsTryPropagate) ?? false) || (hi.map(containsTryPropagate) ?? false)
+  case .collectionClosure(_, let seq, _, let body, _):
+    return containsTryPropagate(seq) || containsTryPropagate(body)
+  case .dictionaryMerge(let lhs, let rhs, _, _, let body, _):
+    return containsTryPropagate(lhs) || containsTryPropagate(rhs) || containsTryPropagate(body)
+  }
+}
+
+/// CPS lowering for expressions that may contain `tryPropagate` inside a `//@ pure` throwing function.
+private func lowerPureExpression(_ expr: VerificationExpression, context: DafnyContext,
+  cont: (String, DafnyContext) throws -> String?) throws -> String? {
+  if !containsTryPropagate(expr) {
+    return try cont(try context.expression(expr), context)
+  }
+  switch expr {
+  case .tryPropagate(let inner, let successType, _):
+    return try lowerPureExpression(inner, context: context) { innerStr, ctx in
+      var scope = ctx
+      let tmp = scope.fresh("tryRes")
+      guard let tail = try cont(successType == .void ? "()" : "\(tmp).value", scope) else { return nil }
+      return "(var \(tmp) := \(innerStr); if \(tmp).Err? then Err(\(tmp).error) else \(tail))"
+    }
+  case .unary(let op, let operand, let type):
+    return try lowerPureExpression(operand, context: context) { opStr, ctx in
+      var scope = ctx
+      let ph = "#pure_u:\(scope.fresh())"
+      scope.substitutions[ph] = opStr
+      return try cont(try scope.expression(.unary(op, .variable(ph, operand.type), type)), ctx)
+    }
+  case .binary(let op, let lhs, let rhs, let type):
+    if op == "&&" || op == "||" {
+      return try lowerPureExpression(lhs, context: context) { lStr, ctx1 in
+        var scope = ctx1
+        let lTmp = scope.fresh("sc")
+        guard let rhsDone = try lowerPureExpression(rhs, context: scope, cont: { rStr, ctx2 in
+          try cont(rStr, ctx2)
+        }) else { return nil }
+        guard let shortDone = try cont(op == "&&" ? "false" : "true", scope) else { return nil }
+        return "(var \(lTmp) := \(lStr); if \(op == "&&" ? lTmp : "!" + lTmp) then \(rhsDone) else \(shortDone))"
+      }
+    }
+    return try lowerPureExpression(lhs, context: context) { lStr, ctx1 in
+      try lowerPureExpression(rhs, context: ctx1) { rStr, ctx2 in
+        var scope = ctx2
+        let lp = "#pure_l:\(scope.fresh())"
+        let rp = "#pure_r:\(scope.fresh())"
+        scope.substitutions[lp] = lStr
+        scope.substitutions[rp] = rStr
+        return try cont(try scope.expression(.binary(op, .variable(lp, lhs.type), .variable(rp, rhs.type), type)), ctx2)
+      }
+    }
+  case .conditional(let cond, let yes, let no, _):
+    return try lowerPureExpression(cond, context: context) { cStr, ctx1 in
+      guard let yesDone = try lowerPureExpression(yes, context: ctx1, cont: cont),
+        let noDone = try lowerPureExpression(no, context: ctx1, cont: cont) else { return nil }
+      return "(if \(cStr) then \(yesDone) else \(noDone))"
+    }
+  case .call(let id, let args, let type):
+    return try lowerPureExpressions(args, context: context) { loweredArgs, ctx in
+      var scope = ctx
+      let placeholders = zip(args, loweredArgs).map { arg, str -> VerificationExpression in
+        let ph = "#pure_a:\(scope.fresh())"
+        scope.substitutions[ph] = str
+        return .variable(ph, arg.type)
+      }
+      return try cont(try scope.expression(.call(id, placeholders, type)), ctx)
+    }
+  case .construct(let id, let args, let type, let fieldOrder):
+    return try lowerPureExpressions(args, context: context) { loweredArgs, ctx in
+      var scope = ctx
+      let placeholders = zip(args, loweredArgs).map { arg, str -> VerificationExpression in
+        let ph = "#pure_c:\(scope.fresh())"
+        scope.substitutions[ph] = str
+        return .variable(ph, arg.type)
+      }
+      return try cont(try scope.expression(.construct(id, placeholders, type, fieldOrder: fieldOrder)), ctx)
+    }
+  case .array(let args, _):
+    return try lowerPureExpressions(args, context: context) { loweredArgs, ctx in
+      try cont("[\(loweredArgs.joined(separator: ", "))]", ctx)
+    }
+  case .builtin(let op, let args, let type):
+    return try lowerPureExpressions(args, context: context) { loweredArgs, ctx in
+      try cont(try ctx.builtin(op, arguments: loweredArgs, type: type, execution: false), ctx)
+    }
+  case .project(let base, let id, let type):
+    return try lowerPureExpression(base, context: context) { baseStr, ctx in
+      var scope = ctx
+      let ph = "#pure_p:\(scope.fresh())"
+      scope.substitutions[ph] = baseStr
+      return try cont(try scope.expression(.project(.variable(ph, base.type), id, type)), ctx)
+    }
+  case .index(let seq, let idx, _):
+    return try lowerPureExpression(seq, context: context) { sStr, ctx1 in
+      try lowerPureExpression(idx, context: ctx1) { iStr, ctx2 in
+        try cont("(\(sStr))[\(iStr)]", ctx2)
+      }
+    }
+  case .count(let seq):
+    return try lowerPureExpression(seq, context: context) { sStr, ctx in
+      try cont("|\(sStr)|", ctx)
+    }
+  default:
+    return nil
+  }
+}
+
+private func lowerPureExpressions(_ exprs: [VerificationExpression], context: DafnyContext,
+  acc: [String] = [], cont: ([String], DafnyContext) throws -> String?) throws -> String? {
+  guard let first = exprs.first else { return try cont(acc, context) }
+  let rest = Array(exprs.dropFirst())
+  return try lowerPureExpression(first, context: context) { val, ctx in
+    try lowerPureExpressions(rest, context: ctx, acc: acc + [val], cont: cont)
   }
 }
 
@@ -509,6 +665,11 @@ private func countUses(_ id: String, in statements: [VerificationStatement]) -> 
     case .returned(let v):
       if let v { total += countUses(id, in: v) }
       return total
+    case .thrown(let v):
+      total += countUses(id, in: v)
+      return total
+    case .discard(let v):
+      total += countUses(id, in: v)
     case .declare(let target, _):
       if target == id { return total }
     case .bind(let target, _, let v), .refinedBind(let target, _, let v), .assign(let target, let v):
@@ -561,86 +722,109 @@ private func countUses(_ id: String, in statements: [VerificationStatement]) -> 
 // expression using `var` let-bindings whenever a non-atomic local is referenced
 // more than once along derived control paths, preventing exponential blowup while
 // avoiding unnecessary nested `var` wrappers on single-use temporaries.
-func derivedLogicalBody(_ body: [VerificationStatement], context: DafnyContext) throws -> String? {
-  guard let first = body.first else { return nil }
+func derivedLogicalBody(_ body: [VerificationStatement], context: DafnyContext,
+  wrappingOk: Bool = false, voidDefaultOk: Bool = false) throws -> String? {
+  guard let first = body.first else { return voidDefaultOk ? "Ok(())" : nil }
   let rest = Array(body.dropFirst())
-  var scope = context
+  let scope = context
 
-  func bindValue(_ id: String, rhs: String, atomic: Bool = false) throws -> String? {
+  func bindValue(_ id: String, rhs: String, atomic: Bool = false, inScope current: DafnyContext) throws -> String? {
+    var nextScope = current
     let uses = countUses(id, in: rest)
     if atomic || uses <= 1 {
-      scope.substitutions[id] = rhs
-      return try derivedLogicalBody(rest, context: scope)
+      nextScope.substitutions[id] = rhs
+      return try derivedLogicalBody(rest, context: nextScope, wrappingOk: wrappingOk, voidDefaultOk: voidDefaultOk)
     }
-    let bound = scope.fresh(scope.options.names[id] ?? "v")
-    scope.substitutions[id] = bound
-    guard let tail = try derivedLogicalBody(rest, context: scope) else { return nil }
+    let bound = nextScope.fresh(nextScope.options.names[id] ?? "v")
+    nextScope.substitutions[id] = bound
+    guard let tail = try derivedLogicalBody(rest, context: nextScope, wrappingOk: wrappingOk, voidDefaultOk: voidDefaultOk) else { return nil }
     return "(var \(bound) := \(rhs); \(tail))"
   }
 
   switch first {
   case .returned(let value):
+    if wrappingOk {
+      guard let value else { return "Ok(())" }
+      return try lowerPureExpression(value, context: scope) { val, _ in "Ok(\(val))" }
+    }
     guard let value else { return nil }
     return try scope.expression(value)
+  case .thrown(let value):
+    return try lowerPureExpression(value, context: scope) { val, _ in "Err(\(val))" }
+  case .discard(let value):
+    return try lowerPureExpression(value, context: scope) { _, ctx in
+      try derivedLogicalBody(rest, context: ctx, wrappingOk: wrappingOk, voidDefaultOk: voidDefaultOk)
+    }
   case .declare:
     break
   case .bind(let id, _, let value), .refinedBind(let id, _, let value), .assign(let id, let value):
-    return try bindValue(id, rhs: try scope.expression(value), atomic: isAtomicLogicalExpression(value))
+    return try lowerPureExpression(value, context: scope) { rhs, ctx in
+      try bindValue(id, rhs: rhs, atomic: isAtomicLogicalExpression(value), inScope: ctx)
+    }
   case .pathUpdate(let id, let steps, let value):
-    let rhs = try scope.expression(value)
-    let updated = try functionalPathUpdate(root: scope.variable(id), steps: steps, rhs: rhs, context: scope)
-    return try bindValue(id, rhs: updated)
-  case .mutatingCall:
+    return try lowerPureExpression(value, context: scope) { rhs, ctx in
+      let updated = try functionalPathUpdate(root: ctx.variable(id), steps: steps, rhs: rhs, context: ctx)
+      return try bindValue(id, rhs: updated, inScope: ctx)
+    }
+  case .mutatingCall, .doCatch:
     return nil
   case .update(let id, let index, let value):
-    return try bindValue(id, rhs: "\(scope.variable(id))[\(try scope.expression(index)) := \(try scope.expression(value))]")
+    return try bindValue(id, rhs: "\(scope.variable(id))[\(try scope.expression(index)) := \(try scope.expression(value))]", inScope: scope)
   case .insert(let id, let value, let index):
     let base = scope.variable(id)
     let position = try scope.expression(index)
     let inserted = try scope.expression(value)
-    return try bindValue(id, rhs: "(\(base)[..\(position)] + [\(inserted)] + \(base)[\(position)..])")
+    return try bindValue(id, rhs: "(\(base)[..\(position)] + [\(inserted)] + \(base)[\(position)..])", inScope: scope)
   case .remove(let id, let index):
     let base = scope.variable(id)
     let position = try scope.expression(index)
-    return try bindValue(id, rhs: "(\(base)[..\(position)] + \(base)[\(position) + 1..])")
+    return try bindValue(id, rhs: "(\(base)[..\(position)] + \(base)[\(position) + 1..])", inScope: scope)
   case .append(let id, let value):
-    return try bindValue(id, rhs: "(\(scope.variable(id)) + [\(try scope.expression(value))])")
-  case .setInsert(let id, let value):
-    return try bindValue(id, rhs: "(\(scope.variable(id)) + {\(try scope.expression(value))})")
-  case .setRemove(let id, let value):
-    return try bindValue(id, rhs: "(\(scope.variable(id)) - {\(try scope.expression(value))})")
-  case .dictionaryUpdate(let id, let key, let value):
-    return try bindValue(id, rhs: "\(scope.variable(id))[\(try scope.expression(key)) := \(try scope.expression(value))]")
-  case .dictionaryRemove(let id, let key):
-    return try bindValue(id, rhs: "(\(scope.variable(id)) - {\(try scope.expression(key))})")
-  case .branch(let condition, let yes, let no):
-    guard let positive = try derivedLogicalBody(yes + rest, context: scope),
-      let negative = try derivedLogicalBody(no + rest, context: scope) else { return nil }
-    return "(if \(try scope.expression(condition)) then \(positive) else \(negative))"
-  case .matched(let match):
-    var arms: [String] = []
-    for arm in match.cases {
-      var branch = scope
-      let bindings = arm.bindings.map { binding in
-        let name = branch.fresh()
-        if let binding { branch.substitutions[binding.id] = name }
-        return name
-      }
-      guard let value = try derivedLogicalBody(arm.body + rest, context: branch) else { return nil }
-      arms.append("case \(scope.constructor(arm.constructorID))(\(bindings.joined(separator: ", "))) => \(value)")
+    return try lowerPureExpression(value, context: scope) { rhs, ctx in
+      try bindValue(id, rhs: "(\(ctx.variable(id)) + [\(rhs)])", inScope: ctx)
     }
-    return "(match \(try scope.expression(match.input)) { \(arms.joined(separator: " ")) })"
+  case .setInsert(let id, let value):
+    return try bindValue(id, rhs: "(\(scope.variable(id)) + {\(try scope.expression(value))})", inScope: scope)
+  case .setRemove(let id, let value):
+    return try bindValue(id, rhs: "(\(scope.variable(id)) - {\(try scope.expression(value))})", inScope: scope)
+  case .dictionaryUpdate(let id, let key, let value):
+    return try bindValue(id, rhs: "\(scope.variable(id))[\(try scope.expression(key)) := \(try scope.expression(value))]", inScope: scope)
+  case .dictionaryRemove(let id, let key):
+    return try bindValue(id, rhs: "(\(scope.variable(id)) - {\(try scope.expression(key))})", inScope: scope)
+  case .branch(let condition, let yes, let no):
+    return try lowerPureExpression(condition, context: scope) { condStr, ctx in
+      guard let positive = try derivedLogicalBody(yes + rest, context: ctx, wrappingOk: wrappingOk, voidDefaultOk: voidDefaultOk),
+        let negative = try derivedLogicalBody(no + rest, context: ctx, wrappingOk: wrappingOk, voidDefaultOk: voidDefaultOk) else { return nil }
+      return "(if \(condStr) then \(positive) else \(negative))"
+    }
+  case .matched(let match):
+    return try lowerPureExpression(match.input, context: scope) { inputStr, ctx in
+      var arms: [String] = []
+      for arm in match.cases {
+        var branch = ctx
+        let bindings = arm.bindings.map { binding in
+          let name = branch.fresh()
+          if let binding { branch.substitutions[binding.id] = name }
+          return name
+        }
+        guard let value = try derivedLogicalBody(arm.body + rest, context: branch, wrappingOk: wrappingOk, voidDefaultOk: voidDefaultOk) else { return nil }
+        arms.append("case \(ctx.constructor(arm.constructorID))(\(bindings.joined(separator: ", "))) => \(value)")
+      }
+      return "(match \(inputStr) { \(arms.joined(separator: " ")) })"
+    }
   case .optionalMatch(let match):
-    let value = scope.fresh()
-    let input = try scope.expression(match.input)
-    guard let absent = try derivedLogicalBody(match.absent + rest, context: scope) else { return nil }
-    if let binding = match.binding { scope.substitutions[binding.id] = value + ".value" }
-    guard let present = try derivedLogicalBody(match.present + rest, context: scope) else { return nil }
-    return "(var \(value) := \(input); if \(value).Some? then \(present) else \(absent))"
+    return try lowerPureExpression(match.input, context: scope) { inputStr, ctx in
+      var inner = ctx
+      let value = inner.fresh()
+      guard let absent = try derivedLogicalBody(match.absent + rest, context: inner, wrappingOk: wrappingOk, voidDefaultOk: voidDefaultOk) else { return nil }
+      if let binding = match.binding { inner.substitutions[binding.id] = value + ".value" }
+      guard let present = try derivedLogicalBody(match.present + rest, context: inner, wrappingOk: wrappingOk, voidDefaultOk: voidDefaultOk) else { return nil }
+      return "(var \(value) := \(inputStr); if \(value).Some? then \(present) else \(absent))"
+    }
   case .asserted, .assumed, .ghostBind, .ghostAssign: break
   case .loop, .forRange, .forSequence, .broken, .continued: return nil
   }
-  return try derivedLogicalBody(rest, context: scope)
+  return try derivedLogicalBody(rest, context: scope, wrappingOk: wrappingOk, voidDefaultOk: voidDefaultOk)
 }
 
 func functionalPathUpdate(root: String, steps: [VerificationPathStep], rhs: String, context: DafnyContext) throws -> String {
@@ -760,7 +944,8 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
     }
 
     """
-  result += "datatype Option<T> = None | Some(value: T)\n\n"
+  result += "datatype Option<T> = None | Some(value: T)\n"
+  result += "datatype SwiftResult<T, E> = Ok(value: T) | Err(error: E)\n\n"
   result += "function MapAddUnique<K, V>(values: map<K, V>, key: K, value: V): map<K, V>\n"
     + "  requires key !in values\n{ values[key := value] }\n\n"
   result += try dafnyTextSupport(profile: options.textProfile, literals: options.textLiterals)
@@ -844,7 +1029,8 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
       context.type(.parameter($0))
     }.joined(separator: ", ") + ">"
     let name = context.callable(function.id)
-    let outputType = context.type(function.refinements["result"] ?? function.resultType)
+    let effectiveResultType = function.dafnyResultType
+    let outputType = context.type(function.refinements["result"] ?? effectiveResultType)
     let mutatingInSelf = function.isMutating ? context.fresh("self_in") : nil
     let parameterList = function.parameters.enumerated().map { idx, param -> String in
       let paramName = (function.isMutating && idx == 0) ? mutatingInSelf! : context.variable(param.id)
@@ -856,7 +1042,7 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
     if function.isExtern {
       if function.isPure {
         lines.append("function {:axiom} \(signature): \(outputType)")
-      } else if function.resultType == .void {
+      } else if effectiveResultType == .void {
         lines.append("method {:axiom} \(signature)")
       } else {
         lines.append("method {:axiom} \(signature) returns (\(context.result): \(outputType))")
@@ -873,7 +1059,7 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
       lines += requirements
       var contractContext = context
       if function.isPure { contractContext.result = application }
-      if function.resultType != .void, let domain = contractContext.validity(contractContext.result, type: function.resultType) {
+      if effectiveResultType != .void, let domain = contractContext.validity(contractContext.result, type: effectiveResultType) {
         lines.append("  ensures \(domain)")
       }
       for postcondition in function.ensures {
@@ -886,12 +1072,12 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
       lines.append("function \(signature): \(outputType)")
     } else if function.isMutating, let receiverID = function.receiverID, let selfType = function.parameters.first?.type {
       let selfOut = context.variable(receiverID)
-      if function.resultType == .void {
+      if effectiveResultType == .void {
         lines.append("method \(signature) returns (\(selfOut): \(context.type(selfType)))")
       } else {
         lines.append("method \(signature) returns (\(selfOut): \(context.type(selfType)), \(context.result): \(outputType))")
       }
-    } else if function.resultType == .void {
+    } else if effectiveResultType == .void {
       lines.append("method \(signature)")
     } else {
       lines.append("method \(signature) returns (\(context.result): \(outputType))")
@@ -917,11 +1103,12 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
     var contractContext = context
     if function.isPure { contractContext.result = application }
     var postconditions: [String] = []
-    if function.resultType != .void, let domain = contractContext.validity(contractContext.result, type: function.resultType) {
+    if effectiveResultType != .void, let domain = contractContext.validity(contractContext.result, type: effectiveResultType) {
       postconditions.append("  ensures \(domain)")
     }
     for postcondition in function.ensures { postconditions.append("  ensures \(try contractContext.expression(postcondition))") }
-    let derived = function.isPure ? try? derivedLogicalBody(function.body, context: context) : nil
+    let derived = function.isPure ? try? derivedLogicalBody(function.body, context: context,
+      wrappingOk: function.errorType != nil, voidDefaultOk: function.errorType != nil && function.resultType == .void) : nil
     let usesSlot = function.isPure && (derived == nil || options.logicalBodies[function.id] != nil)
     if function.isPure {
       let body = usesSlot ? "\(context.names.name(.pure(function.id)))(\(function.parameters.map { context.variable($0.id) }.joined(separator: ", ")))" : derived!
@@ -929,13 +1116,16 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
     } else {
       lines += postconditions + ["{"]
     }
-    var lowering = DafnyLowering(context: context, directReturns: function.isPure)
+    var lowering = DafnyLowering(context: context, directReturns: function.isPure, wrappingOk: function.errorType != nil)
     lowering.localTypes = Dictionary(uniqueKeysWithValues: function.parameters.map { ($0.id, $0.type) })
     if function.isMutating, let receiverID = function.receiverID, let mutatingInSelf {
       lowering.write("\(context.variable(receiverID)) := \(mutatingInSelf);")
     }
     try lowering.statements(function.body)
-    if function.resultType != .void {
+    if function.errorType != nil && function.resultType == .void {
+      if function.isPure { lowering.write("return Ok(());") }
+      else { lowering.write("\(context.result) := Ok(());") }
+    } else if effectiveResultType != .void {
       // The compiler requires a return on every terminating path. Preserve that
       // obligation instead of accepting Dafny's automatically initialized result.
       lowering.write("assert false;")
