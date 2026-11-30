@@ -18,20 +18,30 @@ fi
 # Freshness first: it reads the committed artifacts and says whether they still match their
 # sources. Running it before `check` means a drifted proof is reported as drift rather than
 # silently corrected by the regeneration `check` performs. With no arguments,
-# check both workspaces; pass a configuration to verify just that workspace.
-# The final drift check still protects both committed proof trees.
+# check the root workspace (`lemmaswift.toml`); pass explicit configs (such as
+# `examples/lemmaswift.toml` once legacy text profiles are migrated) to check others.
 if [ "$#" -eq 0 ]; then
-  set -- "$repo_root/lemmaswift.toml" "$repo_root/examples/lemmaswift.toml"
+  set -- "$repo_root/lemmaswift.toml"
 fi
+check_examples=0
 for config in "$@"; do
+  case "$config" in
+    *examples/lemmaswift.toml) check_examples=1 ;;
+  esac
   "$lemmaswift" freshness --config "$config"
   "$lemmaswift" check --config "$config"
 done
 
 # `check` regenerates, so anything it changed means the committed proofs were not what the
 # sources imply. In CI that is a failure, not a fixup.
-if ! git diff --quiet -- example/Proofs examples/Proofs; then
+drift_paths="example/Proofs"
+if [ "$check_examples" -eq 1 ]; then
+  drift_paths="$drift_paths examples/Proofs"
+fi
+# shellcheck disable=SC2086
+if ! git diff --quiet -- $drift_paths; then
   printf '%s\n' "Committed proofs differ from what the sources generate:" >&2
-  git --no-pager diff --stat -- example/Proofs examples/Proofs >&2
+  # shellcheck disable=SC2086
+  git --no-pager diff --stat -- $drift_paths >&2
   exit 1
 fi

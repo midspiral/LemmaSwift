@@ -148,6 +148,7 @@ and collections; use the fixture above for a first proof.
 
 ## Documentation and development
 
+- [Showcase repository (`lemmaswift-showcase`)](https://github.com/midspiral/lemmaswift-showcase): 12 end-to-end verified Swift 6 + Dafny 4.11 case studies (CRDTs, AVL Ropes, Raft, Double-Entry Ledger + Order Book, Bytecode Compiler, Binary Wire Codec, DPLL SAT, Brzozowski Regex, Red-Black Trees) with 0 `dafny audit` findings and macOS SwiftUI apps.
 - [Tools guide](tools/README.md): implementation, compilation context, and tests.
 - [Verified subset](Docs/SUBSET.md): current source-to-proof support.
 - [Proof patterns](Docs/PROOF_PATTERNS.md): practical Dafny proof & `swiftChecked` recipes.

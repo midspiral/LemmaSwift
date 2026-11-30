@@ -1,5 +1,9 @@
 # Dafny generation roadmap
 
+> Historical & forward-looking design roadmap: for what the current `tools/`
+> verifier accepts and emits today, start with [README.md](README.md),
+> [Docs/SUBSET.md](Docs/SUBSET.md), and [Docs/CODEBASE_MAP.md](Docs/CODEBASE_MAP.md).
+
 Status: forward-looking design. The existing README and files under `Docs/` describe what
 LemmaSwift does today. This document records what generation should become; those user-facing
 documents must change in the same commits that implement the corresponding behavior.
