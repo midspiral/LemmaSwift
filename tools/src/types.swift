@@ -117,6 +117,7 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
   guard arguments == nil else { throw TranslationError("Generic nominal types are not supported") }
   switch name {
   case "Int": return .int
+  case "UInt8": return .uint8
   case "Bool": return .bool
   case "String": return .text
   case "Void": return .void

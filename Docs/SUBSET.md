@@ -47,6 +47,7 @@ class/actor/protocol/nested-function owners are rejected.
 | --- | --- |
 | `Bool` | Dafny `bool`. |
 | `Int` | Integer representation selected by the integer model below; the exercised Swift target is 64-bit. |
+| `UInt8` | Checked unsigned byte `SwiftUInt8` (`0 <= value <= 255`) with decimal/hex/binary literals, checked `+ - * / %`, comparisons, and `UInt8(_:)` / `Int(_:)` conversions. |
 | `String` | `SwiftText` under `textProfile = "asciiNoCR"` (ASCII without `\r`) or `textProfile = "opaque"` (arbitrary Unicode, canonical NFC equality). |
 | Type parameter `T` | Dafny `T` (unconstrained) or `T(==)` (`T: Equatable` / `T: Hashable`). |
 | `[T]` / `Array<T>` | Dafny sequence `seq<T>` of any supported element type, including nested arrays. |
@@ -58,7 +59,7 @@ class/actor/protocol/nested-function owners are rejected.
 | Local stored `struct` (non-generic or generic) | Named Dafny value datatype with compiler-identified stored fields. |
 | Local `enum` (non-generic or generic) | Dafny datatype: associated-value sums, recursive `indirect` enums, and `Int`/`String` raw-value enums. |
 
-Unsupported types include `Character`, fixed-width integers (`UInt8`, `Int32`, etc.),
+Unsupported types include `Character`, other fixed-width integers (`Int32`, `UInt16`, `UInt64`, etc.),
 floating point, first-class function values, classes, and actors.
 
 ### Stored structs and value methods

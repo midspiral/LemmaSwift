@@ -220,7 +220,7 @@ struct DafnyLowering {
       let right = try expression(rhs)
       if operation == "/" || operation == "%" {
         write("assert \(right) != 0;")
-        if context.checked { write("assert !(\(left) == \(swiftIntMinimum) && \(right) == -1);") }
+        if context.checked && type == .int { write("assert !(\(left) == \(swiftIntMinimum) && \(right) == -1);") }
         return checkedInteger("\(operation == "/" ? "JSTruncDiv" : "JSRem")(\(left), \(right))", type: type)
       }
       let term = "(\(left) \(try dafnyOperator(operation)) \(right))"
@@ -389,9 +389,10 @@ struct DafnyLowering {
   mutating func checkedInteger(_ term: String, type: VerificationType = .int) -> String {
     let result = temporary()
     write("var \(result): int := \(term);")
-    if context.checked {
-      write(type == .uint8 ? "assert 0 <= \(result) <= 255;"
-        : "assert \(swiftIntMinimum) <= \(result) <= \(swiftIntMaximum);")
+    if type == .uint8 {
+      write("assert 0 <= \(result) <= 255;")
+    } else if context.checked {
+      write("assert \(swiftIntMinimum) <= \(result) <= \(swiftIntMaximum);")
     }
     return result
   }

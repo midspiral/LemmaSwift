@@ -46,7 +46,7 @@ struct DafnyContext {
     case .natural: "nat"
     case .bool: "bool"
     case .void: "()"
-    case .uint8: checked ? "SwiftUInt8" : "int"
+    case .uint8: "SwiftUInt8"
     case .text: "SwiftText"
     case .character: "SwiftCharacter"
     case .optional(let value): "Option<\(self.type(value))>"
@@ -224,7 +224,7 @@ private let dafnyKeywords: Set<String> = [
   "SwiftInt", "SwiftArray", "InInt64", "AsInt64", "JSTruncDiv", "JSRem", "AddInt64",
   "SubtractInt64", "MultiplyInt64", "DivideInt64", "RemainderInt64", "NegateInt64",
   "SwiftSet", "SwiftMap", "SwiftUInt8", "Option", "Some", "None", "SwiftResult", "Ok", "Err", "MapAddUnique",
-  "AsUInt8", "AddUInt8", "SubtractUInt8", "MultiplyUInt8", "IsASCII", "IsASCIIWithoutCR",
+  "AsUInt8", "AddUInt8", "SubtractUInt8", "MultiplyUInt8", "DivideUInt8", "RemainderUInt8", "IsASCII", "IsASCIIWithoutCR",
   "UTF8ScalarLength", "UTF8Length", "UTF8LengthAdditive", "NFC", "IsNFC", "NFCConcatCongruence",
   "ConcatString", "SwiftText", "SwiftCharacter", "IsDecimalText", "DigitChar", "NatToString",
   "IntToString", "BoolToString", "Flatten", "FlattenLengthBound", "IsCluster", "Clusters",
@@ -273,7 +273,8 @@ extension DafnyContext {
       return execution && checked ? "AsInt64(\(literal))" : literal
     case .typedInteger(let value, let type):
       let literal = try dafnyInteger(value)
-      return execution && checked ? "\(type == .uint8 ? "AsUInt8" : "AsInt64")(\(literal))" : literal
+      if type == .uint8 { return execution ? "AsUInt8(\(literal))" : literal }
+      return execution && checked ? "AsInt64(\(literal))" : literal
     case .text(let value): return dafnyTextLiteral(value, profile: options.textProfile)
     case .boolean(let value): return value ? "true" : "false"
     case .unary(let operation, let operand, _):
@@ -289,15 +290,22 @@ extension DafnyContext {
       var left = try self.expression(lhs, execution: execution)
       var right = try self.expression(rhs, execution: execution)
       if operation == "/" || operation == "%" {
+        if execution && type == .uint8 {
+          return "\(operation == "/" ? "DivideUInt8" : "RemainderUInt8")(\(left), \(right))"
+        }
         let function = execution && checked ? (operation == "/" ? "DivideInt64" : "RemainderInt64")
           : (operation == "/" ? "JSTruncDiv" : "JSRem")
         return "\(function)(\(left), \(right))"
       }
-      if execution && checked && (type == .int || type == .uint8),
-        let function = ["+": "AddInt64", "-": "SubtractInt64", "*": "MultiplyInt64"][operation] {
-        return "\(type == .uint8 ? function.replacingOccurrences(of: "Int64", with: "UInt8") : function)(\(left), \(right))"
+      if execution && type == .uint8,
+        let function = ["+": "AddUInt8", "-": "SubtractUInt8", "*": "MultiplyUInt8"][operation] {
+        return "\(function)(\(left), \(right))"
       }
-      if !execution && checked && ["+", "-", "*"].contains(operation) && type == .int {
+      if execution && checked && type == .int,
+        let function = ["+": "AddInt64", "-": "SubtractInt64", "*": "MultiplyInt64"][operation] {
+        return "\(function)(\(left), \(right))"
+      }
+      if !execution && (checked || type == .uint8) && ["+", "-", "*"].contains(operation) && (type == .int || type == .uint8) {
         left = "(\(left) as int)"; right = "(\(right) as int)"
       }
       return "(\(left) \(try dafnyOperator(operation)) \(right))"
@@ -447,7 +455,7 @@ extension DafnyContext {
     case "result.value" where a.count == 1: return "(\(a[0])).value"
     case "result.error" where a.count == 1: return "(\(a[0])).error"
     case "uint8.convert" where a.count == 1: return "AsUInt8(\(a[0]))"
-    case "int.convert" where a.count == 1: return "(\(a[0]) as int)"
+    case "int.convert" where a.count == 1: return execution && checked ? "AsInt64(\(a[0]))" : "(\(a[0]) as int)"
     case "set.literal": return "{\(a.joined(separator: ", "))}"
     case "set.fromSeq" where a.count == 1: return "(set x | x in \(a[0]))"
     case "set.contains" where a.count == 2: return "(\(a[1]) in \(a[0]))"
@@ -950,7 +958,16 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
     + "  requires key !in values\n{ values[key := value] }\n\n"
   result += try dafnyTextSupport(profile: options.textProfile, literals: options.textLiterals)
   result += "type SwiftUInt8 = value: int | 0 <= value <= 255 witness 0\n"
-  result += "function AsUInt8(value: int): SwiftUInt8 requires 0 <= value <= 255 { value }\n\n"
+  result += "function AsUInt8(value: int): SwiftUInt8 requires 0 <= value <= 255 { value }\n"
+  for (name, operation) in [("Add", "+"), ("Subtract", "-"), ("Multiply", "*")] {
+    result += "function \(name)UInt8(a: int, b: int): SwiftUInt8\n"
+      + "  requires 0 <= a <= 255 && 0 <= b <= 255\n  requires 0 <= a \(operation) b <= 255\n{ a \(operation) b }\n"
+  }
+  for (name, operation) in [("Divide", "JSTruncDiv"), ("Remainder", "JSRem")] {
+    result += "function \(name)UInt8(a: int, b: int): SwiftUInt8\n"
+      + "  requires 0 <= a <= 255 && 0 <= b <= 255\n  requires b != 0\n  requires 0 <= \(operation)(a, b) <= 255\n{ \(operation)(a, b) }\n"
+  }
+  result += "\n"
   for shape in options.datatypes {
     guard !shape.constructors.isEmpty else { continue }
     var dtContext = DafnyContext(options: options, names: names)
@@ -992,8 +1009,6 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
   for (name, operation) in [("Add", "+"), ("Subtract", "-"), ("Multiply", "*")] {
     result += "function \(name)Int64(a: int, b: int): SwiftInt\n"
       + "  requires InInt64(a) && InInt64(b)\n  requires InInt64(a \(operation) b)\n{ a \(operation) b }\n\n"
-    result += "function \(name)UInt8(a: int, b: int): SwiftUInt8\n"
-      + "  requires 0 <= a <= 255 && 0 <= b <= 255\n  requires 0 <= a \(operation) b <= 255\n{ a \(operation) b }\n\n"
   }
   for (name, operation) in [("Divide", "JSTruncDiv"), ("Remainder", "JSRem")] {
     result += "function \(name)Int64(a: int, b: int): SwiftInt\n"

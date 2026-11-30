@@ -729,10 +729,12 @@ extension ExpressionTranslator {
 
   private func compoundAssignmentStatement(_ assignment: InfixOperatorExprSyntax, op: String) throws -> VerificationStatement {
     let (rootID, steps, targetType) = try mutablePath(assignment.leftOperand)
-    guard targetType == .int else { throw TranslationError("Compound assignment '\(op)=' is supported only on Int") }
-    let current = try expression(assignment.leftOperand, expected: .int)
-    let delta = try expression(assignment.rightOperand, expected: .int)
-    let combined = VerificationExpression.binary(op, current, delta, .int)
+    guard targetType == .int || targetType == .uint8 else {
+      throw TranslationError("Compound assignment '\(op)=' is supported only on Int and UInt8")
+    }
+    let current = try expression(assignment.leftOperand, expected: targetType)
+    let delta = try expression(assignment.rightOperand, expected: targetType)
+    let combined = VerificationExpression.binary(op, current, delta, targetType)
     if steps.isEmpty { return .assign(rootID, combined) }
     return .pathUpdate(rootID, steps, combined)
   }

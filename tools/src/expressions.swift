@@ -80,11 +80,11 @@ struct ExpressionTranslator {
       return .text(try decodeTextLiteral(value, profile: textProfile))
     }
     if let value = syntax.as(IntegerLiteralExprSyntax.self) {
-      let text = value.literal.text.replacingOccurrences(of: "_", with: "")
-      guard type == .int, text.allSatisfy({ $0.isASCII && $0.isNumber }) else {
-        throw TranslationError("Only decimal Int literals are supported")
+      guard type == .int || type == .uint8,
+        let digits = parseIntegerLiteralDigits(value.literal.text) else {
+        throw TranslationError("Only decimal, hex, or binary Int/UInt8 literals are supported")
       }
-      return .integer(text)
+      return type == .uint8 ? .typedInteger(digits, .uint8) : .integer(digits)
     }
     if let value = syntax.as(BooleanLiteralExprSyntax.self) { return .boolean(value.literal.text == "true") }
     if let name = syntax.as(DeclReferenceExprSyntax.self) {
@@ -168,6 +168,7 @@ struct ExpressionTranslator {
     }
     if let call = syntax.as(FunctionCallExprSyntax.self) {
       if let optional = try optionalInitializer(call, type: type) { return optional }
+      if let converted = try integerConversionCall(call, type: type) { return converted }
       if let setOp = try setOrDictionaryCall(call, type: type) { return setOp }
       if let sliced = try arraySliceExpression(call, type: type) { return sliced }
       if let contains = try sequenceContains(call, type: type) { return contains }
@@ -547,6 +548,47 @@ struct ExpressionTranslator {
       throw TranslationError("Optional initialization requires one payload")
     }
     return .builtin("optional.some", [try expression(argument.expression, expected: wrapped)], type)
+  }
+
+  private func parseIntegerLiteralDigits(_ raw: String) -> String? {
+    let text = raw.replacingOccurrences(of: "_", with: "")
+    if text.hasPrefix("0x") || text.hasPrefix("0X") {
+      return UInt64(text.dropFirst(2), radix: 16).map(String.init)
+    }
+    if text.hasPrefix("0b") || text.hasPrefix("0B") {
+      return UInt64(text.dropFirst(2), radix: 2).map(String.init)
+    }
+    guard !text.isEmpty, text.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+    return text
+  }
+
+  private func integerConversionCall(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
+    guard type == .uint8 || type == .int,
+      call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil else {
+      return nil
+    }
+    let targetName = type == .uint8 ? "UInt8" : "Int"
+    let token: TokenSyntax
+    if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == targetName {
+      token = ref.baseName
+    } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.text == targetName,
+      let base = member.base, isStaticTypeQualifier(base) {
+      token = member.declName.baseName
+    } else {
+      return nil
+    }
+    let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift" else { return nil }
+    let inner = try expression(argument.expression)
+    guard inner.type == .int || inner.type == .uint8 else {
+      throw TranslationError("\(targetName)(_:) conversion is supported only between Int and UInt8")
+    }
+    if type == .uint8 {
+      return inner.type == .uint8 ? inner : .builtin("uint8.convert", [inner], .uint8)
+    }
+    return inner.type == .int ? inner : .builtin("int.convert", [inner], .int)
   }
 
   private func sequenceContains(_ call: FunctionCallExprSyntax,
@@ -1239,6 +1281,10 @@ struct ExpressionTranslator {
       throw TranslationError("Optional equality is not a Swift standard-library operation")
     }
     if lhs.type != rhs.type {
+      if (lhs.type == .int && rhs.type == .uint8) || (lhs.type == .uint8 && rhs.type == .int), type == .bool {
+        try requireSwiftOperator(op)
+        return .binary(spelling, lhs, rhs, type)
+      }
       let parameters = Array(try compilerFunctionType(op).parameters)
       guard parameters.count == 2 else { throw TranslationError("Missing equality input types") }
       lhs = try wrapInOptionalIfNeeded(lhs, to: verificationType(parameters[0].type.trimmedDescription, generics: generics, nominals: nominals))
@@ -1282,13 +1328,29 @@ struct ExpressionTranslator {
       try TextProfile(validating: textProfile).require("text.concat")
       return .builtin("text.concat", [lhs, rhs], .text)
     }
-    let operandType: VerificationType = ["&&", "||"].contains(spelling) ? .bool : .int
+    let operandType: VerificationType
+    if ["&&", "||"].contains(spelling) {
+      operandType = .bool
+    } else if ["+", "-", "*", "/", "%"].contains(spelling) {
+      operandType = type == .uint8 ? .uint8 : .int
+    } else if ["<", "<=", ">", ">="].contains(spelling),
+      let firstParam = try? compilerFunctionType(op).parameters.first,
+      let mapped = try? verificationType(firstParam.type.trimmedDescription, generics: generics, nominals: nominals),
+      mapped == .uint8 || mapped == .int {
+      operandType = mapped
+    } else {
+      operandType = .int
+    }
     let lhs = try expression(syntax.leftOperand, expected: operandType)
     let rhs = try expression(syntax.rightOperand, expected: operandType)
     let accepted: Bool
     switch spelling {
-    case "+", "-", "*", "/", "%": accepted = lhs.type == .int && rhs.type == .int && type == .int
-    case "<", "<=", ">", ">=": accepted = lhs.type == .int && rhs.type == .int && type == .bool
+    case "+", "-", "*", "/", "%":
+      accepted = (lhs.type == .int && rhs.type == .int && type == .int)
+        || (lhs.type == .uint8 && rhs.type == .uint8 && type == .uint8)
+    case "<", "<=", ">", ">=":
+      accepted = ((lhs.type == .int && rhs.type == .int) || (lhs.type == .uint8 && rhs.type == .uint8))
+        && type == .bool
     case "&&", "||": accepted = lhs.type == .bool && rhs.type == .bool && type == .bool
     default: accepted = false
     }
