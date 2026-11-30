@@ -952,8 +952,8 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
     }
 
     """
-  result += "datatype Option<T> = None | Some(value: T)\n"
-  result += "datatype SwiftResult<T, E> = Ok(value: T) | Err(error: E)\n\n"
+  result += "datatype Option<+T> = None | Some(value: T)\n"
+  result += "datatype SwiftResult<+T, +E> = Ok(value: T) | Err(error: E)\n\n"
   result += "function MapAddUnique<K, V>(values: map<K, V>, key: K, value: V): map<K, V>\n"
     + "  requires key !in values\n{ values[key := value] }\n\n"
   result += try dafnyTextSupport(profile: options.textProfile, literals: options.textLiterals)
