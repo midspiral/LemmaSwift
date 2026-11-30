@@ -81,7 +81,8 @@ function SeqFirstIndex<T>(s: seq<T>, p: T -> bool): Option<int>
 {
   SeqFirstIndexFrom(s, p, 0)
 }
-datatype Option<T> = None | Some(value: T)
+datatype Option<+T> = None | Some(value: T)
+datatype SwiftResult<+T, +E> = Ok(value: T) | Err(error: E)
 
 function MapAddUnique<K, V>(values: map<K, V>, key: K, value: V): map<K, V>
   requires key !in values
@@ -107,4 +108,26 @@ predicate TextSequenceContains(values: seq<SwiftText>, target: SwiftText)
 }
 type SwiftUInt8 = value: int | 0 <= value <= 255 witness 0
 function AsUInt8(value: int): SwiftUInt8 requires 0 <= value <= 255 { value }
+function AddUInt8(a: int, b: int): SwiftUInt8
+  requires 0 <= a <= 255 && 0 <= b <= 255
+  requires 0 <= a + b <= 255
+{ a + b }
+function SubtractUInt8(a: int, b: int): SwiftUInt8
+  requires 0 <= a <= 255 && 0 <= b <= 255
+  requires 0 <= a - b <= 255
+{ a - b }
+function MultiplyUInt8(a: int, b: int): SwiftUInt8
+  requires 0 <= a <= 255 && 0 <= b <= 255
+  requires 0 <= a * b <= 255
+{ a * b }
+function DivideUInt8(a: int, b: int): SwiftUInt8
+  requires 0 <= a <= 255 && 0 <= b <= 255
+  requires b != 0
+  requires 0 <= JSTruncDiv(a, b) <= 255
+{ JSTruncDiv(a, b) }
+function RemainderUInt8(a: int, b: int): SwiftUInt8
+  requires 0 <= a <= 255 && 0 <= b <= 255
+  requires b != 0
+  requires 0 <= JSRem(a, b) <= 255
+{ JSRem(a, b) }
 
