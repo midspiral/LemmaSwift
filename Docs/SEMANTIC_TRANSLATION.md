@@ -97,12 +97,14 @@ range obligation. The precondition makes that obligation provable. In
 | --- | --- |
 | `Bool` | `bool` |
 | `Int` | `SwiftInt` in checked mode; `int` in mathematical mode |
+| `UInt8` | `SwiftUInt8` (`0 <= value <= 255`) with checked byte arithmetic and `UInt8(_:)` / `Int(_:)` conversions |
 | `String` | `SwiftText` (`asciiNoCR` ASCII sequence or `opaque` canonical NFC scalar sequence) |
 | `[T]` / `Array<T>` | `SwiftArray<T>` in checked mode; `seq<T>` in mathematical mode |
 | `Set<T>` | Finite `set<T>` for modeled `Hashable` element types |
 | `Dictionary<K, V>` | Finite `map<K, V>` for modeled `Hashable` keys and modeled values |
 | Tuples `(A, B, ...)` | Dafny tuples with positional projection (`.0`, `.1`, ...) |
-| `T?` | `Option<T> = None \| Some(value: T)` |
+| `T?` | `Option<+T> = None \| Some(value: T)` |
+| `Result<T, E>` | `SwiftResult<+T, +E> = Ok(value: T) \| Err(error: E)` |
 | Supported stored `struct` (non-generic or generic) | Value datatype with one constructor and one field per stored property |
 | Supported `enum` (non-generic or generic) | Value datatype with one constructor per case and fields for that case's payload |
 | Type parameter `T` | Dafny `T` (unconstrained) or `T(==)` (`T: Equatable` / `T: Hashable`) |
@@ -135,6 +137,13 @@ shape: evaluate the input once, then execute its present or absent branch.
 Nested optionals preserve the distinction between `nil` and `.some(nil)`.
 Explicit `!` and compiler-authorized implicit unwraps require proof that the
 payload exists; they do not add a non-nil assumption.
+
+Swift 6 typed throwing declarations (`throws(E)`) lower to `SwiftResult<T, E>`
+values (`Ok(v)` on normal return, `Err(e)` on `throw`). `try` propagates `Err`,
+`try?` converts `Ok(v)` / `Err(_)` to `Some(v)` / `None`, and `do`/`catch`
+matches error values (including catch-all, `catch let e`, implicit `error`, and
+enum case patterns with automatic rethrow when non-exhaustive). Untyped
+`throws`, `rethrows`, `try!`, and `mutating` + `throws` are rejected fail-closed.
 
 Synthesized `Equatable` (`==` / `!=`) and `Hashable` conformances on structs and
 enums are admitted after checking that every stored field/payload uses a modeled

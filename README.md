@@ -55,10 +55,15 @@ reported by `swift build --package-path tools --show-bin-path` to your `PATH`.
 - Selected free functions, `struct`/`enum` instance, `static`, and `mutating`
   methods, verified computed properties (`//@ verify` on getters), and
   `//@ extern` trusted boundaries.
-- `Int`, `Bool`, `String` (`opaque` canonical Unicode or `asciiNoCR`),
-  arrays (`[T]`), `Set<T>`, `Dictionary<K, V>`, tuples, optionals (`T?`),
-  local stored `struct`s, and `enum`s (fieldless, associated-value, raw-value
-  `Int`/`String`, generic, and recursive `indirect` value types).
+- `Int`, `UInt8` (checked unsigned byte `0...255`, decimal/hex/binary literals,
+  `UInt8(_:)` / `Int(_:)` conversions), `Bool`, `String` (`opaque` canonical
+  Unicode or `asciiNoCR`), arrays (`[T]`), `Set<T>`, `Dictionary<K, V>`, tuples,
+  optionals (`T?`), `Result<T, E>`, local stored `struct`s, and `enum`s
+  (fieldless, associated-value, raw-value `Int`/`String`, generic, and recursive
+  `indirect` value types).
+- Swift 6 typed `throws(E)` (`throw`, `try`, `try?`, and `do`/`catch` with enum
+  case matching and automatic rethrow), lowered to `SwiftResult<T, E>` with
+  untyped `throws`/`rethrows`/`try!` rejected fail-closed.
 - Unconstrained and `Equatable`/`Hashable`-constrained generics, synthesized
   structural `==`/`!=`, and empty conditional conformance extensions
   (`extension Box: Codable where T: Codable {}`).

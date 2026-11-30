@@ -226,12 +226,13 @@ The complete Value-Semantics Core boundary is documented in
 [SUBSET.md](../Docs/SUBSET.md). The connected frontend supports free functions,
 value-type instance/`static`/`mutating` methods, verified computed properties,
 `//@ extern` trusted boundaries, unconstrained and `Equatable`/`Hashable`-constrained
-generics, `Int`, `Bool`, `String` (`asciiNoCR` and `opaque`), tuples, `Optional`,
-`Array` (with pure inline collection closures), `Set`, `Dictionary`, structs and
-enums, arithmetic including division/remainder, conditional/`switch` expressions,
-local value mutation, `while` and `for` loops, ghost variables (`//@ ghost`),
-and the specification dialect. Reference-type semantics (`class`/`actor`) remain
-out of scope.
+generics, `Int`, checked `UInt8`, `Bool`, `String` (`asciiNoCR` and `opaque`),
+tuples, `Optional`, `Result<T, E>`, Swift 6 typed `throws(E)` (`throw`/`try`/
+`try?`/`do-catch`), `Array` (with pure inline collection closures), `Set`,
+`Dictionary`, structs and enums, arithmetic including division/remainder,
+conditional/`switch` expressions, local value mutation, `while` and `for` loops,
+ghost variables (`//@ ghost`), and the specification dialect. Reference-type
+semantics (`class`/`actor`) and untyped `throws` remain out of scope.
 
 Configured workspaces collect complete modules, support standalone `proofFiles`,
 and preserve authored proof additions. Resolve regeneration conflicts while

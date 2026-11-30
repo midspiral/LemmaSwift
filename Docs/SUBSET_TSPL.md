@@ -41,7 +41,7 @@ outside the verified boundary.
 | 14 | Initialization | Partial | Memberwise & direct-assignment inits | Verified custom `init` / failable `init?`? Stored defaults? |
 | 15 | Deinitialization | Out of scope | Out of scope (class/noncopyable-only) | — |
 | 16 | Optional Chaining | Partial | Chained fields, `.count`, subscripts | Optional-chained verified method / computed-property calls? |
-| 17 | Error Handling | Not yet | `?` (`Result` / typed `throws(E)`) | Support `Result`? Typed `throws(E)`? Untyped `throws`? |
+| 17 | Error Handling | Partial | `Result<T, E>` & typed `throws(E)` | Untyped `throws` stays out of scope; `mutating` + `throws`? |
 | 18 | Concurrency | Out of scope | Out of scope (benign attrs tolerated) | — |
 | 19 | Macros | Out of scope | Out of scope | Ever verify post-expansion macro output? |
 | 20 | Type Casting | Out of scope | Out of scope (`is`/`as?`/`Any`) | — |
@@ -60,8 +60,8 @@ outside the verified boundary.
 ## Detailed Breakdown by TSPL Chapter
 
 ### 1. The Basics
-- **Supported**: `let`/`var` (including definite-init uninitialized locals and tuple destructuring `let (a, b) = pair`), compiler-inferred & annotated types, `Int` (`swiftChecked` 64-bit or `mathematical`), `Bool`, `String` (`asciiNoCR` or `opaque`), `Optional` (`T?`, `nil`, `if let`, `guard let`, `while let`, `!`, `T!`), tuples `(A, B, ...)` with `.0`/`.1` projection, integer digit separators, signed `Int.min`, `typealias` (transparent through compiler types).
-- **Not supported**: Fixed-width & unsigned integer types (`UInt8`, `Int32`, `UInt`, etc.), `Double`/`Float`, named tuple element access (`pair.left`), Swift runtime `assert`/`precondition` statements.
+- **Supported**: `let`/`var` (including definite-init uninitialized locals and tuple destructuring `let (a, b) = pair`), compiler-inferred & annotated types, `Int` (`swiftChecked` 64-bit or `mathematical`), checked `UInt8` (`0...255`, decimal/hex/binary literals, `UInt8(_:)` / `Int(_:)` conversions), `Bool`, `String` (`asciiNoCR` or `opaque`), `Optional` (`T?`, `nil`, `if let`, `guard let`, `while let`, `!`, `T!`), `Result<T, E>`, tuples `(A, B, ...)` with `.0`/`.1` projection, integer digit separators, signed `Int.min`, `typealias` (transparent through compiler types).
+- **Not supported**: Other fixed-width & unsigned integer types (`Int32`, `UInt16`, `UInt64`, `UInt`, etc.), `Double`/`Float`, named tuple element access (`pair.left`), Swift runtime `assert`/`precondition` statements.
 - **Decisions (`?`)**:
   - `?` **Fixed-width / unsigned integers** (`UInt8`, `UInt64`, `Int32`, etc.): needed for byte-level parsers/protocols (e.g., `WordGameScoringKernel` originally used `UInt8`), or keep `Int`-only?
   - `?` **Tuple destructuring & named tuple labels**: low-effort ergonomics win (`let (q, r) = divmod(a, b)`, `res.quotient`) — worth prioritizing?
@@ -177,12 +177,11 @@ outside the verified boundary.
   - `?` Support optional-chained calls to verified methods and computed properties (`a?.isUrgent`, `a?.score()`)?
 
 ### 17. Error Handling
-- **Not yet supported**: `throws`, typed `throws(E)`, `try`, `try?`, `try!`, `do-catch`, and `Result<Success, Failure>`.
+- **Supported**: `Result<T, E>` (`.success`, `.failure`, `==`/`!=`, exhaustive `switch`) and Swift 6 typed `throws(E)` on free functions and non-mutating methods (`throw`, `try`, `try?`, and `do`/`catch` with catch-all, `catch let e`, implicit `error`, and enum case patterns with automatic rethrow; `\result` in `//@ ensures` has type `Result<T, E>`).
+- **Not supported**: Untyped `throws` (`any Error`), `rethrows`, `try!`, `mutating` + `throws`, `catch ... where ...` clauses.
 - **Decisions (`?`)**:
-  - `?` **Priority decision**: Error handling is one of the biggest gaps for real-world Swift domain logic (validators, parsers, reducers like `WordGameScoringKernel`). Should LemmaSwift support:
-    1. `Result<Success, Failure>` first (standard generic sum type)?
-    2. Narrow **typed throws** (`throws(MyError)` + `try`/`try?`/`do-catch`), desugaring to a Dafny result datatype?
-    3. Untyped `throws` (harder because `any Error` is existential — likely out of scope)?
+  - `?` Support `mutating` + typed `throws(E)` (returning updated `self` alongside `SwiftResult`)?
+  - `?` Keep untyped `throws` (`any Error`) permanently out of scope?
 
 ### 18. Concurrency
 - **Out of scope**: `async`/`await`, `Task`, `TaskGroup`, `actor`, `AsyncSequence`, actor isolation.

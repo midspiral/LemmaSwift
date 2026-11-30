@@ -48,10 +48,11 @@ safety; set `integerModel = "swiftChecked"` to check those obligations. Modules 
 `textProfile = "asciiNoCR"` (ASCII without `\r`, with `.count`, `+`, `.hasPrefix`, `.hasSuffix`)
 and `textProfile = "opaque"` (arbitrary Unicode with canonical NFC equality and zero caller premise).
 
-The Value-Semantics Core supports `Int`, `Bool`, `String`, `Optional`, tuples, `Array`, `Set`,
-`Dictionary`, pure inline collection closures, `for`/`while` loops, and generic or recursive
-`struct`/`enum` value types with methods, verified computed properties, and synthesized `Equatable`
-/ `Hashable`. See the [verified Swift subset](/subset/) for the exact boundary.
+The Value-Semantics Core supports `Int`, checked `UInt8`, `Bool`, `String`, `Optional`,
+`Result<T, E>`, Swift 6 typed `throws(E)`, tuples, `Array`, `Set`, `Dictionary`, pure inline
+collection closures, `for`/`while` loops, and generic or recursive `struct`/`enum` value types
+with methods, verified computed properties, and synthesized `Equatable` / `Hashable`. See the
+[verified Swift subset](/subset/) for the exact boundary.
 
 ## Where to start
 

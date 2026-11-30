@@ -115,12 +115,15 @@ Contract expressions are not Swift. They read close to it, with these difference
   grouped patterns like `case .a, .b:`) and binds associated values without exposing a payload
   outside the case that owns it; each arm contains one expression and uses the supported
   statement-switch patterns
+- for Swift 6 typed-throwing functions (`func f(...) throws(E) -> T`), `\result` in `//@ ensures`
+  has type `Result<T, E>` (so postconditions can match `switch \result { case .success(let v): ...; case .failure(let e): ... }`
+  or compare `\result == .success(...)` / `.failure(...)` when `T` and `E` are `Equatable`)
 - `condition ? thenValue : elseValue` selects one of two values; it binds tighter than `==>` and
   looser than `||`, and a trailing conditional folds to the right
 - comparisons do not chain
 
-Parser recognition alone does not make an operation verifiable: fixed-width integers (`UInt8`, etc.),
-bitwise operators, and shifts are outside the current Value-Semantics Core subset.
+Parser recognition alone does not make an operation verifiable: fixed-width integers other than
+`UInt8`, bitwise operators, and shifts are outside the current subset.
 
 For example, this postcondition states both the selected case and the value of its payload:
 
