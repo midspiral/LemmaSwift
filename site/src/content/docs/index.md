@@ -44,12 +44,14 @@ lemmaswift check
 
 Unconfigured direct-file translation uses `swiftChecked`, with 64-bit `Int` boundary and arithmetic
 obligations. Configured modules default to `mathematical`, which does not claim Swift overflow
-safety; set `integerModel = "swiftChecked"` to check those obligations. The current Swift frontend
-supports the `asciiNoCR` text profile only: ASCII strings without carriage returns.
+safety; set `integerModel = "swiftChecked"` to check those obligations. Modules choose between
+`textProfile = "asciiNoCR"` (ASCII without `\r`, with `.count`, `+`, `.hasPrefix`, `.hasSuffix`)
+and `textProfile = "opaque"` (arbitrary Unicode with canonical NFC equality and zero caller premise).
 
-The supported subset includes arrays, optionals, and selected value-type declarations. `Set` and
-`Dictionary` are not currently supported. See the [verified Swift subset](/subset/) for the full
-boundary.
+The Value-Semantics Core supports `Int`, `Bool`, `String`, `Optional`, tuples, `Array`, `Set`,
+`Dictionary`, pure inline collection closures, `for`/`while` loops, and generic or recursive
+`struct`/`enum` value types with methods, verified computed properties, and synthesized `Equatable`
+/ `Hashable`. See the [verified Swift subset](/subset/) for the exact boundary.
 
 ## Where to start
 

@@ -21,13 +21,12 @@ or modularity gate.
 | src/ir.swift | Verification expressions, statements, types, and functions |
 | src/transform.swift | Lower executable bodies and proof obligations |
 | src/dafny.swift | Emit Dafny declarations, support operations, and run the verifier |
-| src/text.swift, src/unicode.swift | Text profiles, pinned Unicode evidence, and text emission |
+| src/text.swift | Text profiles (`asciiNoCR`, `opaque`) and Dafny text-model emission |
 | src/config.swift, src/workspace.swift | Project configuration, proof merging, freshness, and file writes |
 
 All these files are directly inside `tools/src`; they are not separate modules.
 `tools/sourcekit` contains only the C interoperability header and module map.
-`tools/resources` holds pinned Unicode data. Tests and source fixtures live in
-`tools/test-*.sh` and the flat `tools/fixtures` directory.
+Tests and source fixtures live in `tools/test-*.sh` and the flat `tools/fixtures` directory.
 
 ## Who decides what Swift means?
 
@@ -83,29 +82,27 @@ Contract translation follows four steps:
 Swift reports errors in the original program. LemmaSwift reports missing
 compiler facts and unsupported expressions during translation. Dafny reports
 proof obligations it cannot establish. The supported contract syntax is listed
-in [Contracts and trust](../Docs/SUBSET.md#contracts-and-trust).
+in [Contracts, ghost state, and workspaces](../Docs/SUBSET.md#contracts-ghost-state-and-workspaces).
 
 Contracts use mathematical integer arithmetic. Direct-file checks model
 executable Swift arithmetic as checked 64-bit Int operations. Configured modules
 select their integer model explicitly. Preconditions and assumptions are proof
 premises, not runtime checks inserted into the source.
 
-## Simple array predicates
+## Pure inline collection closures
 
-An ordinary, non-generic `//@ verify` free function can use
-`values.contains { value in value >= lower && value <= upper }` when `values`
-is an immutable `[Int]` function parameter.
-`values.allSatisfy { value in value >= lower }` uses the same subset. The
-single-expression predicate supports integer comparisons and Boolean logic, with immutable `Int` / `Bool`
-function-parameter captures. Compiler evidence identifies the standard-library
-method, bindings, types, and operators.
+`Array<T>` supports standard-library `map`, `filter`, `allSatisfy`,
+`contains(where:)`, `first(where:)`, and `firstIndex(where:)` in both Swift
+bodies (including `//@ pure` functions) and specifications, given a single-expression
+total inline closure (named parameter or `$0`).
 
-This small total predicate subset lowers through the existing quantifier IR:
-a bounded existential for `contains` and a bounded universal for `allSatisfy`.
-`allSatisfy` returns `true` for an empty array. Arithmetic, indexing, helper calls,
-local captures, `$0`, other element types, and enclosing `//@ pure` functions remain
-rejected. See the
-[exact subset](../Docs/SUBSET.md#simple-array-contains-predicates).
+Closure bodies may use element fields, immutable captures, comparisons, Boolean
+logic, arithmetic, `if`/ternary/`switch` expressions, value construction, and
+calls to `//@ pure` functions/methods. Potentially trapping operations (division,
+array indexing, force-unwrap), mutation, multi-statement bodies, and non-`pure`
+calls remain rejected fail-closed. Lowering emits transparent, zero-axiom Dafny
+quantifiers and helper functions (`SeqFilter`, `SeqFirst`, `SeqFirstIndex`). See
+[Pure inline collection closures](../Docs/SUBSET.md#pure-inline-collection-closures).
 
 ## Optional values
 
@@ -116,8 +113,8 @@ array reads. Dafny proves payload access is safe where it executes, including
 explicit `!` and implicit unwraps of `T!`; no non-nil assumption is added.
 Nested optionals remain distinct, and compiler-selected declaration identities
 are retained.
-See [the optional subset](../Docs/SUBSET.md#optional-values) for limits and
-[optionals.swift](fixtures/optionals.swift) for executable/proved examples.
+See [Types](../Docs/SUBSET.md#types) and [Expressions and statements](../Docs/SUBSET.md#expressions-and-statements)
+for limits, and [optionals.swift](fixtures/optionals.swift) for executable/proved examples.
 
 ## Dafny names
 
@@ -137,20 +134,27 @@ participate in allocation. Fresh names can change generated proof text;
 use `regen` and explicitly port additions if a merge conflicts. Do not
 delete authored proofs to refresh them.
 
-## Basic stored structs
+## Stored structs and value methods
 
-Local, non-generic structs translate to Dafny value datatypes with these limits:
+Local structs (non-generic or generic, including `Equatable` / `Hashable`
+constraints) translate to Dafny value datatypes:
 
-- Stored fields may be `Int`, `Bool`, `String`, other supported structs/enums, or arrays of those
-  types, including optional fields. Nested type declarations and type-only files in a configured module work.
-- Parameters, results, local copies, and stored-field reads retain compiler
-  identities. Contracts can refer to fields, including `\result.duration`.
+- Stored fields may be any supported value type (`Int`, `Bool`, `String`,
+  optionals, tuples, `Array`, `Set`, `Dictionary`, generic parameters, or other
+  supported structs/enums). Nested type declarations and type-only files in a
+  configured module work.
+- Parameters, results, local copies, stored-field reads, and verified computed
+  properties (`//@ verify`) retain compiler identities. Contracts can refer to
+  fields and `//@ pure` methods/properties, including `\result.duration`.
 - Construction accepts compiler-synthesized memberwise initializers and authored
-  initializers that only assign every parameter to one stored field exactly once.
+  initializers that assign every parameter to one stored field exactly once.
   `.init(...)` is supported. Arguments are evaluated in source order even when an
   authored initializer lists fields in a different order.
-- Replacing an entire local record or a local array element is supported. Writing
-  `record.field = value`, mutating methods, and property-path updates are not.
+- Local value mutations (`record.field = value`, `arr[i].field = value`, and
+  `self.field = value` inside `mutating func`) lower to immutable value updates.
+- Synthesized `Equatable` (`==` / `!=`) and `Hashable` conformances are
+  admitted once every stored field is verified structural; custom `static func ==`
+  is rejected.
 
 ```swift
 struct LapRecord {
@@ -172,39 +176,38 @@ integer model. Swift storage is not flattened into separate arrays or replaced
 by a trusted function. Field types retain their text/integer/array domains;
 domain-specific invariants still need explicit contracts.
 
-Computed-property access, property observers/wrappers, lazy storage, defaulted or
-behavioral construction, generic structs, and reference-valued
-fields remain rejected. Record equality is deliberately still rejected, even
-for synthesized `Equatable`; structural Dafny equality is not evidence of the
-Swift equality operation. Protocol behavior and general custom initializer
-verification are unsupported.
+Unverified computed-property reads, property observers/wrappers, `lazy` storage,
+custom `static func ==`, general custom initializer bodies, and reference-valued
+fields remain rejected. See
+[Stored structs and value methods](../Docs/SUBSET.md#stored-structs-and-value-methods).
 
 `fixtures/structs.swift` covers stored records, nested records, arrays,
 construction, and copy semantics. `test-structs.sh` exercises refusal cases and
 cross-file translation followed by Dafny verification.
 
-## Basic enums
+## Enums and recursive value types
 
-Local non-generic enums use Dafny datatypes with one constructor per case.
+Local enums (non-generic, generic, associated-value, `indirect` recursive, and
+`Int`/`String` raw-value enums) use Dafny datatypes with one constructor per case.
 For example, `enum TimerAction { case setTime(Int); case reset }` becomes a
 datatype equivalent to `setTime(value: SwiftInt) | reset`. Multiple associated
 values form the fields of their own case; they are not flattened into a common
 payload or integer tag.
 
 The compiler identifies case constructors and switch payload variables.
-The frontend supports case construction, exhaustive enum switches, a final
-`default`, `let`/`var` payload bindings, and ignored payloads. Payloads can contain
-supported records, enums, and arrays, including recursive dependencies.
-Nested switches and assertions inside arms are supported. Pure functions can
-derive a logical match and prove its agreement with the executable body.
-Contracts, assertions, assumptions, and invariants can use an exhaustive switch
-as their complete expression. This supplies compiler-bound case predicates and
-associated-value bindings without an unguarded payload projection; the backend
-emits the same constructor match used for executable switches.
+The frontend supports case construction, synthesized `Equatable`/`Hashable`,
+exhaustive enum switches and `switch` expressions, grouped patterns
+(`case .a, .b:`), a final `default`, `let`/`var` payload bindings, and ignored
+payloads. Payloads can contain any supported value type, including recursive
+dependencies. Nested switches and assertions inside arms are supported. Pure
+functions can derive a logical match and prove its agreement with the executable
+body. Contracts, assertions, assumptions, and invariants can use an exhaustive
+switch as their complete expression.
 
-This is not full pattern matching: raw/empty/generic enums,
-enum equality, nested/grouped/expression patterns, `where`, `fallthrough`, and
-switch-targeted `break` remain rejected. See [SUBSET.md](../Docs/SUBSET.md#enum-sums-and-associated-value-products)
+This is not full pattern matching: custom `static func ==`, empty enums,
+defaulted payloads, nested/expression patterns, `where`, `fallthrough`, and
+switch-targeted `break` remain rejected. See
+[Enums and pattern matching](../Docs/SUBSET.md#enums-and-pattern-matching)
 for the precise boundary. `fixtures/enums.swift` and `test-enums.sh` cover
 Swift execution, Dafny proofs, and rejection cases.
 
@@ -215,29 +218,24 @@ Dafny checks datatype validity and function termination. No extra local
 inhabitation checker or trusted axiom is introduced. A recursive type without
 a finite base case fails `check` via Dafny's no-instances warning (warnings are
 failures), while `gen` can still emit the unverified program.
-`fixtures/recursive-nominals.swift` demonstrates the supported operations;
-see [recursive value types](../Docs/SUBSET.md#recursive-value-types) for limits.
+`fixtures/recursive-nominals.swift` demonstrates the supported operations.
 
 ## Supported source
 
-The current acceptance boundary is documented in
-[SUBSET.md](../Docs/SUBSET.md). The connected frontend supports selected
-functions, unconstrained generic parameters, Int/Bool/String/arrays, the optional,
-stored struct and enum subsets above, arithmetic including
-division/remainder, conditional expressions, local mutation, Boolean/optional guards,
-while loops, and the supported specification dialect. Generic constraints and
-reference-type semantics remain unsupported.
+The complete Value-Semantics Core boundary is documented in
+[SUBSET.md](../Docs/SUBSET.md). The connected frontend supports free functions,
+value-type instance/`static`/`mutating` methods, verified computed properties,
+`//@ extern` trusted boundaries, unconstrained and `Equatable`/`Hashable`-constrained
+generics, `Int`, `Bool`, `String` (`asciiNoCR` and `opaque`), tuples, `Optional`,
+`Array` (with pure inline collection closures), `Set`, `Dictionary`, structs and
+enums, arithmetic including division/remainder, conditional/`switch` expressions,
+local value mutation, `while` and `for` loops, ghost variables (`//@ ghost`),
+and the specification dialect. Reference-type semantics (`class`/`actor`) remain
+out of scope.
 
-Swift `String` is connected through the real frontend under the currently
-admitted `asciiNoCR` profile. Strings can cross function boundaries and appear
-in stored-record fields, enum payloads, and arrays. Compiler-bound `==`/`!=`
-and `[String].contains` use the profile's explicit equality model; literals are
-decoded by SwiftSyntax and checked against the profile. `Character`, other
-String operations, other text profiles, `Set`, and `Dictionary` are unsupported.
-
-Configured workspaces collect complete modules and preserve authored proof
-additions. Resolve regeneration conflicts while preserving those additions and
-source contracts. Test coverage is described below.
+Configured workspaces collect complete modules, support standalone `proofFiles`,
+and preserve authored proof additions. Resolve regeneration conflicts while
+preserving those additions and source contracts. Test coverage is described below.
 
 ### Compilation context
 

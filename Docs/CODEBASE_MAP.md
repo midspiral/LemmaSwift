@@ -29,12 +29,10 @@ file-count limits.
 | [ir.swift](../tools/src/ir.swift) | Verification types, declarations, expressions, statements, and diagnostics. |
 | [dafny.swift](../tools/src/dafny.swift) | Emit Dafny declarations, expressions, contracts, and common model support. |
 | [transform.swift](../tools/src/transform.swift) | Lower executable bodies and maintain the distinction between execution and logical expressions. |
-| [text.swift](../tools/src/text.swift) | String-profile admission and the corresponding Dafny text-model support. |
-| [unicode.swift](../tools/src/unicode.swift) | Pinned Unicode resources, normalization, and grapheme-segmentation behavior used by text models. |
+| [text.swift](../tools/src/text.swift) | String-profile admission (`asciiNoCR` and `opaque`) and the corresponding Dafny text-model support. |
 
 The small [sourcekit/](../tools/sourcekit/) directory exposes the official
-sourcekitd C API to Swift. [resources/](../tools/resources/) holds generated
-Unicode data; it is data, not a second semantic resolver.
+sourcekitd C API to Swift.
 
 ## How source becomes a proof
 
@@ -98,8 +96,10 @@ and Dafny checks whether the inductive datatype has finite instances. The cache
 does not implement its own inhabitability solver.
 `statements.swift` binds switch payload locals and checks case coverage;
 `transform.swift` emits the executable match, while `dafny.swift` can derive
-its pure logical expression. Record/enum equality and `Hashable`-based
-collections remain unsupported merely because the catalog can inspect them.
+its pure logical expression. Synthesized `Equatable`/`Hashable` checks in
+`nominals.swift` gate struct/enum `==` and `Set`/`Dictionary` membership so
+custom `static func ==` or `hash(into:)` implementations are never silently
+treated as structural equality.
 
 For Swift.Optional, `types.swift` maps the compiler type to the existing
 `.optional` IR type. `expressions.swift` recognizes standard-library cases and

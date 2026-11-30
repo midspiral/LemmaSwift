@@ -97,11 +97,15 @@ range obligation. The precondition makes that obligation provable. In
 | --- | --- |
 | `Bool` | `bool` |
 | `Int` | `SwiftInt` in checked mode; `int` in mathematical mode |
+| `String` | `SwiftText` (`asciiNoCR` ASCII sequence or `opaque` canonical NFC scalar sequence) |
 | `[T]` / `Array<T>` | `SwiftArray<T>` in checked mode; `seq<T>` in mathematical mode |
+| `Set<T>` | Finite `set<T>` for modeled `Hashable` element types |
+| `Dictionary<K, V>` | Finite `map<K, V>` for modeled `Hashable` keys and modeled values |
+| Tuples `(A, B, ...)` | Dafny tuples with positional projection (`.0`, `.1`, ...) |
 | `T?` | `Option<T> = None \| Some(value: T)` |
-| Supported stored struct | Value datatype with one constructor and one field per stored property |
-| Supported enum | Value datatype with one constructor per case and fields for that case's payload |
-| Unconstrained function type parameter | Dafny type parameter, without assumed equality or arithmetic |
+| Supported stored `struct` (non-generic or generic) | Value datatype with one constructor and one field per stored property |
+| Supported `enum` (non-generic or generic) | Value datatype with one constructor per case and fields for that case's payload |
+| Type parameter `T` | Dafny `T` (unconstrained) or `T(==)` (`T: Equatable` / `T: Hashable`) |
 
 Checked arrays constrain length and preserve the element model recursively.
 Local array append, element replacement, and removal become sequence
@@ -132,49 +136,67 @@ Nested optionals preserve the distinction between `nil` and `.some(nil)`.
 Explicit `!` and compiler-authorized implicit unwraps require proof that the
 payload exists; they do not add a non-nil assumption.
 
-Datatype representation does not grant structural equality to Swift records
-or enums. Their equality remains outside the source subset. See
-[types](SUBSET.md#types) and [optional values](SUBSET.md#optional-values) for
-the exact construction, pattern, mutation, and call boundaries.
+Synthesized `Equatable` (`==` / `!=`) and `Hashable` conformances on structs and
+enums are admitted after checking that every stored field/payload uses a modeled
+structural equality and no custom `static func ==` or `hash(into:)` overrides
+it; custom equality remains rejected. Local field/path updates (`record.field = v`,
+`arr[i].field = v`) and `mutating` methods lower to pure value updates and
+return the updated receiver. See [types](SUBSET.md#types) and
+[expressions and statements](SUBSET.md#expressions-and-statements) for the exact
+construction, pattern, mutation, and call boundaries.
 
 ## Strings
 
-The source-to-proof path admits `String` only with `textProfile = "asciiNoCR"`,
-the default text profile. It maps to `SwiftText`: ASCII scalars excluding
-carriage return, with UTF-8 length at most `9223372036854775807`.
-These restrictions travel with strings in parameters, results, and compound
-values; they are proof premises, not runtime validation.
+Two text profiles are supported in `lemmaswift.toml`:
 
-Ordinary non-interpolated literals are checked against that domain.
-Compiler-bound `==`, `!=`, and `[String].contains(value)` use the model's
-explicit scalar equality. Other text profiles, `Character`, interpolation,
-and general String APIs are not part of this source subset.
+- `textProfile = "asciiNoCR"` (default): maps `String` to `SwiftText`—ASCII
+  scalars excluding carriage return, with UTF-8 length at most
+  `9223372036854775807`. Admits ordinary non-interpolated ASCII literals, `==`,
+  `!=`, `.count`, `.isEmpty`, `+`, `.hasPrefix`, `.hasSuffix`, and collection
+  membership. The ASCII/no-CR domain travels as a proof premise, not runtime
+  validation.
+- `textProfile = "opaque"` (see [DESIGN_OPAQUE.md](DESIGN_OPAQUE.md)): models
+  arbitrary valid Swift Unicode `String` values by their canonical NFC scalar
+  sequence with zero caller premise and zero axioms. Admits any non-interpolated
+  Unicode literal (NFC-normalized at translation time), `==`, `!=`, `.isEmpty`,
+  `Set<String>`, `Dictionary<String, V>`, and `[String].contains`. Operations
+  that depend on grapheme/UTF-8 structure (`.count`, `+`, `.hasPrefix`,
+  `.hasSuffix`) are rejected fail-closed.
+
+Other text profiles (`utf8Bytes`, `unicodeNFC`, `grapheme`), `Character`, and
+string interpolation are not part of this source subset.
 
 ## Contracts, purity, termination, and trust
 
 `requires` gives a function's premises; `ensures` specifies its result.
 `assert` creates a proof obligation. `assume` emits `assume {:axiom}` and
 introduces an unchecked premise: a successful proof remains conditional on it.
-`contract` is descriptive annotation text, not a proof obligation.
+`ghost let` / `ghost` introduce proof-only Dafny ghost variables erased at Swift
+runtime. `contract` is descriptive annotation text, not a proof obligation.
 
-Ordinary selected functions emit Dafny methods. Selected `//@ pure` functions
-emit logical functions with `by method` implementations. The generator derives
-the logical body when it can; otherwise it leaves a companion logical-body slot
-for an authored definition. Dafny must check the relationship to the executable
-body. Pure postconditions are emitted as companion lemmas, not trusted facts.
-Specification calls must target selected pure free functions.
+Ordinary selected declarations emit Dafny methods. Selected `//@ pure`
+declarations emit logical functions with `by method` implementations. The
+generator derives the logical body when it can; otherwise it leaves a companion
+logical-body slot for an authored definition. Dafny must check the relationship
+to the executable body. Pure postconditions are emitted as companion
+`<name>_ensures` lemmas so proofs requiring induction or case splits can live in
+`.dfy`. Specification calls may target selected `//@ pure` free functions,
+value-type methods, verified computed properties, and pure inline collection
+combinators.
 
-`//@ invariant` supplies loop invariants. `//@ decreases` supplies integer
-termination measures for supported functions and loops; Dafny may infer
-termination when no measure is given. Recursive datatype support does not
-prove recursive function termination. A loop condition requiring method-call
-lowering needs an explicit decreases measure.
+`//@ invariant` supplies loop invariants for `while` and `for` loops.
+`//@ decreases` supplies integer termination measures for supported functions
+and loops; Dafny may infer termination when no measure is given. Recursive
+datatype support does not prove recursive function termination. A loop condition
+requiring method-call lowering needs an explicit decreases measure.
 
 `//@ type` can refine a supported `Int` binding or result to `int` or `nat`;
 it does not change Swift's type system. Preconditions, refinements, and
-assumptions are not inserted as executable Swift checks. The current call
-translation does not support `//@ extern` trusted calls.
-See [contracts and trust](SUBSET.md#contracts-and-trust) for proof syntax.
+assumptions are not inserted as executable Swift checks. `//@ extern` emits a
+trusted `function {:axiom}` or `method {:axiom}` signature without translating
+its body, making trusted boundaries explicit to `dafny audit`.
+See [contracts, ghost state, and workspaces](SUBSET.md#contracts-ghost-state-and-workspaces)
+for proof syntax.
 
 ## Configured output and proof preservation
 

@@ -27,7 +27,7 @@ outside the verified boundary.
 |---|---|---|---|---|
 | 1 | The Basics | Partial | Core value types & optionals | Fixed-width ints? Tuple destructuring/labels? `Double`? `precondition`? |
 | 2 | Basic Operators | Partial | Standard value/logic/range ops | `/=`, `%=`, unary `+`? One-sided ranges? Tuple `<`/`>`? |
-| 3 | Strings and Characters | Partial | Restricted `String` (`asciiNoCR`) | Extra text profiles (`utf8Bytes`/`unicodeNFC`/`grapheme`)? Interpolation? `Character`? |
+| 3 | Strings and Characters | Partial | `String` (`asciiNoCR` & `opaque`) | Extra text profiles (`utf8Bytes`/`unicodeNFC`/`grapheme`)? Interpolation? `Character`? |
 | 4 | Collection Types | Partial | `Array`, `Set`, `Dictionary` | Extra `Array`/`Set`/`Dictionary` APIs? `reduce`? |
 | 5 | Control Flow | Partial | Structured value control flow | `Int`/`String`/range `switch`? `where`? `if case`/`guard case`? `repeat`? `defer`? |
 | 6 | Functions | Partial | Value functions & recursion | `inout`? Default parameter values? Nested functions? |
@@ -60,8 +60,8 @@ outside the verified boundary.
 ## Detailed Breakdown by TSPL Chapter
 
 ### 1. The Basics
-- **Supported**: `let`/`var`, compiler-inferred & annotated types, `Int` (`swiftChecked` 64-bit or `mathematical`), `Bool`, `String` (`asciiNoCR`), `Optional` (`T?`, `nil`, `if let`, `guard let`, `while let`, `!`, `T!`), tuples `(A, B, ...)` with `.0`/`.1` projection, integer digit separators, signed `Int.min`, `typealias` (transparent through compiler types).
-- **Not supported**: Fixed-width & unsigned integer types (`UInt8`, `Int32`, `UInt`, etc.), `Double`/`Float`, tuple destructuring (`let (a, b) = pair`), named tuple element access (`pair.left`), Swift runtime `assert`/`precondition` statements.
+- **Supported**: `let`/`var` (including definite-init uninitialized locals and tuple destructuring `let (a, b) = pair`), compiler-inferred & annotated types, `Int` (`swiftChecked` 64-bit or `mathematical`), `Bool`, `String` (`asciiNoCR` or `opaque`), `Optional` (`T?`, `nil`, `if let`, `guard let`, `while let`, `!`, `T!`), tuples `(A, B, ...)` with `.0`/`.1` projection, integer digit separators, signed `Int.min`, `typealias` (transparent through compiler types).
+- **Not supported**: Fixed-width & unsigned integer types (`UInt8`, `Int32`, `UInt`, etc.), `Double`/`Float`, named tuple element access (`pair.left`), Swift runtime `assert`/`precondition` statements.
 - **Decisions (`?`)**:
   - `?` **Fixed-width / unsigned integers** (`UInt8`, `UInt64`, `Int32`, etc.): needed for byte-level parsers/protocols (e.g., `WordGameScoringKernel` originally used `UInt8`), or keep `Int`-only?
   - `?` **Tuple destructuring & named tuple labels**: low-effort ergonomics win (`let (q, r) = divmod(a, b)`, `res.quotient`) — worth prioritizing?
@@ -77,8 +77,8 @@ outside the verified boundary.
   - `?` Support lexicographic tuple comparisons (`<`, `<=`, `>`, `>=`)?
 
 ### 3. Strings and Characters
-- **Supported**: `textProfile = "asciiNoCR"` — non-interpolated ASCII (no `\r`) literals, `==`, `!=`, `.count`, `.isEmpty`, `+`, `.hasPrefix`, `.hasSuffix`, `[String].contains`.
-- **Not supported**: `Character`, `Unicode.Scalar`, string interpolation (`"\(x)"`), substring/index manipulation, `+=` on `String`, non-ASCII Unicode profiles (`utf8Bytes`, `unicodeNFC`, `grapheme` — see [DESIGN_SWIFT_STRINGS.md](../DESIGN_SWIFT_STRINGS.md)).
+- **Supported**: `textProfile = "asciiNoCR"` (non-interpolated ASCII literals without `\r`, `==`, `!=`, `.count`, `.isEmpty`, `+`, `.hasPrefix`, `.hasSuffix`, `[String].contains`) and `textProfile = "opaque"` (arbitrary Unicode non-interpolated literals with canonical NFC equality, `==`, `!=`, `.isEmpty`, `Set<String>`, `Dictionary<String, V>`, `[String].contains`, zero caller premise).
+- **Not supported**: `Character`, `Unicode.Scalar`, string interpolation (`"\(x)"`), substring/index manipulation, `+=` on `String`, non-ASCII length/concatenation text profiles (`utf8Bytes`, `unicodeNFC`, `grapheme` — see [DESIGN_SWIFT_STRINGS.md](../DESIGN_SWIFT_STRINGS.md)).
 - **Decisions (`?`)**:
   - `?` **Unicode text profiles**: Keep `asciiNoCR` as the sole profile long-term (simpler, smaller toolchain, zero bundled Unicode tables), or bring back `utf8Bytes` / `unicodeNFC` / `grapheme` when a consumer requires it?
   - `?` **String interpolation** for `Int`/`Bool`/`String` (`text.swift` already has `describeInt`/`describeBool` Dafny hooks)?

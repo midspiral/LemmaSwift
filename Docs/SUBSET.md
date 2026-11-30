@@ -41,7 +41,7 @@ values, and class/actor/protocol/nested-function owners are rejected.
 | --- | --- |
 | `Bool` | Dafny `bool`. |
 | `Int` | Integer representation selected by the integer model below; the exercised Swift target is 64-bit. |
-| `String` | `SwiftText` under `textProfile = "asciiNoCR"`: ASCII without carriage return and with bounded UTF-8 length. |
+| `String` | `SwiftText` under `textProfile = "asciiNoCR"` (ASCII without `\r`) or `textProfile = "opaque"` (arbitrary Unicode, canonical NFC equality). |
 | Type parameter `T` | Dafny `T` (unconstrained) or `T(==)` (`T: Equatable` / `T: Hashable`). |
 | `[T]` / `Array<T>` | Dafny sequence `seq<T>` of any supported element type, including nested arrays. |
 | `Set<T>` | Dafny finite `set<T>` for any modeled `Hashable` element type. |

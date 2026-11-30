@@ -10,8 +10,9 @@ contracts and function bodies.
 | directive | argument | meaning |
 |---|---|---|
 | `//@ contract` | prose | what the declaration is for. Documentation; never proved. |
-| `//@ verify` | — | prove this declaration. Without it, contracts are documentation. |
+| `//@ verify` | — | prove this declaration (function, method, or computed property). Without it, contracts are documentation. |
 | `//@ pure` | — | keep the declaration logically callable. An imperative implementation becomes a Dafny `function by method`. |
+| `//@ extern` | — | emit a trusted `function {:axiom}` or `method {:axiom}` with its contracts and skip body translation (visible to `dafny audit`). |
 | `//@ requires` | expression | a precondition callers must establish. |
 | `//@ ensures` | expression | a postcondition this declaration promises. `\result` names the return value. |
 | `//@ decreases` | integer expression | a measure that strictly decreases on every recursive call. |
@@ -21,14 +22,16 @@ contracts and function bodies.
 
 | directive | argument | meaning |
 |---|---|---|
-| `//@ invariant` | expression | holds before and after every iteration of its loop. |
-| `//@ decreases` | expression | a measure that strictly decreases, proving its `while` loop terminates. Optional: Dafny infers one for many loops. |
+| `//@ invariant` | expression | holds before and after every iteration of its `while` or `for` loop. |
+| `//@ decreases` | expression | a measure that strictly decreases, proving its loop terminates. Optional: Dafny infers one for many loops. |
 | `//@ assert` | expression | a claim the prover must discharge at this point. |
-| `//@ assume` | expression | a claim taken on trust at this point. Emitted as an axiom. |
+| `//@ assume` | expression | a claim taken on trust at this point. Emitted as `assume {:axiom}`. |
+| `//@ ghost let` | `name = expression` | bind a proof-only local ghost variable (`ghost var` in Dafny), erased at Swift runtime. |
+| `//@ ghost` | `name = expression` | update an existing proof-only ghost variable inside a loop or block. |
 
-`assert` and `assume` attach to the statement immediately below them and execute as proof steps
-before it. A blank line breaks attachment, and an unattached `//@` comment is reported rather than
-ignored.
+`assert`, `assume`, and `ghost` directives attach to the statement immediately below them (or at the
+end of a block) and execute as proof steps at that point. A blank line breaks attachment, and an
+unattached `//@` comment is reported rather than ignored.
 
 ## Placement and attachment
 
@@ -37,14 +40,14 @@ annotation prefix at the start of its body. Both placements are permanent input 
 used, their clauses compose in source order: declaration-leading clauses first, then body-prefix
 clauses. Duplicate singleton directives and duplicate `type` targets remain errors.
 
-The annotation reader also recognizes `//@ extern` above bodyless protocol
-requirements, but the current frontend does not translate trusted calls through
-them. It is not a supported verification directive for callable code.
+`//@ extern` marks a trusted boundary declaration (typically paired with `//@ verify`, and optionally
+`//@ pure`, `//@ requires`, and `//@ ensures`). LemmaSwift emits a Dafny `{:axiom}` signature without
+translating its Swift body, so callers can verify against its contract while `dafny audit` flags the
+assumption.
 
-Loop `invariant` and `decreases` clauses likewise work immediately before a `while`, at the
-uninterrupted start of its braced body, or split across both placements. Invariants compose;
-writing two decreases measures for one loop is an error. `for` loops are not
-supported by the current translator, even though the reader can attach annotations to them.
+Loop `invariant` and `decreases` clauses likewise work immediately before a `while` or `for` loop,
+at the uninterrupted start of its braced body, or split across both placements. Invariants compose;
+writing two decreases measures for one loop is an error.
 
 At an exact nested-construct boundary, the enclosing construct owns its body-prefix annotations.
 This is LemmaScript's rule and removes the otherwise unavoidable ambiguity:
@@ -95,26 +98,29 @@ Contract expressions are not Swift. They read close to it, with these difference
 - `nil` and `undefined` both mean absence
 - decimal integer literals may use Swift-style separators, such as `100_000_000`
 - string literals are ordinary single-line `"..."` forms; the escape subset `\n`, `\r`, `\t`,
-  `\"`, `\\`, and `\u{...}` is decoded exactly as Swift's compiler decodes it, and the decoded
-  value must lie in the current `asciiNoCR` domain (so `"\u{E9}"` and `"\r"` are refused).
-  Swift's raw `#"..."#` delimiters, multiline `"""` forms, and `\(...)` interpolation
-  are not accepted in a specification; interpolation is also unsupported in bodies
-- `.length` is rewritten to `.count`; only supported array counts are modeled,
-  not arbitrary members or String counts
-- User-defined free-function calls use positional arguments and must target selected `//@ pure` free
-  functions with unlabeled Swift parameters, such as `_ value: Int`.
-  Written argument labels are refused. Struct/enum construction likewise needs
-  a supported Swift initializer/case with unlabeled arguments; the rewrite
-  does not supply missing labels. Enum patterns retain their Swift payload labels
-- an exhaustive `switch` can be the complete specification expression. It tests cases and binds
-  associated values without exposing a payload outside the case that owns it; each arm contains
-  one expression and uses the supported statement-switch patterns
+  `\"`, `\\`, and `\u{...}` is decoded exactly as Swift's compiler decodes it. Under
+  `textProfile = "asciiNoCR"`, the decoded value must be ASCII without `\r` (so `"\u{E9}"` and
+  `"\r"` are refused); under `textProfile = "opaque"`, arbitrary Unicode literals are accepted and
+  NFC-normalized at translation time. Swift's raw `#"..."#` delimiters, multiline `"""` forms, and
+  `\(...)` interpolation are not accepted in a specification; interpolation is also unsupported in
+  bodies
+- `.length` is rewritten to `.count` for supported collections (`Array`, `Set`, `Dictionary`) and
+  `asciiNoCR` `String` values
+- `perm(a, b)` states that two arrays are multiset permutations (`multiset(a) == multiset(b)`)
+- calls inside specifications may target selected `//@ pure` free functions, instance/`static`
+  methods, verified computed properties, struct/enum constructors, and pure inline collection
+  combinators (`map`, `filter`, `allSatisfy`, `contains(where:)`, `first(where:)`,
+  `firstIndex(where:)`); both labeled and unlabeled Swift arguments are supported
+- an exhaustive `switch` can be the complete specification expression. It tests cases (including
+  grouped patterns like `case .a, .b:`) and binds associated values without exposing a payload
+  outside the case that owns it; each arm contains one expression and uses the supported
+  statement-switch patterns
 - `condition ? thenValue : elseValue` selects one of two values; it binds tighter than `==>` and
   looser than `||`, and a trailing conditional folds to the right
 - comparisons do not chain
 
-Parser recognition alone does not make an operation verifiable: `UInt8`,
-bitwise operators, and shifts are outside the current type/operation subset.
+Parser recognition alone does not make an operation verifiable: fixed-width integers (`UInt8`, etc.),
+bitwise operators, and shifts are outside the current Value-Semantics Core subset.
 
 For example, this postcondition states both the selected case and the value of its payload:
 
@@ -133,7 +139,7 @@ func value(_ input: Lookup) -> Int {
 
 The switch is the whole proof expression because Swift permits switch expressions only directly
 as a return, throw, or assignment source. Use multiple contract clauses when another independent
-fact is needed. `where`, grouped/nested/literal patterns, and non-exhaustive matches remain outside
+fact is needed. `where`, nested/literal patterns, and non-exhaustive matches remain outside
 the specification subset.
 
 Use separate `//@ requires`, `//@ ensures`, or `//@ invariant` lines when you
