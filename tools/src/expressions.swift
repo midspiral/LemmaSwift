@@ -800,6 +800,12 @@ struct ExpressionTranslator {
         if suppliedLabel == spec.label {
           if spec.isModeled, let expected = spec.type {
             modeled.append(try expression(supplied.expression, expected: expected))
+          } else {
+            let validator = IgnoredExternArgValidator()
+            validator.walk(supplied.expression)
+            if let reason = validator.violation {
+              throw TranslationError("Ignored extern diagnostic argument cannot contain \(reason)")
+            }
           }
           argIdx += 1
           continue
@@ -1911,5 +1917,37 @@ extension ExpressionTranslator {
     let body = try scope.expression(expression)
     guard body.type == .bool else { throw TranslationError("Quantifier body must be Bool") }
     return .quantified(kind, [VerificationParameter(id: symbol.usr, type: domain)], body)
+  }
+}
+
+private final class IgnoredExternArgValidator: SyntaxVisitor {
+  var violation: String?
+  init() { super.init(viewMode: .sourceAccurate) }
+
+  override func visit(_ node: SubscriptExprSyntax) -> SyntaxVisitorContinueKind {
+    violation = violation ?? "subscripting (potentially trapping)"; return .skipChildren
+  }
+  override func visit(_ node: ForceUnwrapExprSyntax) -> SyntaxVisitorContinueKind {
+    violation = violation ?? "force-unwrap (potentially trapping)"; return .skipChildren
+  }
+  override func visit(_ node: TryExprSyntax) -> SyntaxVisitorContinueKind {
+    violation = violation ?? "'try' expressions"; return .skipChildren
+  }
+  override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+    violation = violation ?? "function calls (potentially trapping or mutating)"; return .skipChildren
+  }
+  override func visit(_ node: ClosureExprSyntax) -> SyntaxVisitorContinueKind {
+    violation = violation ?? "closures"; return .skipChildren
+  }
+  override func visit(_ node: AssignmentExprSyntax) -> SyntaxVisitorContinueKind {
+    violation = violation ?? "assignments"; return .skipChildren
+  }
+  override func visit(_ node: InfixOperatorExprSyntax) -> SyntaxVisitorContinueKind {
+    if let op = node.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
+       ["/", "%", "+", "-", "*", "<<", ">>", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="].contains(op) {
+      violation = violation ?? "potentially trapping or mutating operator '\(op)'"
+      return .skipChildren
+    }
+    return .visitChildren
   }
 }
