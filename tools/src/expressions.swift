@@ -1670,10 +1670,19 @@ struct ExpressionTranslator {
       try requireSwiftOperator(op)
       return .binary(spelling, lhs, rhs, type)
     }
+    if (spelling == "<<" || spelling == ">>"), type.isIntegerLike {
+      let lhs = try expression(syntax.leftOperand, expected: type)
+      let rhs = try expression(syntax.rightOperand)
+      guard rhs.type.isIntegerLike else {
+        throw TranslationError("Shift count must be a modeled integer")
+      }
+      try requireSwiftOperator(op)
+      return .binary(spelling, lhs, rhs, type)
+    }
     let operandType: VerificationType
     if ["&&", "||"].contains(spelling) {
       operandType = .bool
-    } else if ["+", "-", "*", "/", "%"].contains(spelling) {
+    } else if ["+", "-", "*", "/", "%", "&", "|", "^"].contains(spelling) {
       operandType = type.isIntegerLike ? type : .int
     } else {
       operandType = .int
@@ -1682,7 +1691,7 @@ struct ExpressionTranslator {
     let rhs = try expression(syntax.rightOperand, expected: operandType)
     let accepted: Bool
     switch spelling {
-    case "+", "-", "*", "/", "%":
+    case "+", "-", "*", "/", "%", "&", "|", "^":
       accepted = lhs.type.isIntegerLike && lhs.type == rhs.type && lhs.type == type
     case "&&", "||": accepted = lhs.type == .bool && rhs.type == .bool && type == .bool
     default: accepted = false

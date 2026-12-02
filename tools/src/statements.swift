@@ -181,7 +181,7 @@ extension ExpressionTranslator {
             output.append(try assignmentStatement(assignment))
           } else if let compound = syntax.as(InfixOperatorExprSyntax.self),
             let op = compound.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
-            ["+=", "-=", "*=", "/=", "%="].contains(op) {
+            ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="].contains(op) {
             output.append(try compoundAssignmentStatement(compound, op: String(op.dropLast())))
           } else if implicitReturn && items.count == 1 {
             let value = try expression(syntax, expected: resultType)
@@ -803,7 +803,15 @@ extension ExpressionTranslator {
       throw TranslationError("Compound assignment '\(op)=' is supported only on integer types")
     }
     let current = try expression(assignment.leftOperand, expected: targetType)
-    let delta = try expression(assignment.rightOperand, expected: targetType)
+    let delta: VerificationExpression
+    if op == "<<" || op == ">>" {
+      delta = try expression(assignment.rightOperand)
+      guard delta.type.isIntegerLike else {
+        throw TranslationError("Shift count must be a modeled integer")
+      }
+    } else {
+      delta = try expression(assignment.rightOperand, expected: targetType)
+    }
     let combined = VerificationExpression.binary(op, current, delta, targetType)
     if steps.isEmpty { return .assign(rootID, combined) }
     return .pathUpdate(rootID, steps, combined)

@@ -232,6 +232,12 @@ private let dafnyKeywords: Set<String> = [
   "SwiftInt32", "SwiftInt64", "SwiftUInt", "SwiftRange", "SwiftClosedRange", "MakeRange", "MakeClosedRange",
   "Option", "Some", "None", "SwiftResult", "Ok", "Err", "MapAddUnique",
   "AsUInt8", "AsSwiftUInt16", "AsSwiftUInt32", "AsSwiftUInt64", "AsSwiftInt32", "AsSwiftInt64", "AsSwiftUInt",
+  "Pow2", "BitAndNat", "BitOrBounded", "BitXorBounded", "BitShrNat",
+  "BitAnd8", "BitOr8", "BitXor8", "BitShl8", "BitShr8",
+  "BitAnd16", "BitOr16", "BitXor16", "BitShl16", "BitShr16",
+  "BitAnd32", "BitOr32", "BitXor32", "BitShl32", "BitShr32",
+  "BitAnd64", "BitOr64", "BitXor64", "BitShl64", "BitShr64",
+  "BitAndInt", "BitOrInt", "BitXorInt", "BitShlInt", "BitShrInt",
   "AddUInt8", "SubtractUInt8", "MultiplyUInt8", "DivideUInt8", "RemainderUInt8", "IsASCII", "IsASCIIWithoutCR",
   "UTF8ScalarLength", "UTF8Length", "UTF8LengthAdditive", "NFC", "IsNFC", "NFCConcatCongruence",
   "ConcatString", "SwiftText", "SwiftCharacter", "IsDecimalText", "DigitChar", "NatToString",
@@ -329,6 +335,9 @@ extension DafnyContext {
       if execution && checked && type == .int,
         let function = ["+": "AddInt64", "-": "SubtractInt64", "*": "MultiplyInt64"][operation] {
         return "\(function)(\(left), \(right))"
+      }
+      if ["&", "|", "^", "<<", ">>"].contains(operation) {
+        return try bitwiseHelperCall(operation: operation, left: left, right: right, type: type)
       }
       if !execution && (checked || type.fixedBounds != nil) && ["+", "-", "*"].contains(operation) && type.isIntegerLike {
         left = "(\(left) as int)"; right = "(\(right) as int)"
@@ -571,6 +580,28 @@ extension DafnyContext {
     default: throw TranslationError("unsupported modeled operation '\(operation)'")
     }
   }
+}
+
+func bitwiseHelperCall(operation: String, left: String, right: String, type: VerificationType) throws -> String {
+  let opName: String
+  switch operation {
+  case "&": opName = "BitAnd"
+  case "|": opName = "BitOr"
+  case "^": opName = "BitXor"
+  case "<<": opName = "BitShl"
+  case ">>": opName = "BitShr"
+  default: throw TranslationError("unsupported bitwise operator '\(operation)'")
+  }
+  let suffix: String
+  switch type {
+  case .uint8: suffix = "8"
+  case .fixedInt(.uint16): suffix = "16"
+  case .fixedInt(.uint32): suffix = "32"
+  case .fixedInt(.uint64), .fixedInt(.uint): suffix = "64"
+  case .int, .fixedInt(.int64), .fixedInt(.int32): suffix = "Int"
+  default: throw TranslationError("unsupported bitwise operand type")
+  }
+  return "\(opName)\(suffix)(\(left), \(right))"
 }
 
 private func intBoundsOrInt64(_ type: VerificationType) -> (String, String, String) {
@@ -1060,6 +1091,122 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
     result += "type \(kind.dafnyTypeName) = value: int | \(kind.minLiteral) <= value <= \(kind.maxLiteral) witness 0\n"
     result += "function \(kind.asHelperName)(value: int): \(kind.dafnyTypeName) requires \(kind.minLiteral) <= value <= \(kind.maxLiteral) { value }\n"
   }
+  result += """
+    function Pow2(n: nat): nat
+      ensures Pow2(n) >= 1
+      ensures n > 0 ==> Pow2(n) >= 2
+      ensures n == 7 ==> Pow2(n) == 128
+      ensures n == 8 ==> Pow2(n) == 256
+    {
+      if n == 0 then 1
+      else if n == 7 then 128
+      else if n == 8 then 256
+      else 2 * Pow2(n - 1)
+    }
+    function BitShrNat(a: nat, s: nat): nat
+      ensures BitShrNat(a, s) <= a
+      ensures s > 0 && a > 0 ==> BitShrNat(a, s) < a
+      ensures s == 7 ==> BitShrNat(a, s) == a / 128
+      ensures s == 8 ==> BitShrNat(a, s) == a / 256
+      decreases s
+    {
+      if s == 0 then a
+      else if s == 7 then a / 128
+      else if s == 8 then a / 256
+      else BitShrNat(a / 2, s - 1)
+    }
+    function BitAndNat(a: nat, b: nat): nat
+      ensures BitAndNat(a, b) <= a && BitAndNat(a, b) <= b
+      decreases a
+    {
+      if a == 0 || b == 0 then 0
+      else (if a % 2 == 1 && b % 2 == 1 then 1 else 0) + 2 * BitAndNat(a / 2, b / 2)
+    }
+    function BitOrBounded(a: nat, b: nat, bound: nat): nat
+      requires bound > 0 && a < bound && b < bound
+      ensures BitOrBounded(a, b, bound) < bound
+      ensures BitOrBounded(a, b, bound) >= a && BitOrBounded(a, b, bound) >= b
+      ensures BitOrBounded(a, b, bound) <= a + b
+      decreases bound
+    {
+      if a == 0 then b
+      else if b == 0 then a
+      else if bound == 1 then 0
+      else if bound % 2 == 0 then
+        (if a % 2 == 1 || b % 2 == 1 then 1 else 0) + 2 * BitOrBounded(a / 2, b / 2, bound / 2)
+      else if a >= b then a else b
+    }
+    function BitXorBounded(a: nat, b: nat, bound: nat): nat
+      requires bound > 0 && a < bound && b < bound
+      ensures BitXorBounded(a, b, bound) < bound
+      ensures BitXorBounded(a, b, bound) <= a + b
+      decreases bound
+    {
+      if a == 0 then b
+      else if b == 0 then a
+      else if bound == 1 then 0
+      else if bound % 2 == 0 then
+        (if (a % 2) != (b % 2) then 1 else 0) + 2 * BitXorBounded(a / 2, b / 2, bound / 2)
+      else a
+    }
+
+    """
+  for (bits, ty, bound) in [
+    (8, "SwiftUInt8", "256"),
+    (16, "SwiftUInt16", "65536"),
+    (32, "SwiftUInt32", "4294967296"),
+    (64, "SwiftUInt64", "18446744073709551616"),
+  ] {
+    result += """
+      function BitAnd\(bits)(a: \(ty), b: \(ty)): \(ty)
+        ensures BitAnd\(bits)(a, b) <= a && BitAnd\(bits)(a, b) <= b
+      { BitAndNat(a, b) }
+      function BitOr\(bits)(a: \(ty), b: \(ty)): \(ty)
+        ensures BitOr\(bits)(a, b) >= a && BitOr\(bits)(a, b) >= b
+        ensures BitOr\(bits)(a, b) <= a + b
+      { BitOrBounded(a, b, \(bound)) }
+      function BitXor\(bits)(a: \(ty), b: \(ty)): \(ty)
+        ensures BitXor\(bits)(a, b) <= a + b
+      { BitXorBounded(a, b, \(bound)) }
+      function BitShl\(bits)(a: \(ty), s: int): \(ty)
+        requires 0 <= s < \(bits)
+      { (a * Pow2(s)) % \(bound) }
+      function BitShr\(bits)(a: \(ty), s: int): \(ty)
+        requires 0 <= s < \(bits)
+        ensures BitShr\(bits)(a, s) <= a
+        ensures s > 0 && a > 0 ==> BitShr\(bits)(a, s) < a
+      { BitShrNat(a, s) }
+
+      """
+  }
+  result += """
+    function BitAndInt(a: int, b: int): int
+      requires 0 <= a <= \(swiftIntMaximum) && 0 <= b <= \(swiftIntMaximum)
+      ensures 0 <= BitAndInt(a, b) <= a && BitAndInt(a, b) <= b
+    { BitAndNat(a, b) }
+    function BitOrInt(a: int, b: int): int
+      requires 0 <= a <= \(swiftIntMaximum) && 0 <= b <= \(swiftIntMaximum)
+      ensures 0 <= BitOrInt(a, b) <= \(swiftIntMaximum)
+      ensures BitOrInt(a, b) >= a && BitOrInt(a, b) >= b
+      ensures BitOrInt(a, b) <= a + b
+    { BitOrBounded(a, b, 9223372036854775808) }
+    function BitXorInt(a: int, b: int): int
+      requires 0 <= a <= \(swiftIntMaximum) && 0 <= b <= \(swiftIntMaximum)
+      ensures 0 <= BitXorInt(a, b) <= \(swiftIntMaximum)
+      ensures BitXorInt(a, b) <= a + b
+    { BitXorBounded(a, b, 9223372036854775808) }
+    function BitShlInt(a: int, s: int): int
+      requires 0 <= a <= \(swiftIntMaximum) && 0 <= s < 63
+      ensures 0 <= BitShlInt(a, s)
+      ensures BitShlInt(a, s) == a * Pow2(s)
+    { a * Pow2(s) }
+    function BitShrInt(a: int, s: int): int
+      requires 0 <= a <= \(swiftIntMaximum) && 0 <= s < 63
+      ensures 0 <= BitShrInt(a, s) <= a
+      ensures s > 0 && a > 0 ==> BitShrInt(a, s) < a
+    { BitShrNat(a, s) }
+
+    """
   result += "\n"
   for shape in options.datatypes {
     guard !shape.constructors.isEmpty else { continue }

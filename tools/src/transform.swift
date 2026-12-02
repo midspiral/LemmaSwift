@@ -233,6 +233,28 @@ struct DafnyLowering {
         }
         return checkedInteger("\(operation == "/" ? "JSTruncDiv" : "JSRem")(\(left), \(right))", type: type)
       }
+      if ["&", "|", "^", "<<", ">>"].contains(operation) && type.isIntegerLike {
+        if operation == "<<" || operation == ">>" {
+          let limit: Int
+          switch type {
+          case .uint8: limit = 8
+          case .fixedInt(.uint16): limit = 16
+          case .fixedInt(.uint32), .fixedInt(.int32): limit = 32
+          case .fixedInt(.uint64), .fixedInt(.uint): limit = 64
+          case .int, .fixedInt(.int64): limit = 63
+          default: limit = 63
+          }
+          if type == .int || type == .fixedInt(.int64) || type == .fixedInt(.int32) {
+            write("assert 0 <= \(left) <= \(swiftIntMaximum);")
+          }
+          write("assert 0 <= \(right) < \(limit);")
+        } else if type == .int || type == .fixedInt(.int64) || type == .fixedInt(.int32) {
+          write("assert 0 <= \(left) <= \(swiftIntMaximum);")
+          write("assert 0 <= \(right) <= \(swiftIntMaximum);")
+        }
+        let call = try bitwiseHelperCall(operation: operation, left: left, right: right, type: type)
+        return checkedInteger(call, type: type)
+      }
       let term = "(\(left) \(try dafnyOperator(operation)) \(right))"
       if ["+", "-", "*"].contains(operation) && type.isIntegerLike { return checkedInteger(term, type: type) }
       return term
