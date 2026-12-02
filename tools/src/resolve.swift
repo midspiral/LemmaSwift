@@ -337,12 +337,19 @@ func propertySignature(_ raw: RawComputedProperty, owner: Int, specifications: S
   let collector = FunctionSyntaxCollector()
   collector.walk(try parseSwiftSyntax(specifications.source))
   guard let probe = specifications.helpers.first(where: { $0.owner == owner && $0.annotation.offset < 0 }),
-    let declaration = collector.functions.first(where: { $0.name.text == probe.name }),
-    let result = declaration.signature.parameterClause.parameters.last else {
+    let declaration = collector.functions.first(where: { $0.name.text == probe.name }) else {
     throw TranslationError("Missing compiler result-type probe for computed property")
   }
-  let resultName = result.secondName ?? result.firstName
-  let resultSymbol = try session.symbol(at: resultName.positionAfterSkippingLeadingTrivia.utf8Offset)
+  let resultToken: TokenSyntax
+  if let result = declaration.signature.parameterClause.parameters.last {
+    resultToken = result.secondName ?? result.firstName
+  } else if let letDecl = declaration.body?.statements.first?.item.as(VariableDeclSyntax.self),
+    let pat = letDecl.bindings.first?.pattern.as(IdentifierPatternSyntax.self) {
+    resultToken = pat.identifier
+  } else {
+    throw TranslationError("Missing compiler result-type probe for computed property")
+  }
+  let resultSymbol = try session.symbol(at: resultToken.positionAfterSkippingLeadingTrivia.utf8Offset)
   let resultType = try verificationType(resultSymbol.type, generics: scope, nominals: nominals)
   return FunctionSignature(raw: nil, rawProperty: raw, id: property.usr, sourceName: raw.name.text,
     generics: ownerGenerics, equatableGenerics: ownerEquatableGenerics, parameters: parameters, resultType: resultType,
@@ -843,9 +850,11 @@ struct SpecificationSource {
     }
     for (propIndex, property) in raw.computedProperties.enumerated() {
       let owner = raw.functions.count + propIndex
-      guard let propType = property.binding.typeAnnotation?.type else { continue }
-      let propTypeSpelling = propType.as(ImplicitlyUnwrappedOptionalTypeSyntax.self)
-        .map { $0.wrappedType.trimmedDescription + "?" } ?? propType.trimmedDescription
+      let propType = property.binding.typeAnnotation?.type
+      let propTypeSpelling = propType.map { t in
+        t.as(ImplicitlyUnwrappedOptionalTypeSyntax.self)
+          .map { $0.wrappedType.trimmedDescription + "?" } ?? t.trimmedDescription
+      }
       let isStatic = property.decl.modifiers.contains { $0.name.text == "static" }
       let staticPrefix = isStatic ? "static " : ""
       var clauses: [SourceAnnotation] = [SourceAnnotation(offset: -owner - 1, kind: "ensures", text: "true")]
@@ -861,8 +870,16 @@ struct SpecificationSource {
           throw TranslationError(error.message, span: span)
         }
         let expectedType = annotation.kind == "decreases" ? "Swift.Int" : "Swift.Bool"
-        let params = annotation.kind == "ensures" ? "\(resultName): \(propTypeSpelling)" : ""
-        let text = "\(staticPrefix)func \(name)(\(params)) -> \(expectedType) { return \(expression.trimmedDescription) }"
+        let text: String
+        if let propTypeSpelling {
+          let params = annotation.kind == "ensures" ? "\(resultName): \(propTypeSpelling)" : ""
+          text = "\(staticPrefix)func \(name)(\(params)) -> \(expectedType) { return \(expression.trimmedDescription) }"
+        } else if annotation.kind == "ensures" {
+          let touch = annotation.offset < 0 ? "_ = \(resultName); " : ""
+          text = "\(staticPrefix)func \(name)() -> \(expectedType) { let \(resultName) = \(property.name.text); \(touch)return \(expression.trimmedDescription) }"
+        } else {
+          text = "\(staticPrefix)func \(name)() -> \(expectedType) { return \(expression.trimmedDescription) }"
+        }
         let ownerName = sourceOwner(property.decl)
         let wrapper = ownerName.map { "\nextension \($0) {\n" } ?? "\n"
         let start = source.utf8.count + wrapper.utf8.count
@@ -1248,12 +1265,18 @@ struct ProofContext {
         translator.aliases[cloned.usr] = ghostID
       }
     }
-    if helper.annotation.kind == "ensures", function.dafnyResultType != .void,
-      let parameter = declaration.signature.parameterClause.parameters.last {
-      let name = parameter.secondName ?? parameter.firstName
-      let binding = try original.session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
-      translator.variables[binding.usr] = function.dafnyResultType
-      translator.aliases[binding.usr] = "result"
+    if helper.annotation.kind == "ensures", function.dafnyResultType != .void {
+      if let parameter = declaration.signature.parameterClause.parameters.last {
+        let name = parameter.secondName ?? parameter.firstName
+        let binding = try original.session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
+        translator.variables[binding.usr] = function.dafnyResultType
+        translator.aliases[binding.usr] = "result"
+      } else if let letDecl = declaration.body?.statements.first?.item.as(VariableDeclSyntax.self),
+        let pat = letDecl.bindings.first?.pattern.as(IdentifierPatternSyntax.self) {
+        let binding = try original.session.symbol(at: pat.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
+        translator.variables[binding.usr] = function.dafnyResultType
+        translator.aliases[binding.usr] = "result"
+      }
     }
     let expression: ExprSyntax
     if let marker = helper.marker {
@@ -1262,7 +1285,7 @@ struct ProofContext {
       guard let found = scanner.expression else { throw TranslationError("Missing body specification expression") }
       expression = found
     } else {
-      guard let returned = declaration.body?.statements.first?.item.as(ReturnStmtSyntax.self),
+      guard let returned = declaration.body?.statements.last?.item.as(ReturnStmtSyntax.self),
         let value = returned.expression else { throw TranslationError("Missing declaration specification expression") }
       expression = value
     }

@@ -264,7 +264,7 @@ final class NominalCatalog {
 // Declaration-boundary evidence, checked per modeled nominal rather than
 // poisoning the whole module over unrelated UI/app attributes.
 private let benignNominalAttributes: Set<String> = [
-  "frozen", "usableFromInline", "inlinable", "discardableResult", "Sendable", "available", "MainActor",
+  "frozen", "usableFromInline", "inlinable", "discardableResult", "Sendable", "available", "MainActor", "objc",
 ]
 
 final class NominalBoundaryVisitor: SyntaxVisitor {
@@ -317,7 +317,7 @@ func nominalShape(_ declaration: NominalDeclaration, catalog: NominalCatalog) th
       guard let token else { throw TranslationError("Unsupported nominal conformance composition") }
       let symbol = try ownerSession.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
       inherited.insert(symbol.usr)
-      if symbol.moduleName == "Swift", ["Equatable", "Hashable", "Sendable", "Codable", "Encodable", "Decodable", "CaseIterable", "Error"].contains(symbol.name) {
+      if symbol.moduleName == "Swift", ["Equatable", "Hashable", "Comparable", "Sendable", "Codable", "Encodable", "Decodable", "CaseIterable", "Error", "CustomStringConvertible", "CustomDebugStringConvertible"].contains(symbol.name) {
         markers.insert(symbol.name)
       } else if declaration.kind == .enumeration, !symbol.kind.hasSuffix(".protocol") {
         guard rawType == nil else { throw TranslationError("Multiple enum raw types") }
@@ -391,7 +391,7 @@ func nominalShape(_ declaration: NominalDeclaration, catalog: NominalCatalog) th
     }) { witnessReason = "a declared hashValue may replace synthesized hashing" }
   }
   let simpleEnum = declaration.kind == .enumeration && cases.allSatisfy { $0.payloads.isEmpty }
-  let equality = witnessReason ?? (markers.contains("Equatable") || markers.contains("Hashable") || simpleEnum
+  let equality = witnessReason ?? (markers.contains("Equatable") || markers.contains("Hashable") || markers.contains("Comparable") || simpleEnum
     ? nil : "the nominal has no synthesized Equatable conformance")
   let hashing = witnessReason ?? (markers.contains("Hashable") || simpleEnum
     ? nil : "the nominal has no synthesized Hashable conformance")

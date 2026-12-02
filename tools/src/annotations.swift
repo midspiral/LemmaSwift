@@ -224,7 +224,9 @@ final class AnnotationScanner: SyntaxVisitor {
           prefix += bodyPrefix(getter.body)
         }
       }
-      let kinds = blocks.isEmpty ? Set(["contract"]) : declarationKinds
+      let isStaticLet = node.modifiers.contains(where: { $0.name.text == "static" })
+        && node.bindingSpecifier.tokenKind == .keyword(.let)
+      let kinds = (blocks.isEmpty && !isStaticLet) ? Set(["contract"]) : declarationKinds
       let clauses = annotations.take(leading + prefix, kinds: kinds)
       try SourceAnnotations.validate(clauses)
       if clauses.contains(where: { $0.kind == "extern" }) {

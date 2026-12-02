@@ -106,22 +106,28 @@ func extractModule(source: String, file: String = "<input>") throws -> RawModule
     let selected = annotations.contains { $0.kind == "verify" } || (isExtern && !isInsideProtocol(property))
     guard selected else { continue }
     try locating(property, file: file) {
-      try validateFunctionOwner(property)
+      let isStatic = property.modifiers.contains { $0.name.text == "static" }
+      try validateFunctionOwner(property, allowStaticClass: isStatic)
       guard property.bindings.count == 1, let binding = property.bindings.first,
-        let pattern = binding.pattern.as(IdentifierPatternSyntax.self),
-        binding.typeAnnotation != nil,
-        let accessors = binding.accessorBlock else {
+        let pattern = binding.pattern.as(IdentifierPatternSyntax.self) else {
         throw TranslationError("verified computed properties require a single typed getter")
       }
       let getter: CodeBlockItemListSyntax
-      if let list = accessors.accessors.as(CodeBlockItemListSyntax.self) {
-        getter = list
-      } else if let decls = accessors.accessors.as(AccessorDeclListSyntax.self),
-        decls.count == 1, let only = decls.first, only.accessorSpecifier.text == "get",
-        let body = only.body {
-        getter = body.statements
+      if isExtern && binding.accessorBlock == nil && isStatic && property.bindingSpecifier.tokenKind == .keyword(.let) {
+        getter = CodeBlockItemListSyntax([])
       } else {
-        throw TranslationError("verified computed properties support only a single getter")
+        guard binding.typeAnnotation != nil, let accessors = binding.accessorBlock else {
+          throw TranslationError("verified computed properties require a single typed getter")
+        }
+        if let list = accessors.accessors.as(CodeBlockItemListSyntax.self) {
+          getter = list
+        } else if let decls = accessors.accessors.as(AccessorDeclListSyntax.self),
+          decls.count == 1, let only = decls.first, only.accessorSpecifier.text == "get",
+          let body = only.body {
+          getter = body.statements
+        } else {
+          throw TranslationError("verified computed properties support only a single getter")
+        }
       }
       if !isExtern {
         let unsupported = UnsupportedSyntax()
@@ -279,7 +285,9 @@ final class PropertySyntaxCollector: SyntaxVisitor {
   var properties: [VariableDeclSyntax] = []
   init() { super.init(viewMode: .sourceAccurate) }
   override func visit(_ node: VariableDeclSyntax) -> SyntaxVisitorContinueKind {
-    if node.bindings.contains(where: { $0.accessorBlock != nil }) {
+    let isStaticLet = node.modifiers.contains(where: { $0.name.text == "static" })
+      && node.bindingSpecifier.tokenKind == .keyword(.let)
+    if node.bindings.contains(where: { $0.accessorBlock != nil }) || isStaticLet {
       properties.append(node)
     }
     return .visitChildren

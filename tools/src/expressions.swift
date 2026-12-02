@@ -158,8 +158,25 @@ struct ExpressionTranslator {
           return .call(sig.id, sig.isStatic ? [] : [selfExpr], type)
         }
       }
+      if let sig = signaturesByID[binding.usr], sig.isComputedProperty, sig.isStatic {
+        guard !inSpecification || pureFunctions.contains(sig.id) else {
+          throw TranslationError("Only verified pure properties are callable in specifications")
+        }
+        return .call(sig.id, [], type)
+      }
       if let constant = try staticLetConstant(binding: binding, expected: type) {
         return constant
+      }
+      if type.isIntegerLike, binding.usr == "c:@macro@\(name.baseName.text)" {
+        let siTime: [String: String] = [
+          "NSEC_PER_USEC": "1000",
+          "NSEC_PER_MSEC": "1000000",
+          "NSEC_PER_SEC": "1000000000",
+          "USEC_PER_SEC": "1000000",
+        ]
+        if let literal = siTime[name.baseName.text] {
+          return type == .int ? .integer(literal) : .typedInteger(literal, type)
+        }
       }
       throw TranslationError("Reference is not a compiler-bound local or parameter: \(name.trimmedDescription)")
     }
