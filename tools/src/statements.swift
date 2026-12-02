@@ -81,6 +81,10 @@ extension ExpressionTranslator {
             let symbol = try session.symbol(at: pattern.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
             let type = try verificationType(symbol.type, generics: generics, nominals: nominals)
             if let initializer = binding.initializer,
+              let tryMut = try tryMutatingMethodCall(initializer.value, bindResult: VerificationParameter(id: symbol.usr, type: type)) {
+              variables[symbol.usr] = type
+              output += tryMut
+            } else if let initializer = binding.initializer,
               let call = initializer.value.as(FunctionCallExprSyntax.self),
               let mutatingStmt = try mutatingMethodStatement(call, bindResult: VerificationParameter(id: symbol.usr, type: type)) {
               variables[symbol.usr] = type
@@ -147,6 +151,14 @@ extension ExpressionTranslator {
           if let value = returned.expression {
             if value.is(NilLiteralExprSyntax.self), case .optional = resultType {
               output.append(.returned(.builtin("optional.none", [], resultType)))
+            } else if let tryMut = try tryMutatingMethodCall(value,
+              bindResult: resultType == .void ? nil : VerificationParameter(id: "#ret_try_mut:\(returned.positionAfterSkippingLeadingTrivia.utf8Offset)", type: resultType)) {
+              output += tryMut
+              if resultType == .void {
+                output.append(.returned(nil))
+              } else {
+                output.append(.returned(.variable("#ret_try_mut:\(returned.positionAfterSkippingLeadingTrivia.utf8Offset)", resultType)))
+              }
             } else if let (prelude, rawResult) = try unwrapCollectionMutation(value) {
               output += prelude
               output.append(.returned(try wrapInOptionalIfNeeded(rawResult, to: resultType)))
@@ -187,11 +199,15 @@ extension ExpressionTranslator {
             let value = try expression(syntax, expected: resultType)
             output.append(.returned(value))
           } else if let tryExpr = syntax.as(TryExprSyntax.self) {
-            let lowered = try expression(ExprSyntax(tryExpr))
-            guard lowered.type == .void else {
-              throw TranslationError("Discarding the result of a non-Void throwing call is unsupported; bind it or use 'let _ ='")
+            if let tryMut = try tryMutatingMethodCall(ExprSyntax(tryExpr), bindResult: nil) {
+              output += tryMut
+            } else {
+              let lowered = try expression(ExprSyntax(tryExpr))
+              guard lowered.type == .void else {
+                throw TranslationError("Discarding the result of a non-Void throwing call is unsupported; bind it or use 'let _ ='")
+              }
+              output.append(.discard(lowered))
             }
-            output.append(.discard(lowered))
           } else if let call = syntax.as(FunctionCallExprSyntax.self) {
             if let assertStmt = try runtimeAssertStatement(call) {
               output.append(assertStmt)
@@ -272,8 +288,14 @@ extension ExpressionTranslator {
         invariants: invariants, body: try context.blockStatements(syntax.body, resultType: resultType))
     }
     let seq = try expression(syntax.sequence)
+    if seq.type == .data {
+      context.variables[iterID] = .uint8
+      let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
+      return .forSequence(iterID, type: .uint8, sequence: .builtin("data.bytes", [seq], .sequence(.uint8)),
+        invariants: invariants, body: try context.blockStatements(syntax.body, resultType: resultType))
+    }
     guard case .sequence(let elemType) = seq.type else {
-      throw TranslationError("for loops support only integer ranges (..< / ...) and arrays")
+      throw TranslationError("for loops support only integer ranges (..< / ...), arrays, and Data")
     }
     context.variables[iterID] = elemType
     let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
@@ -677,6 +699,12 @@ extension ExpressionTranslator {
     let prelude: [VerificationStatement]
     let value: VerificationExpression
     if let initializer = syntax.initializer,
+      let tryMut = try tryMutatingMethodCall(initializer.value,
+        bindResult: VerificationParameter(id: "#opt_try_mut:\(syntax.positionAfterSkippingLeadingTrivia.utf8Offset)", type: .optional(type))) {
+      let optID = "#opt_try_mut:\(syntax.positionAfterSkippingLeadingTrivia.utf8Offset)"
+      prelude = tryMut
+      value = .variable(optID, .optional(type))
+    } else if let initializer = syntax.initializer,
       let mutated = try unwrapCollectionMutation(initializer.value) {
       prelude = mutated.prelude
       value = mutated.result
@@ -842,6 +870,61 @@ extension ExpressionTranslator {
     return .runtimeAssert(.boolean(false))
   }
 
+  private func tryMutatingMethodCall(_ syntax: ExprSyntax,
+    bindResult: VerificationParameter?) throws -> [VerificationStatement]? {
+    guard let tryExpr = syntax.as(TryExprSyntax.self),
+      tryExpr.questionOrExclamationMark?.tokenKind != .exclamationMark,
+      let call = tryExpr.expression.as(FunctionCallExprSyntax.self),
+      call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+    let isOptional = tryExpr.questionOrExclamationMark?.tokenKind == .postfixQuestionMark
+    let token: TokenSyntax
+    let targetPath: (rootID: String, steps: [VerificationPathStep], targetType: VerificationType)
+    if let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base {
+      token = member.declName.baseName
+      let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard let sig = signaturesByID[binding.usr], sig.isMutating, sig.errorType != nil else { return nil }
+      targetPath = try mutablePath(base)
+    } else if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), let selfParam {
+      token = ref.baseName
+      let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard let sig = signaturesByID[binding.usr], sig.isMutating, sig.errorType != nil,
+        sig.ownerTypeID == selfParam.ownerTypeID else { return nil }
+      targetPath = (selfParam.id, [], selfParam.type)
+    } else { return nil }
+    let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard let sig = signaturesByID[binding.usr], let errType = sig.errorType else { return nil }
+    if !isOptional {
+      guard currentErrorType == errType else {
+        throw TranslationError("Thrown error type from '\(sig.sourceName)' does not match enclosing typed throws/do-catch error type")
+      }
+    }
+    let fnType = try compilerFunctionType(call.calledExpression)
+    guard fnType.parameters.count == call.arguments.count else {
+      throw TranslationError("Call argument count differs from compiler signature")
+    }
+    let args = try zip(call.arguments, fnType.parameters).map { argument, parameter in
+      try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
+        generics: generics, nominals: nominals))
+    }
+    let off = tryExpr.positionAfterSkippingLeadingTrivia.utf8Offset
+    let rawResID = "#try_mut_res:\(off)"
+    let rawResType = VerificationType.result(success: sig.resultType, failure: errType)
+    let callStmt = VerificationStatement.mutatingCall(targetID: targetPath.rootID, path: targetPath.steps,
+      calleeID: sig.id, arguments: args, bindResult: VerificationParameter(id: rawResID, type: rawResType))
+    let rawRef = VerificationExpression.variable(rawResID, rawResType)
+    if isOptional {
+      guard let bindResult else { return [callStmt] }
+      let flatten = bindResult.type == sig.resultType
+      let optExpr = VerificationExpression.tryOptional(rawRef, resultType: bindResult.type, flatten: flatten)
+      return [callStmt, .bind(bindResult.id, bindResult.type, optExpr)]
+    }
+    let propExpr = VerificationExpression.tryPropagate(rawRef, successType: sig.resultType, errorType: errType)
+    if let bindResult {
+      return [callStmt, .bind(bindResult.id, bindResult.type, try wrapInOptionalIfNeeded(propExpr, to: bindResult.type))]
+    }
+    return [callStmt, .discard(propExpr)]
+  }
+
   private func mutatingMethodStatement(_ call: FunctionCallExprSyntax,
     bindResult: VerificationParameter?) throws -> VerificationStatement? {
     guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
@@ -860,6 +943,9 @@ extension ExpressionTranslator {
     } else { return nil }
     let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
     guard let sig = signaturesByID[binding.usr], sig.isMutating else { return nil }
+    guard sig.errorType == nil else {
+      throw TranslationError("Call to throwing mutating method '\(sig.sourceName)' requires 'try'")
+    }
     let effectiveBind: VerificationParameter?
     if sig.resultType == .void {
       guard bindResult == nil else { throw TranslationError("Cannot bind result of a Void mutating method") }
@@ -907,7 +993,7 @@ extension ExpressionTranslator {
   private func collectionMutationCall(_ call: FunctionCallExprSyntax) throws -> (prelude: [VerificationStatement], result: VerificationExpression)? {
     guard let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base,
       let name = member.declName.baseName.identifier?.name,
-      ["append", "insert", "remove", "removeValue", "updateValue", "removeAll"].contains(name) else {
+      ["append", "insert", "remove", "removeFirst", "removeValue", "updateValue", "removeAll"].contains(name) else {
       return nil
     }
     guard let (rootID, steps, type) = try? mutablePath(base) else { return nil }
@@ -917,6 +1003,40 @@ extension ExpressionTranslator {
 
     func updatePath(_ newExpr: VerificationExpression) -> VerificationStatement {
       steps.isEmpty ? .assign(rootID, newExpr) : .pathUpdate(rootID, steps, newExpr)
+    }
+
+    if type == .data {
+      guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+      if name == "append", call.arguments.count == 1, let argument = call.arguments.first {
+        if argument.label == nil {
+          let arg = try expression(argument.expression)
+          if arg.type == .uint8 {
+            return ([updatePath(.builtin("data.appendByte", [curExpr, arg], .data))], .builtin("void.unit", [], .void))
+          }
+          if arg.type == .data {
+            return ([updatePath(.builtin("data.appendData", [curExpr, arg], .data))], .builtin("void.unit", [], .void))
+          }
+        } else if argument.label?.text == "contentsOf" {
+          let arg = try expression(argument.expression)
+          if arg.type == .data {
+            return ([updatePath(.builtin("data.appendData", [curExpr, arg], .data))], .builtin("void.unit", [], .void))
+          }
+          if arg.type == .sequence(.uint8) {
+            return ([updatePath(.builtin("data.concatSeq", [curExpr, arg], .data))], .builtin("void.unit", [], .void))
+          }
+        }
+      }
+      if name == "removeFirst", call.arguments.isEmpty {
+        let resID = "#mut_res:\(off)"
+        let firstExpr = VerificationExpression.builtin("data.firstByte", [curExpr], .uint8)
+        let remStmt = updatePath(.builtin("data.removeFirst", [curExpr], .data))
+        return ([.bind(resID, .uint8, firstExpr), remStmt], .variable(resID, .uint8))
+      }
+      if name == "removeFirst", call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil {
+        let n = try expression(arg.expression, expected: .int)
+        return ([updatePath(.builtin("data.removeFirstN", [curExpr, n], .data))], .builtin("void.unit", [], .void))
+      }
+      return nil
     }
 
     if case .sequence(let element) = type {

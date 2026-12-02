@@ -187,16 +187,19 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
   let function = try session.symbol(at: syntax.name.positionAfterSkippingLeadingTrivia.utf8Offset)
   let isStatic = syntax.modifiers.contains { $0.name.text == "static" }
   let isMutating = syntax.modifiers.contains { $0.name.text == "mutating" }
-  let ownerTypeID = nominals.catalog.owners[function.usr]
+  let rawOwnerTypeID = nominals.catalog.owners[function.usr]
+  let ownerTypeID = rawOwnerTypeID.flatMap { nominals.catalog.types[$0] != nil ? $0 : nil }
+  let externalOwner = ownerTypeID == nil ? externalExtensionOwnerType(syntax) : nil
   if let ownerTypeID, let ownerDecl = nominals.catalog.types[ownerTypeID] {
     for gp in ownerDecl.genericParameters where !generics.contains(gp) {
       generics.append(gp)
     }
     equatableGenerics.formUnion(ownerDecl.equatableGenerics)
   }
+  let effectiveOwnerID = ownerTypeID ?? externalOwner?.id
   let scope = Set(generics)
-  if isMutating && ownerTypeID == nil {
-    throw TranslationError("mutating requires a modeled struct or enum owner")
+  if isMutating && effectiveOwnerID == nil {
+    throw TranslationError("mutating requires a modeled struct, enum, or Foundation.Data owner")
   }
   if isMutating && raw.contracts.contains(where: { $0.kind == "pure" }) {
     throw TranslationError("a mutating method cannot be annotated //@ pure")
@@ -209,6 +212,10 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
     let id = "self#\(function.usr)"
     receiverID = id
     parameters.append(VerificationParameter(id: id, type: selfType))
+  } else if let externalOwner, !isStatic {
+    let id = "self#\(function.usr)"
+    receiverID = id
+    parameters.append(VerificationParameter(id: id, type: externalOwner.type))
   }
   parameters += try syntax.signature.parameterClause.parameters.map { parameter in
     let name = parameter.secondName ?? parameter.firstName
@@ -217,9 +224,6 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
     return VerificationParameter(id: binding.usr, type: try verificationType(binding.type, generics: scope, nominals: nominals))
   }
   let hasThrows = syntax.signature.effectSpecifiers?.throwsClause != nil
-  if isMutating && hasThrows {
-    throw TranslationError("mutating throwing methods are unsupported")
-  }
   let resultType: VerificationType
   let errorType: VerificationType?
   if hasThrows {
@@ -256,15 +260,34 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
   }
   return FunctionSignature(raw: raw, rawProperty: nil, id: function.usr, sourceName: syntax.name.text,
     generics: generics, equatableGenerics: equatableGenerics, parameters: parameters,
-    resultType: resultType, errorType: errorType, ownerTypeID: ownerTypeID, isStatic: isStatic, isMutating: isMutating,
+    resultType: resultType, errorType: errorType, ownerTypeID: effectiveOwnerID, isStatic: isStatic, isMutating: isMutating,
     isComputedProperty: false, receiverID: receiverID, contracts: raw.contracts)
+}
+
+func externalExtensionOwnerType(_ node: some SyntaxProtocol) -> (id: String, type: VerificationType)? {
+  var parent = node.parent
+  while let current = parent {
+    if let ext = current.as(ExtensionDeclSyntax.self) {
+      let spelling = ext.extendedType.trimmedDescription
+      if spelling == "Data" || spelling == "Foundation.Data" {
+        return ("#ext:Foundation.Data", .data)
+      }
+      return nil
+    }
+    if current.is(StructDeclSyntax.self) || current.is(EnumDeclSyntax.self) { return nil }
+    parent = current.parent
+  }
+  return nil
 }
 
 func propertySignature(_ raw: RawComputedProperty, owner: Int, specifications: SpecificationSource,
   session: CompilerSession, nominals: NominalModels) throws -> FunctionSignature {
   let property = try session.symbol(at: raw.name.positionAfterSkippingLeadingTrivia.utf8Offset)
   let isStatic = raw.decl.modifiers.contains { $0.name.text == "static" }
-  let ownerTypeID = nominals.catalog.owners[property.usr]
+  let rawOwnerTypeID = nominals.catalog.owners[property.usr]
+  let ownerTypeID = rawOwnerTypeID.flatMap { nominals.catalog.types[$0] != nil ? $0 : nil }
+  let externalOwner = ownerTypeID == nil ? externalExtensionOwnerType(raw.decl) : nil
+  let effectiveOwnerID = ownerTypeID ?? externalOwner?.id
   let ownerGenerics = ownerTypeID.flatMap { nominals.catalog.types[$0]?.genericParameters } ?? []
   let ownerEquatableGenerics = ownerTypeID.flatMap { nominals.catalog.types[$0]?.equatableGenerics } ?? []
   let scope = Set(ownerGenerics)
@@ -275,6 +298,10 @@ func propertySignature(_ raw: RawComputedProperty, owner: Int, specifications: S
     let id = "self#\(property.usr)"
     receiverID = id
     parameters.append(VerificationParameter(id: id, type: selfType))
+  } else if let externalOwner, !isStatic {
+    let id = "self#\(property.usr)"
+    receiverID = id
+    parameters.append(VerificationParameter(id: id, type: externalOwner.type))
   }
   let collector = FunctionSyntaxCollector()
   collector.walk(try parseSwiftSyntax(specifications.source))
@@ -288,7 +315,7 @@ func propertySignature(_ raw: RawComputedProperty, owner: Int, specifications: S
   let resultType = try verificationType(resultSymbol.type, generics: scope, nominals: nominals)
   return FunctionSignature(raw: nil, rawProperty: raw, id: property.usr, sourceName: raw.name.text,
     generics: ownerGenerics, equatableGenerics: ownerEquatableGenerics, parameters: parameters, resultType: resultType,
-    errorType: nil, ownerTypeID: ownerTypeID, isStatic: isStatic, isMutating: false,
+    errorType: nil, ownerTypeID: effectiveOwnerID, isStatic: isStatic, isMutating: false,
     isComputedProperty: true, receiverID: receiverID, contracts: raw.contracts)
 }
 

@@ -58,10 +58,16 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
   }
   if let member = syntax.as(MemberTypeSyntax.self), member.genericArgumentClause == nil,
     let memberName = member.name.identifier?.name,
-    memberName == "SubSequence" || memberName == "Index",
+    memberName == "SubSequence" || memberName == "Index" || memberName == "Element",
     let base = try? mapType(member.baseType, generics: generics, nominals: nominals) {
-    if memberName == "Index", (base.isSequenceOrSlice) { return .int }
+    if memberName == "Index", (base.isSequenceOrSlice || base == .data) { return .int }
+    if memberName == "Element" {
+      if base == .data { return .uint8 }
+      if case .sequence(let elem) = base { return elem }
+      if case .arraySlice(let elem) = base { return elem }
+    }
     if memberName == "SubSequence" {
+      if base == .data { return .data }
       if case .sequence(let elem) = base { return .arraySlice(elem) }
       if case .arraySlice(let elem) = base { return .arraySlice(elem) }
     }
@@ -86,7 +92,8 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
     qualified = false
   } else if let member = syntax.as(MemberTypeSyntax.self),
     let module = member.baseType.as(IdentifierTypeSyntax.self),
-    module.genericArgumentClause == nil, module.name.identifier?.name == "Swift" {
+    module.genericArgumentClause == nil,
+    (module.name.identifier?.name == "Swift" || module.name.identifier?.name == "Foundation") {
     name = try swiftIdentifier(member.name)
     arguments = member.genericArgumentClause
     qualified = true
@@ -137,6 +144,7 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
   case "Int32": return .fixedInt(.int32)
   case "Int64": return .fixedInt(.int64)
   case "UInt": return .fixedInt(.uint)
+  case "Data": return .data
   case "Bool": return .bool
   case "String": return .text
   case "Void": return .void
@@ -294,7 +302,7 @@ final class NominalModels {
 func supportsEquality(_ type: VerificationType, nominals: NominalModels? = nil,
   equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
   switch type {
-  case .int, .natural, .bool, .uint8, .fixedInt, .text: true
+  case .int, .natural, .bool, .uint8, .fixedInt, .data, .text: true
   case .void, .character: false
   case .sequence(let element), .arraySlice(let element), .optional(let element), .set(let element),
     .range(let element), .closedRange(let element):
@@ -317,7 +325,7 @@ func supportsEquality(_ type: VerificationType, nominals: NominalModels? = nil,
 func supportsHashability(_ type: VerificationType, nominals: NominalModels? = nil,
   equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
   switch type {
-  case .int, .natural, .bool, .uint8, .fixedInt, .text: true
+  case .int, .natural, .bool, .uint8, .fixedInt, .data, .text: true
   case .void, .character: false
   case .parameter(let name): equatableGenerics.contains(name)
   case .sequence(let element), .arraySlice(let element), .optional(let element), .set(let element),

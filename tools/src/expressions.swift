@@ -136,6 +136,12 @@ struct ExpressionTranslator {
           let field = constructors[0].fields.first(where: { $0.id == binding.usr }) {
           return .project(selfExpr, field.id, field.type)
         }
+        if selfParam.type == .data {
+          if name.baseName.text == "count", type == .int { return .builtin("data.count", [selfExpr], .int) }
+          if name.baseName.text == "isEmpty", type == .bool { return .builtin("data.isEmpty", [selfExpr], .bool) }
+          if name.baseName.text == "startIndex", type == .int { return .builtin("data.startIndex", [selfExpr], .int) }
+          if name.baseName.text == "endIndex", type == .int { return .builtin("data.endIndex", [selfExpr], .int) }
+        }
         if let sig = signaturesByID[binding.usr], sig.isComputedProperty, sig.ownerTypeID == selfParam.ownerTypeID {
           guard !inSpecification || pureFunctions.contains(sig.id) else {
             throw TranslationError("Only verified pure properties are callable in specifications")
@@ -194,6 +200,7 @@ struct ExpressionTranslator {
       if let converted = try integerConversionCall(call, type: type) { return converted }
       if let intMethod = try integerMethodCall(call, type: type) { return intMethod }
       if let rangeOp = try rangeMethodCall(call, type: type) { return rangeOp }
+      if let dataOp = try dataCallExpression(call, type: type) { return dataOp }
       if let setOp = try setOrDictionaryCall(call, type: type) { return setOp }
       if let sliced = try arraySliceExpression(call, type: type) { return sliced }
       if let contains = try sequenceContains(call, type: type) { return contains }
@@ -365,6 +372,19 @@ struct ExpressionTranslator {
           if propName == "count" { return .builtin("collection.count", [value], .int) }
           if propName == "isEmpty" { return .builtin("collection.isEmpty", [value], .bool) }
         }
+        if value.type == .data {
+          let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+          if let sig = signaturesByID[binding.usr], sig.isComputedProperty, !sig.isStatic {
+            guard !inSpecification || pureFunctions.contains(sig.id) else {
+              throw TranslationError("Only verified pure properties are callable in specifications")
+            }
+            return .call(sig.id, [value], type)
+          }
+          if propName == "count" { return .builtin("data.count", [value], .int) }
+          if propName == "isEmpty" { return .builtin("data.isEmpty", [value], .bool) }
+          if propName == "startIndex" { return .builtin("data.startIndex", [value], .int) }
+          if propName == "endIndex" { return .builtin("data.endIndex", [value], .int) }
+        }
         if value.type == .text {
           let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
           if propName == "length", inSpecification, specLengthUSRs.contains(binding.usr) {
@@ -393,6 +413,29 @@ struct ExpressionTranslator {
         }
         let key = try expression(argument.expression, expected: keyType)
         return .builtin("dictionary.lookup", [base, key], .optional(valType))
+      }
+      if base.type == .data {
+        if type == .data {
+          if let rangeExpr = argument.expression.as(InfixOperatorExprSyntax.self),
+            let rangeOp = rangeExpr.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
+            rangeOp == "..<" || rangeOp == "..." {
+            let lo = try expression(rangeExpr.leftOperand, expected: .int)
+            let hiRaw = try expression(rangeExpr.rightOperand, expected: .int)
+            let hi: VerificationExpression = rangeOp == "..." ? .binary("+", hiRaw, .integer("1"), .int) : hiRaw
+            return .builtin("data.slice", [base, lo, hi], .data)
+          }
+          if let postfix = argument.expression.as(PostfixOperatorExprSyntax.self), postfix.operator.text == "..." {
+            let lo = try expression(postfix.expression, expected: .int)
+            return .builtin("data.sliceFrom", [base, lo], .data)
+          }
+          if let prefix = argument.expression.as(PrefixOperatorExprSyntax.self), prefix.operator.text == "..<" {
+            let hi = try expression(prefix.expression, expected: .int)
+            return .builtin("data.sliceTo", [base, hi], .data)
+          }
+        }
+        let index = try expression(argument.expression, expected: .int)
+        guard type == .uint8 else { throw TranslationError("Data integer subscript must return UInt8") }
+        return .builtin("data.index", [base, index], .uint8)
       }
       if case .sequence(let element) = base.type, case .arraySlice(let sliceElem) = type, sliceElem == element {
         if let rangeExpr = argument.expression.as(InfixOperatorExprSyntax.self),
@@ -779,6 +822,42 @@ struct ExpressionTranslator {
       return .builtin("closedRange.contains", [receiver, val], .bool)
     }
     return nil
+  }
+
+  private func dataCallExpression(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+    if type == .data {
+      let calleeName = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text
+        ?? (call.calledExpression.as(MemberAccessExprSyntax.self).flatMap { m -> String? in
+          guard let b = m.base, isStaticTypeQualifier(b), b.trimmedDescription == "Foundation" else { return nil }
+          return m.declName.baseName.text
+        })
+      if calleeName == "Data" {
+        if call.arguments.isEmpty { return .builtin("data.empty", [], .data) }
+        if call.arguments.count == 1, let arg = call.arguments.first {
+          if arg.label?.text == "count" {
+            return .builtin("data.zeroFilled", [try expression(arg.expression, expected: .int)], .data)
+          }
+          if arg.label == nil {
+            let inner = try expression(arg.expression)
+            if inner.type == .sequence(.uint8) { return .builtin("data.fromBytes", [inner], .data) }
+            if inner.type == .data { return .builtin("data.fromBytes", [.builtin("data.bytes", [inner], .sequence(.uint8))], .data) }
+          }
+        }
+      }
+    }
+    guard let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base else { return nil }
+    let op = member.declName.baseName.text
+    guard ["prefix", "dropFirst"].contains(op), type == .data else { return nil }
+    let receiver = try memberReceiver(base)
+    guard receiver.type == .data else { return nil }
+    let countExpr: VerificationExpression
+    if op == "dropFirst", call.arguments.isEmpty {
+      countExpr = .integer("1")
+    } else if call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil {
+      countExpr = try expression(arg.expression, expected: .int)
+    } else { return nil }
+    return .builtin("data.\(op)", [receiver, countExpr], .data)
   }
 
   private func sequenceContains(_ call: FunctionCallExprSyntax,
@@ -1193,13 +1272,23 @@ struct ExpressionTranslator {
     case "contains": op = .containsWhere; expectedLabel = "where"
     case "first": op = .firstWhere; expectedLabel = "where"
     case "firstIndex": op = .firstIndexWhere; expectedLabel = "where"
+    case "lastIndex": op = .lastIndexWhere; expectedLabel = "where"
     default: return nil
     }
-    let sequence = try memberReceiver(base)
-    guard case .sequence(let elementType) = sequence.type else { return nil }
+    let receiver = try memberReceiver(base)
+    let isDataReceiver = receiver.type == .data
+    let sequence: VerificationExpression
+    let elementType: VerificationType
+    if case .sequence(let elem) = receiver.type {
+      sequence = receiver
+      elementType = elem
+    } else if isDataReceiver, op == .lastIndexWhere || op == .firstIndexWhere || op == .allSatisfy || op == .containsWhere {
+      sequence = .builtin("data.bytes", [receiver], .sequence(.uint8))
+      elementType = .uint8
+    } else { return nil }
     let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-    guard binding.moduleName == "Swift" else {
-      throw TranslationError("\(opName) is not the Swift standard-library Array operation")
+    guard binding.moduleName == "Swift" || binding.moduleName == "Foundation" else {
+      throw TranslationError("\(opName) is not a modeled standard-library collection operation")
     }
     let closure: ClosureExprSyntax
     if let trailing = call.trailingClosure, call.arguments.isEmpty { closure = trailing }
@@ -1242,7 +1331,7 @@ struct ExpressionTranslator {
     let resultType = try compilerType(ExprSyntax(call))
     let expectedBodyType: VerificationType
     switch op {
-    case .allSatisfy, .containsWhere, .filter, .firstWhere, .firstIndexWhere:
+    case .allSatisfy, .containsWhere, .filter, .firstWhere, .firstIndexWhere, .lastIndexWhere:
       expectedBodyType = .bool
     case .map:
       guard case .sequence(let mappedElem) = resultType else {
@@ -1253,7 +1342,11 @@ struct ExpressionTranslator {
     let bodyExpr = try scope.expression(bodySyntax, expected: expectedBodyType)
     try requireTotalClosureBody(bodyExpr)
     let param = VerificationParameter(id: paramID, type: elementType)
-    return .collectionClosure(op, sequence: sequence, parameter: param, body: bodyExpr, type: resultType)
+    let lowered = VerificationExpression.collectionClosure(op, sequence: sequence, parameter: param, body: bodyExpr, type: resultType)
+    if isDataReceiver && (op == .firstIndexWhere || op == .lastIndexWhere) {
+      return .builtin("data.shiftOptionalIndex", [receiver, lowered], resultType)
+    }
+    return lowered
   }
 
   func removeAllWhereExpression(_ call: FunctionCallExprSyntax, sequence: VerificationExpression,
@@ -1599,6 +1692,10 @@ struct ExpressionTranslator {
       lhs = try wrapInOptionalIfNeeded(lhs, to: verificationType(parameters[0].type.trimmedDescription, generics: generics, nominals: nominals))
       rhs = try wrapInOptionalIfNeeded(rhs, to: verificationType(parameters[1].type.trimmedDescription, generics: generics, nominals: nominals))
     }
+    if lhs.type == .data, rhs.type == .data, type == .bool {
+      let equal = VerificationExpression.builtin("data.equal", [lhs, rhs], .bool)
+      return spelling == "==" ? equal : .unary("!", equal, .bool)
+    }
     if lhs.type == .text, rhs.type == .text, type == .bool {
       try requireSwiftOperator(op)
       try TextProfile(validating: textProfile).require("text.equal")
@@ -1641,6 +1738,20 @@ struct ExpressionTranslator {
         try requireSwiftOperator(op)
         return .builtin("array.concat", [lhs, rhs], type)
       }
+    }
+    if spelling == "+", type == .data {
+      let lhs = try expression(syntax.leftOperand)
+      let rhs = try expression(syntax.rightOperand)
+      if lhs.type == .data && rhs.type == .data {
+        return .builtin("data.concat", [lhs, rhs], .data)
+      }
+      if lhs.type == .data && rhs.type == .sequence(.uint8) {
+        return .builtin("data.concatSeq", [lhs, rhs], .data)
+      }
+      if lhs.type == .sequence(.uint8) && rhs.type == .data {
+        return .builtin("data.concat", [.builtin("data.fromBytes", [lhs], .data), rhs], .data)
+      }
+      throw TranslationError("Unsupported Data concatenation operand types")
     }
     if spelling == "+", type == .text {
       let lhs = try expression(syntax.leftOperand, expected: .text)

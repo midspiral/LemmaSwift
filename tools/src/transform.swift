@@ -400,6 +400,45 @@ struct DafnyLowering {
           write("assert \(swiftIntMinimum) <= (\(arguments[0]) as int) + (\(arguments[1]) as int) <= \(swiftIntMaximum);")
         }
       }
+      if operation == "data.zeroFilled", arguments.count == 1 {
+        write("assert \(arguments[0]) >= 0;")
+        if context.checked { write("assert \(arguments[0]) <= \(swiftIntMaximum);") }
+      }
+      if operation == "data.index", arguments.count == 2 {
+        write("assert (\(arguments[0])).startIndex <= \(arguments[1]) < (\(arguments[0])).startIndex + |(\(arguments[0])).bytes|;")
+      }
+      if operation == "data.slice", arguments.count == 3 {
+        write("assert (\(arguments[0])).startIndex <= \(arguments[1]) && \(arguments[1]) <= \(arguments[2]) && \(arguments[2]) <= (\(arguments[0])).startIndex + |(\(arguments[0])).bytes|;")
+      }
+      if operation == "data.sliceTo", arguments.count == 2 {
+        write("assert (\(arguments[0])).startIndex <= \(arguments[1]) && \(arguments[1]) <= (\(arguments[0])).startIndex + |(\(arguments[0])).bytes|;")
+      }
+      if operation == "data.sliceFrom", arguments.count == 2 {
+        write("assert (\(arguments[0])).startIndex <= \(arguments[1]) && \(arguments[1]) <= (\(arguments[0])).startIndex + |(\(arguments[0])).bytes|;")
+      }
+      if operation == "data.concat", context.checked, arguments.count == 2 {
+        write("assert |(\(arguments[0])).bytes| + |(\(arguments[1])).bytes| <= \(swiftIntMaximum);")
+      }
+      if operation == "data.concatSeq", context.checked, arguments.count == 2 {
+        write("assert |(\(arguments[0])).bytes| + |\(arguments[1])| <= \(swiftIntMaximum);")
+      }
+      if operation == "data.appendByte", context.checked, arguments.count == 2 {
+        write("assert |(\(arguments[0])).bytes| < \(swiftIntMaximum);")
+        write("assert (\(arguments[0])).startIndex + |(\(arguments[0])).bytes| + 1 <= \(swiftIntMaximum);")
+      }
+      if operation == "data.appendData", context.checked, arguments.count == 2 {
+        write("assert |(\(arguments[0])).bytes| + |(\(arguments[1])).bytes| <= \(swiftIntMaximum);")
+        write("assert (\(arguments[0])).startIndex + |(\(arguments[0])).bytes| + |(\(arguments[1])).bytes| <= \(swiftIntMaximum);")
+      }
+      if operation == "data.removeFirst" || operation == "data.firstByte", arguments.count == 1 {
+        write("assert |(\(arguments[0])).bytes| > 0;")
+      }
+      if operation == "data.removeFirstN", arguments.count == 2 {
+        write("assert 0 <= \(arguments[1]) <= |(\(arguments[0])).bytes|;")
+      }
+      if operation == "data.prefix" || operation == "data.dropFirst", arguments.count == 2 {
+        write("assert \(arguments[1]) >= 0;")
+      }
       if operation == "text.concat", arguments.count == 2 {
         write("assert |\(arguments[0])| + |\(arguments[1])| <= \(swiftIntMaximum);")
       }

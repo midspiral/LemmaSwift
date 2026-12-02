@@ -49,6 +49,7 @@ struct DafnyContext {
     case .void: "()"
     case .uint8: "SwiftUInt8"
     case .fixedInt(let kind): kind.dafnyTypeName
+    case .data: "SwiftData"
     case .text: "SwiftText"
     case .character: "SwiftCharacter"
     case .optional(let value): "Option<\(self.type(value))>"
@@ -71,6 +72,7 @@ struct DafnyContext {
     case .int, .natural: return "(\(swiftIntMinimum) <= \(value) <= \(swiftIntMaximum))"
     case .uint8: return "(0 <= \(value) <= 255)"
     case .fixedInt(let kind): return "(\(kind.minLiteral) <= \(value) <= \(kind.maxLiteral))"
+    case .data: return "(|\(value).bytes| <= \(swiftIntMaximum) && 0 <= \(value).startIndex && \(value).startIndex + |\(value).bytes| <= \(swiftIntMaximum))"
     case .bool, .void, .parameter, .text, .character, .optional, .result, .nominal, .tuple, .range, .closedRange: return nil
     case .set, .dictionary: return "(|\(value)| <= \(swiftIntMaximum))"
     case .sequence(let element), .arraySlice(let element):
@@ -229,7 +231,8 @@ private let dafnyKeywords: Set<String> = [
   "SwiftInt", "SwiftArray", "InInt64", "AsInt64", "JSTruncDiv", "JSRem", "AddInt64",
   "SubtractInt64", "MultiplyInt64", "DivideInt64", "RemainderInt64", "NegateInt64",
   "SwiftSet", "SwiftMap", "SwiftUInt8", "SwiftUInt16", "SwiftUInt32", "SwiftUInt64",
-  "SwiftInt32", "SwiftInt64", "SwiftUInt", "SwiftRange", "SwiftClosedRange", "MakeRange", "MakeClosedRange",
+  "SwiftInt32", "SwiftInt64", "SwiftUInt", "SwiftData", "MakeSwiftData", "SwiftRange", "SwiftClosedRange", "MakeRange", "MakeClosedRange",
+  "SeqLastIndexFrom", "SeqLastIndex",
   "Option", "Some", "None", "SwiftResult", "Ok", "Err", "MapAddUnique",
   "AsUInt8", "AsSwiftUInt16", "AsSwiftUInt32", "AsSwiftUInt64", "AsSwiftInt32", "AsSwiftInt64", "AsSwiftUInt",
   "Pow2", "BitAndNat", "BitOrBounded", "BitXorBounded", "BitShrNat",
@@ -441,6 +444,11 @@ extension DafnyContext {
         scope.substitutions[parameter.id] = paramName
         let bodyExpr = try scope.expression(body, execution: false)
         return "SeqFirstIndex(\(seqExpr), (\(paramName): \(scope.type(parameter.type))) => \(bodyExpr))"
+      case .lastIndexWhere:
+        let paramName = scope.fresh("x")
+        scope.substitutions[parameter.id] = paramName
+        let bodyExpr = try scope.expression(body, execution: false)
+        return "SeqLastIndex(\(seqExpr), (\(paramName): \(scope.type(parameter.type))) => \(bodyExpr))"
       }
     case .dictionaryMerge(let lhs, let rhs, let leftParam, let rightParam, let body, _):
       var scope = self
@@ -537,6 +545,34 @@ extension DafnyContext {
     case "range.contains" where a.count == 2: return "((\(a[0])).lowerBound <= \(a[1]) && \(a[1]) < (\(a[0])).upperBound)"
     case "closedRange.contains" where a.count == 2: return "((\(a[0])).lowerBound <= \(a[1]) && \(a[1]) <= (\(a[0])).upperBound)"
     case "range.isEmpty" where a.count == 1: return "((\(a[0])).lowerBound == (\(a[0])).upperBound)"
+    case "data.empty" where a.isEmpty: return "MakeSwiftData([], 0)"
+    case "data.zeroFilled" where a.count == 1: return "MakeSwiftData(seq(\(a[0]), _ => 0), 0)"
+    case "data.fromBytes" where a.count == 1: return "MakeSwiftData(\(a[0]), 0)"
+    case "data.bytes" where a.count == 1: return "(\(a[0])).bytes"
+    case "data.count" where a.count == 1:
+      return execution && checked ? "AsInt64(|(\(a[0])).bytes|)" : "|(\(a[0])).bytes|"
+    case "data.isEmpty" where a.count == 1: return "(|(\(a[0])).bytes| == 0)"
+    case "data.startIndex" where a.count == 1: return "(\(a[0])).startIndex"
+    case "data.endIndex" where a.count == 1: return "((\(a[0])).startIndex + |(\(a[0])).bytes|)"
+    case "data.index" where a.count == 2: return "(\(a[0])).bytes[(\(a[1])) - (\(a[0])).startIndex]"
+    case "data.slice" where a.count == 3:
+      return "MakeSwiftData((\(a[0])).bytes[(\(a[1])) - (\(a[0])).startIndex .. (\(a[2])) - (\(a[0])).startIndex], \(a[1]))"
+    case "data.sliceTo" where a.count == 2:
+      return "MakeSwiftData((\(a[0])).bytes[.. (\(a[1])) - (\(a[0])).startIndex], (\(a[0])).startIndex)"
+    case "data.sliceFrom" where a.count == 2:
+      return "MakeSwiftData((\(a[0])).bytes[(\(a[1])) - (\(a[0])).startIndex ..], \(a[1]))"
+    case "data.concat" where a.count == 2: return "MakeSwiftData((\(a[0])).bytes + (\(a[1])).bytes, 0)"
+    case "data.concatSeq" where a.count == 2: return "MakeSwiftData((\(a[0])).bytes + (\(a[1])), 0)"
+    case "data.appendByte" where a.count == 2: return "MakeSwiftData((\(a[0])).bytes + [\(a[1])], (\(a[0])).startIndex)"
+    case "data.appendData" where a.count == 2: return "MakeSwiftData((\(a[0])).bytes + (\(a[1])).bytes, (\(a[0])).startIndex)"
+    case "data.removeFirst" where a.count == 1: return "MakeSwiftData((\(a[0])).bytes[1..], (\(a[0])).startIndex)"
+    case "data.removeFirstN" where a.count == 2: return "MakeSwiftData((\(a[0])).bytes[\(a[1])..], (\(a[0])).startIndex)"
+    case "data.firstByte" where a.count == 1: return "(\(a[0])).bytes[0]"
+    case "data.prefix" where a.count == 2: return "MakeSwiftData(PrefixSeq((\(a[0])).bytes, \(a[1])), (\(a[0])).startIndex)"
+    case "data.dropFirst" where a.count == 2: return "MakeSwiftData(DropFirst((\(a[0])).bytes, \(a[1])), (\(a[0])).startIndex + MinInt(\(a[1]), |(\(a[0])).bytes|))"
+    case "data.equal" where a.count == 2: return "((\(a[0])).bytes == (\(a[1])).bytes)"
+    case "data.shiftOptionalIndex" where a.count == 2:
+      return "(if (\(a[1])).Some? then Some((\(a[0])).startIndex + (\(a[1])).value) else None)"
     case "set.literal": return "{\(a.joined(separator: ", "))}"
     case "set.fromSeq" where a.count == 1: return "(set x | x in \(a[0]))"
     case "set.contains" where a.count == 2: return "(\(a[1]) in \(a[0]))"
@@ -1069,6 +1105,32 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
       SeqFirstIndexFrom(s, p, 0)
     }
 
+    function SeqLastIndexFrom<T>(s: seq<T>, p: T -> bool, i: int): Option<int>
+      requires 0 <= i <= |s|
+      ensures SeqLastIndexFrom(s, p, i).Some? ==>
+        0 <= SeqLastIndexFrom(s, p, i).value < i
+        && p(s[SeqLastIndexFrom(s, p, i).value])
+        && (forall j {:nowarn} :: SeqLastIndexFrom(s, p, i).value < j < i ==> !p(s[j]))
+      ensures SeqLastIndexFrom(s, p, i).None? ==>
+        forall j {:nowarn} :: 0 <= j < i ==> !p(s[j])
+      decreases i
+    {
+      if i == 0 then None
+      else if p(s[i - 1]) then Some(i - 1)
+      else SeqLastIndexFrom(s, p, i - 1)
+    }
+
+    function SeqLastIndex<T>(s: seq<T>, p: T -> bool): Option<int>
+      ensures SeqLastIndex(s, p).Some? ==>
+        0 <= SeqLastIndex(s, p).value < |s|
+        && p(s[SeqLastIndex(s, p).value])
+        && (forall j {:nowarn} :: SeqLastIndex(s, p).value < j < |s| ==> !p(s[j]))
+      ensures SeqLastIndex(s, p).None? ==>
+        forall i {:nowarn} :: 0 <= i < |s| ==> !p(s[i])
+    {
+      SeqLastIndexFrom(s, p, |s|)
+    }
+
     """
   result += "datatype Option<+T> = None | Some(value: T)\n"
   result += "datatype SwiftResult<+T, +E> = Ok(value: T) | Err(error: E)\n"
@@ -1078,6 +1140,7 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
     + "  requires key !in values\n{ values[key := value] }\n\n"
   result += try dafnyTextSupport(profile: options.textProfile, literals: options.textLiterals)
   result += "type SwiftUInt8 = value: int | 0 <= value <= 255 witness 0\n"
+  result += "datatype SwiftData = MakeSwiftData(bytes: seq<SwiftUInt8>, startIndex: int)\n"
   result += "function AsUInt8(value: int): SwiftUInt8 requires 0 <= value <= 255 { value }\n"
   for (name, operation) in [("Add", "+"), ("Subtract", "-"), ("Multiply", "*")] {
     result += "function \(name)UInt8(a: int, b: int): SwiftUInt8\n"
