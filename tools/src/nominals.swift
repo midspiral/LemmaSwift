@@ -123,6 +123,7 @@ final class NominalCatalog {
   private(set) var members: [String: NominalMember] = [:]
   private(set) var owners: [String: String] = [:]
   private(set) var unsupportedOwners: [String: String] = [:]
+  private var nonGenericUnsupportedOwners: Set<String> = []
   var extensions: [String: [(ExtensionDeclSyntax, CompilerSession)]] = [:]
   var equalityBoundaryReason: String?
   var shapeBoundaryReason: String?
@@ -153,7 +154,8 @@ final class NominalCatalog {
           unsupportedOwners[target] = "conditional extensions with members are unsupported"
         }
         for member in ext.memberBlock.members {
-          try collect(member.decl, session: session, parent: target, genericParent: types[target]?.generic ?? true)
+          try collect(member.decl, session: session, parent: target,
+            genericParent: types[target]?.generic ?? !nonGenericUnsupportedOwners.contains(target))
         }
       }
     }
@@ -243,6 +245,7 @@ final class NominalCatalog {
     generic: Bool, session: CompilerSession) throws {
     let symbol = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
     unsupportedOwners[symbol.usr] = "class-, actor-, and protocol-owned verification requires a separate model"
+    if !generic { nonGenericUnsupportedOwners.insert(symbol.usr) }
     for member in members { try collect(member.decl, session: session, parent: symbol.usr, genericParent: generic) }
   }
 

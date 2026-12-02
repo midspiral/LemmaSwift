@@ -18,7 +18,7 @@ private func validateDeclaration(_ function: FunctionDeclSyntax, selected: Bool,
     throw TranslationError("function attributes and non-access modifiers are unsupported")
   }
   let isStatic = function.modifiers.contains { $0.name.text == "static" }
-  try validateFunctionOwner(function, allowStaticClass: isStatic)
+  try validateFunctionOwner(function, allowStaticClass: isStatic || isStatelessClassMethod(function))
   let fnGenericNames = Set((function.genericParameterClause?.parameters ?? []).compactMap { try? swiftIdentifier($0.name) })
   guard (isExtern || function.body != nil),
     whereClauseSupportsOnlyEquatable(function.genericWhereClause, generics: fnGenericNames) else {
@@ -174,6 +174,43 @@ func extractModule(source: String, file: String = "<input>") throws -> RawModule
   return RawModule(source: source, functions: functions, computedProperties: computedProperties, initializers: initializers)
 }
 
+private func isStatelessClassMethod(_ function: FunctionDeclSyntax) -> Bool {
+  var parent = function.parent
+  var enclosingClass: ClassDeclSyntax? = nil
+  while let current = parent {
+    if let cls = current.as(ClassDeclSyntax.self) {
+      enclosingClass = cls
+      break
+    }
+    if current.is(StructDeclSyntax.self) || current.is(EnumDeclSyntax.self)
+      || current.is(ActorDeclSyntax.self) || current.is(ProtocolDeclSyntax.self)
+      || current.is(ExtensionDeclSyntax.self) {
+      return false
+    }
+    parent = current.parent
+  }
+  guard let cls = enclosingClass, cls.genericParameterClause == nil else { return false }
+  for member in cls.memberBlock.members {
+    if let prop = member.decl.as(VariableDeclSyntax.self),
+      !prop.modifiers.contains(where: { $0.name.text == "static" || $0.name.text == "class" }),
+      prop.bindings.contains(where: { $0.accessorBlock == nil }) {
+      return false
+    }
+  }
+  let selfChecker = SelfReferenceChecker()
+  if let body = function.body { selfChecker.walk(body) }
+  return !selfChecker.referencesSelf
+}
+
+private final class SelfReferenceChecker: SyntaxVisitor {
+  var referencesSelf = false
+  init() { super.init(viewMode: .sourceAccurate) }
+  override func visit(_ node: DeclReferenceExprSyntax) -> SyntaxVisitorContinueKind {
+    if node.baseName.text == "self" { referencesSelf = true; return .skipChildren }
+    return .visitChildren
+  }
+}
+
 private func isInsideProtocol(_ node: some SyntaxProtocol) -> Bool {
   var parent = node.parent
   while let current = parent {
@@ -186,9 +223,13 @@ private func isInsideProtocol(_ node: some SyntaxProtocol) -> Bool {
 private func validateFunctionOwner(_ node: some SyntaxProtocol, allowStaticClass: Bool = false) throws {
   var parent = node.parent
   var sawClass = false
+  var sawValueOwner = false
   while let node = parent {
+    if node.is(StructDeclSyntax.self) || node.is(EnumDeclSyntax.self) {
+      sawValueOwner = true
+    }
     if node.is(ClassDeclSyntax.self) {
-      if !allowStaticClass || sawClass {
+      if (!allowStaticClass && !sawValueOwner) || sawClass {
         throw TranslationError("Selected callable has an unsupported owner or conditional declaration")
       }
       sawClass = true

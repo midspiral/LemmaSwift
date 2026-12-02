@@ -499,8 +499,32 @@ extension ExpressionTranslator {
 
   private func switchStatement(_ syntax: SwitchExprSyntax, resultType: VerificationType,
     implicitReturn: Bool) throws -> VerificationStatement {
+    let rawArms = syntax.cases.compactMap { $0.as(SwitchCaseSyntax.self) }
+    func lowerArm(_ branch: inout ExpressionTranslator, index: Int) throws -> [VerificationStatement] {
+      let arm = rawArms[index]
+      let items = Array(arm.statements)
+      if let last = items.last, last.item.is(FallThroughStmtSyntax.self) {
+        guard index + 1 < rawArms.count else {
+          throw TranslationError("'fallthrough' cannot transfer control out of a switch statement")
+        }
+        let nextArm = rawArms[index + 1]
+        if let nextLabel = nextArm.label.as(SwitchCaseLabelSyntax.self) {
+          let bindingVisitor = SwitchCaseBindingDetector()
+          bindingVisitor.walk(nextLabel)
+          guard !bindingVisitor.hasBinding else {
+            throw TranslationError("'fallthrough' into a case with associated-value bindings is unsupported")
+          }
+        }
+        let prefix = try branch.statements(items.dropLast(), resultType: resultType, implicitReturn: false)
+        let next = try lowerArm(&branch, index: index + 1)
+        return prefix + next
+      }
+      return try branch.statements(arm.statements, resultType: resultType, implicitReturn: implicitReturn)
+    }
+    var armIdx = 0
     let match = try switchMatch(syntax) { branch, arm in
-      try branch.statements(arm.statements, resultType: resultType, implicitReturn: implicitReturn)
+      while armIdx < rawArms.count && rawArms[armIdx].id != arm.id { armIdx += 1 }
+      return try lowerArm(&branch, index: armIdx)
     }
     if case .optional = match.input.type,
       let present = match.cases.first(where: { $0.constructorID == "optional.some" }),
@@ -1279,4 +1303,13 @@ private final class DoBodyErrorFinder: SyntaxVisitor {
     return .visitChildren
   }
   override func visit(_ node: DoStmtSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
+}
+
+private final class SwitchCaseBindingDetector: SyntaxVisitor {
+  var hasBinding = false
+  init() { super.init(viewMode: .sourceAccurate) }
+  override func visit(_ node: ValueBindingPatternSyntax) -> SyntaxVisitorContinueKind {
+    hasBinding = true
+    return .skipChildren
+  }
 }

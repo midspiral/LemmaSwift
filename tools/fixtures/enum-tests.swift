@@ -134,10 +134,10 @@ import Foundation
           while true { switch e { case .a: break; case .b: return 1 }; return 0 }
         }
         """),
-      ("fallthrough", "Unsupported statement", """
+      ("conditional fallthrough", "Unsupported statement", """
         enum E { case a, b }
         //@ verify
-        func f(_ e: E) -> Int { switch e { case .a: fallthrough; case .b: return 0 } }
+        func f(_ e: E, _ flag: Bool) -> Int { switch e { case .a: if flag { fallthrough } else { return 1 }; case .b: return 0 } }
         """),
       ("integer switch", "Only switches over modeled enums", """
         //@ verify
