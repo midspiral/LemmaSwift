@@ -63,6 +63,7 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
     if memberName == "Index", (base.isSequenceOrSlice || base == .data) { return .int }
     if memberName == "Element" {
       if base == .data { return .uint8 }
+      if base == .text { return .character }
       if case .sequence(let elem) = base { return elem }
       if case .arraySlice(let elem) = base { return elem }
     }
@@ -147,6 +148,7 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
   case "Data": return .data
   case "Bool": return .bool
   case "String": return .text
+  case "Character": return .character
   case "Void": return .void
   default:
     throw TranslationError("No verification model for type '\(name)'")
@@ -302,8 +304,8 @@ final class NominalModels {
 func supportsEquality(_ type: VerificationType, nominals: NominalModels? = nil,
   equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
   switch type {
-  case .int, .natural, .bool, .uint8, .fixedInt, .data, .text: true
-  case .void, .character: false
+  case .int, .natural, .bool, .uint8, .fixedInt, .data, .text, .character: true
+  case .void: false
   case .sequence(let element), .arraySlice(let element), .optional(let element), .set(let element),
     .range(let element), .closedRange(let element):
     supportsEquality(element, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
@@ -325,8 +327,8 @@ func supportsEquality(_ type: VerificationType, nominals: NominalModels? = nil,
 func supportsHashability(_ type: VerificationType, nominals: NominalModels? = nil,
   equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
   switch type {
-  case .int, .natural, .bool, .uint8, .fixedInt, .data, .text: true
-  case .void, .character: false
+  case .int, .natural, .bool, .uint8, .fixedInt, .data, .text, .character: true
+  case .void: false
   case .parameter(let name): equatableGenerics.contains(name)
   case .sequence(let element), .arraySlice(let element), .optional(let element), .set(let element),
     .range(let element), .closedRange(let element):

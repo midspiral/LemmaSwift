@@ -6,7 +6,7 @@ private func validateDeclaration(_ function: FunctionDeclSyntax, selected: Bool,
   guard case .identifier = function.name.tokenKind else {
     throw TranslationError("custom operator functions are unsupported")
   }
-  let access = ["private", "fileprivate", "internal", "public", "package", "static", "mutating"]
+  let access = ["private", "fileprivate", "internal", "public", "package", "static", "mutating", "nonisolated"]
   let allowedAttrs: Set<String> = ["discardableResult", "inlinable", "usableFromInline", "available", "Sendable", "MainActor"]
   let attrsOK = function.attributes.allSatisfy { element in
     guard let attr = element.as(AttributeSyntax.self) else { return false }
@@ -17,7 +17,8 @@ private func validateDeclaration(_ function: FunctionDeclSyntax, selected: Bool,
   else {
     throw TranslationError("function attributes and non-access modifiers are unsupported")
   }
-  try validateFunctionOwner(function)
+  let isStatic = function.modifiers.contains { $0.name.text == "static" }
+  try validateFunctionOwner(function, allowStaticClass: isStatic)
   let fnGenericNames = Set((function.genericParameterClause?.parameters ?? []).compactMap { try? swiftIdentifier($0.name) })
   guard (isExtern || function.body != nil),
     whereClauseSupportsOnlyEquatable(function.genericWhereClause, generics: fnGenericNames) else {
@@ -43,12 +44,14 @@ private func validateDeclaration(_ function: FunctionDeclSyntax, selected: Bool,
       throw TranslationError("only unconstrained or Equatable/Hashable generic parameters are supported")
     }
   }
-  for parameter in function.signature.parameterClause.parameters {
-    guard parameter.attributes.isEmpty, parameter.modifiers.isEmpty,
-      parameter.ellipsis == nil, parameter.defaultValue == nil,
-      !parameter.type.is(AttributedTypeSyntax.self)
-    else {
-      throw TranslationError("parameter attributes, ownership, inout, variadics, and defaults are unsupported")
+  if !isExtern {
+    for parameter in function.signature.parameterClause.parameters {
+      guard parameter.attributes.isEmpty, parameter.modifiers.isEmpty,
+        parameter.ellipsis == nil, parameter.defaultValue == nil,
+        !parameter.type.is(AttributedTypeSyntax.self)
+      else {
+        throw TranslationError("parameter attributes, ownership, inout, variadics, and defaults are unsupported")
+      }
     }
   }
 }
@@ -180,10 +183,19 @@ private func isInsideProtocol(_ node: some SyntaxProtocol) -> Bool {
   return false
 }
 
-private func validateFunctionOwner(_ node: some SyntaxProtocol) throws {
+private func validateFunctionOwner(_ node: some SyntaxProtocol, allowStaticClass: Bool = false) throws {
   var parent = node.parent
+  var sawClass = false
   while let node = parent {
-    if node.is(ClassDeclSyntax.self) || node.is(ActorDeclSyntax.self) || node.is(ProtocolDeclSyntax.self)
+    if node.is(ClassDeclSyntax.self) {
+      if !allowStaticClass || sawClass {
+        throw TranslationError("Selected callable has an unsupported owner or conditional declaration")
+      }
+      sawClass = true
+      parent = node.parent
+      continue
+    }
+    if node.is(ActorDeclSyntax.self) || node.is(ProtocolDeclSyntax.self)
       || node.is(FunctionDeclSyntax.self) || node.is(IfConfigDeclSyntax.self) {
       throw TranslationError("Selected callable has an unsupported owner or conditional declaration")
     }
@@ -201,6 +213,7 @@ func sourceOwner(_ node: some SyntaxProtocol) -> String? {
   while let node = parent {
     if let type = node.as(StructDeclSyntax.self) { parts.insert(type.name.text, at: 0) }
     if let type = node.as(EnumDeclSyntax.self) { parts.insert(type.name.text, at: 0) }
+    if let type = node.as(ClassDeclSyntax.self) { parts.insert(type.name.text, at: 0) }
     if let extended = node.as(ExtensionDeclSyntax.self) {
       parts.insert(extended.extendedType.trimmedDescription, at: 0)
     }

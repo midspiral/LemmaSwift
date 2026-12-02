@@ -70,6 +70,7 @@ verified verified-init
 verified fixed-ints-ranges-constants
 verified bitwise-shifts
 verified foundation-data
+verified brownfield-idioms
 
 rejected bad-postcondition postcondition
 rejected overflow assertion
@@ -105,6 +106,8 @@ rejected fixed-int-overflow assertion
 rejected range-inverted-failure assertion
 rejected bitwise-shift-oob assertion
 rejected data-slice-index-bug assertion
+rejected random-empty-range-failure assertion
+rejected extern-precondition-failure precondition
 
 # These are translatable Swift programs, not frontend refusals. `gen` emits
 # them; only `check` invokes Dafny and rejects the datatype/proof obligations.

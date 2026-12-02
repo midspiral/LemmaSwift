@@ -47,6 +47,7 @@ enum TextProfile: String, CaseIterable {
       supported = [
         "text.count", "text.isEmpty", "text.concat", "text.equal",
         "text.sequenceContains", "text.hasPrefix", "text.hasSuffix",
+        "text.chars", "text.appendChar",
         "text.describeInt", "text.describeBool",
       ]
     case .opaque:
@@ -95,7 +96,7 @@ func dafnyTextOperation(_ operation: String, _ arguments: [String], profile: Str
   guard operation.hasPrefix("text.") else { return nil }
   let model = try TextProfile(validating: profile)
   try model.require(operation)
-  let binary: Set<String> = ["text.concat", "text.equal", "text.sequenceContains", "text.hasPrefix", "text.hasSuffix"]
+  let binary: Set<String> = ["text.concat", "text.equal", "text.sequenceContains", "text.hasPrefix", "text.hasSuffix", "text.appendChar"]
   guard arguments.count == (binary.contains(operation) ? 2 : 1), let value = arguments.first else {
     throw TranslationError("invalid text operation arity: \(operation)")
   }
@@ -105,6 +106,8 @@ func dafnyTextOperation(_ operation: String, _ arguments: [String], profile: Str
   case "text.isEmpty":
     return model == .opaque ? "(\(value) == OpaqueText(\"\"))" : "(|\(value)| == 0)"
   case "text.concat": return "ConcatString(\(value), \(other))"
+  case "text.appendChar": return "ConcatString(\(value), [\(other)])"
+  case "text.chars": return "StringChars(\(value))"
   case "text.equal": return "(\(value) == \(other))"
   case "text.sequenceContains": return "TextSequenceContains(\(value), \(other))"
   case "text.hasPrefix": return "(|\(other)| <= |\(value)| && \(value)[..|\(other)|] == \(other))"
@@ -127,6 +130,15 @@ func dafnyTextSupport(profile: String, literals: [String] = []) throws -> String
       { forall i :: 0 <= i < |s| ==> s[i] as int < 128 && s[i] as int != 13 }
 
       type SwiftText = s: string | IsASCIIWithoutCR(s) && |s| <= 9223372036854775807 witness ""
+
+      type SwiftCharacter = c: char | c as int < 128 && c as int != 13 witness 'a'
+
+      function StringChars(s: SwiftText): seq<SwiftCharacter>
+        ensures |StringChars(s)| == |s|
+        ensures forall i :: 0 <= i < |s| ==> StringChars(s)[i] == s[i]
+      {
+        seq(|s|, i requires 0 <= i < |s| => s[i] as SwiftCharacter)
+      }
 
       function ConcatString(left: SwiftText, right: SwiftText): SwiftText
         requires |left| + |right| <= 9223372036854775807

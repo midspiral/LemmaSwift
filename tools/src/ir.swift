@@ -290,6 +290,8 @@ indirect enum VerificationStatement {
   case dictionaryRemove(String, VerificationExpression)
   case thrown(VerificationExpression)
   case doCatch(body: [VerificationStatement], errorParam: VerificationParameter, catchBody: [VerificationStatement])
+  case labeledBlock(label: String, body: [VerificationStatement])
+  case breakLabel(String)
   case discard(VerificationExpression)
 }
 

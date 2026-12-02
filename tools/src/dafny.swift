@@ -120,6 +120,8 @@ struct DafnyContext {
         bind(id); bind(body)
       case .doCatch(let body, let errorParam, let catchBody):
         bind(body); bind(errorParam.id); bind(catchBody)
+      case .labeledBlock(_, let body):
+        bind(body)
       default: break
       }
     }
@@ -243,7 +245,7 @@ private let dafnyKeywords: Set<String> = [
   "BitAndInt", "BitOrInt", "BitXorInt", "BitShlInt", "BitShrInt",
   "AddUInt8", "SubtractUInt8", "MultiplyUInt8", "DivideUInt8", "RemainderUInt8", "IsASCII", "IsASCIIWithoutCR",
   "UTF8ScalarLength", "UTF8Length", "UTF8LengthAdditive", "NFC", "IsNFC", "NFCConcatCongruence",
-  "ConcatString", "SwiftText", "SwiftCharacter", "IsDecimalText", "DigitChar", "NatToString",
+  "ConcatString", "StringChars", "SwiftText", "SwiftCharacter", "IsDecimalText", "DigitChar", "NatToString",
   "IntToString", "BoolToString", "Flatten", "FlattenLengthBound", "IsCluster", "Clusters",
   "GraphemeCount", "HasPrefix", "HasSuffix", "ClustersOfPrefix", "ClustersOfSuffix", "MinInt",
   "PrefixClusters", "DropFirstClusters", "DropLastClusters", "FirstCluster", "LastCluster",
@@ -538,6 +540,8 @@ extension DafnyContext {
         return "\(bounds.asHelper)((\(a[0]) as int) + (\(a[1]) as int))"
       }
       return execution && checked ? "AsInt64((\(a[0]) as int) + (\(a[1]) as int))" : "((\(a[0]) as int) + (\(a[1]) as int))"
+    case "int.isMultiple" where a.count == 2:
+      return "(if \(a[1]) == 0 then \(a[0]) == 0 else JSRem(\(a[0]), \(a[1])) == 0)"
     case "range.make" where a.count == 2: return "MakeRange(\(a[0]), \(a[1]))"
     case "closedRange.make" where a.count == 2: return "MakeClosedRange(\(a[0]), \(a[1]))"
     case "range.lowerBound" where a.count == 1: return "(\(a[0])).lowerBound"
@@ -984,7 +988,7 @@ func derivedLogicalBody(_ body: [VerificationStatement], context: DafnyContext,
       return "(var \(value) := \(inputStr); if \(value).Some? then \(present) else \(absent))"
     }
   case .asserted, .runtimeAssert, .assumed, .ghostBind, .ghostAssign: break
-  case .loop, .forRange, .forSequence, .broken, .continued: return nil
+  case .loop, .forRange, .forSequence, .broken, .continued, .labeledBlock, .breakLabel: return nil
   }
   return try derivedLogicalBody(rest, context: scope, wrappingOk: wrappingOk, voidDefaultOk: voidDefaultOk)
 }

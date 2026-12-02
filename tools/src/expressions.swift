@@ -32,6 +32,7 @@ struct ExpressionTranslator {
   var inTryContext = false
   var inTryOptional = false
   var visitedConstants: Set<String> = []
+  var iifeTarget: (varID: String, label: String)? = nil
 
   func tupleSlotIndex(of memberName: String, on base: ExprSyntax, count: Int) throws -> Int? {
     if let index = Int(memberName), index >= 0, index < count { return index }
@@ -198,6 +199,7 @@ struct ExpressionTranslator {
     if let call = syntax.as(FunctionCallExprSyntax.self) {
       if let optional = try optionalInitializer(call, type: type) { return optional }
       if let converted = try integerConversionCall(call, type: type) { return converted }
+      if let randomVal = try integerRandomCall(call, type: type) { return randomVal }
       if let intMethod = try integerMethodCall(call, type: type) { return intMethod }
       if let rangeOp = try rangeMethodCall(call, type: type) { return rangeOp }
       if let dataOp = try dataCallExpression(call, type: type) { return dataOp }
@@ -255,11 +257,17 @@ struct ExpressionTranslator {
       }
       // SourceKit's specialized callee type includes implicit optional argument
       // conversions that are not represented by SwiftSyntax expression nodes.
-      let signature = try compilerFunctionType(callee)
-      guard signature.parameters.count == call.arguments.count else { throw TranslationError("Call argument count differs from compiler signature") }
-      let arguments = try zip(call.arguments, signature.parameters).map { argument, parameter in
-        try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
-          generics: generics, nominals: nominals))
+      let arguments: [VerificationExpression]
+      let signature = try? compilerFunctionType(callee)
+      if let sig = signaturesByID[binding.usr], let externSpecs = sig.externParamSpecs {
+        arguments = try externCallArguments(call, specs: externSpecs)
+      } else {
+        guard let signature else { throw TranslationError("Missing compiler-specialized call parameter types") }
+        guard signature.parameters.count == call.arguments.count else { throw TranslationError("Call argument count differs from compiler signature") }
+        arguments = try zip(call.arguments, signature.parameters).map { argument, parameter in
+          try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
+            generics: generics, nominals: nominals))
+        }
       }
       let allArgs: [VerificationExpression]
       if let sig = signaturesByID[binding.usr], sig.receiverID != nil, let selfParam {
@@ -268,7 +276,7 @@ struct ExpressionTranslator {
       } else {
         allArgs = arguments
       }
-      if let sig = signaturesByID[binding.usr], let calleeErr = sig.errorType {
+      if let sig = signaturesByID[binding.usr], let calleeErr = sig.errorType, let signature {
         return try wrapThrowingCall(calleeID: binding.usr, sourceName: sig.sourceName,
           arguments: allArgs, successType: type, declaredError: calleeErr, functionType: signature)
       }
@@ -780,17 +788,65 @@ struct ExpressionTranslator {
     return .builtin("fixed.convert", [inner], type)
   }
 
+  private func externCallArguments(_ call: FunctionCallExprSyntax,
+    specs: [(label: String?, isModeled: Bool, type: VerificationType?)]) throws -> [VerificationExpression] {
+    let callArgs = Array(call.arguments)
+    var argIdx = 0
+    var modeled: [VerificationExpression] = []
+    for spec in specs {
+      if argIdx < callArgs.count {
+        let supplied = callArgs[argIdx]
+        let suppliedLabel = supplied.label?.text
+        if suppliedLabel == spec.label {
+          if spec.isModeled, let expected = spec.type {
+            modeled.append(try expression(supplied.expression, expected: expected))
+          }
+          argIdx += 1
+          continue
+        }
+      }
+      if spec.isModeled {
+        throw TranslationError("Extern call is missing required modeled argument '\(spec.label ?? "_")'")
+      }
+    }
+    return modeled
+  }
+
+  private func integerRandomCall(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
+    guard type.isIntegerLike, !inSpecification,
+      call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      call.arguments.count == 1, let argument = call.arguments.first, argument.label?.text == "in",
+      let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.text == "random",
+      let base = member.base, isStaticTypeQualifier(base) else { return nil }
+    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift" else { return nil }
+    let rangeExpr = try expression(argument.expression)
+    if case .range(let elem) = rangeExpr.type, elem == type {
+      return .builtin("int.randomInRange", [rangeExpr], type)
+    }
+    if case .closedRange(let elem) = rangeExpr.type, elem == type {
+      return .builtin("int.randomInClosedRange", [rangeExpr], type)
+    }
+    return nil
+  }
+
   private func integerMethodCall(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
     guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
       call.arguments.count == 1, let argument = call.arguments.first,
       let member = call.calledExpression.as(MemberAccessExprSyntax.self),
       let base = member.base,
       let opName = member.declName.baseName.identifier?.name,
-      ["addingReportingOverflow", "subtractingReportingOverflow", "advanced"].contains(opName) else { return nil }
+      ["addingReportingOverflow", "subtractingReportingOverflow", "advanced", "isMultiple"].contains(opName) else { return nil }
     let receiver = try memberReceiver(base)
     guard receiver.type.isIntegerLike else { return nil }
     let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
     guard binding.moduleName == "Swift" else { return nil }
+    if opName == "isMultiple" {
+      guard argument.label?.text == "of", type == .bool else { return nil }
+      let other = try expression(argument.expression, expected: receiver.type)
+      return .builtin("int.isMultiple", [receiver, other], .bool)
+    }
     if opName == "advanced" {
       guard argument.label?.text == "by", type == receiver.type else { return nil }
       let delta = try expression(argument.expression, expected: .int)
@@ -954,6 +1010,11 @@ struct ExpressionTranslator {
       return .slice(seq, lo, hi, type)
     }
     let innerType = try compilerType(inner)
+    if element == .character && innerType == .text {
+      try TextProfile(validating: textProfile).require("text.chars")
+      let strVal = try expression(inner, expected: .text)
+      return .builtin("text.chars", [strVal], type)
+    }
     if innerType == .arraySlice(element) || innerType == .sequence(element) {
       let sliceVal = try expression(inner)
       return .builtin("array.fromSlice", [sliceVal], type)
@@ -991,13 +1052,19 @@ struct ExpressionTranslator {
     guard !inSpecification || pureFunctions.contains(sig.id) else {
       throw TranslationError("Only verified pure methods are callable in specifications")
     }
-    let signature = try compilerFunctionType(member)
-    guard signature.parameters.count == call.arguments.count else {
-      throw TranslationError("Call argument count differs from compiler signature")
-    }
-    let args = try zip(call.arguments, signature.parameters).map { argument, parameter in
-      try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
-        generics: generics, nominals: nominals))
+    let args: [VerificationExpression]
+    let signature = try? compilerFunctionType(member)
+    if let externSpecs = sig.externParamSpecs {
+      args = try externCallArguments(call, specs: externSpecs)
+    } else {
+      guard let signature else { throw TranslationError("Missing compiler-specialized call parameter types") }
+      guard signature.parameters.count == call.arguments.count else {
+        throw TranslationError("Call argument count differs from compiler signature")
+      }
+      args = try zip(call.arguments, signature.parameters).map { argument, parameter in
+        try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
+          generics: generics, nominals: nominals))
+      }
     }
     let allArgs: [VerificationExpression]
     if sig.isStatic {
@@ -1014,7 +1081,7 @@ struct ExpressionTranslator {
       let receiver = try memberReceiver(base)
       allArgs = [receiver] + args
     }
-    if let calleeErr = sig.errorType {
+    if let calleeErr = sig.errorType, let signature {
       return try wrapThrowingCall(calleeID: sig.id, sourceName: sig.sourceName,
         arguments: allArgs, successType: type, declaredError: calleeErr, functionType: signature)
     }

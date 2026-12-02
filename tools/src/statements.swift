@@ -81,6 +81,18 @@ extension ExpressionTranslator {
             let symbol = try session.symbol(at: pattern.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
             let type = try verificationType(symbol.type, generics: generics, nominals: nominals)
             if let initializer = binding.initializer,
+              let iifeCall = initializer.value.as(FunctionCallExprSyntax.self),
+              iifeCall.arguments.isEmpty, iifeCall.trailingClosure == nil, iifeCall.additionalTrailingClosures.isEmpty,
+              let closure = iifeCall.calledExpression.as(ClosureExprSyntax.self),
+              closure.signature == nil {
+              let label = "iife_\(binding.positionAfterSkippingLeadingTrivia.utf8Offset)"
+              variables[symbol.usr] = type
+              output.append(.declare(symbol.usr, type))
+              var inner = self
+              inner.iifeTarget = (symbol.usr, label)
+              let bodyStmts = try inner.statements(closure.statements, resultType: type, implicitReturn: true)
+              output.append(.labeledBlock(label: label, body: bodyStmts))
+            } else if let initializer = binding.initializer,
               let tryMut = try tryMutatingMethodCall(initializer.value, bindResult: VerificationParameter(id: symbol.usr, type: type)) {
               variables[symbol.usr] = type
               output += tryMut
@@ -148,7 +160,14 @@ extension ExpressionTranslator {
         } else if let statement = item.item.as(ContinueStmtSyntax.self), statement.label == nil {
           output.append(.continued)
         } else if let returned = item.item.as(ReturnStmtSyntax.self) {
-          if let value = returned.expression {
+          if let iife = iifeTarget {
+            guard let value = returned.expression else {
+              throw TranslationError("Immediately-invoked closure return requires a value")
+            }
+            let expr = try expression(value, expected: resultType)
+            output.append(.assign(iife.varID, expr))
+            output.append(.breakLabel(iife.label))
+          } else if let value = returned.expression {
             if value.is(NilLiteralExprSyntax.self), case .optional = resultType {
               output.append(.returned(.builtin("optional.none", [], resultType)))
             } else if let tryMut = try tryMutatingMethodCall(value,
@@ -197,7 +216,12 @@ extension ExpressionTranslator {
             output.append(try compoundAssignmentStatement(compound, op: String(op.dropLast())))
           } else if implicitReturn && items.count == 1 {
             let value = try expression(syntax, expected: resultType)
-            output.append(.returned(value))
+            if let iife = iifeTarget {
+              output.append(.assign(iife.varID, value))
+              output.append(.breakLabel(iife.label))
+            } else {
+              output.append(.returned(value))
+            }
           } else if let tryExpr = syntax.as(TryExprSyntax.self) {
             if let tryMut = try tryMutatingMethodCall(ExprSyntax(tryExpr), bindResult: nil) {
               output += tryMut
@@ -215,6 +239,8 @@ extension ExpressionTranslator {
               output.append(mutatingStmt)
             } else if let (prelude, _) = try collectionMutationCall(call) {
               output += prelude
+            } else if let lowered = try? expression(ExprSyntax(call)), lowered.type == .void {
+              output.append(.discard(lowered))
             } else {
               throw TranslationError("Unsupported expression statement: \(syntax.trimmedDescription)")
             }
@@ -1003,6 +1029,22 @@ extension ExpressionTranslator {
 
     func updatePath(_ newExpr: VerificationExpression) -> VerificationStatement {
       steps.isEmpty ? .assign(rootID, newExpr) : .pathUpdate(rootID, steps, newExpr)
+    }
+
+    if type == .text {
+      guard binding.moduleName == "Swift", name == "append",
+        call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+        call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil else { return nil }
+      let arg = try expression(argument.expression)
+      if arg.type == .character {
+        try TextProfile(validating: textProfile).require("text.appendChar")
+        return ([updatePath(.builtin("text.appendChar", [curExpr, arg], .text))], .builtin("void.unit", [], .void))
+      }
+      if arg.type == .text {
+        try TextProfile(validating: textProfile).require("text.concat")
+        return ([updatePath(.builtin("text.concat", [curExpr, arg], .text))], .builtin("void.unit", [], .void))
+      }
+      return nil
     }
 
     if type == .data {

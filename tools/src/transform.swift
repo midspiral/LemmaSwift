@@ -152,6 +152,16 @@ struct DafnyLowering {
         localTypes = savedTypes
         indentation -= 1
         write("}")
+      case .labeledBlock(let label, let body):
+        let savedTypes = localTypes
+        write("label \(label): {")
+        indentation += 1
+        try statements(body)
+        indentation -= 1
+        write("}")
+        localTypes = savedTypes
+      case .breakLabel(let label):
+        write("break \(label);")
       case .append(let id, let value):
         let lowered = try expression(value)
         let sequence = context.variable(id)
@@ -261,6 +271,10 @@ struct DafnyLowering {
     case .call(let id, let arguments, let resultType):
       var lowered: [String] = []
       for argument in arguments { lowered.append(try expression(argument)) }
+      if resultType == .void {
+        write("\(context.callable(id))(\(lowered.joined(separator: ", ")));")
+        return "()"
+      }
       let result = temporary()
       write("var \(result): \(context.type(resultType)) := \(context.callable(id))(\(lowered.joined(separator: ", ")));")
       return result
@@ -360,6 +374,23 @@ struct DafnyLowering {
     case .builtin(let operation, let values, let type):
       var arguments: [String] = []
       for value in values { arguments.append(try expression(value)) }
+      if operation == "int.randomInRange", arguments.count == 1 {
+        let r = arguments[0]
+        write("assert (\(r)).lowerBound < (\(r)).upperBound;")
+        let result = temporary()
+        write("var \(result): \(context.type(type)) :| (\(r)).lowerBound <= \(result) < (\(r)).upperBound;")
+        return result
+      }
+      if operation == "int.randomInClosedRange", arguments.count == 1 {
+        let r = arguments[0]
+        write("assert (\(r)).lowerBound <= (\(r)).upperBound;")
+        let result = temporary()
+        write("var \(result): \(context.type(type)) :| (\(r)).lowerBound <= \(result) <= (\(r)).upperBound;")
+        return result
+      }
+      if operation == "text.appendChar", arguments.count == 2 {
+        write("assert |\(arguments[0])| < \(swiftIntMaximum);")
+      }
       if operation == "array.concat", context.checked, arguments.count == 2 {
         write("assert |\(arguments[0])| + |\(arguments[1])| <= \(swiftIntMaximum);")
       }

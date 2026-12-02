@@ -18,6 +18,7 @@ struct FunctionSignature {
   let isComputedProperty: Bool
   var isInitializer: Bool = false
   var isFailableInit: Bool = false
+  var externParamSpecs: [(label: String?, isModeled: Bool, type: VerificationType?)]? = nil
   let receiverID: String?
   let contracts: [(kind: String, text: String)]
 
@@ -217,11 +218,31 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
     receiverID = id
     parameters.append(VerificationParameter(id: id, type: externalOwner.type))
   }
-  parameters += try syntax.signature.parameterClause.parameters.map { parameter in
+  let isExtern = raw.contracts.contains { $0.kind == "extern" }
+  var externSpecs: [(label: String?, isModeled: Bool, type: VerificationType?)]? = isExtern ? [] : nil
+  for parameter in syntax.signature.parameterClause.parameters {
     let name = parameter.secondName ?? parameter.firstName
-    guard name.identifier != nil else { throw TranslationError("Parameters must be named") }
-    let binding = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
-    return VerificationParameter(id: binding.usr, type: try verificationType(binding.type, generics: scope, nominals: nominals))
+    let labelText = parameter.firstName.text == "_" ? nil : parameter.firstName.text
+    if isExtern {
+      let hasSpecialDefault = parameter.defaultValue != nil
+      let hasAttr = !parameter.attributes.isEmpty || parameter.type.is(AttributedTypeSyntax.self)
+      if hasSpecialDefault || hasAttr || name.identifier == nil {
+        externSpecs?.append((label: labelText, isModeled: false, type: nil))
+        continue
+      }
+      let binding = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
+      if let mapped = try? verificationType(binding.type, generics: scope, nominals: nominals) {
+        parameters.append(VerificationParameter(id: binding.usr, type: mapped))
+        externSpecs?.append((label: labelText, isModeled: true, type: mapped))
+      } else {
+        externSpecs?.append((label: labelText, isModeled: false, type: nil))
+      }
+    } else {
+      guard name.identifier != nil else { throw TranslationError("Parameters must be named") }
+      let binding = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
+      parameters.append(VerificationParameter(id: binding.usr,
+        type: try verificationType(binding.type, generics: scope, nominals: nominals)))
+    }
   }
   let hasThrows = syntax.signature.effectSpecifiers?.throwsClause != nil
   let resultType: VerificationType
@@ -261,7 +282,7 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
   return FunctionSignature(raw: raw, rawProperty: nil, id: function.usr, sourceName: syntax.name.text,
     generics: generics, equatableGenerics: equatableGenerics, parameters: parameters,
     resultType: resultType, errorType: errorType, ownerTypeID: effectiveOwnerID, isStatic: isStatic, isMutating: isMutating,
-    isComputedProperty: false, receiverID: receiverID, contracts: raw.contracts)
+    isComputedProperty: false, externParamSpecs: externSpecs, receiverID: receiverID, contracts: raw.contracts)
 }
 
 func externalExtensionOwnerType(_ node: some SyntaxProtocol) -> (id: String, type: VerificationType)? {
