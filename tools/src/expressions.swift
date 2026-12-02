@@ -788,7 +788,7 @@ struct ExpressionTranslator {
     return .builtin("fixed.convert", [inner], type)
   }
 
-  private func externCallArguments(_ call: FunctionCallExprSyntax,
+  func externCallArguments(_ call: FunctionCallExprSyntax,
     specs: [(label: String?, isModeled: Bool, type: VerificationType?)]) throws -> [VerificationExpression] {
     let callArgs = Array(call.arguments)
     var argIdx = 0
@@ -1617,7 +1617,7 @@ struct ExpressionTranslator {
     return .construct(constructor.id, arguments, .nominal(typeID, typeArgs))
   }
 
-  private func isStaticTypeQualifier(_ syntax: ExprSyntax) -> Bool {
+  func isStaticTypeQualifier(_ syntax: ExprSyntax) -> Bool {
     let token: TokenSyntax
     if let name = syntax.as(DeclReferenceExprSyntax.self) { token = name.baseName }
     else if let generic = syntax.as(GenericSpecializationExprSyntax.self) { return isStaticTypeQualifier(generic.expression) }
@@ -1924,7 +1924,7 @@ private final class IgnoredExternArgValidator: SyntaxVisitor {
   var violation: String?
   init() { super.init(viewMode: .sourceAccurate) }
 
-  override func visit(_ node: SubscriptExprSyntax) -> SyntaxVisitorContinueKind {
+  override func visit(_ node: SubscriptCallExprSyntax) -> SyntaxVisitorContinueKind {
     violation = violation ?? "subscripting (potentially trapping)"; return .skipChildren
   }
   override func visit(_ node: ForceUnwrapExprSyntax) -> SyntaxVisitorContinueKind {

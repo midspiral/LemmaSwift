@@ -235,6 +235,8 @@ extension ExpressionTranslator {
           } else if let call = syntax.as(FunctionCallExprSyntax.self) {
             if let assertStmt = try runtimeAssertStatement(call) {
               output.append(assertStmt)
+            } else if let externStmt = try externVoidOrNeverStatement(call) {
+              output.append(externStmt)
             } else if let mutatingStmt = try mutatingMethodStatement(call, bindResult: nil) {
               output.append(mutatingStmt)
             } else if let (prelude, _) = try collectionMutationCall(call) {
@@ -869,6 +871,23 @@ extension ExpressionTranslator {
     let combined = VerificationExpression.binary(op, current, delta, targetType)
     if steps.isEmpty { return .assign(rootID, combined) }
     return .pathUpdate(rootID, steps, combined)
+  }
+
+  private func externVoidOrNeverStatement(_ call: FunctionCallExprSyntax) throws -> VerificationStatement? {
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+    let token: TokenSyntax
+    if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self) {
+      token = ref.baseName
+    } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      let base = member.base, isStaticTypeQualifier(base) {
+      token = member.declName.baseName
+    } else { return nil }
+    let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard let sig = signaturesByID[binding.usr],
+      let specs = sig.externParamSpecs,
+      sig.resultType == .void || sig.isNever else { return nil }
+    let args = try externCallArguments(call, specs: specs)
+    return .discard(.call(sig.id, args, .void))
   }
 
   private func runtimeAssertStatement(_ call: FunctionCallExprSyntax) throws -> VerificationStatement? {

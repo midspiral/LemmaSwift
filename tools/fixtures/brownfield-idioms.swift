@@ -7,6 +7,20 @@ enum AppLog {
 //@ requires condition
 func appPrecondition(_ condition: Bool, _ message: @autoclosure () -> String = "", line: Int = #line) {}
 
+//@ extern
+//@ requires false
+func appFail(_ message: @autoclosure () -> String = "", line: Int = #line) -> Never { fatalError() }
+
+//@ verify
+//@ requires value != nil
+//@ ensures \result == value!
+func unwrapOrFail(_ value: Int?) -> Int {
+  guard let unwrapped = value else {
+    appFail("unexpected nil")
+  }
+  return unwrapped
+}
+
 class TimestampHelper {
   //@ verify
   //@ requires oldRange == nil || oldRange!.upperBound < UInt64.max

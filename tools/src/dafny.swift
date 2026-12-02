@@ -1564,6 +1564,9 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
       if effectiveResultType != .void, let domain = contractContext.validity(contractContext.result, type: effectiveResultType) {
         lines.append("  ensures \(domain)")
       }
+      if function.isNever {
+        lines.append("  ensures false")
+      }
       for postcondition in function.ensures {
         lines.append("  ensures \(try contractContext.expression(postcondition))")
       }

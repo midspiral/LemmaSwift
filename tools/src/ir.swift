@@ -190,6 +190,7 @@ struct VerificationFunction {
   let body: [VerificationStatement]
   var isPure = false
   var isExtern = false
+  var isNever = false
   var isMutating = false
   var receiverID: String? = nil
   var errorType: VerificationType? = nil

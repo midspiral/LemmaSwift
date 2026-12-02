@@ -18,6 +18,7 @@ struct FunctionSignature {
   let isComputedProperty: Bool
   var isInitializer: Bool = false
   var isFailableInit: Bool = false
+  var isNever: Bool = false
   var externParamSpecs: [(label: String?, isModeled: Bool, type: VerificationType?)]? = nil
   let receiverID: String?
   let contracts: [(kind: String, text: String)]
@@ -159,6 +160,7 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
         body: loweredBody)
       result.isPure = translator.pureFunctions.contains(function.id)
       result.isExtern = isExtern
+      result.isNever = function.isNever
       result.isMutating = function.isMutating
       result.receiverID = function.receiverID
       result.errorType = function.errorType
@@ -245,9 +247,14 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
     }
   }
   let hasThrows = syntax.signature.effectSpecifiers?.throwsClause != nil
+  let isNeverExtern = isExtern && !hasThrows
+    && ["Never", "Swift.Never"].contains(syntax.signature.returnClause?.type.trimmedDescription ?? "")
   let resultType: VerificationType
   let errorType: VerificationType?
-  if hasThrows {
+  if isNeverExtern {
+    resultType = .void
+    errorType = nil
+  } else if hasThrows {
     let collector = FunctionSyntaxCollector()
     collector.walk(try parseSwiftSyntax(specifications.source))
     guard let probe = specifications.helpers.first(where: { $0.owner == owner && $0.annotation.offset < 0 }),
@@ -282,7 +289,7 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
   return FunctionSignature(raw: raw, rawProperty: nil, id: function.usr, sourceName: syntax.name.text,
     generics: generics, equatableGenerics: equatableGenerics, parameters: parameters,
     resultType: resultType, errorType: errorType, ownerTypeID: effectiveOwnerID, isStatic: isStatic, isMutating: isMutating,
-    isComputedProperty: false, externParamSpecs: externSpecs, receiverID: receiverID, contracts: raw.contracts)
+    isComputedProperty: false, isNever: isNeverExtern, externParamSpecs: externSpecs, receiverID: receiverID, contracts: raw.contracts)
 }
 
 func externalExtensionOwnerType(_ node: some SyntaxProtocol) -> (id: String, type: VerificationType)? {
@@ -695,10 +702,12 @@ struct SpecificationSource {
     specLengthOffsets = lengthOffsets
     for (owner, function) in raw.functions.enumerated() {
       let isExtern = function.contracts.contains { $0.kind == "extern" }
+      let isNeverExtern = isExtern && function.syntax.signature.effectSpecifiers?.throwsClause == nil
+        && ["Never", "Swift.Never"].contains(function.syntax.signature.returnClause?.type.trimmedDescription ?? "")
       let sites = ProofSites(function: function.syntax, annotations: annotations, includeBody: !isExtern)
       // A compiler-typed value probe supplies the result type without parsing
       // SourceKit's display signature or resolving a source type name ourselves.
-      if function.syntax.signature.returnClause != nil || function.syntax.signature.effectSpecifiers?.throwsClause != nil {
+      if !isNeverExtern && (function.syntax.signature.returnClause != nil || function.syntax.signature.effectSpecifiers?.throwsClause != nil) {
         sites.clauses.insert((SourceAnnotation(offset: -owner - 1, kind: "ensures", text: "true"), nil), at: 0)
       }
       var ghosts: [GhostClause] = []
