@@ -122,6 +122,41 @@ func translateModule(sources: [TranslationInput], moduleName: String,
     try fails { try commitWorkspace([], sourceSnapshots: [:], dependencySnapshots: [alias: aliasHash]) }
     let inputs = config.dependencyURLs(for: config.modules[0], arguments: ["-Xcc", "-fmodule-file=Named=Dependencies/Module/file.swiftmodule"])
     precondition(inputs.map(\.path) == [firstArtifact.standardizedFileURL.path])
+    // Shared sourceRoot is permitted when modules declare pairwise-disjoint sources.
+    let sharedDisjoint = """
+      version = 1
+      [[modules]]
+      name = "PartA"
+      sourceRoot = "Sources/Selected"
+      proofRoot = "Proofs/PartA"
+      sources = ["First.swift"]
+      [[modules]]
+      name = "PartB"
+      sourceRoot = "Sources/Selected"
+      proofRoot = "Proofs/PartB"
+      sources = ["Second.swift"]
+      """
+    try write("shared-disjoint.toml", sharedDisjoint)
+    let sharedConfig = try WorkspaceConfiguration(url: root.appendingPathComponent("shared-disjoint.toml"))
+    precondition(sharedConfig.owner(of: root.appendingPathComponent("Sources/Selected/First.swift"))?.name == "PartA")
+    precondition(sharedConfig.owner(of: root.appendingPathComponent("Sources/Selected/Second.swift"))?.name == "PartB")
+    let sharedOverlap = sharedDisjoint.replacingOccurrences(of: "[\"Second.swift\"]", with: "[\"First.swift\"]")
+    try write("shared-overlap.toml", sharedOverlap)
+    try fails { _ = try WorkspaceConfiguration(url: root.appendingPathComponent("shared-overlap.toml")) }
+    let sharedWildcard = """
+      version = 1
+      [[modules]]
+      name = "PartA"
+      sourceRoot = "Sources/Selected"
+      proofRoot = "Proofs/PartA"
+      sources = ["First.swift"]
+      [[modules]]
+      name = "PartAll"
+      sourceRoot = "Sources/Selected"
+      proofRoot = "Proofs/PartAll"
+      """
+    try write("shared-wildcard.toml", sharedWildcard)
+    try fails { _ = try WorkspaceConfiguration(url: root.appendingPathComponent("shared-wildcard.toml")) }
     print("Workspace contract tests passed: selection, defaults, fresh rendering, merge, freshness, atomic planning, concurrent edit guards.")
   }
 }

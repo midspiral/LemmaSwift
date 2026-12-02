@@ -28,8 +28,22 @@ struct WorkspaceConfiguration {
     modules = try parseWorkspaceConfiguration(text)
     let sourceRoots = modules.map { absolute($0.sourceRoot).resolvingSymlinksInPath().path }
     let proofRoots = modules.map { absolute($0.proofRoot).resolvingSymlinksInPath().path }
-    guard Set(sourceRoots).count == modules.count, Set(proofRoots).count == modules.count else {
-      throw TranslationError("Module source roots and proof roots must be unique")
+    guard Set(proofRoots).count == modules.count else {
+      throw TranslationError("Module proof roots must be unique")
+    }
+    for i in modules.indices {
+      for j in (i + 1)..<modules.count where sourceRoots[i] == sourceRoots[j] {
+        guard let leftSources = modules[i].sources, let rightSources = modules[j].sources else {
+          throw TranslationError("Modules sharing source root '\(modules[i].sourceRoot)' must specify disjoint sources")
+        }
+        let leftPaths = leftSources.map { absolute(modules[i].sourceRoot).appendingPathComponent($0).standardizedFileURL.resolvingSymlinksInPath().path }
+        let rightPaths = rightSources.map { absolute(modules[j].sourceRoot).appendingPathComponent($0).standardizedFileURL.resolvingSymlinksInPath().path }
+        for lp in leftPaths {
+          for rp in rightPaths where lp == rp || lp.hasPrefix(rp + "/") || rp.hasPrefix(lp + "/") {
+            throw TranslationError("Modules sharing source root '\(modules[i].sourceRoot)' have overlapping sources")
+          }
+        }
+      }
     }
     for proof in proofRoots where sourceRoots.contains(where: { proof == $0 || proof.hasPrefix($0 + "/") }) {
       throw TranslationError("Proof root must not be inside a configured source root: \(proof)")
