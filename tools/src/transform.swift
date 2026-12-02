@@ -331,6 +331,19 @@ struct DafnyLowering {
       if operation == "array.concat", context.checked, arguments.count == 2 {
         write("assert |\(arguments[0])| + |\(arguments[1])| <= \(swiftIntMaximum);")
       }
+      if operation == "array.insertAt", arguments.count == 3 {
+        write("assert 0 <= \(arguments[2]) <= |\(arguments[0])|;")
+        if context.checked { write("assert |\(arguments[0])| < \(swiftIntMaximum);") }
+      }
+      if operation == "array.removeAt", arguments.count == 2 {
+        write("assert 0 <= \(arguments[1]) < |\(arguments[0])|;")
+      }
+      if operation == "set.union", context.checked, arguments.count == 2 {
+        write("assert |\(arguments[0]) + \(arguments[1])| <= \(swiftIntMaximum);")
+      }
+      if operation == "dictionary.updateKey", context.checked, arguments.count == 3 {
+        write("assert |\(arguments[0])[\(arguments[1]) := \(arguments[2])]| <= \(swiftIntMaximum);")
+      }
       if ["array.dropFirst", "array.prefix", "array.suffix"].contains(operation), arguments.count == 2 {
         write("assert \(arguments[1]) >= 0;")
       }

@@ -481,12 +481,20 @@ extension DafnyContext {
       return map
     case "dictionary.lookup" where a.count == 2:
       return "(if \(a[1]) in \(a[0]) then Some(\(a[0])[\(a[1])]) else None)"
+    case "dictionary.updateKey" where a.count == 3:
+      return "(\(a[0])[\(a[1]) := \(a[2])])"
+    case "dictionary.removeKey" where a.count == 2:
+      return "(\(a[0]) - {\(a[1])})"
     case "dictionary.keys" where a.count == 1: return "(\(a[0])).Keys"
     case "dictionary.contains" where a.count == 2: return "(\(a[1]) in \(a[0]))"
     case "collection.isEmpty" where a.count == 1: return "(|\(a[0])| == 0)"
     case "collection.count" where a.count == 1:
       return execution && checked ? "AsInt64(|\(a[0])|)" : "|\(a[0])|"
     case "array.concat" where a.count == 2: return "(\(a[0]) + \(a[1]))"
+    case "array.insertAt" where a.count == 3:
+      return "(\(a[0])[..\(a[2])] + [\(a[1])] + \(a[0])[\(a[2])..])"
+    case "array.removeAt" where a.count == 2:
+      return "(\(a[0])[..\(a[1])] + \(a[0])[\(a[1]) + 1..])"
     case "array.first" where a.count == 1: return "(if |\(a[0])| > 0 then Some(\(a[0])[0]) else None)"
     case "array.last" where a.count == 1: return "(if |\(a[0])| > 0 then Some(\(a[0])[|\(a[0])| - 1]) else None)"
     case "array.contains" where a.count == 2: return "(\(a[1]) in \(a[0]))"

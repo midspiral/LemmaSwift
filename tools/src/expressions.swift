@@ -32,6 +32,23 @@ struct ExpressionTranslator {
   var inTryContext = false
   var inTryOptional = false
 
+  func tupleSlotIndex(of memberName: String, on base: ExprSyntax, count: Int) throws -> Int? {
+    if let index = Int(memberName), index >= 0, index < count { return index }
+    let start = base.positionAfterSkippingLeadingTrivia.utf8Offset
+    let length = base.endPositionBeforeTrailingTrivia.utf8Offset - start
+    guard let spelling = session.type(at: start, length: length),
+      let alias = try? parseSwiftSyntax("typealias __Tuple = \(spelling)").statements.first?.item.as(TypeAliasDeclSyntax.self) else {
+      return nil
+    }
+    var rawType = alias.initializer.value
+    while let attr = rawType.as(AttributedTypeSyntax.self) { rawType = attr.baseType }
+    guard let tuple = rawType.as(TupleTypeSyntax.self), tuple.elements.count == count else { return nil }
+    for (idx, elem) in tuple.elements.enumerated() {
+      if elem.firstName?.text == memberName { return idx }
+    }
+    return nil
+  }
+
   func compilerType(_ expression: ExprSyntax) throws -> VerificationType {
     let start = expression.positionAfterSkippingLeadingTrivia.utf8Offset
     let length = expression.endPositionBeforeTrailingTrivia.utf8Offset - start
@@ -253,8 +270,7 @@ struct ExpressionTranslator {
         }
         let value = try memberReceiver(base)
         if case .tuple(let elementTypes) = value.type,
-          let index = Int(member.declName.baseName.text),
-          index >= 0, index < elementTypes.count {
+          let index = try tupleSlotIndex(of: member.declName.baseName.text, on: base, count: elementTypes.count) {
           return .project(value, "tuple#\(index)", elementTypes[index])
         }
         if case .nominal(let typeID, let typeArgs) = value.type {
@@ -1042,6 +1058,53 @@ struct ExpressionTranslator {
     try requireTotalClosureBody(bodyExpr)
     let param = VerificationParameter(id: paramID, type: elementType)
     return .collectionClosure(op, sequence: sequence, parameter: param, body: bodyExpr, type: resultType)
+  }
+
+  func removeAllWhereExpression(_ call: FunctionCallExprSyntax, sequence: VerificationExpression,
+    elementType: VerificationType, resultType: VerificationType) throws -> VerificationExpression? {
+    let closure: ClosureExprSyntax
+    if let trailing = call.trailingClosure, call.arguments.isEmpty { closure = trailing }
+    else if call.trailingClosure == nil, call.arguments.count == 1,
+      let argument = call.arguments.first, argument.label?.text == "where",
+      let inline = argument.expression.as(ClosureExprSyntax.self) { closure = inline }
+    else { return nil }
+    guard call.additionalTrailingClosures.isEmpty,
+      closure.statements.count == 1, let item = closure.statements.first,
+      let bodySyntax = item.item.as(ReturnStmtSyntax.self)?.expression
+        ?? item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression else {
+      throw TranslationError("Array.removeAll(where:) requires a single-expression closure body")
+    }
+    let paramID: String
+    var scope = self
+    if let signature = closure.signature {
+      guard signature.capture == nil, signature.attributes.isEmpty, signature.effectSpecifiers == nil else {
+        throw TranslationError("Array.removeAll(where:) closure does not support capture lists or effects")
+      }
+      if let shorthand = signature.parameterClause?.as(ClosureShorthandParameterListSyntax.self),
+        shorthand.count == 1, let token = shorthand.first?.name, token.identifier != nil {
+        let sym = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+        paramID = sym.usr
+        scope.variables[paramID] = elementType
+      } else if let clause = signature.parameterClause?.as(ClosureParameterClauseSyntax.self),
+        clause.parameters.count == 1, let first = clause.parameters.first {
+        let token = first.secondName ?? first.firstName
+        guard token.identifier != nil else { throw TranslationError("Array.removeAll(where:) requires one named parameter") }
+        let sym = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+        paramID = sym.usr
+        scope.variables[paramID] = elementType
+      } else {
+        throw TranslationError("Array.removeAll(where:) requires one parameter or $0")
+      }
+    } else {
+      paramID = "#closure-elem:\(closure.positionAfterSkippingLeadingTrivia.utf8Offset)"
+      scope.shorthandClosureParam = (paramID, elementType)
+    }
+    scope.inSpecification = true
+    let predExpr = try scope.expression(bodySyntax, expected: .bool)
+    try requireTotalClosureBody(predExpr)
+    let param = VerificationParameter(id: paramID, type: elementType)
+    return .collectionClosure(.filter, sequence: sequence, parameter: param,
+      body: .unary("!", predExpr, .bool), type: resultType)
   }
 
   private func requireTotalClosureBody(_ expr: VerificationExpression) throws {

@@ -64,6 +64,7 @@ verified throws-result
 verified uint8
 verified where-clauses
 verified mutating-old
+verified collection-mutations
 
 rejected bad-postcondition postcondition
 rejected overflow assertion
@@ -91,6 +92,7 @@ rejected uint8-overflow assertion
 rejected where-clause-unsupported "Equatable/Hashable where requirements"
 rejected mutating-old-false postcondition
 rejected old-in-nonmutating "\\old(...)"
+rejected collection-mutations-false postcondition
 
 # These are translatable Swift programs, not frontend refusals. `gen` emits
 # them; only `check` invokes Dafny and rejects the datatype/proof obligations.

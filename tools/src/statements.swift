@@ -39,13 +39,28 @@ extension ExpressionTranslator {
             guard let initializer = binding.initializer else {
               throw TranslationError("Tuple destructuring bindings require an initializer")
             }
-            let rhs = try expression(initializer.value)
-            guard case .tuple(let elementTypes) = rhs.type, elementTypes.count == tuplePattern.elements.count else {
+            let tupleID = "#tuple:\(binding.positionAfterSkippingLeadingTrivia.utf8Offset)"
+            let rhsType: VerificationType
+            if let call = initializer.value.as(FunctionCallExprSyntax.self),
+              let callType = try? compilerType(initializer.value),
+              let mutatingStmt = try mutatingMethodStatement(call, bindResult: VerificationParameter(id: tupleID, type: callType)) {
+              rhsType = callType
+              variables[tupleID] = rhsType
+              output.append(mutatingStmt)
+            } else if let (prelude, result) = try unwrapCollectionMutation(initializer.value) {
+              rhsType = result.type
+              variables[tupleID] = rhsType
+              output += prelude
+              output.append(.bind(tupleID, rhsType, result))
+            } else {
+              let rhs = try expression(initializer.value)
+              rhsType = rhs.type
+              variables[tupleID] = rhsType
+              output.append(.bind(tupleID, rhsType, rhs))
+            }
+            guard case .tuple(let elementTypes) = rhsType, elementTypes.count == tuplePattern.elements.count else {
               throw TranslationError("Tuple destructuring pattern does not match initializer tuple arity")
             }
-            let tupleID = "#tuple:\(binding.positionAfterSkippingLeadingTrivia.utf8Offset)"
-            variables[tupleID] = rhs.type
-            output.append(.bind(tupleID, rhs.type, rhs))
             for (slot, elem) in tuplePattern.elements.enumerated() {
               let unwrapped = elem.pattern.as(ValueBindingPatternSyntax.self)?.pattern ?? elem.pattern
               if unwrapped.is(WildcardPatternSyntax.self) { continue }
@@ -58,7 +73,7 @@ extension ExpressionTranslator {
                 throw TranslationError("Tuple destructuring binding type mismatch")
               }
               variables[symbol.usr] = elemType
-              let projected = VerificationExpression.project(.variable(tupleID, rhs.type), "tuple#\(slot)", elemType)
+              let projected = VerificationExpression.project(.variable(tupleID, rhsType), "tuple#\(slot)", elemType)
               if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, projected)) }
               else { output.append(.bind(symbol.usr, elemType, projected)) }
             }
@@ -70,6 +85,13 @@ extension ExpressionTranslator {
               let mutatingStmt = try mutatingMethodStatement(call, bindResult: VerificationParameter(id: symbol.usr, type: type)) {
               variables[symbol.usr] = type
               output.append(mutatingStmt)
+            } else if let initializer = binding.initializer,
+              let (prelude, rawResult) = try unwrapCollectionMutation(initializer.value) {
+              let value = try wrapInOptionalIfNeeded(rawResult, to: type)
+              variables[symbol.usr] = type
+              output += prelude
+              if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, value)) }
+              else { output.append(.bind(symbol.usr, type, value)) }
             } else if let initializer = binding.initializer {
               let value = try expression(initializer.value, expected: type)
               variables[symbol.usr] = type
@@ -100,8 +122,15 @@ extension ExpressionTranslator {
             guard let initializer = binding.initializer else {
               throw TranslationError("Wildcard binding requires an initializer")
             }
-            let value = try expression(initializer.value)
-            output.append(.discard(value))
+            if let call = initializer.value.as(FunctionCallExprSyntax.self),
+              let mutatingStmt = try mutatingMethodStatement(call, bindResult: nil) {
+              output.append(mutatingStmt)
+            } else if let (prelude, _) = try unwrapCollectionMutation(initializer.value) {
+              output += prelude
+            } else {
+              let value = try expression(initializer.value)
+              output.append(.discard(value))
+            }
           } else {
             throw TranslationError("Only initialized single local bindings and tuple destructuring are supported")
           }
@@ -116,8 +145,13 @@ extension ExpressionTranslator {
           output.append(.continued)
         } else if let returned = item.item.as(ReturnStmtSyntax.self) {
           if let value = returned.expression {
-            let expression = try expression(value, expected: resultType)
-            output.append(.returned(expression))
+            if let (prelude, rawResult) = try unwrapCollectionMutation(value) {
+              output += prelude
+              output.append(.returned(try wrapInOptionalIfNeeded(rawResult, to: resultType)))
+            } else {
+              let expression = try expression(value, expected: resultType)
+              output.append(.returned(expression))
+            }
           } else {
             guard resultType == .void else { throw TranslationError("Non-Void function return requires a value") }
             output.append(.returned(nil))
@@ -153,8 +187,8 @@ extension ExpressionTranslator {
           } else if let call = syntax.as(FunctionCallExprSyntax.self) {
             if let mutatingStmt = try mutatingMethodStatement(call, bindResult: nil) {
               output.append(mutatingStmt)
-            } else if call.calledExpression.is(MemberAccessExprSyntax.self) {
-              output.append(try mutationStatement(call))
+            } else if let (prelude, _) = try collectionMutationCall(call) {
+              output += prelude
             } else {
               throw TranslationError("Unsupported expression statement: \(syntax.trimmedDescription)")
             }
@@ -607,6 +641,10 @@ extension ExpressionTranslator {
     guard let first = remaining.first else { return try success(self) }
     let rest = Array(remaining.dropFirst())
     if let syntax = first.condition.as(ExprSyntax.self) {
+      if let (prelude, test) = try unwrapCollectionMutation(syntax) {
+        guard test.type == .bool else { throw TranslationError("Condition is not Bool") }
+        return prelude + [.branch(test, try conditions(rest, failure: failure, success: success), failure)]
+      }
       let test = try expression(syntax, expected: .bool)
       guard test.type == .bool else { throw TranslationError("Condition is not Bool") }
       return [.branch(test, try conditions(rest, failure: failure, success: success), failure)]
@@ -626,14 +664,23 @@ extension ExpressionTranslator {
     }
     let binding = try session.symbol(at: pattern.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
     let type = try verificationType(binding.type, generics: generics, nominals: nominals)
-    let value = try optionalInput(syntax, binding: binding)
+    let prelude: [VerificationStatement]
+    let value: VerificationExpression
+    if let initializer = syntax.initializer,
+      let mutated = try unwrapCollectionMutation(initializer.value) {
+      prelude = mutated.prelude
+      value = mutated.result
+    } else {
+      prelude = []
+      value = try optionalInput(syntax, binding: binding)
+    }
     guard value.type == .optional(type) else { throw TranslationError("Optional binding differs from its compiler payload type") }
 
     // Only the successful branch can see the unwrapped binding.
     var branch = self
     branch.variables[binding.usr] = type
     let payload = VerificationParameter(id: binding.usr, type: refinements[binding.usr] ?? type)
-    return [.optionalMatch(VerificationOptionalMatch(input: value, binding: payload,
+    return prelude + [.optionalMatch(VerificationOptionalMatch(input: value, binding: payload,
       present: try success(branch), absent: failure))]
   }
 
@@ -704,21 +751,34 @@ extension ExpressionTranslator {
 
   private func assignmentStatement(_ assignment: InfixOperatorExprSyntax) throws -> VerificationStatement {
     if let subscriptCall = assignment.leftOperand.as(SubscriptCallExprSyntax.self),
-      subscriptCall.arguments.count == 1, let argument = subscriptCall.arguments.first, argument.label == nil,
-      subscriptCall.calledExpression.is(DeclReferenceExprSyntax.self) {
-      let (id, type) = try local(subscriptCall.calledExpression)
-      if case .sequence(let element) = type {
-        let index = try expression(argument.expression, expected: .int)
-        let value = try expression(assignment.rightOperand, expected: element)
-        return .update(id, index, value)
+      subscriptCall.arguments.count == 1, let argument = subscriptCall.arguments.first, argument.label == nil {
+      if subscriptCall.calledExpression.is(DeclReferenceExprSyntax.self),
+        let (id, type) = try? local(subscriptCall.calledExpression) {
+        if case .sequence(let element) = type {
+          let index = try expression(argument.expression, expected: .int)
+          let value = try expression(assignment.rightOperand, expected: element)
+          return .update(id, index, value)
+        }
+        if case .dictionary(let keyType, let valType) = type {
+          let key = try expression(argument.expression, expected: keyType)
+          if assignment.rightOperand.is(NilLiteralExprSyntax.self) {
+            return .dictionaryRemove(id, key)
+          }
+          let value = try expression(assignment.rightOperand, expected: valType)
+          return .dictionaryUpdate(id, key, value)
+        }
       }
-      if case .dictionary(let keyType, let valType) = type {
+      if let (rootID, steps, baseType) = try? mutablePath(subscriptCall.calledExpression),
+        case .dictionary(let keyType, let valType) = baseType {
+        let curDict = try expression(subscriptCall.calledExpression)
         let key = try expression(argument.expression, expected: keyType)
         if assignment.rightOperand.is(NilLiteralExprSyntax.self) {
-          return .dictionaryRemove(id, key)
+          let updated = VerificationExpression.builtin("dictionary.removeKey", [curDict, key], baseType)
+          return steps.isEmpty ? .dictionaryRemove(rootID, key) : .pathUpdate(rootID, steps, updated)
         }
         let value = try expression(assignment.rightOperand, expected: valType)
-        return .dictionaryUpdate(id, key, value)
+        let updated = VerificationExpression.builtin("dictionary.updateKey", [curDict, key, value], baseType)
+        return steps.isEmpty ? .dictionaryUpdate(rootID, key, value) : .pathUpdate(rootID, steps, updated)
       }
     }
     let (rootID, steps, targetType) = try mutablePath(assignment.leftOperand)
@@ -757,10 +817,15 @@ extension ExpressionTranslator {
     } else { return nil }
     let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
     guard let sig = signaturesByID[binding.usr], sig.isMutating else { return nil }
+    let effectiveBind: VerificationParameter?
     if sig.resultType == .void {
       guard bindResult == nil else { throw TranslationError("Cannot bind result of a Void mutating method") }
-    } else if bindResult == nil {
-      throw TranslationError("Discarding the result of a non-Void mutating method is unsupported")
+      effectiveBind = nil
+    } else if let bindResult {
+      effectiveBind = bindResult
+    } else {
+      let off = call.positionAfterSkippingLeadingTrivia.utf8Offset
+      effectiveBind = VerificationParameter(id: "#discard:\(off)", type: sig.resultType)
     }
     let fnType = try compilerFunctionType(call.calledExpression)
     guard fnType.parameters.count == call.arguments.count else {
@@ -771,54 +836,171 @@ extension ExpressionTranslator {
         generics: generics, nominals: nominals))
     }
     return .mutatingCall(targetID: targetPath.rootID, path: targetPath.steps, calleeID: sig.id,
-      arguments: args, bindResult: bindResult)
+      arguments: args, bindResult: effectiveBind)
   }
 
-  private func mutationStatement(_ call: FunctionCallExprSyntax) throws -> VerificationStatement {
-    guard let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base,
-      call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else {
-      throw TranslationError("Unsupported collection mutation")
+  private func unwrapCollectionMutation(_ syntax: ExprSyntax) throws -> (prelude: [VerificationStatement], result: VerificationExpression)? {
+    if let call = syntax.as(FunctionCallExprSyntax.self) {
+      return try collectionMutationCall(call)
     }
-    let (id, type) = try local(base)
+    if let member = syntax.as(MemberAccessExprSyntax.self), let base = member.base,
+      let (prelude, inner) = try unwrapCollectionMutation(base),
+      case .tuple(let elementTypes) = inner.type,
+      let idx = try tupleSlotIndex(of: member.declName.baseName.text, on: base, count: elementTypes.count) {
+      return (prelude, .project(inner, "tuple#\(idx)", elementTypes[idx]))
+    }
+    if let prefix = syntax.as(PrefixOperatorExprSyntax.self), prefix.operator.text == "!",
+      let (prelude, inner) = try unwrapCollectionMutation(prefix.expression),
+      inner.type == .bool {
+      return (prelude, .unary("!", inner, .bool))
+    }
+    if let tuple = syntax.as(TupleExprSyntax.self), tuple.elements.count == 1,
+      let only = tuple.elements.first, only.label == nil {
+      return try unwrapCollectionMutation(only.expression)
+    }
+    return nil
+  }
+
+  private func collectionMutationCall(_ call: FunctionCallExprSyntax) throws -> (prelude: [VerificationStatement], result: VerificationExpression)? {
+    guard let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base,
+      let name = member.declName.baseName.identifier?.name,
+      ["append", "insert", "remove", "removeValue", "updateValue", "removeAll"].contains(name) else {
+      return nil
+    }
+    guard let (rootID, steps, type) = try? mutablePath(base) else { return nil }
     let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-    let name = member.declName.baseName.identifier?.name
+    let off = call.positionAfterSkippingLeadingTrivia.utf8Offset
+    let curExpr = try expression(base)
+
+    func updatePath(_ newExpr: VerificationExpression) -> VerificationStatement {
+      steps.isEmpty ? .assign(rootID, newExpr) : .pathUpdate(rootID, steps, newExpr)
+    }
+
     if case .sequence(let element) = type {
-      guard binding.usr.hasPrefix("s:Sa") || binding.moduleName == "Swift" else {
-        throw TranslationError("Mutation is not a modeled Swift.Array operation")
+      guard binding.usr.hasPrefix("s:Sa") || binding.moduleName == "Swift" else { return nil }
+      if name == "append", call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+        call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil {
+        let elem = try expression(argument.expression, expected: element)
+        let stmt: VerificationStatement = steps.isEmpty
+          ? .append(rootID, elem)
+          : .pathUpdate(rootID, steps, .builtin("array.concat", [curExpr, .array([elem], type)], type))
+        return ([stmt], .builtin("void.unit", [], .void))
       }
-      if name == "append", call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil {
-        return .append(id, try expression(argument.expression, expected: element))
-      }
-      if name == "insert", call.arguments.count == 2 {
+      if name == "insert", call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+        call.arguments.count == 2 {
         let args = Array(call.arguments)
         guard args[0].label == nil, args[1].label?.identifier?.name == "at" else {
           throw TranslationError("Unsupported Swift.Array.insert signature")
         }
-        return .insert(id, try expression(args[0].expression, expected: element),
-          try expression(args[1].expression, expected: .int))
+        let elem = try expression(args[0].expression, expected: element)
+        let idx = try expression(args[1].expression, expected: .int)
+        let stmt: VerificationStatement = steps.isEmpty
+          ? .insert(rootID, elem, idx)
+          : .pathUpdate(rootID, steps, .builtin("array.insertAt", [curExpr, elem, idx], type))
+        return ([stmt], .builtin("void.unit", [], .void))
       }
-      if name == "remove", call.arguments.count == 1, let argument = call.arguments.first,
+      if name == "remove", call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+        call.arguments.count == 1, let argument = call.arguments.first,
         argument.label?.identifier?.name == "at" {
-        return .remove(id, try expression(argument.expression, expected: .int))
+        let idx = try expression(argument.expression, expected: .int)
+        let idxID = "#mut_idx:\(off)"
+        let resID = "#mut_res:\(off)"
+        let idxRef = VerificationExpression.variable(idxID, .int)
+        let resExpr = VerificationExpression.index(curExpr, idxRef, element)
+        let removeStmt: VerificationStatement = steps.isEmpty
+          ? .remove(rootID, idxRef)
+          : .pathUpdate(rootID, steps, .builtin("array.removeAt", [curExpr, idxRef], type))
+        return ([.bind(idxID, .int, idx), .bind(resID, element, resExpr), removeStmt], .variable(resID, element))
       }
-      throw TranslationError("Unsupported Swift.Array mutation")
+      if name == "removeAll", call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+        call.arguments.isEmpty {
+        return ([updatePath(.array([], type))], .builtin("void.unit", [], .void))
+      }
+      if name == "removeAll" {
+        // Array.removeAll(where: { ... }) lowers to filtering by the negated predicate.
+        guard let filtered = try removeAllWhereExpression(call, sequence: curExpr, elementType: element, resultType: type) else {
+          throw TranslationError("Unsupported Swift.Array.removeAll signature")
+        }
+        return ([updatePath(filtered)], .builtin("void.unit", [], .void))
+      }
+      return nil
     }
+
     if case .set(let element) = type {
-      guard binding.moduleName == "Swift", call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil else {
+      guard binding.moduleName == "Swift", call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+      if name == "removeAll", call.arguments.isEmpty {
+        return ([updatePath(.builtin("set.literal", [], type))], .builtin("void.unit", [], .void))
+      }
+      guard call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil else {
         throw TranslationError("Unsupported Swift.Set mutation")
       }
-      if name == "insert" { return .setInsert(id, try expression(argument.expression, expected: element)) }
-      if name == "remove" { return .setRemove(id, try expression(argument.expression, expected: element)) }
-      throw TranslationError("Unsupported Swift.Set mutation")
-    }
-    if case .dictionary(let keyType, _) = type {
-      guard binding.moduleName == "Swift", name == "removeValue", call.arguments.count == 1,
-        let argument = call.arguments.first, argument.label?.identifier?.name == "forKey" else {
-        throw TranslationError("Unsupported Swift.Dictionary mutation")
+      let elem = try expression(argument.expression, expected: element)
+      let argID = "#mut_arg:\(off)"
+      let resID = "#mut_res:\(off)"
+      let argRef = VerificationExpression.variable(argID, element)
+      if name == "insert" {
+        let tupleType = VerificationType.tuple([.bool, element])
+        let wasInserted = VerificationExpression.unary("!", .builtin("set.contains", [curExpr, argRef], .bool), .bool)
+        let resExpr = VerificationExpression.builtin("tuple.make", [wasInserted, argRef], tupleType)
+        let update: VerificationStatement = steps.isEmpty
+          ? .setInsert(rootID, argRef)
+          : .pathUpdate(rootID, steps, .builtin("set.union", [curExpr, .builtin("set.literal", [argRef], type)], type))
+        return ([.bind(argID, element, elem), .bind(resID, tupleType, resExpr), update], .variable(resID, tupleType))
       }
-      return .dictionaryRemove(id, try expression(argument.expression, expected: keyType))
+      if name == "remove" {
+        let optType = VerificationType.optional(element)
+        let present = VerificationExpression.builtin("set.contains", [curExpr, argRef], .bool)
+        let resExpr = VerificationExpression.conditional(present,
+          .builtin("optional.some", [argRef], optType),
+          .builtin("optional.none", [], optType), optType)
+        let update: VerificationStatement = steps.isEmpty
+          ? .setRemove(rootID, argRef)
+          : .pathUpdate(rootID, steps, .builtin("set.subtracting", [curExpr, .builtin("set.literal", [argRef], type)], type))
+        return ([.bind(argID, element, elem), .bind(resID, optType, resExpr), update], .variable(resID, optType))
+      }
+      return nil
     }
-    throw TranslationError("Mutation is not a modeled Swift collection operation")
+
+    if case .dictionary(let keyType, let valType) = type {
+      guard binding.moduleName == "Swift", call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+      if name == "removeAll", call.arguments.isEmpty {
+        return ([updatePath(.builtin("dictionary.literal", [], type))], .builtin("void.unit", [], .void))
+      }
+      if name == "removeValue", call.arguments.count == 1,
+        let argument = call.arguments.first, argument.label?.identifier?.name == "forKey" {
+        let key = try expression(argument.expression, expected: keyType)
+        let keyID = "#mut_key:\(off)"
+        let resID = "#mut_res:\(off)"
+        let keyRef = VerificationExpression.variable(keyID, keyType)
+        let optType = VerificationType.optional(valType)
+        let resExpr = VerificationExpression.builtin("dictionary.lookup", [curExpr, keyRef], optType)
+        let update: VerificationStatement = steps.isEmpty
+          ? .dictionaryRemove(rootID, keyRef)
+          : .pathUpdate(rootID, steps, .builtin("dictionary.removeKey", [curExpr, keyRef], type))
+        return ([.bind(keyID, keyType, key), .bind(resID, optType, resExpr), update], .variable(resID, optType))
+      }
+      if name == "updateValue", call.arguments.count == 2 {
+        let args = Array(call.arguments)
+        guard args[0].label == nil, args[1].label?.identifier?.name == "forKey" else {
+          throw TranslationError("Unsupported Swift.Dictionary.updateValue signature")
+        }
+        let val = try expression(args[0].expression, expected: valType)
+        let key = try expression(args[1].expression, expected: keyType)
+        let valID = "#mut_val:\(off)"
+        let keyID = "#mut_key:\(off)"
+        let resID = "#mut_res:\(off)"
+        let valRef = VerificationExpression.variable(valID, valType)
+        let keyRef = VerificationExpression.variable(keyID, keyType)
+        let optType = VerificationType.optional(valType)
+        let resExpr = VerificationExpression.builtin("dictionary.lookup", [curExpr, keyRef], optType)
+        let update: VerificationStatement = steps.isEmpty
+          ? .dictionaryUpdate(rootID, keyRef, valRef)
+          : .pathUpdate(rootID, steps, .builtin("dictionary.updateKey", [curExpr, keyRef, valRef], type))
+        return ([.bind(valID, valType, val), .bind(keyID, keyType, key), .bind(resID, optType, resExpr), update], .variable(resID, optType))
+      }
+      return nil
+    }
+    return nil
   }
 }
 
