@@ -1021,9 +1021,175 @@ func functionalPathUpdate(root: String, steps: [VerificationPathStep], rhs: Stri
   return current
 }
 
+private struct DafnySupportNeeds {
+  var seqLastIndex = false
+  var ranges = false
+  var data = false
+  var characters = false
+  var fixedInts: Set<FixedIntKind> = []
+  var bitwiseWidths: Set<Int> = []
+
+  static func collect(options: DafnyOptions) -> DafnySupportNeeds {
+    var needs = DafnySupportNeeds()
+    for shape in options.datatypes {
+      for ctor in shape.constructors {
+        for field in ctor.fields { needs.visit(type: field.type) }
+      }
+    }
+    for fn in options.functions {
+      for param in fn.parameters { needs.visit(type: param.type) }
+      needs.visit(type: fn.resultType)
+      if let err = fn.errorType { needs.visit(type: err) }
+      for (_, refined) in fn.refinements { needs.visit(type: refined) }
+      for req in fn.requires { needs.visit(expr: req) }
+      for ens in fn.ensures { needs.visit(expr: ens) }
+      for dec in fn.decreases { needs.visit(expr: dec) }
+      needs.visit(statements: fn.body)
+    }
+    return needs
+  }
+
+  private mutating func visit(type: VerificationType) {
+    switch type {
+    case .data: data = true
+    case .range(let inner), .closedRange(let inner): ranges = true; visit(type: inner)
+    case .character: characters = true
+    case .fixedInt(let kind): fixedInts.insert(kind)
+    case .optional(let inner), .sequence(let inner), .arraySlice(let inner), .set(let inner):
+      visit(type: inner)
+    case .result(let s, let f): visit(type: s); visit(type: f)
+    case .dictionary(let k, let v): visit(type: k); visit(type: v)
+    case .nominal(_, let args): for arg in args { visit(type: arg) }
+    case .tuple(let elems): for elem in elems { visit(type: elem) }
+    case .int, .natural, .bool, .void, .uint8, .text, .parameter: break
+    }
+  }
+
+  private mutating func visit(statements: [VerificationStatement]) {
+    for stmt in statements {
+      switch stmt {
+      case .declare(_, let t): visit(type: t)
+      case .bind(_, let t, let e), .refinedBind(_, let t, let e), .ghostBind(_, let t, let e):
+        visit(type: t); visit(expr: e)
+      case .assign(_, let e), .ghostAssign(_, let e), .discard(let e),
+           .asserted(let e), .assumed(let e), .runtimeAssert(let e), .thrown(let e),
+           .remove(_, let e), .append(_, let e), .setInsert(_, let e), .setRemove(_, let e),
+           .dictionaryRemove(_, let e):
+        visit(expr: e)
+      case .update(_, let i, let v), .insert(_, let i, let v), .dictionaryUpdate(_, let i, let v):
+        visit(expr: i); visit(expr: v)
+      case .returned(let e): if let e { visit(expr: e) }
+      case .pathUpdate(_, let steps, let e):
+        for step in steps {
+          switch step {
+          case .field(_, let t): visit(type: t)
+          case .index(let idx, let t): visit(expr: idx); visit(type: t)
+          }
+        }
+        visit(expr: e)
+      case .mutatingCall(_, let steps, _, let args, let bind):
+        for step in steps {
+          switch step {
+          case .field(_, let t): visit(type: t)
+          case .index(let idx, let t): visit(expr: idx); visit(type: t)
+          }
+        }
+        for arg in args { visit(expr: arg) }
+        if let bind { visit(type: bind.type) }
+      case .branch(let c, let y, let n):
+        visit(expr: c); visit(statements: y); visit(statements: n)
+      case .matched(let m):
+        visit(expr: m.input)
+        for arm in m.cases {
+          for b in arm.bindings.compactMap({ $0 }) { visit(type: b.type) }
+          visit(statements: arm.body)
+        }
+      case .optionalMatch(let m):
+        visit(expr: m.input)
+        if let b = m.binding { visit(type: b.type) }
+        visit(statements: m.present); visit(statements: m.absent)
+      case .loop(let c, let invs, let decs, let body):
+        visit(expr: c)
+        for inv in invs { visit(expr: inv) }
+        for dec in decs { visit(expr: dec) }
+        visit(statements: body)
+      case .forRange(_, let lo, let hi, _, let invs, let body):
+        visit(expr: lo); visit(expr: hi)
+        for inv in invs { visit(expr: inv) }
+        visit(statements: body)
+      case .forSequence(_, let elemType, let seq, let invs, let body):
+        visit(type: elemType); visit(expr: seq)
+        for inv in invs { visit(expr: inv) }
+        visit(statements: body)
+      case .doCatch(let body, let err, let catchBody):
+        visit(type: err.type); visit(statements: body); visit(statements: catchBody)
+      case .labeledBlock(_, let body):
+        visit(statements: body)
+      case .breakLabel, .broken, .continued: break
+      }
+    }
+  }
+
+  private mutating func visit(expr: VerificationExpression) {
+    visit(type: expr.type)
+    switch expr {
+    case .variable, .integer, .typedInteger, .text, .boolean: break
+    case .unary(_, let op, _): visit(expr: op)
+    case .binary(let op, let lhs, let rhs, let type):
+      visit(expr: lhs); visit(expr: rhs)
+      if ["&", "|", "^", "<<", ">>"].contains(op) {
+        switch type {
+        case .uint8: bitwiseWidths.insert(8)
+        case .fixedInt(.uint16): bitwiseWidths.insert(16); fixedInts.insert(.uint16)
+        case .fixedInt(.uint32): bitwiseWidths.insert(32); fixedInts.insert(.uint32)
+        case .fixedInt(.uint64), .fixedInt(.uint): bitwiseWidths.insert(64); fixedInts.insert(.uint64)
+        default: bitwiseWidths.insert(0)
+        }
+      }
+    case .count(let s): visit(expr: s)
+    case .index(let s, let i, _): visit(expr: s); visit(expr: i)
+    case .array(let elems, _): for e in elems { visit(expr: e) }
+    case .call(_, let args, _): for a in args { visit(expr: a) }
+    case .builtin(let op, let args, _):
+      if op == "text.chars" || op == "text.appendChar" { characters = true }
+      for a in args { visit(expr: a) }
+    case .conditional(let c, let y, let n, _): visit(expr: c); visit(expr: y); visit(expr: n)
+    case .optionalMatch(let m):
+      visit(expr: m.input)
+      if let b = m.binding { visit(type: b.type) }
+      visit(expr: m.present); visit(expr: m.absent)
+    case .matched(let m, _):
+      visit(expr: m.input)
+      for arm in m.cases {
+        for b in arm.bindings.compactMap({ $0 }) { visit(type: b.type) }
+        visit(expr: arm.body)
+      }
+    case .quantified(_, let params, let body):
+      for p in params { visit(type: p.type) }
+      visit(expr: body)
+    case .slice(let s, let lo, let hi, _):
+      visit(expr: s)
+      if let lo { visit(expr: lo) }
+      if let hi { visit(expr: hi) }
+    case .construct(_, let args, _, _): for a in args { visit(expr: a) }
+    case .project(let base, _, _): visit(expr: base)
+    case .collectionClosure(let op, let seq, let param, let body, _):
+      if op == .lastIndexWhere { seqLastIndex = true }
+      visit(expr: seq); visit(type: param.type); visit(expr: body)
+    case .dictionaryMerge(let lhs, let rhs, let lp, let rp, let body, _):
+      visit(expr: lhs); visit(expr: rhs); visit(type: lp.type); visit(type: rp.type); visit(expr: body)
+    case .tryPropagate(let inner, let s, let e):
+      visit(expr: inner); visit(type: s); visit(type: e)
+    case .tryOptional(let inner, let r, _):
+      visit(expr: inner); visit(type: r)
+    }
+  }
+}
+
 // The truncating definitions retain LemmaScript's names for portable proof additions.
 // They are the proven, nonnegative-quotient definitions from the previous backend.
 func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator? = nil) throws -> String {
+  let needs = DafnySupportNeeds.collect(options: options)
   var result = """
     function JSTruncDiv(a: int, b: int): int
       requires b != 0
@@ -1109,42 +1275,52 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
       SeqFirstIndexFrom(s, p, 0)
     }
 
-    function SeqLastIndexFrom<T>(s: seq<T>, p: T -> bool, i: int): Option<int>
-      requires 0 <= i <= |s|
-      ensures SeqLastIndexFrom(s, p, i).Some? ==>
-        0 <= SeqLastIndexFrom(s, p, i).value < i
-        && p(s[SeqLastIndexFrom(s, p, i).value])
-        && (forall j {:nowarn} :: SeqLastIndexFrom(s, p, i).value < j < i ==> !p(s[j]))
-      ensures SeqLastIndexFrom(s, p, i).None? ==>
-        forall j {:nowarn} :: 0 <= j < i ==> !p(s[j])
-      decreases i
-    {
-      if i == 0 then None
-      else if p(s[i - 1]) then Some(i - 1)
-      else SeqLastIndexFrom(s, p, i - 1)
-    }
-
-    function SeqLastIndex<T>(s: seq<T>, p: T -> bool): Option<int>
-      ensures SeqLastIndex(s, p).Some? ==>
-        0 <= SeqLastIndex(s, p).value < |s|
-        && p(s[SeqLastIndex(s, p).value])
-        && (forall j {:nowarn} :: SeqLastIndex(s, p).value < j < |s| ==> !p(s[j]))
-      ensures SeqLastIndex(s, p).None? ==>
-        forall i {:nowarn} :: 0 <= i < |s| ==> !p(s[i])
-    {
-      SeqLastIndexFrom(s, p, |s|)
-    }
-
     """
+  if needs.seqLastIndex {
+    result += """
+      function SeqLastIndexFrom<T>(s: seq<T>, p: T -> bool, i: int): Option<int>
+        requires 0 <= i <= |s|
+        ensures SeqLastIndexFrom(s, p, i).Some? ==>
+          0 <= SeqLastIndexFrom(s, p, i).value < i
+          && p(s[SeqLastIndexFrom(s, p, i).value])
+          && (forall j {:nowarn} :: SeqLastIndexFrom(s, p, i).value < j < i ==> !p(s[j]))
+        ensures SeqLastIndexFrom(s, p, i).None? ==>
+          forall j {:nowarn} :: 0 <= j < i ==> !p(s[j])
+        decreases i
+      {
+        if i == 0 then None
+        else if p(s[i - 1]) then Some(i - 1)
+        else SeqLastIndexFrom(s, p, i - 1)
+      }
+
+      function SeqLastIndex<T>(s: seq<T>, p: T -> bool): Option<int>
+        ensures SeqLastIndex(s, p).Some? ==>
+          0 <= SeqLastIndex(s, p).value < |s|
+          && p(s[SeqLastIndex(s, p).value])
+          && (forall j {:nowarn} :: SeqLastIndex(s, p).value < j < |s| ==> !p(s[j]))
+        ensures SeqLastIndex(s, p).None? ==>
+          forall i {:nowarn} :: 0 <= i < |s| ==> !p(s[i])
+      {
+        SeqLastIndexFrom(s, p, |s|)
+      }
+
+      """
+  }
   result += "datatype Option<+T> = None | Some(value: T)\n"
   result += "datatype SwiftResult<+T, +E> = Ok(value: T) | Err(error: E)\n"
-  result += "datatype SwiftRange<+T> = MakeRange(lowerBound: T, upperBound: T)\n"
-  result += "datatype SwiftClosedRange<+T> = MakeClosedRange(lowerBound: T, upperBound: T)\n\n"
+  if needs.ranges {
+    result += "datatype SwiftRange<+T> = MakeRange(lowerBound: T, upperBound: T)\n"
+    result += "datatype SwiftClosedRange<+T> = MakeClosedRange(lowerBound: T, upperBound: T)\n"
+  }
+  result += "\n"
   result += "function MapAddUnique<K, V>(values: map<K, V>, key: K, value: V): map<K, V>\n"
     + "  requires key !in values\n{ values[key := value] }\n\n"
-  result += try dafnyTextSupport(profile: options.textProfile, literals: options.textLiterals)
+  result += try dafnyTextSupport(profile: options.textProfile, literals: options.textLiterals,
+    includeCharacters: needs.characters)
   result += "type SwiftUInt8 = value: int | 0 <= value <= 255 witness 0\n"
-  result += "datatype SwiftData = MakeSwiftData(bytes: seq<SwiftUInt8>, startIndex: int)\n"
+  if needs.data {
+    result += "datatype SwiftData = MakeSwiftData(bytes: seq<SwiftUInt8>, startIndex: int)\n"
+  }
   result += "function AsUInt8(value: int): SwiftUInt8 requires 0 <= value <= 255 { value }\n"
   for (name, operation) in [("Add", "+"), ("Subtract", "-"), ("Multiply", "*")] {
     result += "function \(name)UInt8(a: int, b: int): SwiftUInt8\n"
@@ -1154,126 +1330,130 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
     result += "function \(name)UInt8(a: int, b: int): SwiftUInt8\n"
       + "  requires 0 <= a <= 255 && 0 <= b <= 255\n  requires b != 0\n  requires 0 <= \(operation)(a, b) <= 255\n{ \(operation)(a, b) }\n"
   }
-  for kind in FixedIntKind.allCases {
+  for kind in FixedIntKind.allCases where needs.fixedInts.contains(kind) {
     result += "type \(kind.dafnyTypeName) = value: int | \(kind.minLiteral) <= value <= \(kind.maxLiteral) witness 0\n"
     result += "function \(kind.asHelperName)(value: int): \(kind.dafnyTypeName) requires \(kind.minLiteral) <= value <= \(kind.maxLiteral) { value }\n"
   }
-  result += """
-    function Pow2(n: nat): nat
-      ensures Pow2(n) >= 1
-      ensures n > 0 ==> Pow2(n) >= 2
-      ensures n == 7 ==> Pow2(n) == 128
-      ensures n == 8 ==> Pow2(n) == 256
-    {
-      if n == 0 then 1
-      else if n == 7 then 128
-      else if n == 8 then 256
-      else 2 * Pow2(n - 1)
-    }
-    function BitShrNat(a: nat, s: nat): nat
-      ensures BitShrNat(a, s) <= a
-      ensures s > 0 && a > 0 ==> BitShrNat(a, s) < a
-      ensures s == 7 ==> BitShrNat(a, s) == a / 128
-      ensures s == 8 ==> BitShrNat(a, s) == a / 256
-      decreases s
-    {
-      if s == 0 then a
-      else if s == 7 then a / 128
-      else if s == 8 then a / 256
-      else BitShrNat(a / 2, s - 1)
-    }
-    function BitAndNat(a: nat, b: nat): nat
-      ensures BitAndNat(a, b) <= a && BitAndNat(a, b) <= b
-      decreases a
-    {
-      if a == 0 || b == 0 then 0
-      else (if a % 2 == 1 && b % 2 == 1 then 1 else 0) + 2 * BitAndNat(a / 2, b / 2)
-    }
-    function BitOrBounded(a: nat, b: nat, bound: nat): nat
-      requires bound > 0 && a < bound && b < bound
-      ensures BitOrBounded(a, b, bound) < bound
-      ensures BitOrBounded(a, b, bound) >= a && BitOrBounded(a, b, bound) >= b
-      ensures BitOrBounded(a, b, bound) <= a + b
-      decreases bound
-    {
-      if a == 0 then b
-      else if b == 0 then a
-      else if bound == 1 then 0
-      else if bound % 2 == 0 then
-        (if a % 2 == 1 || b % 2 == 1 then 1 else 0) + 2 * BitOrBounded(a / 2, b / 2, bound / 2)
-      else if a >= b then a else b
-    }
-    function BitXorBounded(a: nat, b: nat, bound: nat): nat
-      requires bound > 0 && a < bound && b < bound
-      ensures BitXorBounded(a, b, bound) < bound
-      ensures BitXorBounded(a, b, bound) <= a + b
-      decreases bound
-    {
-      if a == 0 then b
-      else if b == 0 then a
-      else if bound == 1 then 0
-      else if bound % 2 == 0 then
-        (if (a % 2) != (b % 2) then 1 else 0) + 2 * BitXorBounded(a / 2, b / 2, bound / 2)
-      else a
-    }
-
-    """
-  for (bits, ty, bound) in [
-    (8, "SwiftUInt8", "256"),
-    (16, "SwiftUInt16", "65536"),
-    (32, "SwiftUInt32", "4294967296"),
-    (64, "SwiftUInt64", "18446744073709551616"),
-  ] {
+  if !needs.bitwiseWidths.isEmpty {
     result += """
-      function BitAnd\(bits)(a: \(ty), b: \(ty)): \(ty)
-        ensures BitAnd\(bits)(a, b) <= a && BitAnd\(bits)(a, b) <= b
-      { BitAndNat(a, b) }
-      function BitOr\(bits)(a: \(ty), b: \(ty)): \(ty)
-        ensures BitOr\(bits)(a, b) >= a && BitOr\(bits)(a, b) >= b
-        ensures BitOr\(bits)(a, b) <= a + b
-      { BitOrBounded(a, b, \(bound)) }
-      function BitXor\(bits)(a: \(ty), b: \(ty)): \(ty)
-        ensures BitXor\(bits)(a, b) <= a + b
-      { BitXorBounded(a, b, \(bound)) }
-      function BitShl\(bits)(a: \(ty), s: int): \(ty)
-        requires 0 <= s < \(bits)
-      { (a * Pow2(s)) % \(bound) }
-      function BitShr\(bits)(a: \(ty), s: int): \(ty)
-        requires 0 <= s < \(bits)
-        ensures BitShr\(bits)(a, s) <= a
-        ensures s > 0 && a > 0 ==> BitShr\(bits)(a, s) < a
-      { BitShrNat(a, s) }
+      function Pow2(n: nat): nat
+        ensures Pow2(n) >= 1
+        ensures n > 0 ==> Pow2(n) >= 2
+        ensures n == 7 ==> Pow2(n) == 128
+        ensures n == 8 ==> Pow2(n) == 256
+      {
+        if n == 0 then 1
+        else if n == 7 then 128
+        else if n == 8 then 256
+        else 2 * Pow2(n - 1)
+      }
+      function BitShrNat(a: nat, s: nat): nat
+        ensures BitShrNat(a, s) <= a
+        ensures s > 0 && a > 0 ==> BitShrNat(a, s) < a
+        ensures s == 7 ==> BitShrNat(a, s) == a / 128
+        ensures s == 8 ==> BitShrNat(a, s) == a / 256
+        decreases s
+      {
+        if s == 0 then a
+        else if s == 7 then a / 128
+        else if s == 8 then a / 256
+        else BitShrNat(a / 2, s - 1)
+      }
+      function BitAndNat(a: nat, b: nat): nat
+        ensures BitAndNat(a, b) <= a && BitAndNat(a, b) <= b
+        decreases a
+      {
+        if a == 0 || b == 0 then 0
+        else (if a % 2 == 1 && b % 2 == 1 then 1 else 0) + 2 * BitAndNat(a / 2, b / 2)
+      }
+      function BitOrBounded(a: nat, b: nat, bound: nat): nat
+        requires bound > 0 && a < bound && b < bound
+        ensures BitOrBounded(a, b, bound) < bound
+        ensures BitOrBounded(a, b, bound) >= a && BitOrBounded(a, b, bound) >= b
+        ensures BitOrBounded(a, b, bound) <= a + b
+        decreases bound
+      {
+        if a == 0 then b
+        else if b == 0 then a
+        else if bound == 1 then 0
+        else if bound % 2 == 0 then
+          (if a % 2 == 1 || b % 2 == 1 then 1 else 0) + 2 * BitOrBounded(a / 2, b / 2, bound / 2)
+        else if a >= b then a else b
+      }
+      function BitXorBounded(a: nat, b: nat, bound: nat): nat
+        requires bound > 0 && a < bound && b < bound
+        ensures BitXorBounded(a, b, bound) < bound
+        ensures BitXorBounded(a, b, bound) <= a + b
+        decreases bound
+      {
+        if a == 0 then b
+        else if b == 0 then a
+        else if bound == 1 then 0
+        else if bound % 2 == 0 then
+          (if (a % 2) != (b % 2) then 1 else 0) + 2 * BitXorBounded(a / 2, b / 2, bound / 2)
+        else a
+      }
 
       """
-  }
-  result += """
-    function BitAndInt(a: int, b: int): int
-      requires 0 <= a <= \(swiftIntMaximum) && 0 <= b <= \(swiftIntMaximum)
-      ensures 0 <= BitAndInt(a, b) <= a && BitAndInt(a, b) <= b
-    { BitAndNat(a, b) }
-    function BitOrInt(a: int, b: int): int
-      requires 0 <= a <= \(swiftIntMaximum) && 0 <= b <= \(swiftIntMaximum)
-      ensures 0 <= BitOrInt(a, b) <= \(swiftIntMaximum)
-      ensures BitOrInt(a, b) >= a && BitOrInt(a, b) >= b
-      ensures BitOrInt(a, b) <= a + b
-    { BitOrBounded(a, b, 9223372036854775808) }
-    function BitXorInt(a: int, b: int): int
-      requires 0 <= a <= \(swiftIntMaximum) && 0 <= b <= \(swiftIntMaximum)
-      ensures 0 <= BitXorInt(a, b) <= \(swiftIntMaximum)
-      ensures BitXorInt(a, b) <= a + b
-    { BitXorBounded(a, b, 9223372036854775808) }
-    function BitShlInt(a: int, s: int): int
-      requires 0 <= a <= \(swiftIntMaximum) && 0 <= s < 63
-      ensures 0 <= BitShlInt(a, s)
-      ensures BitShlInt(a, s) == a * Pow2(s)
-    { a * Pow2(s) }
-    function BitShrInt(a: int, s: int): int
-      requires 0 <= a <= \(swiftIntMaximum) && 0 <= s < 63
-      ensures 0 <= BitShrInt(a, s) <= a
-      ensures s > 0 && a > 0 ==> BitShrInt(a, s) < a
-    { BitShrNat(a, s) }
+    for (bits, ty, bound) in [
+      (8, "SwiftUInt8", "256"),
+      (16, "SwiftUInt16", "65536"),
+      (32, "SwiftUInt32", "4294967296"),
+      (64, "SwiftUInt64", "18446744073709551616"),
+    ] where needs.bitwiseWidths.contains(bits) {
+      result += """
+        function BitAnd\(bits)(a: \(ty), b: \(ty)): \(ty)
+          ensures BitAnd\(bits)(a, b) <= a && BitAnd\(bits)(a, b) <= b
+        { BitAndNat(a, b) }
+        function BitOr\(bits)(a: \(ty), b: \(ty)): \(ty)
+          ensures BitOr\(bits)(a, b) >= a && BitOr\(bits)(a, b) >= b
+          ensures BitOr\(bits)(a, b) <= a + b
+        { BitOrBounded(a, b, \(bound)) }
+        function BitXor\(bits)(a: \(ty), b: \(ty)): \(ty)
+          ensures BitXor\(bits)(a, b) <= a + b
+        { BitXorBounded(a, b, \(bound)) }
+        function BitShl\(bits)(a: \(ty), s: int): \(ty)
+          requires 0 <= s < \(bits)
+        { (a * Pow2(s)) % \(bound) }
+        function BitShr\(bits)(a: \(ty), s: int): \(ty)
+          requires 0 <= s < \(bits)
+          ensures BitShr\(bits)(a, s) <= a
+          ensures s > 0 && a > 0 ==> BitShr\(bits)(a, s) < a
+        { BitShrNat(a, s) }
 
-    """
+        """
+    }
+    if needs.bitwiseWidths.contains(0) {
+      result += """
+        function BitAndInt(a: int, b: int): int
+          requires 0 <= a <= \(swiftIntMaximum) && 0 <= b <= \(swiftIntMaximum)
+          ensures 0 <= BitAndInt(a, b) <= a && BitAndInt(a, b) <= b
+        { BitAndNat(a, b) }
+        function BitOrInt(a: int, b: int): int
+          requires 0 <= a <= \(swiftIntMaximum) && 0 <= b <= \(swiftIntMaximum)
+          ensures 0 <= BitOrInt(a, b) <= \(swiftIntMaximum)
+          ensures BitOrInt(a, b) >= a && BitOrInt(a, b) >= b
+          ensures BitOrInt(a, b) <= a + b
+        { BitOrBounded(a, b, 9223372036854775808) }
+        function BitXorInt(a: int, b: int): int
+          requires 0 <= a <= \(swiftIntMaximum) && 0 <= b <= \(swiftIntMaximum)
+          ensures 0 <= BitXorInt(a, b) <= \(swiftIntMaximum)
+          ensures BitXorInt(a, b) <= a + b
+        { BitXorBounded(a, b, 9223372036854775808) }
+        function BitShlInt(a: int, s: int): int
+          requires 0 <= a <= \(swiftIntMaximum) && 0 <= s < 63
+          ensures 0 <= BitShlInt(a, s)
+          ensures BitShlInt(a, s) == a * Pow2(s)
+        { a * Pow2(s) }
+        function BitShrInt(a: int, s: int): int
+          requires 0 <= a <= \(swiftIntMaximum) && 0 <= s < 63
+          ensures 0 <= BitShrInt(a, s) <= a
+          ensures s > 0 && a > 0 ==> BitShrInt(a, s) < a
+        { BitShrNat(a, s) }
+
+        """
+    }
+  }
   result += "\n"
   for shape in options.datatypes {
     guard !shape.constructors.isEmpty else { continue }

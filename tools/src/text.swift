@@ -118,18 +118,12 @@ func dafnyTextOperation(_ operation: String, _ arguments: [String], profile: Str
   }
 }
 
-func dafnyTextSupport(profile: String, literals: [String] = []) throws -> String {
+func dafnyTextSupport(profile: String, literals: [String] = [], includeCharacters: Bool = false) throws -> String {
   let model = try TextProfile(validating: profile)
   for value in literals { try model.validate(value) }
   switch model {
   case .asciiNoCR:
-    return """
-      // Text profile: \(model.identity()).
-      // Caller premise: every reachable String is ASCII without CR; the verifier does not insert a runtime check.
-      predicate IsASCIIWithoutCR(s: string)
-      { forall i :: 0 <= i < |s| ==> s[i] as int < 128 && s[i] as int != 13 }
-
-      type SwiftText = s: string | IsASCIIWithoutCR(s) && |s| <= 9223372036854775807 witness ""
+    let charBlock = includeCharacters ? """
 
       type SwiftCharacter = c: char | c as int < 128 && c as int != 13 witness 'a'
 
@@ -139,6 +133,14 @@ func dafnyTextSupport(profile: String, literals: [String] = []) throws -> String
       {
         seq(|s|, i requires 0 <= i < |s| => s[i] as SwiftCharacter)
       }
+      """ : ""
+    return """
+      // Text profile: \(model.identity()).
+      // Caller premise: every reachable String is ASCII without CR; the verifier does not insert a runtime check.
+      predicate IsASCIIWithoutCR(s: string)
+      { forall i :: 0 <= i < |s| ==> s[i] as int < 128 && s[i] as int != 13 }
+
+      type SwiftText = s: string | IsASCIIWithoutCR(s) && |s| <= 9223372036854775807 witness ""\(charBlock)
 
       function ConcatString(left: SwiftText, right: SwiftText): SwiftText
         requires |left| + |right| <= 9223372036854775807
