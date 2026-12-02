@@ -286,7 +286,9 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
     resultType = try verificationType(resultSymbol.type, generics: scope, nominals: nominals)
     errorType = nil
   }
-  return FunctionSignature(raw: raw, rawProperty: nil, id: function.usr, sourceName: syntax.name.text,
+  let operatorNames: [String: String] = ["<": "op_lt", "-": "op_sub", "+": "op_add"]
+  let resolvedSourceName = operatorNames[syntax.name.text] ?? syntax.name.text
+  return FunctionSignature(raw: raw, rawProperty: nil, id: function.usr, sourceName: resolvedSourceName,
     generics: generics, equatableGenerics: equatableGenerics, parameters: parameters,
     resultType: resultType, errorType: errorType, ownerTypeID: effectiveOwnerID, isStatic: isStatic, isMutating: isMutating,
     isComputedProperty: false, isNever: isNeverExtern, externParamSpecs: externSpecs, receiverID: receiverID, contracts: raw.contracts)
@@ -1006,7 +1008,8 @@ struct SpecificationSource {
     func range(_ syntax: some SyntaxProtocol) -> Range<Int> {
       (syntax.positionAfterSkippingLeadingTrivia.utf8Offset - start)..<(syntax.endPositionBeforeTrailingTrivia.utf8Offset - start)
     }
-    var edits = [SourceEdit(range: range(function.name), replacement: name)]
+    let nameReplacement = function.name.leadingTrivia.isEmpty ? " " + name : name
+    var edits = [SourceEdit(range: range(function.name), replacement: nameReplacement)]
     var byInsertion = renderPrecedingGhosts(precedingGhosts, start: start)
     let ghostOff = ghost.insertion - start
     let typeSuffix = ghost.typeAnnotation.map { ": \($0)" } ?? ""
@@ -1027,7 +1030,8 @@ struct SpecificationSource {
     func range(_ syntax: some SyntaxProtocol) -> Range<Int> {
       (syntax.positionAfterSkippingLeadingTrivia.utf8Offset - start)..<(syntax.endPositionBeforeTrailingTrivia.utf8Offset - start)
     }
-    var edits = [SourceEdit(range: range(function.name), replacement: name)]
+    let nameReplacement = function.name.leadingTrivia.isEmpty ? " " + name : name
+    var edits = [SourceEdit(range: range(function.name), replacement: nameReplacement)]
     for modifier in function.modifiers where modifier.name.text == "mutating" {
       if insertion == nil {
         edits.append(SourceEdit(range: range(modifier), replacement: ""))

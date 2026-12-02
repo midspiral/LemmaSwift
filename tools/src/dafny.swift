@@ -360,6 +360,12 @@ extension DafnyContext {
       return "\(callable(id))(\(try arguments.map { try self.expression($0, execution: execution) }.joined(separator: ", ")))"
     case .conditional(let condition, let yes, let no, _):
       return "(if \(try self.expression(condition, execution: execution)) then \(try self.expression(yes, execution: execution)) else \(try self.expression(no, execution: execution)))"
+    case .letIn(let param, let value, let body):
+      var scope = self
+      let bound = scope.fresh()
+      let loweredValue = try scope.expression(value, execution: execution)
+      scope.substitutions[param.id] = bound
+      return "(var \(bound) := \(loweredValue); \(try scope.expression(body, execution: execution)))"
     case .optionalMatch(let match):
       var scope = self
       let value = scope.fresh()
@@ -668,6 +674,8 @@ private func countUses(_ id: String, in expr: VerificationExpression) -> Int {
     return args.reduce(0) { $0 + countUses(id, in: $1) }
   case .conditional(let c, let y, let n, _):
     return countUses(id, in: c) + countUses(id, in: y) + countUses(id, in: n)
+  case .letIn(let param, let value, let body):
+    return countUses(id, in: value) + (param.id == id ? 0 : countUses(id, in: body))
   case .optionalMatch(let m):
     let inPresent = m.binding?.id == id ? 0 : countUses(id, in: m.present)
     return countUses(id, in: m.input) + inPresent + countUses(id, in: m.absent)
@@ -701,6 +709,8 @@ private func containsTryPropagate(_ expr: VerificationExpression) -> Bool {
     return args.contains(where: containsTryPropagate)
   case .conditional(let c, let y, let n, _):
     return containsTryPropagate(c) || containsTryPropagate(y) || containsTryPropagate(n)
+  case .letIn(_, let value, let body):
+    return containsTryPropagate(value) || containsTryPropagate(body)
   case .optionalMatch(let m):
     return containsTryPropagate(m.input) || containsTryPropagate(m.present) || containsTryPropagate(m.absent)
   case .matched(let m, _):
@@ -764,6 +774,14 @@ private func lowerPureExpression(_ expr: VerificationExpression, context: DafnyC
       guard let yesDone = try lowerPureExpression(yes, context: ctx1, cont: cont),
         let noDone = try lowerPureExpression(no, context: ctx1, cont: cont) else { return nil }
       return "(if \(cStr) then \(yesDone) else \(noDone))"
+    }
+  case .letIn(let param, let value, let body):
+    return try lowerPureExpression(value, context: context) { vStr, ctx1 in
+      var scope = ctx1
+      let bound = scope.fresh()
+      scope.substitutions[param.id] = bound
+      guard let bodyDone = try lowerPureExpression(body, context: scope, cont: cont) else { return nil }
+      return "(var \(bound) := \(vStr); \(bodyDone))"
     }
   case .call(let id, let args, let type):
     return try lowerPureExpressions(args, context: context) { loweredArgs, ctx in
@@ -1154,6 +1172,7 @@ private struct DafnySupportNeeds {
       if op == "text.chars" || op == "text.appendChar" { characters = true }
       for a in args { visit(expr: a) }
     case .conditional(let c, let y, let n, _): visit(expr: c); visit(expr: y); visit(expr: n)
+    case .letIn(let p, let v, let b): visit(type: p.type); visit(expr: v); visit(expr: b)
     case .optionalMatch(let m):
       visit(expr: m.input)
       if let b = m.binding { visit(type: b.type) }

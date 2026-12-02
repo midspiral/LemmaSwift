@@ -3,7 +3,18 @@ import SwiftSyntax
 
 private func validateDeclaration(_ function: FunctionDeclSyntax, selected: Bool, isExtern: Bool = false) throws {
   guard selected else { return }
-  guard case .identifier = function.name.tokenKind else {
+  var isIdentifierName = false
+  if case .identifier = function.name.tokenKind { isIdentifierName = true }
+  let isSupportedOperator: Bool
+  if case .binaryOperator(let op) = function.name.tokenKind,
+    ["<", "-", "+"].contains(op),
+    function.modifiers.contains(where: { $0.name.text == "static" }),
+    function.signature.parameterClause.parameters.count == 2 {
+    isSupportedOperator = true
+  } else {
+    isSupportedOperator = false
+  }
+  guard isIdentifierName || isSupportedOperator else {
     throw TranslationError("custom operator functions are unsupported")
   }
   let access = ["private", "fileprivate", "internal", "public", "package", "static", "mutating", "nonisolated"]

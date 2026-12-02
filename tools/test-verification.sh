@@ -75,6 +75,7 @@ verified raw-value-enums
 verified switch-fallthrough-and-class-nested
 verified string-dropfirst-and-branching-init
 verified extern-static-let-and-conformances
+verified custom-operators-and-minmax
 
 rejected bad-postcondition postcondition
 rejected overflow assertion
@@ -118,6 +119,7 @@ rejected raw-value-enum-false postcondition
 rejected switch-fallthrough-false postcondition
 rejected string-dropfirst-negative-arg assertion
 rejected verify-stored-static-let-rejected "verified computed properties require a single typed getter"
+rejected custom-operators-false assertion
 
 # These are translatable Swift programs, not frontend refusals. `gen` emits
 # them; only `check` invokes Dafny and rejects the datatype/proof obligations.

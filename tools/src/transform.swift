@@ -308,6 +308,16 @@ struct DafnyLowering {
       indentation -= 1
       write("}")
       return result
+    case .letIn(let param, let value, let body):
+      let lowered = try expression(value)
+      let bound = temporary()
+      let previous = context.substitutions[param.id]
+      localTypes[param.id] = param.type
+      context.substitutions[param.id] = bound
+      write("var \(bound): \(context.type(param.type)) := \(lowered);")
+      let result = try expression(body)
+      context.substitutions[param.id] = previous
+      return result
     case .optionalMatch(let match):
       let result = temporary()
       write("var \(result): \(context.type(match.present.type));")

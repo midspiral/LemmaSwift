@@ -271,6 +271,35 @@ struct ExpressionTranslator {
         let inner = try expression(arg.expression)
         return .builtin("spec.old", [inner], inner.type)
       }
+      if binding.moduleName == "Swift", (callee.baseName.text == "min" || callee.baseName.text == "max"),
+        call.arguments.count == 2,
+        call.arguments.allSatisfy({ $0.label == nil }) {
+        let args = Array(call.arguments)
+        let lhs = try expression(args[0].expression, expected: type)
+        let rhs = try expression(args[1].expression, expected: type)
+        let offset = call.positionAfterSkippingLeadingTrivia.utf8Offset
+        let xParam = VerificationParameter(id: "cmp_x#\(offset)", type: type)
+        let yParam = VerificationParameter(id: "cmp_y#\(offset)", type: type)
+        let xVar = VerificationExpression.variable(xParam.id, type)
+        let yVar = VerificationExpression.variable(yParam.id, type)
+        let cmp: VerificationExpression
+        if type.isIntegerLike {
+          cmp = callee.baseName.text == "min"
+            ? .binary("<", yVar, xVar, .bool)
+            : .binary("<", xVar, yVar, .bool)
+        } else if case .nominal(let typeID, _) = type,
+          let ltSig = verifiedLessThanSignature(for: typeID) {
+          guard !inSpecification || pureFunctions.contains(ltSig.id) else {
+            throw TranslationError("Only verified pure '<' operators are callable in specifications")
+          }
+          cmp = callee.baseName.text == "min"
+            ? .call(ltSig.id, [yVar, xVar], .bool)
+            : .call(ltSig.id, [xVar, yVar], .bool)
+        } else {
+          throw TranslationError("Swift.\(callee.baseName.text) requires a modeled integer or verified Comparable type")
+        }
+        return .letIn(xParam, lhs, .letIn(yParam, rhs, .conditional(cmp, yVar, xVar, type)))
+      }
       guard functions.contains(binding.usr) else {
         throw TranslationError("Call target must be a selected verified function: \(callee.baseName.text)")
       }
@@ -1553,6 +1582,8 @@ struct ExpressionTranslator {
       try requireTotalClosureBody(rhs)
     case .conditional(let c, let y, let n, _):
       try requireTotalClosureBody(c); try requireTotalClosureBody(y); try requireTotalClosureBody(n)
+    case .letIn(_, let v, let b):
+      try requireTotalClosureBody(v); try requireTotalClosureBody(b)
     case .optionalMatch(let m):
       try requireTotalClosureBody(m.input); try requireTotalClosureBody(m.present); try requireTotalClosureBody(m.absent)
     case .matched(let m, _):
@@ -1980,9 +2011,28 @@ struct ExpressionTranslator {
     return .binary(spelling, lhs, rhs, type)
   }
 
+  private func verifiedLessThanSignature(for typeID: String) -> FunctionSignature? {
+    let matches = signaturesByID.values.filter {
+      $0.ownerTypeID == typeID && $0.isStatic && $0.sourceName == "op_lt"
+        && $0.parameters.count == 2 && $0.resultType == .bool
+    }
+    return matches.count == 1 ? matches.first : nil
+  }
+
   private func ordinaryBinaryExpression(_ syntax: InfixOperatorExprSyntax, op: TokenSyntax,
     type: VerificationType) throws -> VerificationExpression {
     let spelling = op.text
+    if let opBinding = try? session.symbol(at: op.positionAfterSkippingLeadingTrivia.utf8Offset),
+      functions.contains(opBinding.usr),
+      let sig = signaturesByID[opBinding.usr],
+      sig.parameters.count == 2 {
+      guard !inSpecification || pureFunctions.contains(sig.id) else {
+        throw TranslationError("Only verified pure operators are callable in specifications")
+      }
+      let lhs = try expression(syntax.leftOperand, expected: sig.parameters[0].type)
+      let rhs = try expression(syntax.rightOperand, expected: sig.parameters[1].type)
+      return .call(sig.id, [lhs, rhs], type)
+    }
     if spelling == "+" {
       let elemType: VerificationType?
       switch type {
@@ -2037,11 +2087,31 @@ struct ExpressionTranslator {
     if ["<", "<=", ">", ">="].contains(spelling), type == .bool {
       let lhs = try expression(syntax.leftOperand)
       let rhs = try expression(syntax.rightOperand)
-      guard lhs.type.isIntegerLike && rhs.type.isIntegerLike else {
-        throw TranslationError("No verification model for operator '\(spelling)'")
+      if lhs.type.isIntegerLike && rhs.type.isIntegerLike {
+        try requireSwiftOperator(op)
+        return .binary(spelling, lhs, rhs, type)
       }
-      try requireSwiftOperator(op)
-      return .binary(spelling, lhs, rhs, type)
+      if ["<=", ">", ">="].contains(spelling), lhs.type == rhs.type,
+        case .nominal(let typeID, _) = lhs.type,
+        let ltSig = verifiedLessThanSignature(for: typeID) {
+        try requireSwiftOperator(op)
+        guard !inSpecification || pureFunctions.contains(ltSig.id) else {
+          throw TranslationError("Only verified pure '<' operators are callable in specifications")
+        }
+        let offset = op.positionAfterSkippingLeadingTrivia.utf8Offset
+        let xParam = VerificationParameter(id: "cmp_x#\(offset)", type: lhs.type)
+        let yParam = VerificationParameter(id: "cmp_y#\(offset)", type: rhs.type)
+        let xVar = VerificationExpression.variable(xParam.id, lhs.type)
+        let yVar = VerificationExpression.variable(yParam.id, rhs.type)
+        let body: VerificationExpression
+        switch spelling {
+        case ">": body = .call(ltSig.id, [yVar, xVar], .bool)
+        case "<=": body = .unary("!", .call(ltSig.id, [yVar, xVar], .bool), .bool)
+        default: body = .unary("!", .call(ltSig.id, [xVar, yVar], .bool), .bool)
+        }
+        return .letIn(xParam, lhs, .letIn(yParam, rhs, body))
+      }
+      throw TranslationError("No verification model for operator '\(spelling)'")
     }
     if (spelling == "<<" || spelling == ">>"), type.isIntegerLike {
       let lhs = try expression(syntax.leftOperand, expected: type)

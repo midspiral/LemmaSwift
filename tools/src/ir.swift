@@ -223,6 +223,7 @@ indirect enum VerificationExpression {
   case index(VerificationExpression, VerificationExpression, VerificationType)
   case array([VerificationExpression], VerificationType)
   case conditional(VerificationExpression, VerificationExpression, VerificationExpression, VerificationType)
+  case letIn(VerificationParameter, VerificationExpression, VerificationExpression)
   case optionalMatch(VerificationOptionalMatch<VerificationExpression>)
   case matched(VerificationMatch<VerificationExpression>, VerificationType)
   case quantified(QuantifierKind, [VerificationParameter], VerificationExpression)
@@ -250,6 +251,7 @@ indirect enum VerificationExpression {
       .dictionaryMerge(_, _, _, _, _, let type), .tryPropagate(_, let type, _),
       .tryOptional(_, let type, _): type
     case .integer, .count: .int
+    case .letIn(_, _, let body): body.type
     case .optionalMatch(let match): match.present.type
     case .boolean, .quantified: .bool
     case .text: .text
