@@ -153,9 +153,13 @@ final class NominalCatalog {
         if ext.genericWhereClause != nil && !ext.memberBlock.members.isEmpty {
           unsupportedOwners[target] = "conditional extensions with members are unsupported"
         }
+        let isExternalNonGeneric = types[target] == nil && unsupportedOwners[target] == nil
+          && ["Data", "Foundation.Data"].contains(ext.extendedType.trimmedDescription)
+        let extParentModule: String? = isExternalNonGeneric ? "Foundation" : nil
         for member in ext.memberBlock.members {
           try collect(member.decl, session: session, parent: target,
-            genericParent: types[target]?.generic ?? !nonGenericUnsupportedOwners.contains(target))
+            genericParent: types[target]?.generic ?? (!nonGenericUnsupportedOwners.contains(target) && !isExternalNonGeneric),
+            externalParentModule: extParentModule)
         }
       }
     }
@@ -179,19 +183,22 @@ final class NominalCatalog {
     return shape
   }
 
-  private func collect(_ syntax: DeclSyntax, session: CompilerSession, parent: String?, genericParent: Bool) throws {
+  private func collect(_ syntax: DeclSyntax, session: CompilerSession, parent: String?, genericParent: Bool,
+    externalParentModule: String? = nil) throws {
     if let structure = syntax.as(StructDeclSyntax.self) {
       let gp = try structure.genericParameterClause?.parameters.map { try swiftIdentifier($0.name) } ?? []
       let eqGp = equatableGenericParameters(structure.genericParameterClause, whereClause: structure.genericWhereClause)
       try add(syntax, name: structure.name, kind: .structure, members: structure.memberBlock.members,
         inherited: structure.inheritanceClause, generic: genericParent || !gp.isEmpty,
-        genericParameters: gp, equatableGenerics: eqGp, session: session, parent: parent)
+        genericParameters: gp, equatableGenerics: eqGp, session: session, parent: parent,
+        externalParentModule: externalParentModule)
     } else if let enumeration = syntax.as(EnumDeclSyntax.self) {
       let gp = try enumeration.genericParameterClause?.parameters.map { try swiftIdentifier($0.name) } ?? []
       let eqGp = equatableGenericParameters(enumeration.genericParameterClause, whereClause: enumeration.genericWhereClause)
       try add(syntax, name: enumeration.name, kind: .enumeration, members: enumeration.memberBlock.members,
         inherited: enumeration.inheritanceClause, generic: genericParent || !gp.isEmpty,
-        genericParameters: gp, equatableGenerics: eqGp, session: session, parent: parent)
+        genericParameters: gp, equatableGenerics: eqGp, session: session, parent: parent,
+        externalParentModule: externalParentModule)
     } else if let owner = syntax.as(ClassDeclSyntax.self) {
       try unsupported(syntax, name: owner.name, members: owner.memberBlock.members,
         generic: genericParent || owner.genericParameterClause != nil, session: session)
@@ -221,7 +228,8 @@ final class NominalCatalog {
 
   private func add(_ syntax: DeclSyntax, name: TokenSyntax, kind: NominalKind, members: MemberBlockItemListSyntax,
     inherited: InheritanceClauseSyntax?, generic: Bool, genericParameters: [String] = [],
-    equatableGenerics: Set<String> = [], session: CompilerSession, parent: String?) throws {
+    equatableGenerics: Set<String> = [], session: CompilerSession, parent: String?,
+    externalParentModule: String? = nil) throws {
     let symbol = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
     let parsed = Parser.parse(source: "typealias __Nominal = \(symbol.type)")
     guard let alias = parsed.statements.first?.item.as(TypeAliasDeclSyntax.self),
@@ -233,12 +241,14 @@ final class NominalCatalog {
     if let angle = baseSpelling.firstIndex(of: "<") {
       baseSpelling = String(baseSpelling[..<angle])
     }
-    let canonical = module + "." + baseSpelling
+    let ownerModule = externalParentModule ?? module
+    let canonical = (baseSpelling.hasPrefix("Foundation.") || baseSpelling.hasPrefix("Swift.") || baseSpelling.hasPrefix(ownerModule + "."))
+      ? baseSpelling : (ownerModule + "." + baseSpelling)
     types[symbol.usr] = NominalDeclaration(id: symbol.usr, name: symbol.name, canonicalName: canonical, kind: kind,
       syntax: syntax, session: session, parent: parent, generic: generic, genericParameters: genericParameters,
       equatableGenerics: equatableGenerics, members: members, inheritance: inherited)
     canonicalIdentities[canonical, default: []].insert(symbol.usr)
-    for member in members { try collect(member.decl, session: session, parent: symbol.usr, genericParent: generic) }
+    for member in members { try collect(member.decl, session: session, parent: symbol.usr, genericParent: generic, externalParentModule: externalParentModule) }
   }
 
   private func unsupported(_ syntax: DeclSyntax, name: TokenSyntax, members: MemberBlockItemListSyntax,
