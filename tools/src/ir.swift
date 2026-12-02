@@ -56,7 +56,7 @@ enum FixedIntKind: String, CaseIterable, Equatable {
 
 indirect enum VerificationType: Equatable {
   case int, natural, bool, void, sequence(VerificationType), arraySlice(VerificationType), parameter(String)
-  case uint8, fixedInt(FixedIntKind), data, text, character, optional(VerificationType), set(VerificationType)
+  case uint8, fixedInt(FixedIntKind), data, text, textIndex, character, optional(VerificationType), set(VerificationType)
   case dictionary(key: VerificationType, value: VerificationType), nominal(String, [VerificationType] = [])
   case result(success: VerificationType, failure: VerificationType)
   case range(VerificationType), closedRange(VerificationType)
@@ -118,7 +118,7 @@ struct VerificationDatatype {
 }
 
 enum CollectionClosureOp: String {
-  case map, filter, allSatisfy, containsWhere, firstWhere, firstIndexWhere, lastIndexWhere
+  case map, compactMap, filter, allSatisfy, containsWhere, firstWhere, firstIndexWhere, lastIndexWhere
 }
 
 enum VerificationIntegerModel: String { case mathematical, swiftChecked }

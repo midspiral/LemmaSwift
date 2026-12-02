@@ -220,7 +220,7 @@ final class SpecificationValidation: SyntaxVisitor {
     let call = node.parent?.as(FunctionCallExprSyntax.self)
       ?? node.parent?.as(LabeledExprSyntax.self)?.parent?.parent?.as(FunctionCallExprSyntax.self)
     if let call, let member = call.calledExpression.as(MemberAccessExprSyntax.self),
-      ["map", "filter", "allSatisfy", "contains", "first", "firstIndex", "lastIndex", "merging"].contains(member.declName.baseName.text) {
+      ["map", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex", "lastIndex", "merging"].contains(member.declName.baseName.text) {
       return .visitChildren
     }
     reason = "write forall/exists binders instead of Swift closures in specifications"

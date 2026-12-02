@@ -98,6 +98,15 @@ extension ExpressionTranslator {
               let bodyStmts = try inner.statements(closure.statements, resultType: type, implicitReturn: true)
               output.append(.labeledBlock(label: label, body: bodyStmts))
             } else if let initializer = binding.initializer,
+              let localCall = try localFunctionCallStatements(initializer.value, targetID: symbol.usr, targetType: type) {
+              variables[symbol.usr] = type
+              output.append(.declare(symbol.usr, type))
+              output += localCall
+            } else if let initializer = binding.initializer,
+              let reduceStmts = try reduceCallStatements(initializer.value, targetID: symbol.usr, targetType: type) {
+              variables[symbol.usr] = type
+              output += reduceStmts
+            } else if let initializer = binding.initializer,
               let tryMut = try tryMutatingMethodCall(initializer.value, bindResult: VerificationParameter(id: symbol.usr, type: type)) {
               variables[symbol.usr] = type
               output += tryMut
@@ -155,6 +164,8 @@ extension ExpressionTranslator {
           } else {
             throw TranslationError("Only initialized single local bindings and tuple destructuring are supported")
           }
+        } else if let localFn = item.item.as(FunctionDeclSyntax.self) {
+          try registerLocalFunction(localFn)
         } else if let loop = item.item.as(WhileStmtSyntax.self) {
           output.append(try whileStatement(loop, resultType: resultType))
         } else if let forLoop = item.item.as(ForStmtSyntax.self) {
@@ -175,6 +186,17 @@ extension ExpressionTranslator {
           } else if let value = returned.expression {
             if value.is(NilLiteralExprSyntax.self), case .optional = resultType {
               output.append(.returned(.builtin("optional.none", [], resultType)))
+            } else if let localCall = try localFunctionCallStatements(value,
+              targetID: "#ret_local:\(returned.positionAfterSkippingLeadingTrivia.utf8Offset)", targetType: resultType) {
+              let retID = "#ret_local:\(returned.positionAfterSkippingLeadingTrivia.utf8Offset)"
+              output.append(.declare(retID, resultType))
+              output += localCall
+              output.append(.returned(.variable(retID, resultType)))
+            } else if let reduceStmts = try reduceCallStatements(value,
+              targetID: "#ret_reduce:\(returned.positionAfterSkippingLeadingTrivia.utf8Offset)", targetType: resultType) {
+              let retID = "#ret_reduce:\(returned.positionAfterSkippingLeadingTrivia.utf8Offset)"
+              output += reduceStmts
+              output.append(.returned(.variable(retID, resultType)))
             } else if let tryMut = try tryMutatingMethodCall(value,
               bindResult: resultType == .void ? nil : VerificationParameter(id: "#ret_try_mut:\(returned.positionAfterSkippingLeadingTrivia.utf8Offset)", type: resultType)) {
               output += tryMut
@@ -209,7 +231,58 @@ extension ExpressionTranslator {
         } else if let doStmt = item.item.as(DoStmtSyntax.self) {
           output.append(try doCatchStatement(doStmt, resultType: resultType))
         } else if let syntax = item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression {
-          if let branch = syntax.as(IfExprSyntax.self) {
+          if let dataInit = dataInitTarget,
+            let call = syntax.as(FunctionCallExprSyntax.self),
+            let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+            member.declName.baseName.text == "init",
+            let baseRef = member.base?.as(DeclReferenceExprSyntax.self), baseRef.baseName.text == "self" {
+            let initToken = member.declName.baseName
+            let offset = initToken.positionAfterSkippingLeadingTrivia.utf8Offset
+            let binding = try session.symbol(at: offset)
+            if let sig = signaturesByID[binding.usr], sig.isInitializer {
+              let fnType = try compilerFunctionType(call.calledExpression)
+              guard fnType.parameters.count == call.arguments.count else {
+                throw TranslationError("Delegating self.init argument count differs from compiler signature")
+              }
+              let args = try zip(call.arguments, fnType.parameters).map { argument, parameter in
+                try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
+                  generics: generics, nominals: nominals))
+              }
+              if sig.isFailableInit {
+                guard dataInit.isFailable else { throw TranslationError("Non-failable init cannot delegate to failable init?") }
+                let optID = "#data_init_delegate:\(offset)"
+                let optExpr = VerificationExpression.call(sig.id, args, .optional(.data))
+                output.append(.bind(optID, .optional(.data), optExpr))
+                output.append(.optionalMatch(VerificationOptionalMatch(
+                  input: .variable(optID, .optional(.data)),
+                  binding: VerificationParameter(id: "#data_init_val:\(offset)", type: .data),
+                  present: [.assign(dataInit.receiverID, .variable("#data_init_val:\(offset)", .data))],
+                  absent: [.returned(.builtin("optional.none", [], .optional(.data)))])))
+              } else {
+                output.append(.assign(dataInit.receiverID, .call(sig.id, args, .data)))
+              }
+            } else if call.arguments.isEmpty {
+              output.append(.assign(dataInit.receiverID, .builtin("data.empty", [], .data)))
+            } else if call.arguments.count == 1, let arg = call.arguments.first {
+              if arg.label?.text == "count" {
+                let n = try expression(arg.expression, expected: .int)
+                output.append(.assign(dataInit.receiverID, .builtin("data.zeroFilled", [n], .data)))
+              } else if arg.label == nil {
+                let val = try expression(arg.expression)
+                if val.type == .sequence(.uint8) {
+                  output.append(.assign(dataInit.receiverID, .builtin("data.fromBytes", [val], .data)))
+                } else if val.type == .data {
+                  output.append(.assign(dataInit.receiverID, val))
+                } else {
+                  throw TranslationError("Unsupported self.init argument for Foundation.Data initializer")
+                }
+              } else {
+                throw TranslationError("Unsupported self.init argument for Foundation.Data initializer")
+              }
+            } else {
+              throw TranslationError("Unsupported self.init form in Foundation.Data initializer")
+            }
+          } else if let branch = syntax.as(IfExprSyntax.self) {
             output += try conditional(branch, resultType: resultType, implicitReturn: implicitReturn && items.count == 1)
           } else if let match = syntax.as(SwitchExprSyntax.self) {
             output += try switchStatement(match, resultType: resultType, implicitReturn: implicitReturn && items.count == 1)
@@ -1533,12 +1606,19 @@ extension ExpressionTranslator {
   private func collectionMutationCall(_ call: FunctionCallExprSyntax) throws -> (prelude: [VerificationStatement], result: VerificationExpression)? {
     guard let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base,
       let name = member.declName.baseName.identifier?.name,
-      ["append", "insert", "remove", "removeFirst", "removeValue", "updateValue", "removeAll", "formUnion"].contains(name) else {
+      ["append", "insert", "remove", "removeFirst", "removeValue", "updateValue", "removeAll", "formUnion", "reserveCapacity"].contains(name) else {
       return nil
     }
     guard let (rootID, steps, type) = try? mutablePath(base) else { return nil }
     let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
     let off = call.positionAfterSkippingLeadingTrivia.utf8Offset
+    if case .sequence = type, name == "reserveCapacity" {
+      guard binding.moduleName == "Swift",
+        call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+        call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil else { return nil }
+      let cap = try expression(argument.expression, expected: .int)
+      return ([.discard(cap)], .builtin("void.unit", [], .void))
+    }
     let curExpr = try expression(base)
 
     func updatePath(_ newExpr: VerificationExpression) -> VerificationStatement {
@@ -1732,6 +1812,170 @@ extension ExpressionTranslator {
       return nil
     }
     return nil
+  }
+
+  private mutating func registerLocalFunction(_ function: FunctionDeclSyntax) throws {
+    guard function.body != nil else {
+      throw TranslationError("Local function requires a body")
+    }
+    guard function.genericParameterClause == nil, function.genericWhereClause == nil else {
+      throw TranslationError("Generic local functions are unsupported")
+    }
+    if let effects = function.signature.effectSpecifiers {
+      guard effects.asyncSpecifier == nil, effects.throwsClause == nil else {
+        throw TranslationError("async and throwing local functions are unsupported")
+      }
+    }
+    for parameter in function.signature.parameterClause.parameters {
+      guard parameter.attributes.isEmpty, parameter.modifiers.isEmpty,
+        parameter.ellipsis == nil, parameter.defaultValue == nil,
+        !parameter.type.is(AttributedTypeSyntax.self) else {
+        throw TranslationError("Local function parameter attributes, inout, variadics, and defaults are unsupported")
+      }
+    }
+    let fnSym = try session.symbol(at: function.name.positionAfterSkippingLeadingTrivia.utf8Offset)
+    let params = try function.signature.parameterClause.parameters.map { parameter -> (id: String, type: VerificationType) in
+      let name = parameter.secondName ?? parameter.firstName
+      guard name.identifier != nil else {
+        throw TranslationError("Local function parameters must be named")
+      }
+      let pSym = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
+      let pType = try verificationType(pSym.type, generics: generics, nominals: nominals)
+      return (pSym.usr, pType)
+    }
+    localFunctions[fnSym.usr] = LocalFunctionDef(id: fnSym.usr, syntax: function, params: params)
+  }
+
+  private mutating func localFunctionCallStatements(_ expr: ExprSyntax, targetID: String,
+    targetType: VerificationType) throws -> [VerificationStatement]? {
+    guard let call = expr.as(FunctionCallExprSyntax.self),
+      call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      let callee = call.calledExpression.as(DeclReferenceExprSyntax.self) else { return nil }
+    let binding = try session.symbol(at: callee.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard let def = localFunctions[binding.usr] else { return nil }
+    guard !activeLocalFunctions.contains(def.id) else {
+      throw TranslationError("Recursive local functions are unsupported")
+    }
+    guard call.arguments.count == def.params.count else {
+      throw TranslationError("Local function call argument count mismatch")
+    }
+    let off = call.positionAfterSkippingLeadingTrivia.utf8Offset
+    var stmts: [VerificationStatement] = []
+    var inner = self
+    // Non-capturing: local function body may only access its own parameters, globals, and static constants.
+    inner.variables = [:]
+    inner.aliases = [:]
+    inner.selfParam = nil
+    inner.implicitUnwraps = []
+    inner.shorthandClosureParam = nil
+    inner.shorthandClosureParam2 = nil
+    inner.activeLocalFunctions.insert(def.id)
+    for (idx, (argument, param)) in zip(call.arguments, def.params).enumerated() {
+      let argVal = try expression(argument.expression, expected: param.type)
+      let argID = "#local_arg:\(off):\(idx)"
+      stmts.append(.bind(argID, param.type, argVal))
+      inner.variables[param.id] = param.type
+      inner.aliases[param.id] = argID
+    }
+    let label = "localfn_\(off)"
+    inner.iifeTarget = (targetID, label)
+    let bodyStmts = try inner.statements(def.syntax.body!.statements, resultType: targetType, implicitReturn: true)
+    stmts.append(.labeledBlock(label: label, body: bodyStmts))
+    return stmts
+  }
+
+  private mutating func reduceCallStatements(_ expr: ExprSyntax, targetID: String,
+    targetType: VerificationType) throws -> [VerificationStatement]? {
+    guard let call = expr.as(FunctionCallExprSyntax.self),
+      let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.identifier?.name == "reduce",
+      let base = member.base else { return nil }
+    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift" else { return nil }
+    let initialSyntax: ExprSyntax
+    let closure: ClosureExprSyntax
+    if let trailing = call.trailingClosure, call.additionalTrailingClosures.isEmpty,
+      call.arguments.count == 1, let first = call.arguments.first, first.label == nil {
+      initialSyntax = first.expression
+      closure = trailing
+    } else if call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      call.arguments.count == 2 {
+      let args = Array(call.arguments)
+      guard args[0].label == nil, args[1].label == nil,
+        let inline = args[1].expression.as(ClosureExprSyntax.self) else {
+        throw TranslationError("Collection.reduce requires an initial value and an inline closure")
+      }
+      initialSyntax = args[0].expression
+      closure = inline
+    } else {
+      return nil
+    }
+    let receiver = try memberReceiver(base)
+    let seqExpr: VerificationExpression
+    let elemType: VerificationType
+    if case .sequence(let elem) = receiver.type {
+      seqExpr = receiver
+      elemType = elem
+    } else if receiver.type == .text {
+      try TextProfile(validating: textProfile).require("text.chars")
+      seqExpr = .builtin("text.chars", [receiver], .sequence(.character))
+      elemType = .character
+    } else if receiver.type == .data {
+      seqExpr = .builtin("data.bytes", [receiver], .sequence(.uint8))
+      elemType = .uint8
+    } else {
+      return nil
+    }
+    let off = call.positionAfterSkippingLeadingTrivia.utf8Offset
+    let initVal = try expression(initialSyntax, expected: targetType)
+    var inner = self
+    let loopElemID: String
+    if let signature = closure.signature {
+      guard signature.capture == nil, signature.attributes.isEmpty, signature.effectSpecifiers == nil else {
+        throw TranslationError("Collection.reduce closure does not support capture lists or effects")
+      }
+      if let shorthand = signature.parameterClause?.as(ClosureShorthandParameterListSyntax.self),
+        shorthand.count == 2 {
+        let params = Array(shorthand)
+        guard params[0].name.identifier != nil, params[1].name.identifier != nil else {
+          throw TranslationError("Collection.reduce requires two named parameters")
+        }
+        let accSym = try session.symbol(at: params[0].name.positionAfterSkippingLeadingTrivia.utf8Offset)
+        let elemSym = try session.symbol(at: params[1].name.positionAfterSkippingLeadingTrivia.utf8Offset)
+        inner.variables[accSym.usr] = targetType
+        inner.aliases[accSym.usr] = targetID
+        loopElemID = elemSym.usr
+        inner.variables[loopElemID] = elemType
+      } else if let clause = signature.parameterClause?.as(ClosureParameterClauseSyntax.self),
+        clause.parameters.count == 2 {
+        let params = Array(clause.parameters)
+        let t0 = params[0].secondName ?? params[0].firstName
+        let t1 = params[1].secondName ?? params[1].firstName
+        guard t0.identifier != nil, t1.identifier != nil else {
+          throw TranslationError("Collection.reduce requires two named parameters")
+        }
+        let accSym = try session.symbol(at: t0.positionAfterSkippingLeadingTrivia.utf8Offset)
+        let elemSym = try session.symbol(at: t1.positionAfterSkippingLeadingTrivia.utf8Offset)
+        inner.variables[accSym.usr] = targetType
+        inner.aliases[accSym.usr] = targetID
+        loopElemID = elemSym.usr
+        inner.variables[loopElemID] = elemType
+      } else {
+        throw TranslationError("Collection.reduce requires two parameters or $0/$1")
+      }
+    } else {
+      loopElemID = "#reduce_elem:\(off)"
+      inner.shorthandClosureParam = (targetID, targetType)
+      inner.shorthandClosureParam2 = (loopElemID, elemType)
+    }
+    let stepLabel = "reduce_step_\(off)"
+    inner.iifeTarget = (targetID, stepLabel)
+    let stepBody = try inner.statements(closure.statements, resultType: targetType, implicitReturn: true)
+    return [
+      .bind(targetID, targetType, initVal),
+      .forSequence(loopElemID, type: elemType, sequence: seqExpr, invariants: [],
+        body: [.labeledBlock(label: stepLabel, body: stepBody)]),
+    ]
   }
 }
 

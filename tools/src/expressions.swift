@@ -1,5 +1,11 @@
 import SwiftSyntax
 
+struct LocalFunctionDef {
+  let id: String
+  let syntax: FunctionDeclSyntax
+  let params: [(id: String, type: VerificationType)]
+}
+
 struct ExpressionTranslator {
   let session: CompilerSession
   let generics: Set<String>
@@ -34,6 +40,9 @@ struct ExpressionTranslator {
   var visitedConstants: Set<String> = []
   var iifeTarget: (varID: String, label: String)? = nil
   var initFieldLocals: [String: String] = [:]
+  var dataInitTarget: (receiverID: String, isFailable: Bool)? = nil
+  var localFunctions: [String: LocalFunctionDef] = [:]
+  var activeLocalFunctions: Set<String> = []
 
   func tupleSlotIndex(of memberName: String, on base: ExprSyntax, count: Int) throws -> Int? {
     if let index = Int(memberName), index >= 0, index < count { return index }
@@ -98,6 +107,14 @@ struct ExpressionTranslator {
       return .builtin("optional.none", [], type)
     }
     if let value = syntax.as(StringLiteralExprSyntax.self) {
+      if type == .character {
+        try TextProfile(validating: textProfile).require("text.chars")
+        let decoded = try decodeTextLiteral(value, profile: textProfile)
+        guard decoded.unicodeScalars.count == 1 else {
+          throw TranslationError("Character literal must be a single ASCII character")
+        }
+        return .builtin("char.literal", [.text(decoded)], .character)
+      }
       guard type == .text else { throw TranslationError("String literal does not have Swift.String type") }
       return .text(try decodeTextLiteral(value, profile: textProfile))
     }
@@ -240,6 +257,10 @@ struct ExpressionTranslator {
         let construction = try failableInitCall(call, typeID: typeID, typeArguments: typeArgs) {
         return construction
       }
+      if type == .optional(.data),
+        let construction = try failableInitCall(call, typeID: "#ext:Foundation.Data", typeArguments: []) {
+        return construction
+      }
       if let resultGet = try resultGetCall(call, type: type) { return resultGet }
       if let memberCall = try verifiedMemberCall(call, type: type) { return memberCall }
       guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
@@ -324,7 +345,7 @@ struct ExpressionTranslator {
         }
       }
       let allArgs: [VerificationExpression]
-      if let sig = signaturesByID[binding.usr], sig.receiverID != nil, let selfParam {
+      if let sig = signaturesByID[binding.usr], !sig.isStatic, !sig.isInitializer, sig.receiverID != nil, let selfParam {
         let selfExpr = VerificationExpression.variable(selfParam.id, selfParam.type)
         allArgs = [selfExpr] + arguments
       } else {
@@ -472,6 +493,18 @@ struct ExpressionTranslator {
             try TextProfile(validating: textProfile).require("text.isEmpty")
             return .builtin("text.isEmpty", [value], .bool)
           }
+          if propName == "first", type == .optional(.character) {
+            try TextProfile(validating: textProfile).require("text.first")
+            return .builtin("text.first", [value], .optional(.character))
+          }
+          if propName == "startIndex", type == .textIndex {
+            try TextProfile(validating: textProfile).require("text.startIndex")
+            return .builtin("text.startIndex", [value], .textIndex)
+          }
+          if propName == "endIndex", type == .textIndex {
+            try TextProfile(validating: textProfile).require("text.endIndex")
+            return .builtin("text.endIndex", [value], .textIndex)
+          }
         }
       }
     }
@@ -485,6 +518,37 @@ struct ExpressionTranslator {
         }
         let key = try expression(argument.expression, expected: keyType)
         return .builtin("dictionary.lookup", [base, key], .optional(valType))
+      }
+      if base.type == .text {
+        if type == .text {
+          if argument.expression.trimmedDescription == "..." {
+            try TextProfile(validating: textProfile).require("text.count")
+            return base
+          }
+          if let rangeExpr = argument.expression.as(InfixOperatorExprSyntax.self),
+            let rangeOp = rangeExpr.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
+            rangeOp == "..<" {
+            try TextProfile(validating: textProfile).require("text.sliceRange")
+            let lo = try expression(rangeExpr.leftOperand, expected: .textIndex)
+            let hi = try expression(rangeExpr.rightOperand, expected: .textIndex)
+            return .builtin("text.sliceRange", [base, lo, hi], .text)
+          }
+          if let prefix = argument.expression.as(PrefixOperatorExprSyntax.self), prefix.operator.text == "..<" {
+            try TextProfile(validating: textProfile).require("text.slicePrefix")
+            let hi = try expression(prefix.expression, expected: .textIndex)
+            return .builtin("text.slicePrefix", [base, hi], .text)
+          }
+          if let postfix = argument.expression.as(PostfixOperatorExprSyntax.self), postfix.operator.text == "..." {
+            try TextProfile(validating: textProfile).require("text.sliceSuffix")
+            let lo = try expression(postfix.expression, expected: .textIndex)
+            return .builtin("text.sliceSuffix", [base, lo], .text)
+          }
+        }
+        if type == .character {
+          try TextProfile(validating: textProfile).require("text.charAtIndex")
+          let idx = try expression(argument.expression, expected: .textIndex)
+          return .builtin("text.charAtIndex", [base, idx], .character)
+        }
       }
       if base.type == .data {
         if type == .data {
@@ -688,7 +752,7 @@ struct ExpressionTranslator {
     return false
   }
 
-  private func memberReceiver(_ syntax: ExprSyntax) throws -> VerificationExpression {
+  func memberReceiver(_ syntax: ExprSyntax) throws -> VerificationExpression {
     let value = try expression(syntax)
     if case .optional(let wrapped) = value.type, try allowsImplicitUnwrap(syntax) {
       return .builtin("optional.value", [value], wrapped)
@@ -806,8 +870,32 @@ struct ExpressionTranslator {
   }
 
   private func integerConversionCall(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
-    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
-      call.arguments.count == 1, let argument = call.arguments.first else {
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else {
+      return nil
+    }
+    // Failable `T(str, radix: r)` radix parsing returning `T?` (asciiNoCR)
+    if call.arguments.count == 2, case .optional(let target) = type,
+      let targetName = integerSwiftName(target) {
+      let args = Array(call.arguments)
+      if args[0].label == nil, args[1].label?.text == "radix" {
+        let token: TokenSyntax
+        if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == targetName {
+          token = ref.baseName
+        } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+          member.declName.baseName.text == targetName,
+          let base = member.base, isStaticTypeQualifier(base) {
+          token = member.declName.baseName
+        } else { return nil }
+        let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+        guard binding.moduleName == "Swift" else { return nil }
+        let inner = try expression(args[0].expression)
+        guard inner.type == .text else { return nil }
+        let radixExpr = try expression(args[1].expression, expected: .int)
+        try TextProfile(validating: textProfile).require("text.parseIntRadix")
+        return .builtin("text.parseIntRadix", [inner, radixExpr], type)
+      }
+    }
+    guard call.arguments.count == 1, let argument = call.arguments.first else {
       return nil
     }
     // Failable `T(exactly: x)` returning `T?`
@@ -977,6 +1065,24 @@ struct ExpressionTranslator {
           return m.declName.baseName.text
         })
       if calleeName == "Data" {
+        if let token = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName
+            ?? call.calledExpression.as(MemberAccessExprSyntax.self)?.declName.baseName,
+          let binding = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset),
+          let ctorSym = ([binding] + binding.secondarySymbols).first(where: { signaturesByID[$0.usr]?.isInitializer == true }),
+          let sig = signaturesByID[ctorSym.usr], !sig.isFailableInit, sig.ownerTypeID == "#ext:Foundation.Data" {
+          guard !inSpecification || pureFunctions.contains(sig.id) else {
+            throw TranslationError("Only verified pure initializers are callable in specifications")
+          }
+          let fnType = try compilerFunctionType(call.calledExpression)
+          guard fnType.parameters.count == call.arguments.count else {
+            throw TranslationError("Initializer call argument count differs from compiler signature")
+          }
+          let args = try zip(call.arguments, fnType.parameters).map { argument, parameter in
+            try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
+              generics: generics, nominals: nominals))
+          }
+          return .call(sig.id, args, .data)
+        }
         if call.arguments.isEmpty { return .builtin("data.empty", [], .data) }
         if call.arguments.count == 1, let arg = call.arguments.first {
           if arg.label?.text == "count" {
@@ -1134,6 +1240,27 @@ struct ExpressionTranslator {
     guard let member = call.calledExpression.as(MemberAccessExprSyntax.self),
       let base = member.base,
       let op = member.declName.baseName.identifier?.name else { return nil }
+    if op == "uppercased", type == .text, call.arguments.isEmpty {
+      let receiver = try memberReceiver(base)
+      guard receiver.type == .text else { return nil }
+      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" || binding.moduleName == "Foundation" else { return nil }
+      try TextProfile(validating: textProfile).require("text.uppercased")
+      return .builtin("text.uppercased", [receiver], .text)
+    }
+    if op == "index", type == .textIndex, call.arguments.count == 2 {
+      let args = Array(call.arguments)
+      if args[0].label == nil, args[1].label?.text == "offsetBy" {
+        let receiver = try memberReceiver(base)
+        guard receiver.type == .text else { return nil }
+        let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+        guard binding.moduleName == "Swift" else { return nil }
+        try TextProfile(validating: textProfile).require("text.indexOffset")
+        let startIdx = try expression(args[0].expression, expected: .textIndex)
+        let offsetExpr = try expression(args[1].expression, expected: .int)
+        return .builtin("text.indexOffset", [receiver, startIdx, offsetExpr], .textIndex)
+      }
+    }
     if op == "dropFirst", type == .text {
       let receiver = try memberReceiver(base)
       guard receiver.type == .text else { return nil }
@@ -1480,6 +1607,7 @@ struct ExpressionTranslator {
     let expectedLabel: String?
     switch opName {
     case "map": op = .map; expectedLabel = nil
+    case "compactMap": op = .compactMap; expectedLabel = nil
     case "filter": op = .filter; expectedLabel = nil
     case "allSatisfy": op = .allSatisfy; expectedLabel = nil
     case "contains": op = .containsWhere; expectedLabel = "where"
@@ -1495,6 +1623,10 @@ struct ExpressionTranslator {
     if case .sequence(let elem) = receiver.type {
       sequence = receiver
       elementType = elem
+    } else if receiver.type == .text, [.map, .compactMap, .filter, .allSatisfy, .containsWhere].contains(op) {
+      try TextProfile(validating: textProfile).require("text.chars")
+      sequence = .builtin("text.chars", [receiver], .sequence(.character))
+      elementType = .character
     } else if isDataReceiver, op == .lastIndexWhere || op == .firstIndexWhere || op == .allSatisfy || op == .containsWhere {
       sequence = .builtin("data.bytes", [receiver], .sequence(.uint8))
       elementType = .uint8
@@ -1553,6 +1685,11 @@ struct ExpressionTranslator {
         throw TranslationError("Array.map result must be an Array")
       }
       expectedBodyType = mappedElem
+    case .compactMap:
+      guard case .sequence(let mappedElem) = resultType else {
+        throw TranslationError("compactMap result must be an Array")
+      }
+      expectedBodyType = .optional(mappedElem)
     }
     let bodyExpr = try scope.expression(bodySyntax, expected: expectedBodyType)
     try requireTotalClosureBody(bodyExpr)
@@ -1642,6 +1779,14 @@ struct ExpressionTranslator {
     case .builtin(let op, let args, _):
       guard op != "optional.value" else {
         throw TranslationError("Force unwrap is not supported inside collection closures")
+      }
+      if op == "text.parseIntRadix", args.count == 2 {
+        guard case .integer(let digits) = args[1], let r = Int(digits), (2...36).contains(r) else {
+          throw TranslationError("Integer radix parsing inside collection closures requires a constant radix in 2...36")
+        }
+      }
+      guard !["text.indexOffset", "text.slicePrefix", "text.sliceSuffix", "text.sliceRange", "text.charAtIndex"].contains(op) else {
+        throw TranslationError("Potentially trapping String.Index operations are not supported inside collection closures")
       }
       for a in args { try requireTotalClosureBody(a) }
     case .collectionClosure(_, let seq, _, let body, _):
@@ -1960,7 +2105,8 @@ struct ExpressionTranslator {
       try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
         generics: generics, nominals: nominals))
     }
-    return .call(sig.id, args, .optional(.nominal(typeID, typeArguments)))
+    let retType: VerificationType = typeID == "#ext:Foundation.Data" ? .optional(.data) : .optional(.nominal(typeID, typeArguments))
+    return .call(sig.id, args, retType)
   }
 
   private func binaryExpression(_ syntax: InfixOperatorExprSyntax, type: VerificationType) throws -> VerificationExpression {

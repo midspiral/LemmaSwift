@@ -483,6 +483,25 @@ struct DafnyLowering {
       if operation == "text.concat", arguments.count == 2 {
         write("assert |\(arguments[0])| + |\(arguments[1])| <= \(swiftIntMaximum);")
       }
+      if operation == "text.parseIntRadix", arguments.count == 2 {
+        write("assert 2 <= \(arguments[1]) <= 36;")
+      }
+      if operation == "text.indexOffset", arguments.count == 3 {
+        write("assert (\(arguments[1])).source == \(arguments[0]);")
+        write("assert 0 <= (\(arguments[1])).offset + \(arguments[2]) <= |\(arguments[0])|;")
+      }
+      if operation == "text.slicePrefix" || operation == "text.sliceSuffix", arguments.count == 2 {
+        write("assert (\(arguments[1])).source == \(arguments[0]);")
+        write("assert 0 <= (\(arguments[1])).offset <= |\(arguments[0])|;")
+      }
+      if operation == "text.sliceRange", arguments.count == 3 {
+        write("assert (\(arguments[1])).source == \(arguments[0]) && (\(arguments[2])).source == \(arguments[0]);")
+        write("assert 0 <= (\(arguments[1])).offset <= (\(arguments[2])).offset <= |\(arguments[0])|;")
+      }
+      if operation == "text.charAtIndex", arguments.count == 2 {
+        write("assert (\(arguments[1])).source == \(arguments[0]);")
+        write("assert 0 <= (\(arguments[1])).offset < |\(arguments[0])|;")
+      }
       let result = temporary()
       let term = try context.builtin(operation, arguments: arguments, type: type, execution: true)
       write("var \(result): \(context.type(type)) := \(term);")

@@ -96,6 +96,14 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
   if let optional = syntax.as(OptionalTypeSyntax.self) {
     return .optional(try mapType(optional.wrappedType, generics: generics, nominals: nominals))
   }
+  if let member = syntax.as(MemberTypeSyntax.self),
+    member.genericArgumentClause == nil,
+    member.name.identifier?.name == "Index" {
+    let baseDesc = member.baseType.trimmedDescription
+    if ["String", "Swift.String", "Substring", "Swift.Substring"].contains(baseDesc) {
+      return .textIndex
+    }
+  }
   let name: String
   let arguments: GenericArgumentClauseSyntax?
   let qualified: Bool
@@ -326,7 +334,7 @@ final class NominalModels {
 func supportsEquality(_ type: VerificationType, nominals: NominalModels? = nil,
   equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
   switch type {
-  case .int, .natural, .bool, .uint8, .fixedInt, .data, .text, .character: true
+  case .int, .natural, .bool, .uint8, .fixedInt, .data, .text, .textIndex, .character: true
   case .void: false
   case .sequence(let element), .arraySlice(let element), .optional(let element), .set(let element),
     .range(let element), .closedRange(let element):
@@ -349,7 +357,7 @@ func supportsEquality(_ type: VerificationType, nominals: NominalModels? = nil,
 func supportsHashability(_ type: VerificationType, nominals: NominalModels? = nil,
   equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
   switch type {
-  case .int, .natural, .bool, .uint8, .fixedInt, .data, .text, .character: true
+  case .int, .natural, .bool, .uint8, .fixedInt, .data, .text, .textIndex, .character: true
   case .void: false
   case .parameter(let name): equatableGenerics.contains(name)
   case .sequence(let element), .arraySlice(let element), .optional(let element), .set(let element),

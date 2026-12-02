@@ -116,8 +116,13 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
       translator.currentErrorType = function.errorType
       if let receiverID = function.receiverID, let ownerTypeID = function.ownerTypeID {
         if function.isInitializer {
-          let ownerArgs = (nominals.catalog.types[ownerTypeID]?.genericParameters ?? []).map { VerificationType.parameter($0) }
-          let selfType = try nominals.reference(ownerTypeID, arguments: ownerArgs)
+          let selfType: VerificationType
+          if ownerTypeID == "#ext:Foundation.Data" {
+            selfType = .data
+          } else {
+            let ownerArgs = (nominals.catalog.types[ownerTypeID]?.genericParameters ?? []).map { function.sameTypeSubst[$0] ?? VerificationType.parameter($0) }
+            selfType = try nominals.reference(ownerTypeID, arguments: ownerArgs)
+          }
           translator.selfParam = (receiverID, ownerTypeID, selfType)
         } else if let selfType = function.parameters.first?.type {
           translator.selfParam = (receiverID, ownerTypeID, selfType)
@@ -436,19 +441,35 @@ func initializerSignature(_ raw: RawInitializer, owner: Int, specifications: Spe
   session: CompilerSession, nominals: NominalModels) throws -> FunctionSignature {
   let syntax = raw.syntax
   let initSym = try session.symbol(at: syntax.initKeyword.positionAfterSkippingLeadingTrivia.utf8Offset)
-  guard let ownerTypeID = nominals.catalog.owners[initSym.usr],
-    let ownerDecl = nominals.catalog.types[ownerTypeID],
-    ownerDecl.kind == .structure || ownerDecl.kind == .enumeration else {
-    throw TranslationError("Verified initializers require a modeled struct or enum owner")
+  let rawOwnerTypeID = nominals.catalog.owners[initSym.usr]
+  let ownerDecl = rawOwnerTypeID.flatMap { nominals.catalog.types[$0] }
+  let isModeledNominal = ownerDecl.map { $0.kind == .structure || $0.kind == .enumeration } ?? false
+  let externalOwner = isModeledNominal ? nil : externalExtensionOwnerType(syntax)
+  let ownerTypeID: String
+  let rawGenerics: [String]
+  let ownerEquatableBase: Set<String>
+  let extConstraints: (sameType: [String: VerificationType], equatable: Set<String>)
+  let selfType: VerificationType
+  if isModeledNominal, let id = rawOwnerTypeID, let decl = ownerDecl {
+    ownerTypeID = id
+    rawGenerics = decl.genericParameters
+    ownerEquatableBase = decl.equatableGenerics
+    extConstraints = try enclosingExtensionConstraints(syntax, ownerGenerics: rawGenerics,
+      session: session, nominals: nominals)
+    selfType = try nominals.reference(ownerTypeID, arguments: rawGenerics.map { extConstraints.sameType[$0] ?? .parameter($0) })
+  } else if let ext = externalOwner, ext.type == .data {
+    ownerTypeID = ext.id
+    rawGenerics = []
+    ownerEquatableBase = []
+    extConstraints = (sameType: [:], equatable: [])
+    selfType = .data
+  } else {
+    throw TranslationError("Verified initializers require a modeled struct, enum, or Foundation.Data owner")
   }
-  let rawGenerics = ownerDecl.genericParameters
-  let extConstraints = try enclosingExtensionConstraints(syntax, ownerGenerics: rawGenerics,
-    session: session, nominals: nominals)
   let generics = rawGenerics.filter { extConstraints.sameType[$0] == nil }
-  let equatableGenerics = ownerDecl.equatableGenerics.union(extConstraints.equatable)
+  let equatableGenerics = ownerEquatableBase.union(extConstraints.equatable)
     .filter { extConstraints.sameType[$0] == nil }
   let scope = Set(generics)
-  let selfType = try nominals.reference(ownerTypeID, arguments: rawGenerics.map { extConstraints.sameType[$0] ?? .parameter($0) })
   let isFailable = syntax.optionalMark != nil
   let resultType: VerificationType = isFailable ? .optional(selfType) : selfType
   let receiverID = "self#\(initSym.usr)"
@@ -467,9 +488,27 @@ func initializerSignature(_ raw: RawInitializer, owner: Int, specifications: Spe
   }
 }
 
+private func lowerDataInitializerBody(_ body: CodeBlockSyntax, receiverID: String, isFailable: Bool,
+  translator: inout ExpressionTranslator) throws -> [VerificationStatement] {
+  let returnType: VerificationType = isFailable ? .optional(.data) : .data
+  translator.dataInitTarget = (receiverID, isFailable)
+  translator.selfParam = (receiverID, "#ext:Foundation.Data", .data)
+  translator.variables[receiverID] = .data
+  var output: [VerificationStatement] = [.declare(receiverID, .data)]
+  output += try translator.statements(body.statements, resultType: returnType, implicitReturn: false)
+  let finalResult: VerificationExpression = isFailable
+    ? .builtin("optional.some", [.variable(receiverID, .data)], .optional(.data))
+    : .variable(receiverID, .data)
+  output.append(.returned(finalResult))
+  return output
+}
+
 func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID: String,
   selfType: VerificationType, isFailable: Bool, translator: inout ExpressionTranslator) throws -> [VerificationStatement] {
   guard let body = raw.syntax.body else { throw TranslationError("A verified initializer needs a body") }
+  if selfType == .data {
+    return try lowerDataInitializerBody(body, receiverID: receiverID, isFailable: isFailable, translator: &translator)
+  }
   guard case .nominal(_, let ownerArgs) = selfType else {
     throw TranslationError("Initializer owner must be a modeled struct")
   }
@@ -1550,17 +1589,35 @@ struct SpecificationSource {
     return EditedSource(original: function.trimmedDescription, edits: edits)
   }
 
+  private static func initBodyHelperEdits(_ initializer: InitializerDeclSyntax, start: Int) -> [SourceEdit] {
+    var edits: [SourceEdit] = []
+    guard let body = initializer.body else { return edits }
+    if initializer.optionalMark != nil {
+      let rparenEnd = initializer.signature.parameterClause.rightParen.endPositionBeforeTrailingTrivia.utf8Offset - start
+      edits.append(SourceEdit(range: rparenEnd..<rparenEnd, replacement: " -> Self?"))
+    }
+    let finder = SelfInitFinder()
+    finder.walk(body)
+    for member in finder.members {
+      let r = (member.positionAfterSkippingLeadingTrivia.utf8Offset - start)..<(member.endPositionBeforeTrailingTrivia.utf8Offset - start)
+      edits.append(SourceEdit(range: r, replacement: "self = Self"))
+    }
+    if initializer.optionalMark != nil {
+      let rbrace = body.rightBrace.positionAfterSkippingLeadingTrivia.utf8Offset - start
+      edits.append(SourceEdit(range: rbrace..<rbrace, replacement: "\nreturn self\n"))
+    }
+    return edits
+  }
+
   private static func cloneInitGhost(_ initializer: InitializerDeclSyntax, name: String, marker: String,
     ghost: GhostClause, precedingGhosts: [GhostClause]) throws -> EditedSource {
     guard initializer.body != nil else { throw TranslationError("Ghost variable requires an initializer body") }
     let start = initializer.positionAfterSkippingLeadingTrivia.utf8Offset
-    func range(_ syntax: some SyntaxProtocol) -> Range<Int> {
-      (syntax.positionAfterSkippingLeadingTrivia.utf8Offset - start)..<(syntax.endPositionBeforeTrailingTrivia.utf8Offset - start)
-    }
     var edits: [SourceEdit] = []
     let initEnd = (initializer.optionalMark?.endPositionBeforeTrailingTrivia ?? initializer.initKeyword.endPositionBeforeTrailingTrivia).utf8Offset - start
     let initStart = initializer.initKeyword.positionAfterSkippingLeadingTrivia.utf8Offset - start
     edits.append(SourceEdit(range: initStart..<initEnd, replacement: "mutating func \(name)"))
+    edits += initBodyHelperEdits(initializer, start: start)
     var byInsertion = renderPrecedingGhosts(precedingGhosts, start: start)
     let ghostOff = ghost.insertion - start
     let typeSuffix = ghost.typeAnnotation.map { ": \($0)" } ?? ""
@@ -1587,6 +1644,7 @@ struct SpecificationSource {
     if let insertion, let marker {
       guard initializer.body != nil else { throw TranslationError("Specification helper needs a source body") }
       edits.append(SourceEdit(range: initStart..<initEnd, replacement: "mutating func \(name)"))
+      edits += initBodyHelperEdits(initializer, start: start)
       var byInsertion = renderPrecedingGhosts(precedingGhosts, start: start)
       let offset = insertion - start
       byInsertion[offset, default: ""] += "let \(marker): \(expectedType) = \(expression.trimmedDescription)\n_ = \(marker)\n"
@@ -1607,6 +1665,19 @@ struct SpecificationSource {
       }
     }
     return EditedSource(original: initializer.trimmedDescription, edits: edits)
+  }
+}
+
+private final class SelfInitFinder: SyntaxVisitor {
+  var members: [MemberAccessExprSyntax] = []
+  init() { super.init(viewMode: .sourceAccurate) }
+  override func visit(_ node: MemberAccessExprSyntax) -> SyntaxVisitorContinueKind {
+    if node.declName.baseName.text == "init",
+      let baseRef = node.base?.as(DeclReferenceExprSyntax.self), baseRef.baseName.text == "self" {
+      members.append(node)
+      return .skipChildren
+    }
+    return .visitChildren
   }
 }
 

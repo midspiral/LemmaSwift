@@ -51,6 +51,7 @@ struct DafnyContext {
     case .fixedInt(let kind): kind.dafnyTypeName
     case .data: "SwiftData"
     case .text: "SwiftText"
+    case .textIndex: "SwiftTextIndex"
     case .character: "SwiftCharacter"
     case .optional(let value): "Option<\(self.type(value))>"
     case .result(let success, let failure): "SwiftResult<\(self.type(success)), \(self.type(failure))>"
@@ -73,7 +74,7 @@ struct DafnyContext {
     case .uint8: return nested ? nil : "(0 <= \(value) <= 255)"
     case .fixedInt(let kind): return nested ? nil : "(\(kind.minLiteral) <= \(value) <= \(kind.maxLiteral))"
     case .data: return "(|\(value).bytes| <= \(swiftIntMaximum) && 0 <= \(value).startIndex && \(value).startIndex + |\(value).bytes| <= \(swiftIntMaximum))"
-    case .bool, .void, .parameter, .text, .character, .range, .closedRange: return nil
+    case .bool, .void, .parameter, .text, .textIndex, .character, .range, .closedRange: return nil
     case .optional(let wrapped):
       guard let inner = validity("(\(value)).value", type: wrapped, nested: true, visited: visited) else { return nil }
       return "((\(value)).Some? ==> \(inner))"
@@ -280,7 +281,9 @@ private let dafnyKeywords: Set<String> = [
   "GraphemeCount", "HasPrefix", "HasSuffix", "ClustersOfPrefix", "ClustersOfSuffix", "MinInt",
   "PrefixClusters", "DropFirstClusters", "DropLastClusters", "FirstCluster", "LastCluster",
   "ContainsIn", "ContainsInIff", "ContainsCluster", "TextSequenceContains",
-  "DropFirst", "PrefixSeq", "SuffixSeq", "ReverseSeq", "SeqToSet", "ParseAsciiDigits", "ParseAsciiSigned", "SeqMap", "SeqFilter", "SeqFirst", "SeqFirstIndex", "Perm", "OpaqueText",
+  "DropFirst", "PrefixSeq", "SuffixSeq", "ReverseSeq", "SeqToSet", "ParseAsciiDigits", "ParseAsciiSigned",
+  "AsciiDigitValue", "ParseAsciiRadixDigits", "ParseAsciiRadixSigned", "AsciiUpperChar", "AsciiUppercased",
+  "SwiftTextIndex", "SeqMap", "SeqCompactMap", "SeqFilter", "SeqFirst", "SeqFirstIndex", "Perm", "OpaqueText",
 ]
 
 func dafnySourceName(_ source: String) -> String {
@@ -467,6 +470,11 @@ extension DafnyContext {
         scope.substitutions[parameter.id] = paramName
         let bodyExpr = try scope.expression(body, execution: false)
         return "seq(|\(seqExpr)|, \(idx) requires 0 <= \(idx) < |\(seqExpr)| => var \(paramName) := (\(seqExpr))[\(idx)]; \(bodyExpr))"
+      case .compactMap:
+        let paramName = scope.fresh("x")
+        scope.substitutions[parameter.id] = paramName
+        let bodyExpr = try scope.expression(body, execution: false)
+        return "SeqCompactMap(\(seqExpr), (\(paramName): \(scope.type(parameter.type))) => \(bodyExpr))"
       case .filter:
         let paramName = scope.fresh("x")
         scope.substitutions[parameter.id] = paramName
@@ -650,6 +658,8 @@ extension DafnyContext {
     case "array.contains" where a.count == 2: return "(\(a[1]) in \(a[0]))"
     case "array.dropFirst" where a.count == 2: return "DropFirst(\(a[0]), \(a[1]))"
     case "seq.reversed" where a.count == 1: return "ReverseSeq(\(a[0]))"
+    case "char.literal" where a.count == 1:
+      return "((\(a[0]))[0] as SwiftCharacter)"
     case "text.parseInt" where a.count == 1:
       guard case .optional(let target) = type else {
         throw TranslationError("text.parseInt requires an Optional integer result type")
@@ -663,6 +673,19 @@ extension DafnyContext {
         return "(var parsedVal := ParseAsciiSigned(\(a[0])); if parsedVal.Some? && \(kind.minLiteral) <= parsedVal.value <= \(kind.maxLiteral) then Some(\(kind.asHelperName)(parsedVal.value)) else None)"
       }
       throw TranslationError("Unsupported text.parseInt target type")
+    case "text.parseIntRadix" where a.count == 2:
+      guard case .optional(let target) = type else {
+        throw TranslationError("text.parseIntRadix requires an Optional integer result type")
+      }
+      if target == .int {
+        if !checked { return "ParseAsciiRadixSigned(\(a[0]), \(a[1]))" }
+        return "(var parsedVal := ParseAsciiRadixSigned(\(a[0]), \(a[1])); if parsedVal.Some? && \(swiftIntMinimum) <= parsedVal.value <= \(swiftIntMaximum) then Some(AsInt64(parsedVal.value)) else None)"
+      } else if target == .uint8 {
+        return "(var parsedVal := ParseAsciiRadixSigned(\(a[0]), \(a[1])); if parsedVal.Some? && 0 <= parsedVal.value <= 255 then Some(AsUInt8(parsedVal.value)) else None)"
+      } else if case .fixedInt(let kind) = target {
+        return "(var parsedVal := ParseAsciiRadixSigned(\(a[0]), \(a[1])); if parsedVal.Some? && \(kind.minLiteral) <= parsedVal.value <= \(kind.maxLiteral) then Some(\(kind.asHelperName)(parsedVal.value)) else None)"
+      }
+      throw TranslationError("Unsupported text.parseIntRadix target type")
     case "array.prefix" where a.count == 2: return "PrefixSeq(\(a[0]), \(a[1]))"
     case "array.suffix" where a.count == 2: return "SuffixSeq(\(a[0]), \(a[1]))"
     case "tuple.make": return "(\(a.joined(separator: ", ")))"
@@ -1085,12 +1108,16 @@ func functionalPathUpdate(root: String, steps: [VerificationPathStep], rhs: Stri
 
 private struct DafnySupportNeeds {
   var seqLastIndex = false
+  var seqCompactMap = false
   var ranges = false
   var data = false
   var characters = false
+  var textIndex = false
+  var asciiUppercased = false
   var reverseSeq = false
   var seqToSet = false
   var parseAsciiInt = false
+  var parseAsciiRadix = false
   var fixedInts: Set<FixedIntKind> = []
   var bitwiseWidths: Set<Int> = []
 
@@ -1119,6 +1146,7 @@ private struct DafnySupportNeeds {
     case .data: data = true
     case .range(let inner), .closedRange(let inner): ranges = true; visit(type: inner)
     case .character: characters = true
+    case .textIndex: textIndex = true
     case .fixedInt(let kind): fixedInts.insert(kind)
     case .optional(let inner), .sequence(let inner), .arraySlice(let inner), .set(let inner):
       visit(type: inner)
@@ -1216,10 +1244,14 @@ private struct DafnySupportNeeds {
     case .array(let elems, _): for e in elems { visit(expr: e) }
     case .call(_, let args, _): for a in args { visit(expr: a) }
     case .builtin(let op, let args, _):
-      if op == "text.chars" || op == "text.appendChar" || op == "text.fromChar" { characters = true }
+      if op == "text.chars" || op == "text.appendChar" || op == "text.fromChar" || op == "text.first" || op == "text.charAtIndex" || op == "char.literal" { characters = true }
+      if op == "text.uppercased" { asciiUppercased = true }
+      if op == "text.startIndex" || op == "text.endIndex" || op == "text.indexOffset"
+        || op == "text.slicePrefix" || op == "text.sliceSuffix" || op == "text.sliceRange" || op == "text.charAtIndex" { textIndex = true }
       if op == "seq.reversed" { reverseSeq = true }
       if op == "set.fromSeq" { seqToSet = true }
       if op == "text.parseInt" { parseAsciiInt = true }
+      if op == "text.parseIntRadix" { parseAsciiRadix = true }
       for a in args { visit(expr: a) }
     case .conditional(let c, let y, let n, _): visit(expr: c); visit(expr: y); visit(expr: n)
     case .letIn(let p, let v, let b): visit(type: p.type); visit(expr: v); visit(expr: b)
@@ -1244,6 +1276,7 @@ private struct DafnySupportNeeds {
     case .project(let base, _, _): visit(expr: base)
     case .collectionClosure(let op, let seq, let param, let body, _):
       if op == .lastIndexWhere { seqLastIndex = true }
+      if op == .compactMap { seqCompactMap = true }
       visit(expr: seq); visit(type: param.type); visit(expr: body)
     case .dictionaryMerge(let lhs, let rhs, let lp, let rp, let body, _):
       visit(expr: lhs); visit(expr: rhs); visit(type: lp.type); visit(type: rp.type); visit(expr: body)
@@ -1401,6 +1434,26 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
       }
       """ + "\n"
   }
+  if needs.seqCompactMap {
+    result += """
+      function SeqCompactMap<T, U>(s: seq<T>, f: T -> Option<U>): seq<U>
+        ensures |SeqCompactMap(s, f)| <= |s|
+        ensures (forall i :: 0 <= i < |s| ==> f(s[i]).Some?) ==>
+          |SeqCompactMap(s, f)| == |s| && forall i :: 0 <= i < |s| ==> SeqCompactMap(s, f)[i] == f(s[i]).value
+        ensures forall v :: v in SeqCompactMap(s, f) ==> exists x :: x in s && f(x) == Some(v)
+        decreases |s|
+      {
+        if |s| == 0 then []
+        else if |s| == 1 then
+          var mapped := f(s[0]);
+          if mapped.Some? then [mapped.value] else []
+        else
+          var rest := SeqCompactMap(s[1..], f);
+          var mapped := f(s[0]);
+          if mapped.Some? then [mapped.value] + rest else rest
+      }
+      """ + "\n"
+  }
   if needs.parseAsciiInt {
     result += """
       function ParseAsciiDigits(s: string): Option<nat>
@@ -1433,11 +1486,76 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
       }
       """ + "\n"
   }
+  if needs.parseAsciiRadix {
+    result += """
+      function AsciiDigitValue(c: char, radix: int): Option<nat>
+        requires 2 <= radix <= 36
+        ensures AsciiDigitValue(c, radix).Some? ==> AsciiDigitValue(c, radix).value < radix
+      {
+        var v: int :=
+          if '0' <= c <= '9' then (c as int) - 48
+          else if 'a' <= c <= 'z' then (c as int) - 87
+          else if 'A' <= c <= 'Z' then (c as int) - 55
+          else -1;
+        if 0 <= v < radix then Some(v) else None
+      }
+      function ParseAsciiRadixDigits(s: string, radix: int): Option<nat>
+        requires 2 <= radix <= 36
+        decreases |s|
+      {
+        if |s| == 0 then None
+        else if |s| == 1 then AsciiDigitValue(s[0], radix)
+        else if |s| == 2 then
+          var d0 := AsciiDigitValue(s[0], radix);
+          var d1 := AsciiDigitValue(s[1], radix);
+          if d0.Some? && d1.Some? then Some(d0.value * radix + d1.value) else None
+        else
+          var d := AsciiDigitValue(s[|s| - 1], radix);
+          if d.Some? then
+            var prefix := ParseAsciiRadixDigits(s[..|s| - 1], radix);
+            if prefix.Some? then Some(prefix.value * radix + d.value) else None
+          else None
+      }
+      function ParseAsciiRadixSigned(s: string, radix: int): Option<int>
+        requires 2 <= radix <= 36
+      {
+        if |s| == 0 then None
+        else if s[0] == '-' then
+          var mag := ParseAsciiRadixDigits(s[1..], radix);
+          if mag.Some? then Some(-(mag.value as int)) else None
+        else if s[0] == '+' then
+          var mag := ParseAsciiRadixDigits(s[1..], radix);
+          if mag.Some? then Some(mag.value as int) else None
+        else
+          var mag := ParseAsciiRadixDigits(s, radix);
+          if mag.Some? then Some(mag.value as int) else None
+      }
+      """ + "\n"
+  }
   result += "\n"
   result += "function MapAddUnique<K, V>(values: map<K, V>, key: K, value: V): map<K, V>\n"
     + "  requires key !in values\n{ values[key := value] }\n\n"
   result += try dafnyTextSupport(profile: options.textProfile, literals: options.textLiterals,
     includeCharacters: needs.characters)
+  if needs.textIndex {
+    result += "datatype SwiftTextIndex = SwiftTextIndex(source: SwiftText, offset: int)\n"
+  }
+  if needs.asciiUppercased {
+    result += """
+      function AsciiUpperChar(c: char): char
+        requires c as int < 128 && c as int != 13
+        ensures AsciiUpperChar(c) as int < 128 && AsciiUpperChar(c) as int != 13
+      {
+        if 'a' <= c <= 'z' then ((c as int) - 32) as char else c
+      }
+      function AsciiUppercased(s: SwiftText): SwiftText
+        ensures |AsciiUppercased(s)| == |s|
+        ensures forall i :: 0 <= i < |s| ==> AsciiUppercased(s)[i] == AsciiUpperChar(s[i])
+      {
+        seq(|s|, i requires 0 <= i < |s| => AsciiUpperChar(s[i]))
+      }
+      """ + "\n"
+  }
   result += "type SwiftUInt8 = value: int | 0 <= value <= 255 witness 0\n"
   if needs.data {
     result += "datatype SwiftData = MakeSwiftData(bytes: seq<SwiftUInt8>, startIndex: int)\n"

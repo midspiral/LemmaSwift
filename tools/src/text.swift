@@ -48,7 +48,10 @@ enum TextProfile: String, CaseIterable {
         "text.count", "text.isEmpty", "text.concat", "text.equal",
         "text.sequenceContains", "text.hasPrefix", "text.hasSuffix",
         "text.chars", "text.appendChar", "text.dropFirst", "text.prefix",
-        "text.fromChar", "text.parseInt",
+        "text.fromChar", "text.parseInt", "text.parseIntRadix",
+        "text.uppercased", "text.first",
+        "text.startIndex", "text.endIndex", "text.indexOffset",
+        "text.slicePrefix", "text.sliceSuffix", "text.sliceRange", "text.charAtIndex",
         "text.describeInt", "text.describeBool",
       ]
     case .opaque:
@@ -94,11 +97,17 @@ func dafnyTextLiteral(_ value: String, profile: String = "asciiNoCR") -> String 
 }
 
 func dafnyTextOperation(_ operation: String, _ arguments: [String], profile: String) throws -> String? {
-  guard operation.hasPrefix("text."), operation != "text.parseInt" else { return nil }
+  guard operation.hasPrefix("text."), operation != "text.parseInt", operation != "text.parseIntRadix" else { return nil }
   let model = try TextProfile(validating: profile)
   try model.require(operation)
-  let binary: Set<String> = ["text.concat", "text.equal", "text.sequenceContains", "text.hasPrefix", "text.hasSuffix", "text.appendChar", "text.dropFirst", "text.prefix"]
-  guard arguments.count == (binary.contains(operation) ? 2 : 1), let value = arguments.first else {
+  let ternary: Set<String> = ["text.indexOffset", "text.sliceRange"]
+  let binary: Set<String> = [
+    "text.concat", "text.equal", "text.sequenceContains", "text.hasPrefix", "text.hasSuffix",
+    "text.appendChar", "text.dropFirst", "text.prefix",
+    "text.slicePrefix", "text.sliceSuffix", "text.charAtIndex",
+  ]
+  let expectedArity = ternary.contains(operation) ? 3 : (binary.contains(operation) ? 2 : 1)
+  guard arguments.count == expectedArity, let value = arguments.first else {
     throw TranslationError("invalid text operation arity: \(operation)")
   }
   let other = arguments.last!
@@ -112,6 +121,15 @@ func dafnyTextOperation(_ operation: String, _ arguments: [String], profile: Str
   case "text.dropFirst": return "DropFirst(\(value), \(other))"
   case "text.prefix": return "PrefixSeq(\(value), \(other))"
   case "text.chars": return "StringChars(\(value))"
+  case "text.uppercased": return "AsciiUppercased(\(value))"
+  case "text.first": return "(if |\(value)| == 0 then None else Some(\(value)[0] as SwiftCharacter))"
+  case "text.startIndex": return "SwiftTextIndex(\(value), 0)"
+  case "text.endIndex": return "SwiftTextIndex(\(value), |\(value)|)"
+  case "text.indexOffset": return "SwiftTextIndex(\(arguments[0]), (\(arguments[1])).offset + \(arguments[2]))"
+  case "text.slicePrefix": return "(\(arguments[0]))[..(\(arguments[1])).offset]"
+  case "text.sliceSuffix": return "(\(arguments[0]))[(\(arguments[1])).offset..]"
+  case "text.sliceRange": return "(\(arguments[0]))[(\(arguments[1])).offset..(\(arguments[2])).offset]"
+  case "text.charAtIndex": return "((\(arguments[0]))[(\(arguments[1])).offset] as SwiftCharacter)"
   case "text.equal": return "(\(value) == \(other))"
   case "text.sequenceContains": return "TextSequenceContains(\(value), \(other))"
   case "text.hasPrefix": return "(|\(other)| <= |\(value)| && \(value)[..|\(other)|] == \(other))"
