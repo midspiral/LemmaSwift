@@ -19,7 +19,7 @@ See the [tools guide](../tools/README.md) for commands and the
   - stateless `static func` declarations on `class` owners (no instance/heap access);
   - verified computed properties (`//@ verify` on a getter `var name: T { ... }`);
   - `Void`-returning functions and `mutating` methods.
-- `//@ extern` on a function, `static func`, or computed property emits a trusted `function {:axiom}` or `method {:axiom}`
+- `//@ extern` on a function, `static func`, computed property, or stored `static let` constant emits a trusted `function {:axiom}` or `method {:axiom}`
   with its contracts and skips body translation (visible to `dafny audit`). Supports default
   parameters (`#fileID`/`#function`/`#line`), `@autoclosure` diagnostic parameters (rejecting
   trapping/mutating ignored diagnostic arguments), `Void` calls, and `Never`-returning functions (`ensures false`).
@@ -43,8 +43,9 @@ See the [tools guide](../tools/README.md) for commands and the
 
 Function effects (`async`, untyped `throws`, `rethrows`),
 `where` clauses beyond `Equatable`/`Hashable`, parameter packs, `inout`
-parameters, variadic parameters, default parameter values on verified bodies, and
+parameters, variadic parameters, and
 instance methods on classes, actors, protocols, or nested functions are rejected.
+(Default parameter values on verified function declarations are verified universally over all argument values; verified call sites must pass all arguments explicitly.)
 
 ## Types
 
@@ -125,7 +126,8 @@ into a binding case), and switch-targeted `break` are rejected.
 | Current path | Limits |
 | --- | --- |
 | Integer and Boolean literals; parameter/local references | Integer separators and signed `Int.min` literal spelling are supported. |
-| `+ - * / %`, unary `-`, integer comparisons | Standard-library integer operations; see the integer model below. |
+| `+ - * / %`, unary `-`, integer comparisons, `min`/`max` | Standard-library integer operations (`min`/`max` also supported on verified `Comparable` value types); see the integer model below. |
+| Custom binary operators (`<`, `-`, `+`) & `Comparable` | Verified `static func <`, `-`, `+` on value types, plus derived `Comparable` `<=`, `>`, `>=` lowered with left-to-right single evaluation. Custom `==`/`!=` remain rejected. |
 | `&&`, `||`, `!`, `condition ? a : b`, `if` / `if let` / `switch` expressions | Short-circuit evaluation is preserved. |
 | `==` / `!=` | `Int`, `Bool`, `String`, `Equatable`-constrained generics, synthesized-`Equatable` structs/enums, tuples, arrays, sets, dictionaries, and optionals. Custom `==` is rejected. |
 | Calls | Compiler-bound free functions, instance/`static`/`mutating` methods, and verified computed properties. |

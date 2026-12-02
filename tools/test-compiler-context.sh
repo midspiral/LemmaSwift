@@ -295,4 +295,26 @@ rg -Fq 'function readCompilationRecord' "$proof.gen" || fail "compile-only nomin
 [[ ! -e "$test_dir/Proofs/ConfiguredContext/CompileOnly.dfy" ]] || fail "compile-only record scenario broadened proof selection"
 fresh
 
-echo "Compiler-context proofs passed: real Swift import, SDK/target/relative flags, Clang header, compilation-only sources, selected proofs, and input freshness."
+# Verify compilationSources isolation: verified code cannot call a helper
+# declared only in compilationSources (even if annotated //@ extern), ensuring
+# every extern boundary lives in selected `sources` and is audited by `dafny audit`.
+cp "$manifest" "$test_dir/saved-manifest.json"
+cp "$proof" "$test_dir/saved-proof.dfy"
+cp "$proof.gen" "$test_dir/saved-proof.dfy.gen"
+cp "$test_dir/Sources/Selected.swift" "$test_dir/saved-selected.swift"
+cat >>"$test_dir/Sources/CompileOnly.swift" <<'SWIFT'
+
+//@ extern
+func compileOnlySecretHelper(_ x: Int) -> Int { return x }
+SWIFT
+cat >>"$test_dir/Sources/Selected.swift" <<'SWIFT'
+
+//@ verify
+func callCompileOnlyHelper(_ x: Int) -> Int {
+  return compileOnlySecretHelper(x)
+}
+SWIFT
+rejected "calling helper declared only in compilationSources" "Call target must be a selected verified function: compileOnlySecretHelper"
+cp "$test_dir/saved-selected.swift" "$test_dir/Sources/Selected.swift"
+
+echo "Compiler-context proofs passed: real Swift import, SDK/target/relative flags, Clang header, compilation-only sources, selected proofs, isolation guardrail, and input freshness."
