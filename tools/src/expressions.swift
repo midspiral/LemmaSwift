@@ -968,6 +968,13 @@ struct ExpressionTranslator {
 
   private func arraySliceExpression(_ call: FunctionCallExprSyntax,
     type: VerificationType) throws -> VerificationExpression? {
+    // [T]() / Array<T>() / Array(repeating:count:) / Array(slice)
+    if case .sequence = type, call.arguments.isEmpty,
+      call.calledExpression.is(ArrayExprSyntax.self)
+      || call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Array"
+      || call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Array" {
+      return .array([], type)
+    }
     guard case .sequence(let element) = type,
       call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
     let calleeName = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text
@@ -1185,6 +1192,13 @@ struct ExpressionTranslator {
   private func setOrDictionaryCall(_ call: FunctionCallExprSyntax,
     type: VerificationType) throws -> VerificationExpression? {
     guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+    // [K: V]() / Dictionary<K, V>()
+    if case .dictionary = type, call.arguments.isEmpty,
+      call.calledExpression.is(DictionaryExprSyntax.self)
+      || call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Dictionary"
+      || call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Dictionary" {
+      return .builtin("dictionary.literal", [], type)
+    }
     // Set() / Set(seq) / Set(dict.keys)
     if case .set(let element) = type {
       let calleeName = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text

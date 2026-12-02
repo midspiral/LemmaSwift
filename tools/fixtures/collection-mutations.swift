@@ -76,3 +76,11 @@ struct MiniMap {
     entries[key] = value
   }
 }
+
+//@ verify
+//@ ensures \result == 0
+func emptyShorthandCollections() -> Int {
+  let xs = [Int]()
+  let dict = [Int: Int]()
+  return xs.count + dict.count
+}
