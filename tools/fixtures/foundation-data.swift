@@ -52,3 +52,29 @@ func popUsingTry(_ d: Data) throws(FrameError) -> UInt8 {
   var copy = d
   return try copy.popFirstByte()
 }
+
+extension Data {
+  enum SliceError: Error, Equatable {
+    case missing
+  }
+}
+
+struct DataEnvelope {
+  let payload: Data
+}
+
+//@ verify
+//@ ensures switch \result { case .failure(let e): input == nil && e == .missing case .success(let env): input != nil && env.payload.count == input!.count }
+func wrapOptionalData(_ input: Data?) throws(Data.SliceError) -> DataEnvelope {
+  guard let raw = input else {
+    throw .missing
+  }
+  return DataEnvelope(payload: raw)
+}
+
+//@ verify
+//@ requires env.payload.count < 1000
+//@ ensures \result.count == env.payload.count + 2
+func padEnvelope(_ env: DataEnvelope) -> Data {
+  return env.payload.appendDelimAndZero()
+}

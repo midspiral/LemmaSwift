@@ -66,20 +66,50 @@ struct DafnyContext {
     }
   }
 
-  func validity(_ value: String, type: VerificationType) -> String? {
+  func validity(_ value: String, type: VerificationType, nested: Bool = false, visited: Set<String> = []) -> String? {
     guard checked else { return nil }
     switch type {
-    case .int, .natural: return "(\(swiftIntMinimum) <= \(value) <= \(swiftIntMaximum))"
-    case .uint8: return "(0 <= \(value) <= 255)"
-    case .fixedInt(let kind): return "(\(kind.minLiteral) <= \(value) <= \(kind.maxLiteral))"
+    case .int, .natural: return nested ? nil : "(\(swiftIntMinimum) <= \(value) <= \(swiftIntMaximum))"
+    case .uint8: return nested ? nil : "(0 <= \(value) <= 255)"
+    case .fixedInt(let kind): return nested ? nil : "(\(kind.minLiteral) <= \(value) <= \(kind.maxLiteral))"
     case .data: return "(|\(value).bytes| <= \(swiftIntMaximum) && 0 <= \(value).startIndex && \(value).startIndex + |\(value).bytes| <= \(swiftIntMaximum))"
-    case .bool, .void, .parameter, .text, .character, .optional, .result, .nominal, .tuple, .range, .closedRange: return nil
+    case .bool, .void, .parameter, .text, .character, .range, .closedRange: return nil
+    case .optional(let wrapped):
+      guard let inner = validity("(\(value)).value", type: wrapped, nested: true, visited: visited) else { return nil }
+      return "((\(value)).Some? ==> \(inner))"
+    case .result(let success, let failure):
+      var clauses: [String] = []
+      if let ok = validity("(\(value)).value", type: success, nested: true, visited: visited) {
+        clauses.append("((\(value)).Ok? ==> \(ok))")
+      }
+      if let err = validity("(\(value)).error", type: failure, nested: true, visited: visited) {
+        clauses.append("((\(value)).Err? ==> \(err))")
+      }
+      return clauses.isEmpty ? nil : "(\(clauses.joined(separator: " && ")))"
+    case .tuple(let elements):
+      let clauses = elements.enumerated().compactMap { index, element in
+        validity("(\(value)).\(index)", type: element, nested: true, visited: visited)
+      }
+      return clauses.isEmpty ? nil : "(\(clauses.joined(separator: " && ")))"
+    case .nominal(let id, let args):
+      guard !visited.contains(id),
+            let shape = options.datatypes.first(where: { $0.id == id }),
+            shape.constructors.count == 1,
+            shape.generics.count == args.count else { return nil }
+      let subst = Dictionary(uniqueKeysWithValues: zip(shape.generics, args))
+      let nextVisited = visited.union([id])
+      let clauses = shape.constructors[0].fields.compactMap { field -> String? in
+        let fieldType = subst.isEmpty ? field.type : field.type.substituting(subst)
+        let fieldName = names.name(.declaration(field.id))
+        return validity("(\(value)).\(fieldName)", type: fieldType, nested: true, visited: nextVisited)
+      }
+      return clauses.isEmpty ? nil : "(\(clauses.joined(separator: " && ")))"
     case .set, .dictionary: return "(|\(value)| <= \(swiftIntMaximum))"
     case .sequence(let element), .arraySlice(let element):
       let length = "(|\(value)| <= \(swiftIntMaximum))"
       var scope = self
       let index = scope.fresh("i")
-      guard let domain = scope.validity("\(value)[\(index)]", type: element) else { return length }
+      guard let domain = scope.validity("\(value)[\(index)]", type: element, nested: nested, visited: visited) else { return length }
       return "(\(length) && (forall \(index): int :: 0 <= \(index) < |\(value)| ==> \(domain)))"
     }
   }
