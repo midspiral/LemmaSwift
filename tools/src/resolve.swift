@@ -946,7 +946,7 @@ struct SpecificationSource {
         if annotation.kind == "ensures" {
           let parameters = function.signature.parameterClause
           let offset = parameters.rightParen.positionAfterSkippingLeadingTrivia.utf8Offset - start
-          let separator = parameters.parameters.isEmpty ? "" : ", "
+          let separator = parameters.parameters.isEmpty || parameters.parameters.last?.trailingComma != nil ? "" : ", "
           let baseResultType = result.type.as(ImplicitlyUnwrappedOptionalTypeSyntax.self)
             .map { $0.wrappedType.trimmedDescription + "?" } ?? result.type.trimmedDescription
           let resultType = throwsType.map { "Swift.Result<\(baseResultType), \($0.trimmedDescription)>" } ?? baseResultType
@@ -962,7 +962,7 @@ struct SpecificationSource {
         if annotation.kind == "ensures", let throwsType {
           let parameters = function.signature.parameterClause
           let offset = parameters.rightParen.positionAfterSkippingLeadingTrivia.utf8Offset - start
-          let separator = parameters.parameters.isEmpty ? "" : ", "
+          let separator = parameters.parameters.isEmpty || parameters.parameters.last?.trailingComma != nil ? "" : ", "
           edits.append(SourceEdit(range: offset..<offset,
             replacement: "\(separator)\(resultName): Swift.Result<Swift.Void, \(throwsType.trimmedDescription)>"))
         }
@@ -1019,7 +1019,7 @@ struct SpecificationSource {
       if annotation.kind == "ensures" {
         let parameters = initializer.signature.parameterClause
         let offset = parameters.rightParen.positionAfterSkippingLeadingTrivia.utf8Offset - start
-        let separator = parameters.parameters.isEmpty ? "" : ", "
+        let separator = parameters.parameters.isEmpty || parameters.parameters.last?.trailingComma != nil ? "" : ", "
         let resultType = initializer.optionalMark != nil ? "Self?" : "Self"
         edits.append(SourceEdit(range: offset..<offset, replacement: "\(separator)\(resultName): \(resultType)"))
       }

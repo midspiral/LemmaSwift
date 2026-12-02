@@ -11,7 +11,10 @@ class TimestampHelper {
   //@ verify
   //@ requires oldRange == nil || oldRange!.upperBound < UInt64.max
   //@ ensures \result.lowerBound <= \result.upperBound
-  static func nextRange(_ oldRange: ClosedRange<UInt64>?, _ proposed: UInt64) -> ClosedRange<UInt64> {
+  static func nextRange(
+    _ oldRange: ClosedRange<UInt64>?,
+    _ proposed: UInt64,
+  ) -> ClosedRange<UInt64> {
     if let oldRange, oldRange.contains(proposed) {
       return oldRange.lowerBound...(oldRange.upperBound + 1)
     }
