@@ -342,6 +342,11 @@ final class NominalBoundaryVisitor: SyntaxVisitor {
   var reason: String?
   var shapeReason: String?
   init() { super.init(viewMode: .sourceAccurate) }
+  override func visit(_ node: CodeBlockSyntax) -> SyntaxVisitorContinueKind {
+    // Executable statement blocks inside methods/initializers/accessors cannot
+    // alter stored nominal shape or synthesize protocol witnesses.
+    return .skipChildren
+  }
   override func visit(_ node: AttributeSyntax) -> SyntaxVisitorContinueKind {
     let name = node.attributeName.trimmedDescription
     if !benignNominalAttributes.contains(name) {
