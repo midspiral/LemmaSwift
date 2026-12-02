@@ -996,7 +996,31 @@ extension ExpressionTranslator {
 
   private func unwrapCollectionMutation(_ syntax: ExprSyntax) throws -> (prelude: [VerificationStatement], result: VerificationExpression)? {
     if let call = syntax.as(FunctionCallExprSyntax.self) {
-      return try collectionMutationCall(call)
+      if let res = try collectionMutationCall(call) { return res }
+      let off = call.positionAfterSkippingLeadingTrivia.utf8Offset
+      if let resType = try? compilerType(syntax), resType != .void {
+        let tmpID = "#mut_cond:\(off)"
+        if let stmt = try mutatingMethodStatement(call, bindResult: VerificationParameter(id: tmpID, type: resType)) {
+          return ([stmt], .variable(tmpID, resType))
+        }
+      }
+      return nil
+    }
+    if let infix = syntax.as(InfixOperatorExprSyntax.self),
+      let op = infix.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
+      op == "==" || op == "!=" {
+      if infix.rightOperand.is(NilLiteralExprSyntax.self),
+        let (prelude, inner) = try unwrapCollectionMutation(infix.leftOperand),
+        case .optional = inner.type {
+        let present = VerificationExpression.builtin("optional.isSome", [inner], .bool)
+        return (prelude, op == "!=" ? present : .unary("!", present, .bool))
+      }
+      if infix.leftOperand.is(NilLiteralExprSyntax.self),
+        let (prelude, inner) = try unwrapCollectionMutation(infix.rightOperand),
+        case .optional = inner.type {
+        let present = VerificationExpression.builtin("optional.isSome", [inner], .bool)
+        return (prelude, op == "!=" ? present : .unary("!", present, .bool))
+      }
     }
     if let member = syntax.as(MemberAccessExprSyntax.self), let base = member.base,
       let (prelude, inner) = try unwrapCollectionMutation(base),

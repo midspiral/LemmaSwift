@@ -56,3 +56,33 @@ func paddingAmount(_ n: Int) -> Int {
 func randomPreKey() -> UInt32 {
   return UInt32.random(in: 1..<0x1000000)
 }
+
+struct Stepper {
+  var pos: Int
+  let limit: Int
+
+  //@ verify
+  //@ requires 0 <= pos && pos <= limit
+  //@ ensures 0 <= pos && pos <= limit
+  //@ ensures \result != nil ==> pos == \old(pos) + 1
+  mutating func next() -> Int? {
+    guard pos < limit else { return nil }
+    let current = pos
+    pos += 1
+    return current
+  }
+
+  //@ verify
+  //@ requires 0 <= pos && pos <= limit
+  //@ requires count >= 0
+  //@ ensures 0 <= pos && pos <= limit
+  //@ ensures \result ==> pos == \old(pos) + count
+  mutating func advance(_ count: Int) -> Bool {
+    //@ invariant 0 <= pos && pos <= limit
+    //@ invariant pos == \old(pos) + i
+    for i in 0..<count {
+      guard next() != nil else { return false }
+    }
+    return true
+  }
+}
