@@ -128,6 +128,8 @@ final class NominalCatalog {
   var equalityBoundaryReason: String?
   var shapeBoundaryReason: String?
   private var canonicalIdentities: [String: Set<String>] = [:]
+  private var ownerCanonicalNames: [String: String] = [:]
+  private(set) var typeAliases: [String: String] = [:]
   private var cachedShapes: [String: NominalShape] = [:]
 
   init(sessions: [CompilerSession]) throws {
@@ -207,6 +209,8 @@ final class NominalCatalog {
         generic: genericParent || owner.genericParameterClause != nil, session: session)
     } else if let owner = syntax.as(ProtocolDeclSyntax.self) {
       try unsupported(syntax, name: owner.name, members: owner.memberBlock.members, generic: true, session: session)
+    } else if let alias = syntax.as(TypeAliasDeclSyntax.self), alias.genericParameterClause == nil, !genericParent {
+      registerTypeAlias(alias, parent: parent, session: session, externalParentModule: externalParentModule)
     } else if let parent {
       if let function = syntax.as(FunctionDeclSyntax.self) {
         try register(syntax, token: function.name, modifiers: function.modifiers, owner: parent, session: session)
@@ -248,6 +252,7 @@ final class NominalCatalog {
       syntax: syntax, session: session, parent: parent, generic: generic, genericParameters: genericParameters,
       equatableGenerics: equatableGenerics, members: members, inheritance: inherited)
     canonicalIdentities[canonical, default: []].insert(symbol.usr)
+    ownerCanonicalNames[symbol.usr] = canonical
     for member in members { try collect(member.decl, session: session, parent: symbol.usr, genericParent: generic, externalParentModule: externalParentModule) }
   }
 
@@ -256,7 +261,63 @@ final class NominalCatalog {
     let symbol = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
     unsupportedOwners[symbol.usr] = "class-, actor-, and protocol-owned verification requires a separate model"
     if !generic { nonGenericUnsupportedOwners.insert(symbol.usr) }
+    if let module = symbol.moduleName, let base = Self.metatypeBaseSpelling(symbol.type) {
+      let canonical = (base.hasPrefix("Foundation.") || base.hasPrefix("Swift.") || base.hasPrefix(module + "."))
+        ? base : (module + "." + base)
+      ownerCanonicalNames[symbol.usr] = canonical
+    }
     for member in members { try collect(member.decl, session: session, parent: symbol.usr, genericParent: generic) }
+  }
+
+  private static func metatypeBaseSpelling(_ compilerType: String) -> String? {
+    let parsed = Parser.parse(source: "typealias __Meta = \(compilerType)")
+    guard let alias = parsed.statements.first?.item.as(TypeAliasDeclSyntax.self),
+          let metatype = alias.initializer.value.as(MetatypeTypeSyntax.self) else { return nil }
+    var base = metatype.baseType.trimmedDescription
+    if let angle = base.firstIndex(of: "<") { base = String(base[..<angle]) }
+    return base
+  }
+
+  private func registerTypeAlias(_ alias: TypeAliasDeclSyntax, parent: String?, session: CompilerSession,
+    externalParentModule: String?) {
+    guard let symbol = try? session.symbol(at: alias.name.positionAfterSkippingLeadingTrivia.utf8Offset),
+          let module = symbol.moduleName else { return }
+    let ownerModule = externalParentModule ?? module
+    let aliasCanonical: String
+    if let parent, let parentCanonical = ownerCanonicalNames[parent] {
+      aliasCanonical = "\(parentCanonical).\(alias.name.text)"
+    } else if parent == nil {
+      aliasCanonical = "\(ownerModule).\(alias.name.text)"
+    } else {
+      return
+    }
+    if let resolvedBase = Self.metatypeBaseSpelling(symbol.type) {
+      let qualified = (resolvedBase.hasPrefix("Swift.") || resolvedBase.hasPrefix("Foundation.") || resolvedBase.hasPrefix(ownerModule + "."))
+        ? resolvedBase : (ownerModule + "." + resolvedBase)
+      if qualified != aliasCanonical && resolvedBase != alias.name.text {
+        typeAliases[aliasCanonical] = qualified
+        return
+      }
+    }
+    let rhs = alias.initializer.value
+    let leafToken: TokenSyntax?
+    if let member = rhs.as(MemberTypeSyntax.self), member.genericArgumentClause == nil {
+      leafToken = member.name
+    } else if let ident = rhs.as(IdentifierTypeSyntax.self), ident.genericArgumentClause == nil {
+      leafToken = ident.name
+    } else {
+      leafToken = nil
+    }
+    if let leafToken,
+       let targetSym = try? session.symbol(at: leafToken.positionAfterSkippingLeadingTrivia.utf8Offset),
+       let targetModule = targetSym.moduleName,
+       let targetBase = Self.metatypeBaseSpelling(targetSym.type) {
+      let targetQualified = (targetBase.hasPrefix("Swift.") || targetBase.hasPrefix("Foundation.") || targetBase.hasPrefix(targetModule + "."))
+        ? targetBase : (targetModule + "." + targetBase)
+      if targetQualified != aliasCanonical {
+        typeAliases[aliasCanonical] = targetQualified
+      }
+    }
   }
 
   private func register(_ syntax: DeclSyntax, token: TokenSyntax, modifiers: DeclModifierListSyntax,

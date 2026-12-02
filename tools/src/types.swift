@@ -18,18 +18,27 @@ func verificationType(_ spelling: String, generics: Set<String>, nominals: Nomin
   return try mapType(declaration.initializer.value, generics: generics, nominals: nominals)
 }
 
-private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: NominalModels) throws -> VerificationType {
+private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: NominalModels, visitedAliases: Set<String> = []) throws -> VerificationType {
   if let attributed = syntax.as(AttributedTypeSyntax.self) {
-    return try mapType(attributed.baseType, generics: generics, nominals: nominals)
+    return try mapType(attributed.baseType, generics: generics, nominals: nominals, visitedAliases: visitedAliases)
   }
   if let tuple = syntax.as(TupleTypeSyntax.self) {
     if tuple.elements.isEmpty { return .void }
     if tuple.elements.count == 1, let only = tuple.elements.first {
-      return try mapType(only.type, generics: generics, nominals: nominals)
+      return try mapType(only.type, generics: generics, nominals: nominals, visitedAliases: visitedAliases)
     }
-    return .tuple(try tuple.elements.map { try mapType($0.type, generics: generics, nominals: nominals) })
+    return .tuple(try tuple.elements.map { try mapType($0.type, generics: generics, nominals: nominals, visitedAliases: visitedAliases) })
   }
-  if let id = try nominals.catalog.identity(forCompilerSpelling: syntax.trimmedDescription) {
+  let trimmed = syntax.trimmedDescription
+  if !visitedAliases.contains(trimmed), let target = nominals.catalog.typeAliases[trimmed] {
+    let parsed = Parser.parse(source: "typealias __LemmaType = \(target)")
+    if !parsed.hasError, parsed.statements.count == 1,
+       let decl = parsed.statements.first?.item.as(TypeAliasDeclSyntax.self) {
+      return try mapType(decl.initializer.value, generics: generics, nominals: nominals,
+        visitedAliases: visitedAliases.union([trimmed]))
+    }
+  }
+  if let id = try nominals.catalog.identity(forCompilerSpelling: trimmed) {
     return try nominals.reference(id)
   }
   if let member = syntax.as(MemberTypeSyntax.self), let args = member.genericArgumentClause {

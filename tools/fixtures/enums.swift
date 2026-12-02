@@ -261,3 +261,28 @@ func qualifiedCase(_ time: Int) -> Int {
   case EventScope.Action.reset: return 0
   }
 }
+
+typealias TopLevelScopedAction = EventScope.Action
+
+class StatelessAliasRunner {
+  typealias ScopedAction = EventScope.Action
+
+  //@ verify
+  //@ pure
+  //@ ensures switch action { case .setTime(let n): \result == n; case .reset: \result == 0 }
+  func extract(_ action: ScopedAction) -> Int {
+    switch action {
+    case .setTime(let n): return n
+    case .reset: return 0
+    }
+  }
+}
+
+//@ verify
+//@ ensures switch action { case .setTime(let n): \result == n; case .reset: \result == 0 }
+func extractTopLevelAlias(_ action: TopLevelScopedAction) -> Int {
+  switch action {
+  case .setTime(let n): return n
+  case .reset: return 0
+  }
+}
