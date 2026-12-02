@@ -280,7 +280,7 @@ private let dafnyKeywords: Set<String> = [
   "GraphemeCount", "HasPrefix", "HasSuffix", "ClustersOfPrefix", "ClustersOfSuffix", "MinInt",
   "PrefixClusters", "DropFirstClusters", "DropLastClusters", "FirstCluster", "LastCluster",
   "ContainsIn", "ContainsInIff", "ContainsCluster", "TextSequenceContains",
-  "DropFirst", "PrefixSeq", "SuffixSeq", "SeqMap", "SeqFilter", "SeqFirst", "SeqFirstIndex", "Perm", "OpaqueText",
+  "DropFirst", "PrefixSeq", "SuffixSeq", "ReverseSeq", "SeqToSet", "ParseAsciiDigits", "ParseAsciiSigned", "SeqMap", "SeqFilter", "SeqFirst", "SeqFirstIndex", "Perm", "OpaqueText",
 ]
 
 func dafnySourceName(_ source: String) -> String {
@@ -614,7 +614,7 @@ extension DafnyContext {
     case "data.shiftOptionalIndex" where a.count == 2:
       return "(if (\(a[1])).Some? then Some((\(a[0])).startIndex + (\(a[1])).value) else None)"
     case "set.literal": return "{\(a.joined(separator: ", "))}"
-    case "set.fromSeq" where a.count == 1: return "(set x | x in \(a[0]))"
+    case "set.fromSeq" where a.count == 1: return "SeqToSet(\(a[0]))"
     case "set.contains" where a.count == 2: return "(\(a[1]) in \(a[0]))"
     case "set.union" where a.count == 2: return "(\(a[0]) + \(a[1]))"
     case "set.intersection" where a.count == 2: return "(\(a[0]) * \(a[1]))"
@@ -649,6 +649,20 @@ extension DafnyContext {
     case "array.last" where a.count == 1: return "(if |\(a[0])| > 0 then Some(\(a[0])[|\(a[0])| - 1]) else None)"
     case "array.contains" where a.count == 2: return "(\(a[1]) in \(a[0]))"
     case "array.dropFirst" where a.count == 2: return "DropFirst(\(a[0]), \(a[1]))"
+    case "seq.reversed" where a.count == 1: return "ReverseSeq(\(a[0]))"
+    case "text.parseInt" where a.count == 1:
+      guard case .optional(let target) = type else {
+        throw TranslationError("text.parseInt requires an Optional integer result type")
+      }
+      if target == .int {
+        if !checked { return "ParseAsciiSigned(\(a[0]))" }
+        return "(var parsedVal := ParseAsciiSigned(\(a[0])); if parsedVal.Some? && \(swiftIntMinimum) <= parsedVal.value <= \(swiftIntMaximum) then Some(AsInt64(parsedVal.value)) else None)"
+      } else if target == .uint8 {
+        return "(var parsedVal := ParseAsciiSigned(\(a[0])); if parsedVal.Some? && 0 <= parsedVal.value <= 255 then Some(AsUInt8(parsedVal.value)) else None)"
+      } else if case .fixedInt(let kind) = target {
+        return "(var parsedVal := ParseAsciiSigned(\(a[0])); if parsedVal.Some? && \(kind.minLiteral) <= parsedVal.value <= \(kind.maxLiteral) then Some(\(kind.asHelperName)(parsedVal.value)) else None)"
+      }
+      throw TranslationError("Unsupported text.parseInt target type")
     case "array.prefix" where a.count == 2: return "PrefixSeq(\(a[0]), \(a[1]))"
     case "array.suffix" where a.count == 2: return "SuffixSeq(\(a[0]), \(a[1]))"
     case "tuple.make": return "(\(a.joined(separator: ", ")))"
@@ -1074,6 +1088,9 @@ private struct DafnySupportNeeds {
   var ranges = false
   var data = false
   var characters = false
+  var reverseSeq = false
+  var seqToSet = false
+  var parseAsciiInt = false
   var fixedInts: Set<FixedIntKind> = []
   var bitwiseWidths: Set<Int> = []
 
@@ -1199,7 +1216,10 @@ private struct DafnySupportNeeds {
     case .array(let elems, _): for e in elems { visit(expr: e) }
     case .call(_, let args, _): for a in args { visit(expr: a) }
     case .builtin(let op, let args, _):
-      if op == "text.chars" || op == "text.appendChar" { characters = true }
+      if op == "text.chars" || op == "text.appendChar" || op == "text.fromChar" { characters = true }
+      if op == "seq.reversed" { reverseSeq = true }
+      if op == "set.fromSeq" { seqToSet = true }
+      if op == "text.parseInt" { parseAsciiInt = true }
       for a in args { visit(expr: a) }
     case .conditional(let c, let y, let n, _): visit(expr: c); visit(expr: y); visit(expr: n)
     case .letIn(let p, let v, let b): visit(type: p.type); visit(expr: v); visit(expr: b)
@@ -1360,6 +1380,58 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
   if needs.ranges {
     result += "datatype SwiftRange<+T> = MakeRange(lowerBound: T, upperBound: T)\n"
     result += "datatype SwiftClosedRange<+T> = MakeClosedRange(lowerBound: T, upperBound: T)\n"
+  }
+  if needs.reverseSeq {
+    result += """
+      function ReverseSeq<T>(s: seq<T>): seq<T>
+        ensures |ReverseSeq(s)| == |s|
+        ensures forall i :: 0 <= i < |s| ==> ReverseSeq(s)[i] == s[|s| - 1 - i]
+      {
+        seq(|s|, i requires 0 <= i < |s| => s[|s| - 1 - i])
+      }
+      """ + "\n"
+  }
+  if needs.seqToSet {
+    result += """
+      function SeqToSet<T>(s: seq<T>): set<T>
+        ensures |SeqToSet(s)| <= |s|
+        ensures SeqToSet(s) == (set x | x in s)
+      {
+        if |s| == 0 then {} else {s[0]} + SeqToSet(s[1..])
+      }
+      """ + "\n"
+  }
+  if needs.parseAsciiInt {
+    result += """
+      function ParseAsciiDigits(s: string): Option<nat>
+        decreases |s|
+      {
+        if |s| == 0 then None
+        else if |s| == 1 then
+          if '0' <= s[0] <= '9' then Some((s[0] as int) - 48) else None
+        else if |s| == 2 then
+          if '0' <= s[0] <= '9' && '0' <= s[1] <= '9' then Some(((s[0] as int) - 48) * 10 + ((s[1] as int) - 48)) else None
+        else
+          var last := s[|s| - 1];
+          if '0' <= last <= '9' then
+            var prefix := ParseAsciiDigits(s[..|s| - 1]);
+            if prefix.Some? then Some(prefix.value * 10 + ((last as int) - 48)) else None
+          else None
+      }
+      function ParseAsciiSigned(s: string): Option<int>
+      {
+        if |s| == 0 then None
+        else if s[0] == '-' then
+          var mag := ParseAsciiDigits(s[1..]);
+          if mag.Some? then Some(-(mag.value as int)) else None
+        else if s[0] == '+' then
+          var mag := ParseAsciiDigits(s[1..]);
+          if mag.Some? then Some(mag.value as int) else None
+        else
+          var mag := ParseAsciiDigits(s);
+          if mag.Some? then Some(mag.value as int) else None
+      }
+      """ + "\n"
   }
   result += "\n"
   result += "function MapAddUnique<K, V>(values: map<K, V>, key: K, value: V): map<K, V>\n"

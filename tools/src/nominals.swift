@@ -105,6 +105,27 @@ func whereClauseSupportsOnlyEquatable(_ whereClause: GenericWhereClauseSyntax?, 
   }
 }
 
+func isSupportedExtensionWhereClause(_ whereClause: GenericWhereClauseSyntax) -> Bool {
+  let allowedConformances: Set<String> = ["Equatable", "Swift.Equatable", "Hashable", "Swift.Hashable"]
+  return whereClause.requirements.allSatisfy { req in
+    if let conformance = req.requirement.as(ConformanceRequirementSyntax.self),
+       let left = conformance.leftType.as(IdentifierTypeSyntax.self),
+       left.genericArgumentClause == nil,
+       (try? swiftIdentifier(left.name)) != nil {
+      return allowedConformances.contains(conformance.rightType.trimmedDescription)
+    }
+    if let sameType = req.requirement.as(SameTypeRequirementSyntax.self),
+       case .type(let leftType) = sameType.leftType,
+       case .type = sameType.rightType,
+       let left = leftType.as(IdentifierTypeSyntax.self),
+       left.genericArgumentClause == nil,
+       (try? swiftIdentifier(left.name)) != nil {
+      return true
+    }
+    return false
+  }
+}
+
 func typeIdentity(_ syntax: TypeSyntax, session: CompilerSession) throws -> String {
   let token: TokenSyntax
   if let identifier = syntax.as(IdentifierTypeSyntax.self) { token = identifier.name }
@@ -152,8 +173,10 @@ final class NominalCatalog {
         // declare only synthesized/marker conformances and add no members; `nominalShape`
         // validates every inherited conformance and `supportsStructuralEquality`/`Hashability`
         // checks every substituted field type.
-        if ext.genericWhereClause != nil && !ext.memberBlock.members.isEmpty {
-          unsupportedOwners[target] = "conditional extensions with members are unsupported"
+        if let whereClause = ext.genericWhereClause, !ext.memberBlock.members.isEmpty {
+          if ext.inheritanceClause != nil || !isSupportedExtensionWhereClause(whereClause) {
+            unsupportedOwners[target] = "conditional extensions with members are unsupported"
+          }
         }
         let isExternalNonGeneric = types[target] == nil && unsupportedOwners[target] == nil
           && ["Data", "Foundation.Data"].contains(ext.extendedType.trimmedDescription)
@@ -269,12 +292,12 @@ final class NominalCatalog {
     for member in members { try collect(member.decl, session: session, parent: symbol.usr, genericParent: generic) }
   }
 
-  private static func metatypeBaseSpelling(_ compilerType: String) -> String? {
+  private static func metatypeBaseSpelling(_ compilerType: String, stripGenerics: Bool = true) -> String? {
     let parsed = Parser.parse(source: "typealias __Meta = \(compilerType)")
     guard let alias = parsed.statements.first?.item.as(TypeAliasDeclSyntax.self),
           let metatype = alias.initializer.value.as(MetatypeTypeSyntax.self) else { return nil }
     var base = metatype.baseType.trimmedDescription
-    if let angle = base.firstIndex(of: "<") { base = String(base[..<angle]) }
+    if stripGenerics, let angle = base.firstIndex(of: "<") { base = String(base[..<angle]) }
     return base
   }
 
@@ -291,8 +314,8 @@ final class NominalCatalog {
     } else {
       return
     }
-    if let resolvedBase = Self.metatypeBaseSpelling(symbol.type) {
-      let qualified = (resolvedBase.hasPrefix("Swift.") || resolvedBase.hasPrefix("Foundation.") || resolvedBase.hasPrefix(ownerModule + "."))
+    if let resolvedBase = Self.metatypeBaseSpelling(symbol.type, stripGenerics: false) {
+      let qualified = (resolvedBase.hasPrefix("Swift.") || resolvedBase.hasPrefix("Foundation.") || resolvedBase.hasPrefix(ownerModule + ".") || resolvedBase.hasPrefix("("))
         ? resolvedBase : (ownerModule + "." + resolvedBase)
       if qualified != aliasCanonical && resolvedBase != alias.name.text {
         typeAliases[aliasCanonical] = qualified
@@ -311,8 +334,8 @@ final class NominalCatalog {
     if let leafToken,
        let targetSym = try? session.symbol(at: leafToken.positionAfterSkippingLeadingTrivia.utf8Offset),
        let targetModule = targetSym.moduleName,
-       let targetBase = Self.metatypeBaseSpelling(targetSym.type) {
-      let targetQualified = (targetBase.hasPrefix("Swift.") || targetBase.hasPrefix("Foundation.") || targetBase.hasPrefix(targetModule + "."))
+       let targetBase = Self.metatypeBaseSpelling(targetSym.type, stripGenerics: false) {
+      let targetQualified = (targetBase.hasPrefix("Swift.") || targetBase.hasPrefix("Foundation.") || targetBase.hasPrefix(targetModule + ".") || targetBase.hasPrefix("("))
         ? targetBase : (targetModule + "." + targetBase)
       if targetQualified != aliasCanonical {
         typeAliases[aliasCanonical] = targetQualified

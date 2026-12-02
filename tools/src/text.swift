@@ -47,7 +47,8 @@ enum TextProfile: String, CaseIterable {
       supported = [
         "text.count", "text.isEmpty", "text.concat", "text.equal",
         "text.sequenceContains", "text.hasPrefix", "text.hasSuffix",
-        "text.chars", "text.appendChar", "text.dropFirst",
+        "text.chars", "text.appendChar", "text.dropFirst", "text.prefix",
+        "text.fromChar", "text.parseInt",
         "text.describeInt", "text.describeBool",
       ]
     case .opaque:
@@ -93,10 +94,10 @@ func dafnyTextLiteral(_ value: String, profile: String = "asciiNoCR") -> String 
 }
 
 func dafnyTextOperation(_ operation: String, _ arguments: [String], profile: String) throws -> String? {
-  guard operation.hasPrefix("text.") else { return nil }
+  guard operation.hasPrefix("text."), operation != "text.parseInt" else { return nil }
   let model = try TextProfile(validating: profile)
   try model.require(operation)
-  let binary: Set<String> = ["text.concat", "text.equal", "text.sequenceContains", "text.hasPrefix", "text.hasSuffix", "text.appendChar", "text.dropFirst"]
+  let binary: Set<String> = ["text.concat", "text.equal", "text.sequenceContains", "text.hasPrefix", "text.hasSuffix", "text.appendChar", "text.dropFirst", "text.prefix"]
   guard arguments.count == (binary.contains(operation) ? 2 : 1), let value = arguments.first else {
     throw TranslationError("invalid text operation arity: \(operation)")
   }
@@ -107,7 +108,9 @@ func dafnyTextOperation(_ operation: String, _ arguments: [String], profile: Str
     return model == .opaque ? "(\(value) == OpaqueText(\"\"))" : "(|\(value)| == 0)"
   case "text.concat": return "ConcatString(\(value), \(other))"
   case "text.appendChar": return "ConcatString(\(value), [\(other)])"
+  case "text.fromChar": return "[\(value)]"
   case "text.dropFirst": return "DropFirst(\(value), \(other))"
+  case "text.prefix": return "PrefixSeq(\(value), \(other))"
   case "text.chars": return "StringChars(\(value))"
   case "text.equal": return "(\(value) == \(other))"
   case "text.sequenceContains": return "TextSequenceContains(\(value), \(other))"

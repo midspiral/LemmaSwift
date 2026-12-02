@@ -260,14 +260,28 @@ private func validateFunctionOwner(_ node: some SyntaxProtocol, allowStaticClass
       || node.is(FunctionDeclSyntax.self) || node.is(IfConfigDeclSyntax.self) {
       throw TranslationError("Selected callable has an unsupported owner or conditional declaration")
     }
-    if let type = node.as(ExtensionDeclSyntax.self), type.genericWhereClause != nil {
-      throw TranslationError("Constrained extensions are unsupported")
+    if let ext = node.as(ExtensionDeclSyntax.self), let whereClause = ext.genericWhereClause {
+      guard ext.inheritanceClause == nil && isSupportedExtensionWhereClause(whereClause) else {
+        throw TranslationError("Constrained extensions are unsupported")
+      }
     }
     parent = node.parent
   }
 }
 
 // This is a source owner spelling for placing compiler-checked helpers, not type lookup.
+func sourceExtensionWhereClause(_ node: some SyntaxProtocol) -> String {
+  var clauses: [String] = []
+  var parent = node.parent
+  while let current = parent {
+    if let extended = current.as(ExtensionDeclSyntax.self), let wc = extended.genericWhereClause {
+      clauses.insert(wc.trimmedDescription, at: 0)
+    }
+    parent = current.parent
+  }
+  return clauses.isEmpty ? "" : " " + clauses.joined(separator: " ")
+}
+
 func sourceOwner(_ node: some SyntaxProtocol) -> String? {
   var parts: [String] = []
   var parent = node.parent

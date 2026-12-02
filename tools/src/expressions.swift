@@ -829,6 +829,24 @@ struct ExpressionTranslator {
       }
       return .builtin("fixed.exactly", [inner], type)
     }
+    // Failable `T(str)` decimal parsing returning `T?` (asciiNoCR)
+    if argument.label == nil, case .optional(let target) = type,
+      let targetName = integerSwiftName(target) {
+      let token: TokenSyntax
+      if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == targetName {
+        token = ref.baseName
+      } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+        member.declName.baseName.text == targetName,
+        let base = member.base, isStaticTypeQualifier(base) {
+        token = member.declName.baseName
+      } else { return nil }
+      let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else { return nil }
+      let inner = try expression(argument.expression)
+      guard inner.type == .text else { return nil }
+      try TextProfile(validating: textProfile).require("text.parseInt")
+      return .builtin("text.parseInt", [inner], type)
+    }
     guard argument.label == nil, let targetName = integerSwiftName(type) else { return nil }
     let token: TokenSyntax
     if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == targetName {
@@ -1102,11 +1120,15 @@ struct ExpressionTranslator {
   private func stringMethodCall(_ call: FunctionCallExprSyntax,
     type: VerificationType) throws -> VerificationExpression? {
     guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
-    // String(substring) / String(string)
+    // String(substring) / String(string) / String(character)
     if type == .text, call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil,
       let callee = call.calledExpression.as(DeclReferenceExprSyntax.self), callee.baseName.text == "String" {
       let inner = try expression(arg.expression)
       if inner.type == .text { return inner }
+      if inner.type == .character {
+        try TextProfile(validating: textProfile).require("text.fromChar")
+        return .builtin("text.fromChar", [inner], .text)
+      }
       return nil
     }
     guard let member = call.calledExpression.as(MemberAccessExprSyntax.self),
@@ -1125,6 +1147,25 @@ struct ExpressionTranslator {
       } else { return nil }
       try TextProfile(validating: textProfile).require("text.dropFirst")
       return .builtin("text.dropFirst", [receiver, countExpr], .text)
+    }
+    if op == "prefix", type == .text, call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil {
+      let receiver = try memberReceiver(base)
+      guard receiver.type == .text else { return nil }
+      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else { return nil }
+      let countExpr = try expression(arg.expression, expected: .int)
+      try TextProfile(validating: textProfile).require("text.prefix")
+      return .builtin("text.prefix", [receiver, countExpr], .text)
+    }
+    if type == .bool, op == "starts",
+      call.arguments.count == 1, let arg = call.arguments.first, arg.label?.text == "with" {
+      let receiver = try memberReceiver(base)
+      guard receiver.type == .text else { return nil }
+      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else { return nil }
+      let other = try expression(arg.expression, expected: .text)
+      try TextProfile(validating: textProfile).require("text.hasPrefix")
+      return .builtin("text.hasPrefix", [receiver, other], .bool)
     }
     guard type == .bool,
       op == "hasPrefix" || op == "hasSuffix",

@@ -20,6 +20,7 @@ struct FunctionSignature {
   var isFailableInit: Bool = false
   var isNever: Bool = false
   var externParamSpecs: [(label: String?, isModeled: Bool, type: VerificationType?)]? = nil
+  var sameTypeSubst: [String: VerificationType] = [:]
   let receiverID: String?
   let contracts: [(kind: String, text: String)]
 
@@ -99,7 +100,8 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
   let result = try signatures.enumerated().map { index, function in
     let ownerNode: SwiftSyntax.SyntaxProtocol = function.syntaxNode
     let span = sourceSpan(of: ownerNode, file: file)
-    do {
+    return try nominals.withSameTypeSubst(function.sameTypeSubst) {
+      do {
       let isExtern = function.contracts.contains { $0.kind == "extern" }
       let generics = Set(function.generics)
       let variables = Dictionary(uniqueKeysWithValues: function.parameters.map { ($0.id, $0.type) })
@@ -178,9 +180,64 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
     } catch let error as SwiftCompilerError {
       throw TranslationError(error.description, span: span)
     }
+    }
   }
   try session.validateSnapshot()
   return result
+}
+
+private func enclosingExtensionConstraints(_ node: some SyntaxProtocol, ownerGenerics: [String],
+  session: CompilerSession, nominals: NominalModels) throws -> (sameType: [String: VerificationType], equatable: Set<String>) {
+  var sameType: [String: VerificationType] = [:]
+  var equatable: Set<String> = []
+  let allowedConformances: Set<String> = ["Equatable", "Swift.Equatable", "Hashable", "Swift.Hashable"]
+  var parent = node.parent
+  while let current = parent {
+    if let ext = current.as(ExtensionDeclSyntax.self), let whereClause = ext.genericWhereClause {
+      for req in whereClause.requirements {
+        if let conformance = req.requirement.as(ConformanceRequirementSyntax.self),
+           let left = conformance.leftType.as(IdentifierTypeSyntax.self),
+           left.genericArgumentClause == nil,
+           let name = try? swiftIdentifier(left.name),
+           ownerGenerics.contains(name),
+           allowedConformances.contains(conformance.rightType.trimmedDescription) {
+          equatable.insert(name)
+        } else if let eq = req.requirement.as(SameTypeRequirementSyntax.self),
+                  case .type(let leftType) = eq.leftType,
+                  case .type(let rightType) = eq.rightType,
+                  let left = leftType.as(IdentifierTypeSyntax.self),
+                  left.genericArgumentClause == nil,
+                  let name = try? swiftIdentifier(left.name),
+                  ownerGenerics.contains(name) {
+          let resolved: VerificationType
+          if let direct = try? verificationType(rightType.trimmedDescription, generics: Set(ownerGenerics), nominals: nominals) {
+            resolved = direct
+          } else {
+            let leaf: TokenSyntax? = rightType.as(MemberTypeSyntax.self)?.name ?? rightType.as(IdentifierTypeSyntax.self)?.name
+            if let leaf, let sym = try? session.symbol(at: leaf.positionAfterSkippingLeadingTrivia.utf8Offset),
+               let module = sym.moduleName {
+              let parsed = try parseSwiftSyntax("typealias __T = \(sym.type)")
+              if let alias = parsed.statements.first?.item.as(TypeAliasDeclSyntax.self),
+                 let meta = alias.initializer.value.as(MetatypeTypeSyntax.self) {
+                let base = meta.baseType.trimmedDescription
+                let qual = (base.hasPrefix("Swift.") || base.hasPrefix("Foundation.") || base.hasPrefix(module + ".") || base.hasPrefix("(")) ? base : "\(module).\(base)"
+                resolved = try verificationType(qual, generics: Set(ownerGenerics), nominals: nominals)
+              } else {
+                throw TranslationError("Unsupported constrained extension same-type target: \(rightType.trimmedDescription)")
+              }
+            } else {
+              throw TranslationError("Unsupported constrained extension same-type target: \(rightType.trimmedDescription)")
+            }
+          }
+          sameType[name] = resolved
+        } else {
+          throw TranslationError("Constrained extension requirement is unsupported: \(req.trimmedDescription)")
+        }
+      }
+    }
+    parent = current.parent
+  }
+  return (sameType, equatable)
 }
 
 func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSource,
@@ -194,11 +251,16 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
   let rawOwnerTypeID = nominals.catalog.owners[function.usr]
   let ownerTypeID = rawOwnerTypeID.flatMap { nominals.catalog.types[$0] != nil ? $0 : nil }
   let externalOwner = ownerTypeID == nil ? externalExtensionOwnerType(syntax) : nil
+  var extSameType: [String: VerificationType] = [:]
   if let ownerTypeID, let ownerDecl = nominals.catalog.types[ownerTypeID] {
-    for gp in ownerDecl.genericParameters where !generics.contains(gp) {
+    let extConstraints = try enclosingExtensionConstraints(syntax, ownerGenerics: ownerDecl.genericParameters,
+      session: session, nominals: nominals)
+    extSameType = extConstraints.sameType
+    for gp in ownerDecl.genericParameters where extSameType[gp] == nil && !generics.contains(gp) {
       generics.append(gp)
     }
-    equatableGenerics.formUnion(ownerDecl.equatableGenerics)
+    equatableGenerics.formUnion(ownerDecl.equatableGenerics.filter { extSameType[$0] == nil })
+    equatableGenerics.formUnion(extConstraints.equatable.filter { extSameType[$0] == nil })
   }
   let effectiveOwnerID = ownerTypeID ?? externalOwner?.id
   let scope = Set(generics)
@@ -208,10 +270,11 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
   if isMutating && raw.contracts.contains(where: { $0.kind == "pure" }) {
     throw TranslationError("a mutating method cannot be annotated //@ pure")
   }
+  return try nominals.withSameTypeSubst(extSameType) {
   var parameters: [VerificationParameter] = []
   var receiverID: String? = nil
   if let ownerTypeID, !isStatic {
-    let ownerArgs = (nominals.catalog.types[ownerTypeID]?.genericParameters ?? []).map { VerificationType.parameter($0) }
+    let ownerArgs = (nominals.catalog.types[ownerTypeID]?.genericParameters ?? []).map { extSameType[$0] ?? VerificationType.parameter($0) }
     let selfType = try nominals.reference(ownerTypeID, arguments: ownerArgs)
     let id = "self#\(function.usr)"
     receiverID = id
@@ -292,7 +355,9 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
   return FunctionSignature(raw: raw, rawProperty: nil, id: function.usr, sourceName: resolvedSourceName,
     generics: generics, equatableGenerics: equatableGenerics, parameters: parameters,
     resultType: resultType, errorType: errorType, ownerTypeID: effectiveOwnerID, isStatic: isStatic, isMutating: isMutating,
-    isComputedProperty: false, isNever: isNeverExtern, externParamSpecs: externSpecs, receiverID: receiverID, contracts: raw.contracts)
+    isComputedProperty: false, isNever: isNeverExtern, externParamSpecs: externSpecs, sameTypeSubst: extSameType,
+    receiverID: receiverID, contracts: raw.contracts)
+  }
 }
 
 func externalExtensionOwnerType(_ node: some SyntaxProtocol) -> (id: String, type: VerificationType)? {
@@ -322,13 +387,18 @@ func propertySignature(_ raw: RawComputedProperty, owner: Int, specifications: S
   let ownerTypeID = rawOwnerTypeID.flatMap { nominals.catalog.types[$0] != nil ? $0 : nil }
   let externalOwner = ownerTypeID == nil ? externalExtensionOwnerType(raw.decl) : nil
   let effectiveOwnerID = ownerTypeID ?? externalOwner?.id
-  let ownerGenerics = ownerTypeID.flatMap { nominals.catalog.types[$0]?.genericParameters } ?? []
-  let ownerEquatableGenerics = ownerTypeID.flatMap { nominals.catalog.types[$0]?.equatableGenerics } ?? []
+  let rawOwnerGenerics = ownerTypeID.flatMap { nominals.catalog.types[$0]?.genericParameters } ?? []
+  let extConstraints = try enclosingExtensionConstraints(raw.decl, ownerGenerics: rawOwnerGenerics,
+    session: session, nominals: nominals)
+  let ownerGenerics = rawOwnerGenerics.filter { extConstraints.sameType[$0] == nil }
+  let ownerEquatableGenerics = (ownerTypeID.flatMap { nominals.catalog.types[$0]?.equatableGenerics } ?? [])
+    .union(extConstraints.equatable)
+    .filter { extConstraints.sameType[$0] == nil }
   let scope = Set(ownerGenerics)
   var parameters: [VerificationParameter] = []
   var receiverID: String? = nil
   if let ownerTypeID, !isStatic {
-    let selfType = try nominals.reference(ownerTypeID, arguments: ownerGenerics.map { .parameter($0) })
+    let selfType = try nominals.reference(ownerTypeID, arguments: rawOwnerGenerics.map { extConstraints.sameType[$0] ?? .parameter($0) })
     let id = "self#\(property.usr)"
     receiverID = id
     parameters.append(VerificationParameter(id: id, type: selfType))
@@ -352,12 +422,14 @@ func propertySignature(_ raw: RawComputedProperty, owner: Int, specifications: S
   } else {
     throw TranslationError("Missing compiler result-type probe for computed property")
   }
-  let resultSymbol = try session.symbol(at: resultToken.positionAfterSkippingLeadingTrivia.utf8Offset)
-  let resultType = try verificationType(resultSymbol.type, generics: scope, nominals: nominals)
-  return FunctionSignature(raw: nil, rawProperty: raw, id: property.usr, sourceName: raw.name.text,
-    generics: ownerGenerics, equatableGenerics: ownerEquatableGenerics, parameters: parameters, resultType: resultType,
-    errorType: nil, ownerTypeID: effectiveOwnerID, isStatic: isStatic, isMutating: false,
-    isComputedProperty: true, receiverID: receiverID, contracts: raw.contracts)
+  return try nominals.withSameTypeSubst(extConstraints.sameType) {
+    let resultSymbol = try session.symbol(at: resultToken.positionAfterSkippingLeadingTrivia.utf8Offset)
+    let resultType = try verificationType(resultSymbol.type, generics: scope, nominals: nominals)
+    return FunctionSignature(raw: nil, rawProperty: raw, id: property.usr, sourceName: raw.name.text,
+      generics: ownerGenerics, equatableGenerics: ownerEquatableGenerics, parameters: parameters, resultType: resultType,
+      errorType: nil, ownerTypeID: effectiveOwnerID, isStatic: isStatic, isMutating: false,
+      isComputedProperty: true, sameTypeSubst: extConstraints.sameType, receiverID: receiverID, contracts: raw.contracts)
+  }
 }
 
 func initializerSignature(_ raw: RawInitializer, owner: Int, specifications: SpecificationSource,
@@ -369,24 +441,30 @@ func initializerSignature(_ raw: RawInitializer, owner: Int, specifications: Spe
     ownerDecl.kind == .structure || ownerDecl.kind == .enumeration else {
     throw TranslationError("Verified initializers require a modeled struct or enum owner")
   }
-  let generics = ownerDecl.genericParameters
-  let equatableGenerics = ownerDecl.equatableGenerics
+  let rawGenerics = ownerDecl.genericParameters
+  let extConstraints = try enclosingExtensionConstraints(syntax, ownerGenerics: rawGenerics,
+    session: session, nominals: nominals)
+  let generics = rawGenerics.filter { extConstraints.sameType[$0] == nil }
+  let equatableGenerics = ownerDecl.equatableGenerics.union(extConstraints.equatable)
+    .filter { extConstraints.sameType[$0] == nil }
   let scope = Set(generics)
-  let selfType = try nominals.reference(ownerTypeID, arguments: generics.map { .parameter($0) })
+  let selfType = try nominals.reference(ownerTypeID, arguments: rawGenerics.map { extConstraints.sameType[$0] ?? .parameter($0) })
   let isFailable = syntax.optionalMark != nil
   let resultType: VerificationType = isFailable ? .optional(selfType) : selfType
   let receiverID = "self#\(initSym.usr)"
-  let parameters = try syntax.signature.parameterClause.parameters.map { parameter -> VerificationParameter in
-    let name = parameter.secondName ?? parameter.firstName
-    guard name.identifier != nil else { throw TranslationError("Parameters must be named") }
-    let binding = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
-    return VerificationParameter(id: binding.usr, type: try verificationType(binding.type, generics: scope, nominals: nominals))
+  return try nominals.withSameTypeSubst(extConstraints.sameType) {
+    let parameters = try syntax.signature.parameterClause.parameters.map { parameter -> VerificationParameter in
+      let name = parameter.secondName ?? parameter.firstName
+      guard name.identifier != nil else { throw TranslationError("Parameters must be named") }
+      let binding = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
+      return VerificationParameter(id: binding.usr, type: try verificationType(binding.type, generics: scope, nominals: nominals))
+    }
+    return FunctionSignature(raw: nil, rawProperty: nil, rawInitializer: raw, id: initSym.usr, sourceName: "init",
+      generics: generics, equatableGenerics: equatableGenerics, parameters: parameters, resultType: resultType,
+      errorType: nil, ownerTypeID: ownerTypeID, isStatic: true, isMutating: false,
+      isComputedProperty: false, isInitializer: true, isFailableInit: isFailable, sameTypeSubst: extConstraints.sameType,
+      receiverID: receiverID, contracts: raw.contracts)
   }
-  return FunctionSignature(raw: nil, rawProperty: nil, rawInitializer: raw, id: initSym.usr, sourceName: "init",
-    generics: generics, equatableGenerics: equatableGenerics, parameters: parameters, resultType: resultType,
-    errorType: nil, ownerTypeID: ownerTypeID, isStatic: true, isMutating: false,
-    isComputedProperty: false, isInitializer: true, isFailableInit: isFailable, receiverID: receiverID,
-    contracts: raw.contracts)
 }
 
 func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID: String,
@@ -1202,7 +1280,7 @@ struct SpecificationSource {
             start: function.syntax.positionAfterSkippingLeadingTrivia.utf8Offset,
             existingEdits: baseEdited.edits, ownerName: ownerName, file: file)
           let edited = EditedSource(original: baseEdited.original, edits: baseEdited.edits + qualEdits)
-          let wrapper = ownerName.map { "\nextension \($0) {\n" } ?? "\n"
+          let wrapper = ownerName.map { "\nextension \($0)\(sourceExtensionWhereClause(function.syntax)) {\n" } ?? "\n"
           let start = source.utf8.count + wrapper.utf8.count
           source += wrapper + edited.text + (ownerName == nil ? "\n" : "\n}\n")
           helpers.append(Helper(annotation: annotation, owner: owner, name: name,
@@ -1224,7 +1302,7 @@ struct SpecificationSource {
           start: function.syntax.positionAfterSkippingLeadingTrivia.utf8Offset,
           existingEdits: baseEdited.edits, ownerName: ownerName, file: file)
         let edited = EditedSource(original: baseEdited.original, edits: baseEdited.edits + qualEdits)
-        let wrapper = ownerName.map { "\nextension \($0) {\n" } ?? "\n"
+        let wrapper = ownerName.map { "\nextension \($0)\(sourceExtensionWhereClause(function.syntax)) {\n" } ?? "\n"
         let start = source.utf8.count + wrapper.utf8.count
         source += wrapper + edited.text + (ownerName == nil ? "\n" : "\n}\n")
         helpers.append(Helper(annotation: annotation, owner: owner, name: name,
@@ -1257,7 +1335,7 @@ struct SpecificationSource {
         } else {
           text = "\(staticPrefix)func \(name)() -> \(expectedType) { return \(expression.trimmedDescription) }"
         }
-        let wrapper = ownerName.map { "\nextension \($0) {\n" } ?? "\n"
+        let wrapper = ownerName.map { "\nextension \($0)\(sourceExtensionWhereClause(property.decl)) {\n" } ?? "\n"
         let start = source.utf8.count + wrapper.utf8.count
         source += wrapper + text + (ownerName == nil ? "\n" : "\n}\n")
         helpers.append(Helper(annotation: annotation, owner: owner, name: name,
@@ -1291,7 +1369,7 @@ struct SpecificationSource {
             start: initializer.syntax.positionAfterSkippingLeadingTrivia.utf8Offset,
             existingEdits: baseEdited.edits, ownerName: ownerName, file: file)
           let edited = EditedSource(original: baseEdited.original, edits: baseEdited.edits + qualEdits)
-          let wrapper = ownerName.map { "\nextension \($0) {\n" } ?? "\n"
+          let wrapper = ownerName.map { "\nextension \($0)\(sourceExtensionWhereClause(initializer.syntax)) {\n" } ?? "\n"
           let start = source.utf8.count + wrapper.utf8.count
           source += wrapper + edited.text + (ownerName == nil ? "\n" : "\n}\n")
           helpers.append(Helper(annotation: annotation, owner: owner, name: name,
@@ -1313,7 +1391,7 @@ struct SpecificationSource {
           start: initializer.syntax.positionAfterSkippingLeadingTrivia.utf8Offset,
           existingEdits: baseEdited.edits, ownerName: ownerName, file: file)
         let edited = EditedSource(original: baseEdited.original, edits: baseEdited.edits + qualEdits)
-        let wrapper = ownerName.map { "\nextension \($0) {\n" } ?? "\n"
+        let wrapper = ownerName.map { "\nextension \($0)\(sourceExtensionWhereClause(initializer.syntax)) {\n" } ?? "\n"
         let start = source.utf8.count + wrapper.utf8.count
         source += wrapper + edited.text + (ownerName == nil ? "\n" : "\n}\n")
         helpers.append(Helper(annotation: annotation, owner: owner, name: name,

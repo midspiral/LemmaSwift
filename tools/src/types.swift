@@ -15,7 +15,9 @@ func verificationType(_ spelling: String, generics: Set<String>, nominals: Nomin
     let declaration = tree.statements.first?.item.as(TypeAliasDeclSyntax.self) else {
     throw TranslationError("Unsupported compiler type: \(spelling)")
   }
-  return try mapType(declaration.initializer.value, generics: generics, nominals: nominals)
+  let subst = nominals.activeSameTypeSubst
+  let mapped = try mapType(declaration.initializer.value, generics: generics.union(subst.keys), nominals: nominals)
+  return subst.isEmpty ? mapped : mapped.substituting(subst)
 }
 
 private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: NominalModels, visitedAliases: Set<String> = []) throws -> VerificationType {
@@ -173,6 +175,14 @@ final class NominalModels {
   private var building = Set<String>()
   private(set) var declarations: [VerificationDatatype] = []
   private(set) var names: [String: String] = [:]
+  var activeSameTypeSubst: [String: VerificationType] = [:]
+
+  func withSameTypeSubst<R>(_ subst: [String: VerificationType], body: () throws -> R) rethrows -> R {
+    let previous = activeSameTypeSubst
+    activeSameTypeSubst = subst
+    defer { activeSameTypeSubst = previous }
+    return try body()
+  }
 
   init(sessions: [CompilerSession]) throws {
     catalog = try NominalCatalog(sessions: sessions)
@@ -205,53 +215,55 @@ final class NominalModels {
 
   func model(_ id: String) throws -> VerificationDatatype {
     if let model = models[id] { return model }
-    building.insert(id)
-    defer { building.remove(id) }
-    let shape = try catalog.shape(for: id)
-    let typeParams = shape.declaration.genericParameters
-    let typeParamSet = Set(typeParams)
-    let constructors: [VerificationConstructor]
-    switch shape.declaration.kind {
-    case .structure:
-      let fields = try shape.fields.map { field in
-        VerificationParameter(id: field.id,
-          type: try verificationType(field.compilerType, generics: typeParamSet, nominals: self))
-      }
-      // Synthetic record constructor key, distinct from compiler USRs.
-      constructors = [VerificationConstructor(id: id + "#record", name: "Make" + shape.declaration.name, fields: fields)]
-      for field in shape.fields { names[field.id] = field.name }
-    case .enumeration:
-      if let rawType = shape.rawType {
-        let rawName = rawType.trimmedDescription
-        let supportedRawTypes: Set<String> = [
-          "Int", "Swift.Int", "String", "Swift.String",
-          "UInt", "Swift.UInt", "UInt8", "Swift.UInt8", "UInt16", "Swift.UInt16",
-          "UInt32", "Swift.UInt32", "UInt64", "Swift.UInt64",
-          "Int32", "Swift.Int32", "Int64", "Swift.Int64",
-        ]
-        guard supportedRawTypes.contains(rawName) else {
-          throw TranslationError("Unsupported raw-value enum type '\(rawName)'")
+    return try withSameTypeSubst([:]) {
+      building.insert(id)
+      defer { building.remove(id) }
+      let shape = try catalog.shape(for: id)
+      let typeParams = shape.declaration.genericParameters
+      let typeParamSet = Set(typeParams)
+      let constructors: [VerificationConstructor]
+      switch shape.declaration.kind {
+      case .structure:
+        let fields = try shape.fields.map { field in
+          VerificationParameter(id: field.id,
+            type: try verificationType(field.compilerType, generics: typeParamSet, nominals: self))
+        }
+        // Synthetic record constructor key, distinct from compiler USRs.
+        constructors = [VerificationConstructor(id: id + "#record", name: "Make" + shape.declaration.name, fields: fields)]
+        for field in shape.fields { names[field.id] = field.name }
+      case .enumeration:
+        if let rawType = shape.rawType {
+          let rawName = rawType.trimmedDescription
+          let supportedRawTypes: Set<String> = [
+            "Int", "Swift.Int", "String", "Swift.String",
+            "UInt", "Swift.UInt", "UInt8", "Swift.UInt8", "UInt16", "Swift.UInt16",
+            "UInt32", "Swift.UInt32", "UInt64", "Swift.UInt64",
+            "Int32", "Swift.Int32", "Int64", "Swift.Int64",
+          ]
+          guard supportedRawTypes.contains(rawName) else {
+            throw TranslationError("Unsupported raw-value enum type '\(rawName)'")
+          }
+        }
+        guard !shape.cases.isEmpty else { throw TranslationError("Empty enums are unsupported") }
+        constructors = try shape.cases.map { enumCase in
+          let fields = try enumCase.payloads.enumerated().map { index, payload in
+            // Payload slots have no uniform declaration USR (unlabeled slots in
+            // particular). This is an IR key, scoped to the compiler-bound case.
+            let fieldID = enumCase.id + "#payload\(index)"
+            names[fieldID] = payload.label ?? "value\(index)"
+            return VerificationParameter(id: fieldID,
+              type: try verificationType(payload.compilerType, generics: typeParamSet, nominals: self))
+          }
+          return VerificationConstructor(id: enumCase.id, name: enumCase.name, fields: fields)
         }
       }
-      guard !shape.cases.isEmpty else { throw TranslationError("Empty enums are unsupported") }
-      constructors = try shape.cases.map { enumCase in
-        let fields = try enumCase.payloads.enumerated().map { index, payload in
-          // Payload slots have no uniform declaration USR (unlabeled slots in
-          // particular). This is an IR key, scoped to the compiler-bound case.
-          let fieldID = enumCase.id + "#payload\(index)"
-          names[fieldID] = payload.label ?? "value\(index)"
-          return VerificationParameter(id: fieldID,
-            type: try verificationType(payload.compilerType, generics: typeParamSet, nominals: self))
-        }
-        return VerificationConstructor(id: enumCase.id, name: enumCase.name, fields: fields)
-      }
+      let model = VerificationDatatype(id: id, name: shape.declaration.name, generics: typeParams,
+        equatableGenerics: shape.declaration.equatableGenerics, constructors: constructors)
+      models[id] = model
+      declarations.append(model)
+      names[id] = shape.declaration.name
+      return model
     }
-    let model = VerificationDatatype(id: id, name: shape.declaration.name, generics: typeParams,
-      equatableGenerics: shape.declaration.equatableGenerics, constructors: constructors)
-    models[id] = model
-    declarations.append(model)
-    names[id] = shape.declaration.name
-    return model
   }
 
   func enumCase(at member: MemberAccessExprSyntax, typeID: String, arguments: [VerificationType] = [], session: CompilerSession) throws -> VerificationConstructor? {
