@@ -6,6 +6,7 @@ struct TranslationError: Error, CustomStringConvertible {
   init(_ description: String) { self.description = description }
 }
 struct TranslationInput { let path: String; let source: String }
+struct StubModuleInput { let name: String; let path: String; let source: String }
 struct SwiftCompilationContext {
   let arguments: [String]
   let workingDirectory: String?
@@ -22,7 +23,7 @@ enum SwiftCompiler {
 }
 func translateModule(sources: [TranslationInput], moduleName: String,
   integerModel: String, textProfile: String, context: SwiftCompilationContext = .init(),
-  verificationPaths: Set<String>? = nil) throws -> [String: String] {
+  verificationPaths: Set<String>? = nil, stubModules: [StubModuleInput] = []) throws -> [String: String] {
   if sources.contains(where: { $0.source.contains("FAIL_RENDER") }) { throw TranslationError("deliberate render failure") }
   var result = ["__LemmaSwiftSupport.dfy": "// deterministic support\n"]
   for (index, input) in sources.enumerated() {

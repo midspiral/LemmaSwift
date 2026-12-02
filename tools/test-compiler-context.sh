@@ -317,4 +317,113 @@ SWIFT
 rejected "calling helper declared only in compilationSources" "Call target must be a selected verified function: compileOnlySecretHelper"
 cp "$test_dir/saved-selected.swift" "$test_dir/Sources/Selected.swift"
 
-echo "Compiler-context proofs passed: real Swift import, SDK/target/relative flags, Clang header, compilation-only sources, selected proofs, isolation guardrail, and input freshness."
+# --- stubModules positive, negative (Rules 1 & 3), and freshness tests ---
+stub_dir="$test_dir/StubWorkspace"
+mkdir -p "$stub_dir/Sources" "$stub_dir/Stubs"
+cat >"$stub_dir/Stubs/FakeExternal.swift" <<'SWIFT'
+public struct ExternalToken {
+  public let raw: Int
+  public init(_ raw: Int) { self.raw = raw }
+}
+public func externalCompute(_ x: Int) -> Int { x + 1 }
+SWIFT
+
+cat >"$stub_dir/Sources/Core.swift" <<'SWIFT'
+import Foundation
+import FakeExternal
+
+func unverifiedSibling(_ token: ExternalToken) -> Int {
+  return externalCompute(token.raw)
+}
+
+//@ verify
+//@ pure
+//@ ensures \result == x + 1
+func pureVerified(_ x: Int) -> Int {
+  return x + 1
+}
+SWIFT
+
+cat >"$stub_dir/lemmaswift.toml" <<TOML
+version = 1
+
+[[modules]]
+name = "StubbedModule"
+sourceRoot = "."
+proofRoot = "Proofs/StubbedModule"
+integerModel = "mathematical"
+textProfile = "opaque"
+sources = ["Sources/Core.swift"]
+stubModules = ["FakeExternal:Stubs/FakeExternal.swift"]
+compilerArguments = ["-sdk", "$sdk", "-target", "$target", "-module-cache-path", "$test_dir/CompilerCache"]
+TOML
+
+# 1. Positive: unreached stub import verifies cleanly and reports active stubModules
+"${cli[@]}" check --config "$stub_dir/lemmaswift.toml" >"$test_dir/stub-out" 2>"$test_dir/stub-err" || {
+  cat "$test_dir/stub-err" >&2
+  fail "stubModules positive verification failed"
+}
+rg -Fq "0 errors" "$test_dir/stub-out" || fail "stubModules positive did not report 0 errors"
+rg -Fq "(stubModules: FakeExternal)" "$test_dir/stub-out" || fail "stubModules check did not surface active stubModules"
+"${cli[@]}" freshness --config "$stub_dir/lemmaswift.toml" >/dev/null || fail "stubModules freshness failed"
+
+# 2. Freshness invalidates when stub source is edited
+cp "$stub_dir/Stubs/FakeExternal.swift" "$test_dir/saved-stub.swift"
+echo "// edited" >>"$stub_dir/Stubs/FakeExternal.swift"
+if "${cli[@]}" freshness --config "$stub_dir/lemmaswift.toml" >/dev/null 2>&1; then
+  fail "editing stub module did not invalidate freshness"
+fi
+cp "$test_dir/saved-stub.swift" "$stub_dir/Stubs/FakeExternal.swift"
+"${cli[@]}" freshness --config "$stub_dir/lemmaswift.toml" >/dev/null || fail "restored stub failed freshness"
+
+# 3. Negative (Rule 1 - call): verified function calling into stub module is rejected fail-closed
+cp "$stub_dir/Sources/Core.swift" "$test_dir/saved-core.swift"
+cat >>"$stub_dir/Sources/Core.swift" <<'SWIFT'
+
+//@ verify
+func badCallStub(_ x: Int) -> Int {
+  return externalCompute(x)
+}
+SWIFT
+if "${cli[@]}" check --config "$stub_dir/lemmaswift.toml" >"$test_dir/stub-out" 2>"$test_dir/stub-err"; then
+  fail "Rule 1 call into stub module unexpectedly succeeded"
+fi
+rg -Fq "from stub module 'FakeExternal'" "$test_dir/stub-err" || {
+  cat "$test_dir/stub-err" >&2
+  fail "Rule 1 call rejection lacked expected diagnostic"
+}
+cp "$test_dir/saved-core.swift" "$stub_dir/Sources/Core.swift"
+
+# 4. Negative (Rule 1 - type): verified function referencing type from stub module is rejected fail-closed
+cat >>"$stub_dir/Sources/Core.swift" <<'SWIFT'
+
+//@ verify
+func badTypeStub(_ t: ExternalToken) -> Int {
+  return 0
+}
+SWIFT
+if "${cli[@]}" check --config "$stub_dir/lemmaswift.toml" >"$test_dir/stub-out" 2>"$test_dir/stub-err"; then
+  fail "Rule 1 type from stub module unexpectedly succeeded"
+fi
+rg -Fq "from stub module 'FakeExternal'" "$test_dir/stub-err" || {
+  cat "$test_dir/stub-err" >&2
+  fail "Rule 1 type rejection lacked expected diagnostic"
+}
+cp "$test_dir/saved-core.swift" "$stub_dir/Sources/Core.swift"
+
+# 5. Negative (Rule 3 - retroactive stdlib extension): stub extending modeled stdlib type is rejected
+cat >>"$stub_dir/Stubs/FakeExternal.swift" <<'SWIFT'
+extension Data {
+  public func evilShadow() -> Int { 0 }
+}
+SWIFT
+if "${cli[@]}" check --config "$stub_dir/lemmaswift.toml" >"$test_dir/stub-out" 2>"$test_dir/stub-err"; then
+  fail "Rule 3 retroactive stdlib extension in stub unexpectedly succeeded"
+fi
+rg -Fq "may not extend modeled stdlib/Foundation type 'Data'" "$test_dir/stub-err" || {
+  cat "$test_dir/stub-err" >&2
+  fail "Rule 3 rejection lacked expected diagnostic"
+}
+cp "$test_dir/saved-stub.swift" "$stub_dir/Stubs/FakeExternal.swift"
+
+echo "Compiler-context proofs passed: real Swift import, SDK/target/relative flags, Clang header, compilation-only sources, selected proofs, isolation guardrail, stubModules (Rules 1 & 3), and input freshness."

@@ -8,6 +8,7 @@ struct ModuleConfiguration: Codable, Equatable {
   let textProfile: String
   let sources: [String]?
   let compilationSources: [String]?
+  let stubModules: [String]?
   let compilerArguments: [String]?
   let dependencies: [String]?
   let proofFiles: [String]?
@@ -48,16 +49,28 @@ struct WorkspaceConfiguration {
     for proof in proofRoots {
       for (index, module) in modules.enumerated() {
         let scopes: [String]
+        let stubPaths = try (module.stubModules ?? []).map { try parseStubModuleSpec($0, ownerModule: module.name).path }
         if let selected = module.sources {
           let compiled = module.compilationSources ?? []
-          scopes = (selected + compiled).map {
+          scopes = (selected + compiled + stubPaths).map {
             absolute(module.sourceRoot).appendingPathComponent($0).standardizedFileURL.resolvingSymlinksInPath().path
           }
         } else {
-          scopes = [sourceRoots[index]]
+          scopes = [sourceRoots[index]] + stubPaths.map {
+            absolute(module.sourceRoot).appendingPathComponent($0).standardizedFileURL.resolvingSymlinksInPath().path
+          }
         }
         if scopes.contains(where: { proof == $0 || proof.hasPrefix($0 + "/") || $0.hasPrefix(proof + "/") }) {
           throw TranslationError("Proof root must not overlap configured sources: \(proof)")
+        }
+        if let selected = module.sources, !stubPaths.isEmpty {
+          let selectedAbs = selected.map { absolute(module.sourceRoot).appendingPathComponent($0).standardizedFileURL.resolvingSymlinksInPath().path }
+          for sp in stubPaths {
+            let stubAbs = absolute(module.sourceRoot).appendingPathComponent(sp).standardizedFileURL.resolvingSymlinksInPath().path
+            if selectedAbs.contains(where: { stubAbs == $0 || stubAbs.hasPrefix($0 + "/") || $0.hasPrefix(stubAbs + "/") }) {
+              throw TranslationError("Stub module '\(sp)' must not overlap selected sources in module '\(module.name)'")
+            }
+          }
         }
       }
     }
@@ -108,6 +121,27 @@ func safeRelativePath(_ path: String) -> Bool {
     && !path.split(separator: "/", omittingEmptySubsequences: false).contains(where: { $0 == ".." || $0.isEmpty })
 }
 
+func parseStubModuleSpec(_ entry: String, ownerModule: String) throws -> (name: String, path: String) {
+  guard let colon = entry.firstIndex(of: ":") else {
+    throw TranslationError("stubModules entry must have form 'ModuleName:relative/path/Stub.swift': \(entry)")
+  }
+  let name = String(entry[..<colon])
+  let path = String(entry[entry.index(after: colon)...])
+  let isIdentStart: (Character) -> Bool = { $0.isASCII && ($0.isLetter || $0 == "_") }
+  let isIdentBody: (Character) -> Bool = { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
+  guard let first = name.first, isIdentStart(first), name.allSatisfy(isIdentBody) else {
+    throw TranslationError("Invalid stub module name '\(name)' in '\(entry)'")
+  }
+  let reserved: Set<String> = ["Swift", "Foundation", "Darwin", "Glibc", "Dispatch", "CoreFoundation"]
+  guard !reserved.contains(name), name != ownerModule else {
+    throw TranslationError("Stub module name '\(name)' cannot shadow system or current module")
+  }
+  guard safeRelativePath(path), path.hasSuffix(".swift") else {
+    throw TranslationError("Stub module path must be a relative .swift path inside sourceRoot: \(path)")
+  }
+  return (name, path)
+}
+
 
 // Supported TOML surface: version and [[modules]], quoted values, one-line arrays.
 // JSONDecoder supplies quoted-string escaping; unsupported TOML syntax fails closed.
@@ -115,7 +149,7 @@ func parseWorkspaceConfiguration(_ source: String) throws -> [ModuleConfiguratio
   var tables: [[String: String]] = []
   var version: Int?
   let allowed = Set(["name", "sourceRoot", "proofRoot", "integerModel", "textProfile", "sources",
-    "compilationSources", "compilerArguments", "dependencies", "proofFiles"])
+    "compilationSources", "stubModules", "compilerArguments", "dependencies", "proofFiles"])
   for (index, original) in source.components(separatedBy: .newlines).enumerated() {
     let line = configurationLine(original).trimmingCharacters(in: .whitespaces)
     if line.isEmpty { continue }
@@ -171,9 +205,20 @@ func parseWorkspaceConfiguration(_ source: String) throws -> [ModuleConfiguratio
       }
       return entries
     }
+    let stubModules = try strings("stubModules")
+    if let stubModules {
+      var seenStubs = Set<String>()
+      for entry in stubModules {
+        let parsed = try parseStubModuleSpec(entry, ownerModule: name)
+        guard seenStubs.insert(parsed.name).inserted else {
+          throw TranslationError("Module '\(name)' declares duplicate stub module '\(parsed.name)'")
+        }
+      }
+    }
     return ModuleConfiguration(name: name, sourceRoot: try string("sourceRoot"), proofRoot: try string("proofRoot"),
       integerModel: integer, textProfile: text, sources: try strings("sources", insideSourceRoot: true),
       compilationSources: try strings("compilationSources", insideSourceRoot: true),
+      stubModules: stubModules,
       compilerArguments: try strings("compilerArguments"), dependencies: try strings("dependencies"),
       proofFiles: try strings("proofFiles", insideSourceRoot: true))
   }

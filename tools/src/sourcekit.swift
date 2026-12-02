@@ -262,6 +262,53 @@ enum SwiftCompiler {
     }
   }
 
+  static func emitStubModule(name: String, sourcePath: String, outputDirectory: String,
+    contextArguments: [String]) throws {
+    let forwardValueFlags: Set<String> = [
+      "-target", "-target-variant", "-sdk", "-F", "-Fsystem", "-I", "-D",
+      "-swift-version", "-module-cache-path", "-resource-dir", "-clang-target", "-working-directory",
+    ]
+    let forwardSwitchFlags: Set<String> = [
+      "-enable-library-evolution", "-enable-objc-interop", "-disable-objc-interop", "-application-extension",
+    ]
+    let allSwitchFlags: Set<String> = [
+      "-enable-library-evolution", "-enable-testing", "-enable-objc-interop", "-disable-objc-interop",
+      "-warn-concurrency", "-warnings-as-errors", "-suppress-warnings",
+      "-application-extension", "-import-underlying-module", "-Onone", "-O", "-Osize",
+    ]
+    var stubArgs: [String] = []
+    var index = 0
+    while index < contextArguments.count {
+      let arg = contextArguments[index]
+      if forwardValueFlags.contains(arg), index + 1 < contextArguments.count {
+        stubArgs += [arg, contextArguments[index + 1]]
+        index += 2
+      } else if forwardSwitchFlags.contains(arg) {
+        stubArgs.append(arg)
+        index += 1
+      } else if allSwitchFlags.contains(arg) {
+        index += 1
+      } else {
+        index += 2
+      }
+    }
+    let outputPath = URL(fileURLWithPath: outputDirectory).appendingPathComponent("\(name).swiftmodule").path
+    let process = Process()
+    process.executableURL = try executable()
+    process.arguments = ["-emit-module", "-module-name", name, "-parse-as-library"]
+      + stubArgs + ["-I", outputDirectory, "-emit-module-path", outputPath, sourcePath]
+    let diagnostics = Pipe()
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = diagnostics
+    try process.run()
+    let data = diagnostics.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    guard process.terminationReason == .exit, process.terminationStatus == 0 else {
+      let message = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+      throw SwiftCompilerError("Failed to compile stub module '\(name)':\n" + (message.isEmpty ? sourcePath : message))
+    }
+  }
+
   // Select swiftc beside the loaded SourceKit library, so a PATH change after
   // building cannot pair one compiler's typecheck with another's binding facts.
   static func executable() throws -> URL {

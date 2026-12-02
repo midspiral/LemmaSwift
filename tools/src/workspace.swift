@@ -42,6 +42,23 @@ extension WorkspaceConfiguration {
     return found.sorted { $0.path < $1.path }
   }
 
+  func stubModuleSpecs(for module: ModuleConfiguration) throws -> [(name: String, relativePath: String, url: URL)] {
+    guard let entries = module.stubModules, !entries.isEmpty else { return [] }
+    let root = absolute(module.sourceRoot).resolvingSymlinksInPath()
+    return try entries.map { entry in
+      let parsed = try parseStubModuleSpec(entry, ownerModule: module.name)
+      let url = root.appendingPathComponent(parsed.path).standardizedFileURL.resolvingSymlinksInPath()
+      guard url.path.hasPrefix(root.path + "/") else {
+        throw TranslationError("Stub module escapes sourceRoot: \(entry)")
+      }
+      var isDirectory: ObjCBool = false
+      guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
+        throw TranslationError("Stub module source does not exist: \(parsed.path)")
+      }
+      return (parsed.name, parsed.path, url)
+    }
+  }
+
   func compilerContext(for module: ModuleConfiguration) -> SwiftCompilationContext {
     SwiftCompilationContext(arguments: module.compilerArguments ?? [], workingDirectory: base.path)
   }
@@ -385,10 +402,21 @@ func planWorkspace(_ config: WorkspaceConfiguration, selecting selected: Set<Str
     }
     let context = try SwiftCompiler.resolvedContext(config.compilerContext(for: module))
     let arguments = try SwiftCompiler.resolvedContextArguments(context)
-    let dependencies = try Dictionary(uniqueKeysWithValues: config.dependencyURLs(for: module, arguments: arguments).map {
+    let stubSpecs = try config.stubModuleSpecs(for: module)
+    var dependencyURLList = config.dependencyURLs(for: module, arguments: arguments)
+    for stub in stubSpecs where !dependencyURLList.contains(stub.url) { dependencyURLList.append(stub.url) }
+    let dependencies = try Dictionary(uniqueKeysWithValues: dependencyURLList.map {
       ($0, try workspaceDependencyHash($0))
     })
     dependencySnapshots.merge(dependencies) { previous, _ in previous }
+    let stubInputs = try stubSpecs.map { spec -> StubModuleInput in
+      let bytes = try Data(contentsOf: spec.url)
+      guard let text = String(data: bytes, encoding: .utf8) else {
+        throw TranslationError("Stub module source must be UTF-8: \(spec.relativePath)")
+      }
+      snapshots[spec.url] = bytes
+      return StubModuleInput(name: spec.name, path: spec.relativePath, source: text)
+    }
     // The configuration directory is the meaning of this base, not its checkout
     // location. Keep actual compiler arguments and external input identities intact.
     var recordedArguments = arguments
@@ -411,7 +439,8 @@ func planWorkspace(_ config: WorkspaceConfiguration, selecting selected: Set<Str
     }
     let rendered = try translateModule(sources: inputs, moduleName: module.name,
       integerModel: module.integerModel, textProfile: module.textProfile, context: context,
-      verificationPaths: Set(selected.map { String($0.path.dropFirst(root.path.count + 1)) }))
+      verificationPaths: Set(selected.map { String($0.path.dropFirst(root.path.count + 1)) }),
+      stubModules: stubInputs)
     guard rendered.keys.contains(where: { $0 != "__LemmaSwiftSupport.dfy" }) else {
       throw TranslationError("Module '\(module.name)' has no verified declarations")
     }
@@ -690,7 +719,9 @@ func runWorkspace(command: String, arguments: [String]) throws {
   }
   try commitWorkspace(plan.writes, sourceSnapshots: plan.snapshots, dependencySnapshots: plan.dependencySnapshots)
   for module in plan.modules {
-    print("\(command): \(module.module.name) [\(module.module.integerModel), \(module.module.textProfile)]")
+    let stubs = (module.module.stubModules ?? []).compactMap { try? parseStubModuleSpec($0, ownerModule: module.module.name).name }
+    let stubSuffix = stubs.isEmpty ? "" : " (stubModules: \(stubs.joined(separator: ", ")))"
+    print("\(command): \(module.module.name) [\(module.module.integerModel), \(module.module.textProfile)]\(stubSuffix)")
   }
   for proof in proofs { print(proof) }
   print("\(command): \(plan.stalePaths.count) artifact(s) updated; manifest \(config.manifestURL.path)")

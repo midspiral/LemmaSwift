@@ -606,19 +606,208 @@ struct TranslationInput {
   let source: String
 }
 
+struct StubModuleInput {
+  let name: String
+  let path: String
+  let source: String
+}
+
+private let forbiddenStubExtensionTypes: Set<String> = [
+  "Int", "Int8", "Int16", "Int32", "Int64",
+  "UInt", "UInt8", "UInt16", "UInt32", "UInt64",
+  "Bool", "String", "Substring", "Character", "UnicodeScalar",
+  "Array", "ArraySlice", "Set", "Dictionary", "Optional", "Result",
+  "Data", "Range", "ClosedRange",
+  "Sequence", "Collection", "Equatable", "Hashable", "Comparable", "Error",
+]
+
+private func validateStubModuleExtensions(_ stub: StubModuleInput) throws {
+  let parsed = try parseSwiftSyntax(stub.source)
+  final class ExtChecker: SyntaxVisitor {
+    var violation: String?
+    init() { super.init(viewMode: .sourceAccurate) }
+    override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind {
+      if violation != nil { return .skipChildren }
+      let raw = node.extendedType.trimmedDescription
+      let baseName: String
+      if let ident = node.extendedType.as(IdentifierTypeSyntax.self) {
+        baseName = ident.name.text
+      } else if let member = node.extendedType.as(MemberTypeSyntax.self),
+        ["Swift", "Foundation"].contains(member.baseType.trimmedDescription) {
+        baseName = member.name.text
+      } else {
+        baseName = raw
+      }
+      if forbiddenStubExtensionTypes.contains(baseName) {
+        violation = raw
+        return .skipChildren
+      }
+      return .skipChildren
+    }
+  }
+  let checker = ExtChecker()
+  checker.walk(parsed)
+  if let bad = checker.violation {
+    throw TranslationError("Stub module '\(stub.name)' (\(stub.path)) may not extend modeled stdlib/Foundation type '\(bad)'")
+  }
+}
+
+private func typeMentionsStubModule(_ spelling: String, stubModules: Set<String>) -> String? {
+  let isIdent: (Character) -> Bool = { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
+  for mod in stubModules {
+    let needle = mod + "."
+    var search = spelling.startIndex
+    while let range = spelling.range(of: needle, range: search..<spelling.endIndex) {
+      let boundaryBefore = range.lowerBound == spelling.startIndex
+        || !isIdent(spelling[spelling.index(before: range.lowerBound)])
+      if boundaryBefore { return mod }
+      search = range.upperBound
+    }
+  }
+  return nil
+}
+
+private func enforceStubModuleIsolation(
+  raw: RawModule,
+  specifications: SpecificationSource,
+  session: CompilerSession,
+  stubModules: Set<String>,
+  file: String
+) throws {
+  guard !stubModules.isEmpty else { return }
+  final class TokenCollector: SyntaxVisitor {
+    var tokens: [TokenSyntax] = []
+    init() { super.init(viewMode: .sourceAccurate) }
+    override func visit(_ node: DeclReferenceExprSyntax) -> SyntaxVisitorContinueKind {
+      tokens.append(node.baseName); return .visitChildren
+    }
+    override func visit(_ node: MemberAccessExprSyntax) -> SyntaxVisitorContinueKind {
+      tokens.append(node.declName.baseName); return .visitChildren
+    }
+    override func visit(_ node: BinaryOperatorExprSyntax) -> SyntaxVisitorContinueKind {
+      tokens.append(node.operator); return .visitChildren
+    }
+    override func visit(_ node: PrefixOperatorExprSyntax) -> SyntaxVisitorContinueKind {
+      tokens.append(node.operator); return .visitChildren
+    }
+    override func visit(_ node: IdentifierTypeSyntax) -> SyntaxVisitorContinueKind {
+      tokens.append(node.name); return .visitChildren
+    }
+    override func visit(_ node: MemberTypeSyntax) -> SyntaxVisitorContinueKind {
+      tokens.append(node.name); return .visitChildren
+    }
+  }
+  func checkNode(_ node: some SyntaxProtocol, startOffset: Int, endOffset: Int, inOriginal: Bool) throws {
+    let collector = TokenCollector()
+    collector.walk(node)
+    for token in collector.tokens {
+      let off = token.positionAfterSkippingLeadingTrivia.utf8Offset
+      if let sym = try? session.symbol(at: off) {
+        if let mod = sym.moduleName, stubModules.contains(mod) {
+          throw TranslationError(
+            "Verified declaration references symbol '\(sym.name)' from stub module '\(mod)'; stubModules may only satisfy unverified sibling code",
+            span: inOriginal ? sourceSpan(of: token, file: file) : nil)
+        }
+        for sec in sym.secondarySymbols {
+          if let mod = sec.moduleName, stubModules.contains(mod) {
+            throw TranslationError(
+              "Verified declaration references symbol '\(sec.name)' from stub module '\(mod)'; stubModules may only satisfy unverified sibling code",
+              span: inOriginal ? sourceSpan(of: token, file: file) : nil)
+          }
+        }
+        if let mod = typeMentionsStubModule(sym.type, stubModules: stubModules) {
+          throw TranslationError(
+            "Verified declaration references type '\(sym.type)' from stub module '\(mod)'; stubModules may only satisfy unverified sibling code",
+            span: inOriginal ? sourceSpan(of: token, file: file) : nil)
+        }
+      }
+    }
+    for fact in session.report.types where fact.offset >= startOffset && fact.offset + fact.length <= endOffset {
+      if let mod = typeMentionsStubModule(fact.type, stubModules: stubModules) {
+        throw TranslationError(
+          "Verified declaration has expression or variable type '\(fact.type)' from stub module '\(mod)'; stubModules may only satisfy unverified sibling code",
+          span: inOriginal ? sourceSpan(of: node, file: file) : nil)
+      }
+    }
+  }
+  for fn in raw.functions {
+    let isExtern = fn.contracts.contains { $0.kind == "extern" }
+    let sigStart = fn.syntax.signature.positionAfterSkippingLeadingTrivia.utf8Offset
+    let sigEnd = fn.syntax.signature.endPositionBeforeTrailingTrivia.utf8Offset
+    try checkNode(fn.syntax.signature, startOffset: sigStart, endOffset: sigEnd, inOriginal: true)
+    if !isExtern, let body = fn.syntax.body {
+      try checkNode(body,
+        startOffset: body.positionAfterSkippingLeadingTrivia.utf8Offset,
+        endOffset: body.endPositionBeforeTrailingTrivia.utf8Offset, inOriginal: true)
+    }
+  }
+  for prop in raw.computedProperties {
+    let isExtern = prop.contracts.contains { $0.kind == "extern" }
+    if let typeAnn = prop.binding.typeAnnotation {
+      try checkNode(typeAnn,
+        startOffset: typeAnn.positionAfterSkippingLeadingTrivia.utf8Offset,
+        endOffset: typeAnn.endPositionBeforeTrailingTrivia.utf8Offset, inOriginal: true)
+    }
+    if !isExtern {
+      try checkNode(prop.getter,
+        startOffset: prop.getter.positionAfterSkippingLeadingTrivia.utf8Offset,
+        endOffset: prop.getter.endPositionBeforeTrailingTrivia.utf8Offset, inOriginal: true)
+    }
+  }
+  for ini in raw.initializers {
+    try checkNode(ini.syntax.signature,
+      startOffset: ini.syntax.signature.positionAfterSkippingLeadingTrivia.utf8Offset,
+      endOffset: ini.syntax.signature.endPositionBeforeTrailingTrivia.utf8Offset, inOriginal: true)
+    if let body = ini.syntax.body {
+      try checkNode(body,
+        startOffset: body.positionAfterSkippingLeadingTrivia.utf8Offset,
+        endOffset: body.endPositionBeforeTrailingTrivia.utf8Offset, inOriginal: true)
+    }
+  }
+  // Also check synthesized specification helpers (covering //@ requires/ensures/invariant/assert/ghost).
+  let specTree = try parseSwiftSyntax(specifications.source)
+  let helperCollector = FunctionSyntaxCollector()
+  helperCollector.walk(specTree)
+  let helperNames = Set(specifications.helpers.map(\.name))
+  for helperFn in helperCollector.functions where helperNames.contains(helperFn.name.text) {
+    try checkNode(helperFn,
+      startOffset: helperFn.positionAfterSkippingLeadingTrivia.utf8Offset,
+      endOffset: helperFn.endPositionBeforeTrailingTrivia.utf8Offset, inOriginal: false)
+  }
+}
+
 func translateModule(sources: [TranslationInput], moduleName: String,
   integerModel: String, textProfile: String, context: SwiftCompilationContext = .init(),
-  verificationPaths: Set<String>? = nil) throws -> [String: String] {
+  verificationPaths: Set<String>? = nil, stubModules: [StubModuleInput] = []) throws -> [String: String] {
   guard let integer = VerificationIntegerModel(rawValue: integerModel) else {
     throw TranslationError("Unknown integer model: \(integerModel)")
   }
   guard ["asciiNoCR", "opaque"].contains(textProfile) else {
     throw TranslationError("Unsupported textProfile '\(textProfile)' (supported: asciiNoCR, opaque)")
   }
-  let compilerContext = try SwiftCompiler.resolvedContext(context)
+  let baseContext = try SwiftCompiler.resolvedContext(context)
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent("LemmaSwiftModule-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
   defer { try? FileManager.default.removeItem(at: directory) }
+  let compilerContext: SwiftCompilationContext
+  if !stubModules.isEmpty {
+    let stubDir = directory.appendingPathComponent("__LemmaSwiftStubModules")
+    try FileManager.default.createDirectory(at: stubDir, withIntermediateDirectories: true)
+    let resolvedArgs = try SwiftCompiler.resolvedContextArguments(baseContext)
+    for stub in stubModules {
+      try validateStubModuleExtensions(stub)
+      let stubSourceURL = stubDir.appendingPathComponent("\(stub.name).swift")
+      try stub.source.write(to: stubSourceURL, atomically: true, encoding: .utf8)
+      try SwiftCompiler.emitStubModule(name: stub.name, sourcePath: stubSourceURL.path,
+        outputDirectory: stubDir.path, contextArguments: resolvedArgs)
+    }
+    compilerContext = SwiftCompilationContext(
+      arguments: ["-I", stubDir.path] + baseContext.arguments,
+      workingDirectory: baseContext.workingDirectory)
+  } else {
+    compilerContext = baseContext
+  }
+  let stubModuleNames = Set(stubModules.map(\.name))
   let inputs = sources.sorted { $0.path < $1.path }
   guard Set(inputs.map(\.path)).count == inputs.count else { throw TranslationError("Duplicate module source paths") }
   let selectedPaths = verificationPaths ?? Set(inputs.map(\.path))
@@ -661,6 +850,13 @@ func translateModule(sources: [TranslationInput], moduleName: String,
     sessions[index] = session
   }
   let nominals = try NominalModels(sessions: inputs.indices.compactMap { sessions[$0] })
+  if !stubModuleNames.isEmpty {
+    for index in inputs.indices {
+      guard let session = sessions[index], let specification = specifications[index] else { continue }
+      try enforceStubModuleIsolation(raw: raw[index], specifications: specification,
+        session: session, stubModules: stubModuleNames, file: inputs[index].path)
+    }
+  }
   for index in inputs.indices {
     guard let session = sessions[index], let specification = specifications[index] else { continue }
     let file = inputs[index].path
@@ -689,6 +885,24 @@ func translateModule(sources: [TranslationInput], moduleName: String,
     functions[index] = try translateFunctions(raw: raw[index], specifications: specification,
       session: session, signatures: own, allSignatures: allSignatures, nominals: nominals,
       textProfile: textProfile, file: inputs[index].path)
+  }
+  if !stubModuleNames.isEmpty {
+    for datatype in nominals.declarations {
+      if let shape = try? nominals.catalog.shape(for: datatype.id) {
+        for field in shape.fields {
+          if let mod = typeMentionsStubModule(field.compilerType, stubModules: stubModuleNames) {
+            throw TranslationError("Modeled type '\(datatype.name)' field '\(field.name)' uses type '\(field.compilerType)' from stub module '\(mod)'")
+          }
+        }
+        for c in shape.cases {
+          for p in c.payloads {
+            if let mod = typeMentionsStubModule(p.compilerType, stubModules: stubModuleNames) {
+              throw TranslationError("Modeled enum '\(datatype.name)' case '\(c.name)' uses payload type '\(p.compilerType)' from stub module '\(mod)'")
+            }
+          }
+        }
+      }
+    }
   }
   var options = DafnyOptions()
   options.integerModel = integer
