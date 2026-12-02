@@ -33,6 +33,7 @@ struct ExpressionTranslator {
   var inTryOptional = false
   var visitedConstants: Set<String> = []
   var iifeTarget: (varID: String, label: String)? = nil
+  var initFieldLocals: [String: String] = [:]
 
   func tupleSlotIndex(of memberName: String, on base: ExprSyntax, count: Int) throws -> Int? {
     if let index = Int(memberName), index >= 0, index < count { return index }
@@ -135,6 +136,9 @@ struct ExpressionTranslator {
           nominals.catalog.types[ownerID]?.kind == .structure,
           let constructors = try? nominals.substitutedConstructors(for: ownerID, arguments: ownerArgs),
           let field = constructors[0].fields.first(where: { $0.id == binding.usr }) {
+          if let localID = initFieldLocals[field.id] {
+            return .variable(localID, field.type)
+          }
           return .project(selfExpr, field.id, field.type)
         }
         if selfParam.type == .data {
@@ -403,6 +407,12 @@ struct ExpressionTranslator {
         }
         if value.type == .text {
           let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+          if let sig = signaturesByID[binding.usr], sig.isComputedProperty, !sig.isStatic {
+            guard !inSpecification || pureFunctions.contains(sig.id) else {
+              throw TranslationError("Only verified pure properties are callable in specifications")
+            }
+            return .call(sig.id, [value], type)
+          }
           if propName == "length", inSpecification, specLengthUSRs.contains(binding.usr) {
             try TextProfile(validating: textProfile).require("text.count")
             return .builtin("text.count", [value], .int)
@@ -1045,13 +1055,34 @@ struct ExpressionTranslator {
 
   private func stringMethodCall(_ call: FunctionCallExprSyntax,
     type: VerificationType) throws -> VerificationExpression? {
-    guard type == .bool,
-      let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+    // String(substring) / String(string)
+    if type == .text, call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil,
+      let callee = call.calledExpression.as(DeclReferenceExprSyntax.self), callee.baseName.text == "String" {
+      let inner = try expression(arg.expression)
+      if inner.type == .text { return inner }
+      return nil
+    }
+    guard let member = call.calledExpression.as(MemberAccessExprSyntax.self),
       let base = member.base,
-      let op = member.declName.baseName.identifier?.name,
+      let op = member.declName.baseName.identifier?.name else { return nil }
+    if op == "dropFirst", type == .text {
+      let receiver = try memberReceiver(base)
+      guard receiver.type == .text else { return nil }
+      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else { return nil }
+      let countExpr: VerificationExpression
+      if call.arguments.isEmpty {
+        countExpr = .integer("1")
+      } else if call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil {
+        countExpr = try expression(arg.expression, expected: .int)
+      } else { return nil }
+      try TextProfile(validating: textProfile).require("text.dropFirst")
+      return .builtin("text.dropFirst", [receiver, countExpr], .text)
+    }
+    guard type == .bool,
       op == "hasPrefix" || op == "hasSuffix",
-      call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil,
-      call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+      call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil else { return nil }
     let receiver = try memberReceiver(base)
     guard receiver.type == .text else { return nil }
     let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)

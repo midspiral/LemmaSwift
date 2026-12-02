@@ -102,7 +102,8 @@ func extractModule(source: String, file: String = "<input>") throws -> RawModule
   properties.walk(parsed)
   for property in properties.properties {
     let annotations = attachment.declaration(property)
-    let selected = annotations.contains { $0.kind == "verify" }
+    let isExtern = annotations.contains { $0.kind == "extern" }
+    let selected = annotations.contains { $0.kind == "verify" } || (isExtern && !isInsideProtocol(property))
     guard selected else { continue }
     try locating(property, file: file) {
       try validateFunctionOwner(property)
@@ -122,9 +123,11 @@ func extractModule(source: String, file: String = "<input>") throws -> RawModule
       } else {
         throw TranslationError("verified computed properties support only a single getter")
       }
-      let unsupported = UnsupportedSyntax()
-      unsupported.walk(property)
-      if let reason = unsupported.reason { throw TranslationError(reason) }
+      if !isExtern {
+        let unsupported = UnsupportedSyntax()
+        unsupported.walk(property)
+        if let reason = unsupported.reason { throw TranslationError(reason) }
+      }
       computedProperties.append(RawComputedProperty(decl: property, binding: binding,
         name: pattern.identifier, getter: getter,
         contracts: annotations.map { (kind: $0.kind, text: $0.text) }))

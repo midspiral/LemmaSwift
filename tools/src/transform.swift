@@ -411,7 +411,7 @@ struct DafnyLowering {
       if operation == "dictionary.updateKey", context.checked, arguments.count == 3 {
         write("assert |\(arguments[0])[\(arguments[1]) := \(arguments[2])]| <= \(swiftIntMaximum);")
       }
-      if ["array.dropFirst", "array.prefix", "array.suffix"].contains(operation), arguments.count == 2 {
+      if ["array.dropFirst", "array.prefix", "array.suffix", "text.dropFirst"].contains(operation), arguments.count == 2 {
         write("assert \(arguments[1]) >= 0;")
       }
       if operation == "range.make" || operation == "closedRange.make", arguments.count == 2 {

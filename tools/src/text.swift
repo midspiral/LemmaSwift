@@ -47,7 +47,7 @@ enum TextProfile: String, CaseIterable {
       supported = [
         "text.count", "text.isEmpty", "text.concat", "text.equal",
         "text.sequenceContains", "text.hasPrefix", "text.hasSuffix",
-        "text.chars", "text.appendChar",
+        "text.chars", "text.appendChar", "text.dropFirst",
         "text.describeInt", "text.describeBool",
       ]
     case .opaque:
@@ -96,7 +96,7 @@ func dafnyTextOperation(_ operation: String, _ arguments: [String], profile: Str
   guard operation.hasPrefix("text.") else { return nil }
   let model = try TextProfile(validating: profile)
   try model.require(operation)
-  let binary: Set<String> = ["text.concat", "text.equal", "text.sequenceContains", "text.hasPrefix", "text.hasSuffix", "text.appendChar"]
+  let binary: Set<String> = ["text.concat", "text.equal", "text.sequenceContains", "text.hasPrefix", "text.hasSuffix", "text.appendChar", "text.dropFirst"]
   guard arguments.count == (binary.contains(operation) ? 2 : 1), let value = arguments.first else {
     throw TranslationError("invalid text operation arity: \(operation)")
   }
@@ -107,6 +107,7 @@ func dafnyTextOperation(_ operation: String, _ arguments: [String], profile: Str
     return model == .opaque ? "(\(value) == OpaqueText(\"\"))" : "(|\(value)| == 0)"
   case "text.concat": return "ConcatString(\(value), \(other))"
   case "text.appendChar": return "ConcatString(\(value), [\(other)])"
+  case "text.dropFirst": return "DropFirst(\(value), \(other))"
   case "text.chars": return "StringChars(\(value))"
   case "text.equal": return "(\(value) == \(other))"
   case "text.sequenceContains": return "TextSequenceContains(\(value), \(other))"

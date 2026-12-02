@@ -228,11 +228,9 @@ final class AnnotationScanner: SyntaxVisitor {
       let clauses = annotations.take(leading + prefix, kinds: kinds)
       try SourceAnnotations.validate(clauses)
       if clauses.contains(where: { $0.kind == "extern" }) {
-        guard !prefix.contains(where: { $0.kind == "extern" }),
-          node.parent?.parent?.parent?.parent?.is(ProtocolDeclSyntax.self) == true,
-          blocks.allSatisfy({ block in
-            block.accessors.as(AccessorDeclListSyntax.self)?.allSatisfy({ $0.body == nil }) == true
-          }) else { throw TranslationError("extern is valid only above a bodyless protocol requirement") }
+        guard !prefix.contains(where: { $0.kind == "extern" }) else {
+          throw TranslationError("extern must be placed above the property declaration")
+        }
       }
       annotations.declarations[node.positionAfterSkippingLeadingTrivia.utf8Offset] = clauses
     }

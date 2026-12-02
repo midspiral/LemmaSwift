@@ -73,6 +73,7 @@ verified foundation-data
 verified brownfield-idioms
 verified raw-value-enums
 verified switch-fallthrough-and-class-nested
+verified string-dropfirst-and-branching-init
 
 rejected bad-postcondition postcondition
 rejected overflow assertion
@@ -114,6 +115,7 @@ rejected extern-trapping-arg-rejected "Ignored extern diagnostic argument"
 rejected extern-never-reachable precondition
 rejected raw-value-enum-false postcondition
 rejected switch-fallthrough-false postcondition
+rejected string-dropfirst-negative-arg assertion
 
 # These are translatable Swift programs, not frontend refusals. `gen` emits
 # them; only `check` invokes Dafny and rejects the datatype/proof obligations.
@@ -160,4 +162,4 @@ for action in gen check; do
 done
 cmp -s "$tools_dir/fixtures/contracts.swift" "$test_dir/existing.dfy" || fail "proof additions were lost"
 
-echo "Verification fixtures passed: 20 positive, 25 negative, reproducible emission and proof-file preservation."
+echo "Verification fixtures passed: 21 positive, 26 negative, reproducible emission and proof-file preservation."

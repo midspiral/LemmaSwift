@@ -69,6 +69,7 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
     }
     if memberName == "SubSequence" {
       if base == .data { return .data }
+      if base == .text { return .text }
       if case .sequence(let elem) = base { return .arraySlice(elem) }
       if case .arraySlice(let elem) = base { return .arraySlice(elem) }
     }
@@ -147,7 +148,7 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
   case "UInt": return .fixedInt(.uint)
   case "Data": return .data
   case "Bool": return .bool
-  case "String": return .text
+  case "String", "Substring": return .text
   case "Character": return .character
   case "Void": return .void
   default:

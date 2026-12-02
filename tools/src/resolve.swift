@@ -300,6 +300,9 @@ func externalExtensionOwnerType(_ node: some SyntaxProtocol) -> (id: String, typ
       if spelling == "Data" || spelling == "Foundation.Data" {
         return ("#ext:Foundation.Data", .data)
       }
+      if spelling == "String" || spelling == "Swift.String" {
+        return ("#ext:Swift.String", .text)
+      }
       return nil
     }
     if current.is(StructDeclSyntax.self) || current.is(EnumDeclSyntax.self) { return nil }
@@ -511,6 +514,7 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
     }
     // Fill any remaining stored fields from their default initializers if declared in the same session.
     var fieldExprs: [VerificationExpression] = []
+    var missingFields = false
     for field in constructor.fields {
       if let expr = assigned[field.id] {
         fieldExprs.append(expr)
@@ -525,8 +529,50 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
         let expr = try defaultTranslator.expression(defaultInit, expected: field.type)
         fieldExprs.append(expr)
       } else {
-        throw TranslationError("Verified initializer must assign stored field '\(shape.fields.first(where: { $0.id == field.id })?.name ?? field.id)' before control flow or reading self")
+        missingFields = true
+        break
       }
+    }
+    if missingFields {
+      let remaining = items.dropFirst(consumed)
+      guard !remaining.isEmpty else {
+        throw TranslationError("Verified initializer did not initialize all stored fields")
+      }
+      var fieldLocals: [String: String] = [:]
+      for field in constructor.fields {
+        let localID = "#init_field:\(field.id)"
+        fieldLocals[field.id] = localID
+        translator.variables[localID] = field.type
+        if let expr = assigned[field.id] {
+          output.append(.bind(localID, field.type, expr))
+        } else if let shapeField = shape.fields.first(where: { $0.id == field.id }),
+          let defaultInit = shapeField.initializer {
+          var defaultTranslator = ExpressionTranslator(session: shape.declaration.session,
+            generics: translator.generics, functions: translator.functions, variables: [:], nominals: translator.nominals)
+          defaultTranslator.textProfile = translator.textProfile
+          defaultTranslator.displayPath = translator.displayPath
+          defaultTranslator.signaturesByID = translator.signaturesByID
+          defaultTranslator.equatableGenerics = translator.equatableGenerics
+          let expr = try defaultTranslator.expression(defaultInit, expected: field.type)
+          output.append(.bind(localID, field.type, expr))
+        } else {
+          output.append(.declare(localID, field.type))
+        }
+      }
+      translator.initFieldLocals = fieldLocals
+      let resultType: VerificationType = isFailable ? .optional(selfType) : selfType
+      output += try translator.statements(remaining, resultType: resultType, implicitReturn: false)
+      translator.initFieldLocals = [:]
+      let built = VerificationExpression.construct(
+        constructor.id,
+        constructor.fields.map { .variable(fieldLocals[$0.id]!, $0.type) },
+        selfType)
+      output.append(.bind(receiverID, selfType, built))
+      let finalSelf: VerificationExpression = isFailable
+        ? .builtin("optional.some", [.variable(receiverID, selfType)], resultType)
+        : .variable(receiverID, selfType)
+      output.append(.returned(finalSelf))
+      return output
     }
     output.append(.bind(receiverID, selfType, .construct(constructor.id, fieldExprs, selfType)))
   }

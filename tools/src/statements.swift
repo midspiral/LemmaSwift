@@ -811,11 +811,24 @@ extension ExpressionTranslator {
         nominals.catalog.types[ownerID]?.kind == .structure,
         let constructors = try? nominals.substitutedConstructors(for: ownerID, arguments: ownerArgs),
         let field = constructors[0].fields.first(where: { $0.id == symbol.usr }) {
+        if let localID = initFieldLocals[field.id] {
+          return (localID, [], field.type)
+        }
         return (selfParam.id, [.field(field.id, field.type)], field.type)
       }
       throw TranslationError("Mutation target lacks a local compiler binding")
     }
     if let member = syntax.as(MemberAccessExprSyntax.self), let base = member.base {
+      if let baseRef = base.as(DeclReferenceExprSyntax.self), baseRef.baseName.text == "self",
+        !initFieldLocals.isEmpty, let selfParam,
+        case .nominal(let typeID, let typeArgs) = selfParam.type,
+        let constructors = try? nominals.substitutedConstructors(for: typeID, arguments: typeArgs) {
+        let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+        if let field = constructors[0].fields.first(where: { $0.id == binding.usr }),
+          let localID = initFieldLocals[field.id] {
+          return (localID, [], field.type)
+        }
+      }
       let (rootID, steps, baseType) = try mutablePath(base)
       guard case .nominal(let typeID, let typeArgs) = baseType, nominals.catalog.types[typeID]?.kind == .structure else {
         throw TranslationError("Field mutation requires a modeled struct")
