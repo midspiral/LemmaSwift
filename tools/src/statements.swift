@@ -561,6 +561,9 @@ extension ExpressionTranslator {
         let next = try lowerArm(&branch, index: index + 1)
         return prefix + next
       }
+      if let last = items.last, let brk = last.item.as(BreakStmtSyntax.self), brk.label == nil {
+        return try branch.statements(items.dropLast(), resultType: resultType, implicitReturn: false)
+      }
       return try branch.statements(arm.statements, resultType: resultType, implicitReturn: implicitReturn)
     }
     if let tupleResult = try tupleSwitchStatement(syntax, rawArms: rawArms, lowerArm: lowerArm) {

@@ -51,6 +51,16 @@ func isZeroSameLocation(_ mode: LoadMode) -> Bool {
 }
 
 //@ verify
+//@ ensures switch mode { case .older: \result == 1; default: \result == 2 }
+func switchTailBreak(_ mode: LoadMode) -> Int {
+  switch mode {
+  case .older: return 1
+  default: break
+  }
+  return 2
+}
+
+//@ verify
 //@ requires a.count <= 1000 && b.count <= 1000
 //@ ensures \result == a.union(b)
 func mergeSets(_ a: Set<Int>, _ b: Set<Int>) -> Set<Int> {
