@@ -53,11 +53,27 @@ func isZeroSameLocation(_ mode: LoadMode) -> Bool {
 //@ verify
 //@ ensures switch mode { case .older: \result == 1; default: \result == 2 }
 func switchTailBreak(_ mode: LoadMode) -> Int {
+  var hit = 0
   switch mode {
   case .older: return 1
-  default: break
+  default:
+    hit = 2
+    //@ assert hit == 2
+    break
   }
-  return 2
+  return hit
+}
+
+//@ verify
+//@ ensures switch mode { case .older: \result == 1; default: \result == 0 }
+func switchTailBreakInsideLoop(_ mode: LoadMode) -> Int {
+  while true {
+    switch mode {
+    case .older: return 1
+    default: break
+    }
+    return 0
+  }
 }
 
 //@ verify

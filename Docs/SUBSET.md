@@ -23,9 +23,11 @@ See the [tools guide](../tools/README.md) for commands and the
   with its contracts and skips body translation (visible to `dafny audit`). Supports default
   parameters (`#fileID`/`#function`/`#line`), `@autoclosure` diagnostic parameters (rejecting
   trapping/mutating ignored diagnostic arguments), `Void` calls, and `Never`-returning functions (`ensures false`).
-- Selected declarations may have unconstrained generic parameters (`T`) or
+- Selected declarations may have unconstrained generic parameters (`T`),
   `Equatable` / `Hashable` constraints (`T: Equatable`, `T: Hashable`, or generic
-  `where` clauses `where T: Equatable`, lowered to Dafny `T(==)`).
+  `where` clauses `where T: Equatable`, lowered to Dafny `T(==)`), or constrained
+  extensions with members (`extension Box where T == Void` / `where T: Equatable` /
+  `where T: Hashable`, including `Void` generic arguments).
 - Calls to selected free functions, value-type instance/static methods, and
   verified computed properties use the compiler-selected USR identity,
   including overload and shadowing decisions.
@@ -86,14 +88,16 @@ Supported operations:
   evaluating arguments left-to-right.
 - Declare and verify nested value types inside `extension SomeClass` and
   `extension Foundation.Data` containers, including unqualified references to
-  ancestor-sibling nested types and compiler-resolved non-generic `typealias`es.
+  ancestor-sibling nested types and compiler-resolved non-generic and
+  specialized-generic `typealias`es.
 - Mutate local struct fields and nested value paths (`next.field = v`,
   `arr[i].field = v`, `self.field = v` inside `mutating func`), lowered as
   immutable value updates.
 - Call `//@ verify` instance methods, `static` methods, and `mutating` methods.
 
 Computed properties without `//@ verify`, property wrappers/observers, `lazy`
-storage, custom `static func ==`, conditional extensions with members, and
+storage, custom `static func ==`, extensions constrained on unsupported protocols
+or non-type-parameter requirements, and
 reference-valued fields are rejected. Empty conditional conformance extensions
 (such as `extension Box: Codable where T: Codable {}`) are permitted when their
 inherited protocols are standard synthesized/marker conformances.
@@ -112,16 +116,19 @@ recursive enums, generic enums, and `Int`/`String` raw-value enums.
   and construct via `E(rawValue:)` (lowered with zero axioms).
 - Compare enum values with synthesized `Equatable` (`==`/`!=`).
 - Exhaustive `switch` statements and `switch` expressions in Swift bodies and
-  specifications, including grouped case patterns (`case .a, .b:`), payload
-  bindings (`let`/`var`), wildcards (`_`), `default`, and unconditional
-  `fallthrough` into non-binding cases.
+  specifications, including tuple-pattern switches (`switch (a, b)`), grouped
+  case patterns (`case .a, .b:`), payload bindings (`let`/`var`), wildcards (`_`),
+  `default`, unconditional `fallthrough` into non-binding cases, and unlabeled
+  tail `break` at the end of a switch arm (`default: break`).
+- `if case` and `guard case` pattern matching conditions.
 - Recursive value types (`indirect enum` / array-recursive structs) become
   ordinary inductive Dafny datatypes; Dafny checks structural termination and
   datatype inhabitance with zero axioms.
 
 Custom `static func ==`, empty enums, defaulted payloads, `where` clauses,
-nested patterns, `@unknown default`, conditional `fallthrough` (or `fallthrough`
-into a binding case), and switch-targeted `break` are rejected.
+nested non-tuple patterns, `@unknown default` in verified bodies, conditional
+`fallthrough` (or `fallthrough` into a binding case), and non-tail or labeled
+switch `break` are rejected.
 
 ## Expressions and statements
 
@@ -135,14 +142,14 @@ into a binding case), and switch-targeted `break` are rejected.
 | Calls | Compiler-bound free functions, instance/`static`/`mutating` methods, and verified computed properties. |
 | `Array` operations | Literals, `[T]()`, `Array<T>()`, `.count`, `.isEmpty`, `.first`, `.last`, subscripts, `+`, `append`, `insert(_:at:)`, `remove(at:)`, `Array(a.dropFirst(...))`, `Array(a.prefix(...))`, `Array(a.suffix(...))`, `Array(a[lo..<hi])`, `.contains(x)`. |
 | Pure array closures | `map`, `filter`, `allSatisfy`, `contains(where:)`, `first(where:)`, `firstIndex(where:)` with inline total closures (see below). |
-| `Set<T>` operations | Literals, `Set()`, `Set(arr)`, `Set(dict.keys)`, `.count`, `.isEmpty`, `.contains`, `.union`, `.intersection`, `.subtracting` (accepting `Set<T>` or `[T]`), `.insert`, `.remove`. |
+| `Set<T>` operations | Literals, `Set()`, `Set(arr)`, `Set(dict.keys)`, `.count`, `.isEmpty`, `.contains`, `.union`, `.intersection`, `.subtracting`, `.formUnion` (accepting `Set<T>` or `[T]`), `.insert`, `.remove`. |
 | `Dictionary<K, V>` operations | `[:]`, `[K: V]()`, `Dictionary<K, V>()`, `[k: v]`, `d[k]`, `d[k] = v`, `d[k] = nil`, `.removeValue(forKey:)`, `.count`, `.isEmpty`, `.keys.contains(k)`, `.merging(_:uniquingKeysWith:)` (inline total 2-arg closure). |
-| `String` (`opaque` / `asciiNoCR`) | Under `opaque`: any Unicode literal, `==`, `!=`, `.isEmpty`, `Set`/`Dictionary`/array membership. Under `asciiNoCR`: adds `.count`, `+`, `.hasPrefix`, `.hasSuffix`, `.dropFirst(_:)` / `Substring` / `String(sub)`, `Character`, `Array(string)`, and `String.append(Character)`. |
+| `String` (`opaque` / `asciiNoCR`) | Under `opaque`: any Unicode literal, `==`, `!=`, `.isEmpty`, `Set`/`Dictionary`/array membership. Under `asciiNoCR`: adds `.count`, `+`, `.hasPrefix`, `.starts(with:)`, `.hasSuffix`, `.prefix(_:)` / `.dropFirst(_:)` / `Substring` / `String(sub)`, `Character`, `String(Character)`, `Array(string)`, `String.append(Character)`, `for c in str`, `for c in str.reversed()`, and pure ASCII decimal `Int(str)`/`UInt8(str)`/fixed-width `T(str)`. |
 | Tuples | `(a, b, ...)` construction and `.0`, `.1`, ... projection. |
 | `Optional` operations | `nil`, `.none`, `.some(v)`, `Optional(v)`, implicit wrapping, `if let`/`guard let`/`while let`, `!`, `?.`/`?[]`, `??`, optional `switch`. |
 | `Result` & typed `throws(E)` | `.success(v)`, `.failure(e)`, `Result.get()`, exhaustive `switch` on `Result`, `throw e`, `try expr`, `try? expr`, `do { ... } catch ...` (catch-all, `catch let e`, implicit `error`, and enum case patterns with automatic rethrow). |
 | Bindings & mutation | `let`/`var` (including definite-init uninitialized locals, `let _ = ...`, and tuple destructuring `let (a, b) = ...`), reassignment, compound assignment (`+=`, `-=`, `*=`), local struct/array path updates. |
-| Control flow | `if`/`else if`/`else`, `guard`, `switch` (with unconditional `fallthrough`), `while`, `for i in lo..<hi`, `for i in lo...hi`, `for x in xs`, unlabelled `break`/`continue`, `return` / implicit return. |
+| Control flow | `if`/`else if`/`else`, `guard`, `if case`/`guard case`, `switch` (including tuple patterns, unconditional `fallthrough`, and unlabeled tail `break`), `while`, `for i in lo..<hi`, `for i in lo...hi`, `for x in xs` (including `Data`, `String`, and `.reversed()`), unlabelled `break`/`continue`, `return` / implicit return. |
 
 `repeat`, labelled loop control, `defer`, untyped `throws`, `try!`, bitwise/shift
 operators on `Int`, and escaping or mutating closures are rejected.

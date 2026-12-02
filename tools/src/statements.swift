@@ -1,20 +1,25 @@
 import SwiftSyntax
 
 extension ExpressionTranslator {
+  mutating func statementAnnotations(_ item: CodeBlockItemSyntax) throws -> [VerificationStatement] {
+    guard let proofs else { return [] }
+    var output: [VerificationStatement] = []
+    for annotation in proofs.source.annotations.statement(item) {
+      if annotation.kind == "ghost" {
+        output.append(try proofs.ghost(annotation, translator: &self))
+      } else {
+        let value = try proofs.value(annotation, translator: self)
+        output.append(annotation.kind == "assert" ? .asserted(value) : .assumed(value))
+      }
+    }
+    return output
+  }
+
   mutating func statements(_ items: some Collection<CodeBlockItemSyntax>, resultType: VerificationType,
     implicitReturn: Bool = false) throws -> [VerificationStatement] {
     var output: [VerificationStatement] = []
     for (index, item) in items.enumerated() {
-      if let proofs {
-        for annotation in proofs.source.annotations.statement(item) {
-          if annotation.kind == "ghost" {
-            output.append(try proofs.ghost(annotation, translator: &self))
-          } else {
-            let value = try proofs.value(annotation, translator: self)
-            output.append(annotation.kind == "assert" ? .asserted(value) : .assumed(value))
-          }
-        }
-      }
+      output += try statementAnnotations(item)
       if let guarded = item.item.as(GuardStmtSyntax.self) {
         let rest = try locating(guarded, file: displayPath) { () throws -> [VerificationStatement] in
           var branch = self
@@ -558,11 +563,14 @@ extension ExpressionTranslator {
           }
         }
         let prefix = try branch.statements(items.dropLast(), resultType: resultType, implicitReturn: false)
+        let trailing = try branch.statementAnnotations(last)
         let next = try lowerArm(&branch, index: index + 1)
-        return prefix + next
+        return prefix + trailing + next
       }
       if let last = items.last, let brk = last.item.as(BreakStmtSyntax.self), brk.label == nil {
-        return try branch.statements(items.dropLast(), resultType: resultType, implicitReturn: false)
+        let prefix = try branch.statements(items.dropLast(), resultType: resultType, implicitReturn: false)
+        let trailing = try branch.statementAnnotations(last)
+        return prefix + trailing
       }
       return try branch.statements(arm.statements, resultType: resultType, implicitReturn: implicitReturn)
     }

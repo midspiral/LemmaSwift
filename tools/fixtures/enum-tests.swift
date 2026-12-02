@@ -127,11 +127,11 @@ import Foundation
         //@ verify
         func f(_ e: E) -> Int { switch e { case .chosen: return 1; default: return 0 } }
         """),
-      ("switch break inside loop", "break from a switch", """
+      ("non-tail switch break inside loop", "break from a switch", """
         enum E { case a, b }
         //@ verify
-        func f(_ e: E) -> Int {
-          while true { switch e { case .a: break; case .b: return 1 }; return 0 }
+        func f(_ e: E, _ flag: Bool) -> Int {
+          while true { switch e { case .a: if flag { break }; return 2; case .b: return 1 }; return 0 }
         }
         """),
       ("conditional fallthrough", "Unsupported statement", """
