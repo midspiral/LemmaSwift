@@ -51,7 +51,8 @@ func translateSource(_ source: String, moduleName: String, file: String = "<inpu
   let input = directory.appendingPathComponent("Input.swift")
   try source.write(to: input, atomically: true, encoding: .utf8)
   try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: input.path, moduleName: moduleName))
-  let specifications = try SpecificationSource(raw: raw, file: file)
+  let nestedTypes = try NestedTypeScopeTable(files: [(file, source)])
+  let specifications = try SpecificationSource(raw: raw, file: file, nestedTypes: nestedTypes)
   try specifications.source.write(to: input, atomically: true, encoding: .utf8)
   let session = try CompilerSession(sourcePath: input.path, moduleName: moduleName)
   let nominals = try NominalModels(sessions: [session])
@@ -833,8 +834,9 @@ func translateModule(sources: [TranslationInput], moduleName: String,
     try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: first, moduleName: moduleName,
       sourcePaths: paths, context: compilerContext))
   }
+  let nestedTypes = try NestedTypeScopeTable(files: inputs.map { ($0.path, $0.source) })
   let specifications: [SpecificationSource?] = try inputs.indices.map { index in
-    selectedPaths.contains(inputs[index].path) ? try SpecificationSource(raw: raw[index], file: inputs[index].path) : nil
+    selectedPaths.contains(inputs[index].path) ? try SpecificationSource(raw: raw[index], file: inputs[index].path, nestedTypes: nestedTypes) : nil
   }
   for index in inputs.indices {
     guard let specification = specifications[index] else { continue }
@@ -929,6 +931,164 @@ struct GeneratedQuantifier {
   let nameOffset: Int
 }
 
+struct NestedTypeScopeTable {
+  struct Entry: Hashable {
+    let name: String
+    let file: String
+    let isPrivate: Bool
+  }
+
+  let membersByOwner: [String: [Entry]]
+  let genericOwners: Set<String>
+
+  init(files: [(file: String, source: String)] = []) throws {
+    var membersByOwner: [String: [Entry]] = [:]
+    var genericOwners: Set<String> = []
+    for (file, source) in files {
+      let tree = try parseSwiftSyntax(source)
+      let visitor = Visitor(file: file)
+      visitor.walk(tree)
+      for (owner, entries) in visitor.membersByOwner {
+        membersByOwner[owner, default: []].append(contentsOf: entries)
+      }
+      genericOwners.formUnion(visitor.genericOwners)
+    }
+    self.membersByOwner = membersByOwner
+    self.genericOwners = genericOwners
+  }
+
+  func ancestorQualifiers(ownerName: String?, file: String) -> [String: String] {
+    guard let ownerName else { return [:] }
+    let parts = ownerName.split(separator: ".").map(String.init)
+    guard parts.count > 1 else { return [:] }
+    var excluded = Set<String>([parts.last!])
+    if let ownMembers = membersByOwner[ownerName] {
+      for entry in ownMembers where !entry.isPrivate || entry.file == file {
+        excluded.insert(entry.name)
+      }
+    }
+    var qualifiers: [String: String] = [:]
+    for depth in stride(from: parts.count - 1, through: 1, by: -1) {
+      let ancestor = parts[0..<depth].joined(separator: ".")
+      if genericOwners.contains(ancestor) { continue }
+      guard let entries = membersByOwner[ancestor] else { continue }
+      for entry in entries where !entry.isPrivate || entry.file == file {
+        guard !excluded.contains(entry.name), qualifiers[entry.name] == nil else { continue }
+        qualifiers[entry.name] = "\(ancestor).\(entry.name)"
+      }
+    }
+    return qualifiers
+  }
+
+  func qualifyEdits(in syntax: some SyntaxProtocol, start: Int, existingEdits: [SourceEdit],
+    ownerName: String?, file: String) -> [SourceEdit] {
+    let qualifiers = ancestorQualifiers(ownerName: ownerName, file: file)
+    guard !qualifiers.isEmpty else { return [] }
+    let collector = TypeQualificationCollector(qualifiers: qualifiers)
+    collector.walk(syntax)
+    var edits: [SourceEdit] = []
+    for (rangeInFile, replacement) in collector.replacements {
+      let rel = (rangeInFile.lowerBound - start)..<(rangeInFile.upperBound - start)
+      guard rel.lowerBound >= 0 else { continue }
+      let overlaps = existingEdits.contains { existing in
+        !(rel.upperBound <= existing.range.lowerBound || existing.range.upperBound <= rel.lowerBound)
+      }
+      if !overlaps {
+        edits.append(SourceEdit(range: rel, replacement: replacement))
+      }
+    }
+    return edits
+  }
+
+  func qualifyTypeSyntax(_ typeSyntax: TypeSyntax, ownerName: String?, file: String) -> String {
+    let qualifiers = ancestorQualifiers(ownerName: ownerName, file: file)
+    guard !qualifiers.isEmpty else { return typeSyntax.trimmedDescription }
+    let start = typeSyntax.positionAfterSkippingLeadingTrivia.utf8Offset
+    let edits = qualifyEdits(in: typeSyntax, start: start, existingEdits: [], ownerName: ownerName, file: file)
+    guard !edits.isEmpty else { return typeSyntax.trimmedDescription }
+    return EditedSource(original: typeSyntax.trimmedDescription, edits: edits).text
+  }
+
+  private final class TypeQualificationCollector: SyntaxVisitor {
+    let qualifiers: [String: String]
+    var replacements: [(Range<Int>, String)] = []
+
+    init(qualifiers: [String: String]) {
+      self.qualifiers = qualifiers
+      super.init(viewMode: .sourceAccurate)
+    }
+
+    override func visit(_ node: IdentifierTypeSyntax) -> SyntaxVisitorContinueKind {
+      if let qualified = qualifiers[node.name.text] {
+        let range = node.name.positionAfterSkippingLeadingTrivia.utf8Offset..<node.name.endPositionBeforeTrailingTrivia.utf8Offset
+        replacements.append((range, qualified))
+      }
+      return .visitChildren
+    }
+  }
+
+  private final class Visitor: SyntaxVisitor {
+    let file: String
+    var scope: [String] = []
+    var membersByOwner: [String: [Entry]] = [:]
+    var genericOwners: Set<String> = []
+
+    init(file: String) {
+      self.file = file
+      super.init(viewMode: .sourceAccurate)
+    }
+
+    private func record(_ name: String, modifiers: DeclModifierListSyntax, isGeneric: Bool) {
+      if !scope.isEmpty {
+        let owner = scope.joined(separator: ".")
+        let isPrivate = modifiers.contains { $0.name.text == "private" }
+        membersByOwner[owner, default: []].append(Entry(name: name, file: file, isPrivate: isPrivate))
+      }
+      scope.append(name)
+      if isGeneric {
+        genericOwners.insert(scope.joined(separator: "."))
+      }
+    }
+
+    override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind {
+      record(node.name.text, modifiers: node.modifiers, isGeneric: node.genericParameterClause != nil)
+      return .visitChildren
+    }
+    override func visitPost(_ node: StructDeclSyntax) { scope.removeLast() }
+
+    override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind {
+      record(node.name.text, modifiers: node.modifiers, isGeneric: node.genericParameterClause != nil)
+      return .visitChildren
+    }
+    override func visitPost(_ node: EnumDeclSyntax) { scope.removeLast() }
+
+    override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind {
+      record(node.name.text, modifiers: node.modifiers, isGeneric: node.genericParameterClause != nil)
+      return .visitChildren
+    }
+    override func visitPost(_ node: ClassDeclSyntax) { scope.removeLast() }
+
+    override func visit(_ node: TypeAliasDeclSyntax) -> SyntaxVisitorContinueKind {
+      if !scope.isEmpty {
+        let owner = scope.joined(separator: ".")
+        let isPrivate = node.modifiers.contains { $0.name.text == "private" }
+        membersByOwner[owner, default: []].append(Entry(name: node.name.text, file: file, isPrivate: isPrivate))
+      }
+      return .skipChildren
+    }
+
+    override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind {
+      let extParts = node.extendedType.trimmedDescription.split(separator: ".").map(String.init)
+      scope.append(contentsOf: extParts)
+      return .visitChildren
+    }
+    override func visitPost(_ node: ExtensionDeclSyntax) {
+      let count = node.extendedType.trimmedDescription.split(separator: ".").count
+      scope.removeLast(count)
+    }
+  }
+}
+
 struct SpecificationSource {
   struct GhostClause {
     let offset: Int
@@ -960,7 +1120,7 @@ struct SpecificationSource {
   let originalTree: SourceFileSyntax
   let file: String
 
-  init(raw: RawModule, file: String = "<input>") throws {
+  init(raw: RawModule, file: String = "<input>", nestedTypes: NestedTypeScopeTable = try! NestedTypeScopeTable()) throws {
     let tree = try parseSwiftSyntax(raw.source)
     originalTree = tree
     self.file = file
@@ -1035,9 +1195,13 @@ struct SpecificationSource {
         let preceding = insertion != nil ? ghosts.filter { $0.offset < annotation.offset } : []
         if annotation.kind == "ghost" {
           guard let ghost = ghosts.first(where: { $0.offset == annotation.offset }) else { continue }
-          let edited = try Self.cloneGhost(function.syntax, name: name, marker: marker!,
-            ghost: ghost, precedingGhosts: preceding)
           let ownerName = sourceOwner(function.syntax)
+          let baseEdited = try Self.cloneGhost(function.syntax, name: name, marker: marker!,
+            ghost: ghost, precedingGhosts: preceding)
+          let qualEdits = nestedTypes.qualifyEdits(in: function.syntax,
+            start: function.syntax.positionAfterSkippingLeadingTrivia.utf8Offset,
+            existingEdits: baseEdited.edits, ownerName: ownerName, file: file)
+          let edited = EditedSource(original: baseEdited.original, edits: baseEdited.edits + qualEdits)
           let wrapper = ownerName.map { "\nextension \($0) {\n" } ?? "\n"
           let start = source.utf8.count + wrapper.utf8.count
           source += wrapper + edited.text + (ownerName == nil ? "\n" : "\n}\n")
@@ -1052,10 +1216,14 @@ struct SpecificationSource {
         } catch let error as TranslationError where error.span == nil {
           throw TranslationError(error.message, span: span)
         }
-        let edited = try Self.clone(function.syntax, name: name, resultName: resultName,
-          marker: marker, insertion: insertion, annotation: annotation, expression: expression,
-          precedingGhosts: preceding)
         let ownerName = sourceOwner(function.syntax)
+        let baseEdited = try Self.clone(function.syntax, name: name, resultName: resultName,
+          marker: marker, insertion: insertion, annotation: annotation, expression: expression,
+          precedingGhosts: preceding, nestedTypes: nestedTypes, ownerName: ownerName, file: file)
+        let qualEdits = nestedTypes.qualifyEdits(in: function.syntax,
+          start: function.syntax.positionAfterSkippingLeadingTrivia.utf8Offset,
+          existingEdits: baseEdited.edits, ownerName: ownerName, file: file)
+        let edited = EditedSource(original: baseEdited.original, edits: baseEdited.edits + qualEdits)
         let wrapper = ownerName.map { "\nextension \($0) {\n" } ?? "\n"
         let start = source.utf8.count + wrapper.utf8.count
         source += wrapper + edited.text + (ownerName == nil ? "\n" : "\n}\n")
@@ -1116,9 +1284,13 @@ struct SpecificationSource {
         let preceding = insertion != nil ? ghosts.filter { $0.offset < annotation.offset } : []
         if annotation.kind == "ghost" {
           guard let ghost = ghosts.first(where: { $0.offset == annotation.offset }) else { continue }
-          let edited = try Self.cloneInitGhost(initializer.syntax, name: name, marker: marker!,
-            ghost: ghost, precedingGhosts: preceding)
           let ownerName = sourceOwner(initializer.syntax)
+          let baseEdited = try Self.cloneInitGhost(initializer.syntax, name: name, marker: marker!,
+            ghost: ghost, precedingGhosts: preceding)
+          let qualEdits = nestedTypes.qualifyEdits(in: initializer.syntax,
+            start: initializer.syntax.positionAfterSkippingLeadingTrivia.utf8Offset,
+            existingEdits: baseEdited.edits, ownerName: ownerName, file: file)
+          let edited = EditedSource(original: baseEdited.original, edits: baseEdited.edits + qualEdits)
           let wrapper = ownerName.map { "\nextension \($0) {\n" } ?? "\n"
           let start = source.utf8.count + wrapper.utf8.count
           source += wrapper + edited.text + (ownerName == nil ? "\n" : "\n}\n")
@@ -1133,10 +1305,14 @@ struct SpecificationSource {
         } catch let error as TranslationError where error.span == nil {
           throw TranslationError(error.message, span: span)
         }
-        let edited = try Self.cloneInit(initializer.syntax, name: name, resultName: resultName,
+        let ownerName = sourceOwner(initializer.syntax)
+        let baseEdited = try Self.cloneInit(initializer.syntax, name: name, resultName: resultName,
           marker: marker, insertion: insertion, annotation: annotation, expression: expression,
           precedingGhosts: preceding)
-        let ownerName = sourceOwner(initializer.syntax)
+        let qualEdits = nestedTypes.qualifyEdits(in: initializer.syntax,
+          start: initializer.syntax.positionAfterSkippingLeadingTrivia.utf8Offset,
+          existingEdits: baseEdited.edits, ownerName: ownerName, file: file)
+        let edited = EditedSource(original: baseEdited.original, edits: baseEdited.edits + qualEdits)
         let wrapper = ownerName.map { "\nextension \($0) {\n" } ?? "\n"
         let start = source.utf8.count + wrapper.utf8.count
         source += wrapper + edited.text + (ownerName == nil ? "\n" : "\n}\n")
@@ -1231,7 +1407,8 @@ struct SpecificationSource {
 
   private static func clone(_ function: FunctionDeclSyntax, name: String, resultName: String,
     marker: String?, insertion: Int?, annotation: SourceAnnotation, expression: ExprSyntax,
-    precedingGhosts: [GhostClause] = []) throws -> EditedSource {
+    precedingGhosts: [GhostClause] = [], nestedTypes: NestedTypeScopeTable = try! NestedTypeScopeTable(),
+    ownerName: String? = nil, file: String = "<input>") throws -> EditedSource {
     let start = function.positionAfterSkippingLeadingTrivia.utf8Offset
     func range(_ syntax: some SyntaxProtocol) -> Range<Int> {
       (syntax.positionAfterSkippingLeadingTrivia.utf8Offset - start)..<(syntax.endPositionBeforeTrailingTrivia.utf8Offset - start)
@@ -1270,8 +1447,9 @@ struct SpecificationSource {
           let offset = parameters.rightParen.positionAfterSkippingLeadingTrivia.utf8Offset - start
           let separator = parameters.parameters.isEmpty || parameters.parameters.last?.trailingComma != nil ? "" : ", "
           let baseResultType = result.type.as(ImplicitlyUnwrappedOptionalTypeSyntax.self)
-            .map { $0.wrappedType.trimmedDescription + "?" } ?? result.type.trimmedDescription
-          let resultType = throwsType.map { "Swift.Result<\(baseResultType), \($0.trimmedDescription)>" } ?? baseResultType
+            .map { nestedTypes.qualifyTypeSyntax($0.wrappedType, ownerName: ownerName, file: file) + "?" }
+            ?? nestedTypes.qualifyTypeSyntax(result.type, ownerName: ownerName, file: file)
+          let resultType = throwsType.map { "Swift.Result<\(baseResultType), \(nestedTypes.qualifyTypeSyntax($0, ownerName: ownerName, file: file))>" } ?? baseResultType
           edits.append(SourceEdit(range: offset..<offset,
             replacement: "\(separator)\(resultName): \(resultType)"))
         }
@@ -1285,8 +1463,9 @@ struct SpecificationSource {
           let parameters = function.signature.parameterClause
           let offset = parameters.rightParen.positionAfterSkippingLeadingTrivia.utf8Offset - start
           let separator = parameters.parameters.isEmpty || parameters.parameters.last?.trailingComma != nil ? "" : ", "
+          let qualifiedThrows = nestedTypes.qualifyTypeSyntax(throwsType, ownerName: ownerName, file: file)
           edits.append(SourceEdit(range: offset..<offset,
-            replacement: "\(separator)\(resultName): Swift.Result<Swift.Void, \(throwsType.trimmedDescription)>"))
+            replacement: "\(separator)\(resultName): Swift.Result<Swift.Void, \(qualifiedThrows)>"))
         }
       }
     }

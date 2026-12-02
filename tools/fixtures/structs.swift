@@ -147,3 +147,25 @@ func nestedType(_ selected: Bool) -> Bool {
 func makeEmpty() -> Empty {
   return Empty()
 }
+
+extension Namespace {
+  struct SiblingDetail {
+    let limit: Int
+  }
+
+  struct SiblingFilter {
+    let threshold: Int
+
+    //@ verify
+    //@ ensures \result == (detail.limit <= self.threshold)
+    func exceeds(_ detail: SiblingDetail) -> Bool {
+      detail.limit <= threshold
+    }
+
+    //@ verify
+    //@ ensures \result.limit == self.threshold
+    func asDetail() -> SiblingDetail {
+      SiblingDetail(limit: threshold)
+    }
+  }
+}
