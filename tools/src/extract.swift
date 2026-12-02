@@ -127,15 +127,48 @@ func extractModule(source: String, file: String = "<input>") throws -> RawModule
         contracts: annotations.map { (kind: $0.kind, text: $0.text) }))
     }
   }
+  var initializers: [RawInitializer] = []
+  let initCollector = InitializerSyntaxCollector()
+  initCollector.walk(parsed)
+  for initializer in initCollector.initializers {
+    let annotations = attachment.declaration(initializer)
+    let selected = annotations.contains { $0.kind == "verify" }
+    guard selected else { continue }
+    try locating(initializer, file: file) {
+      try validateFunctionOwner(initializer)
+      guard initializer.body != nil, initializer.genericParameterClause == nil,
+        initializer.genericWhereClause == nil else {
+        throw TranslationError("verified initializers require a body and no extra generic clauses")
+      }
+      if let effects = initializer.signature.effectSpecifiers {
+        guard effects.asyncSpecifier == nil, effects.throwsClause == nil else {
+          throw TranslationError("async and throwing verified initializers are unsupported")
+        }
+      }
+      for parameter in initializer.signature.parameterClause.parameters {
+        guard parameter.attributes.isEmpty, parameter.modifiers.isEmpty,
+          parameter.ellipsis == nil, parameter.defaultValue == nil,
+          !parameter.type.is(AttributedTypeSyntax.self) else {
+          throw TranslationError("parameter attributes, ownership, inout, variadics, and defaults are unsupported")
+        }
+      }
+      let unsupported = UnsupportedSyntax()
+      unsupported.walk(initializer)
+      if let reason = unsupported.reason { throw TranslationError(reason) }
+      initializers.append(RawInitializer(syntax: initializer,
+        contracts: annotations.map { (kind: $0.kind, text: $0.text) }))
+    }
+  }
   let selectedOffsets = Set(functions.map { $0.syntax.positionAfterSkippingLeadingTrivia.utf8Offset })
     .union(computedProperties.map { $0.decl.positionAfterSkippingLeadingTrivia.utf8Offset })
+    .union(initializers.map { $0.syntax.positionAfterSkippingLeadingTrivia.utf8Offset })
   for (offset, annotations) in attachment.declarations {
     if annotations.contains(where: { $0.kind == "verify" }), !selectedOffsets.contains(offset) {
-      throw TranslationError("Selected declaration is not yet supported; only functions and computed properties can be verified",
+      throw TranslationError("Selected declaration is not yet supported; only functions, initializers, and computed properties can be verified",
         span: sourceSpan(at: offset, in: parsed, file: file))
     }
   }
-  return RawModule(source: source, functions: functions, computedProperties: computedProperties)
+  return RawModule(source: source, functions: functions, computedProperties: computedProperties, initializers: initializers)
 }
 
 private func isInsideProtocol(_ node: some SyntaxProtocol) -> Bool {
@@ -196,12 +229,26 @@ final class PropertySyntaxCollector: SyntaxVisitor {
   }
 }
 
+final class InitializerSyntaxCollector: SyntaxVisitor {
+  var initializers: [InitializerDeclSyntax] = []
+  init() { super.init(viewMode: .sourceAccurate) }
+  override func visit(_ node: InitializerDeclSyntax) -> SyntaxVisitorContinueKind {
+    initializers.append(node)
+    return .visitChildren
+  }
+}
+
 final class LocalSyntaxCollector: SyntaxVisitor {
   var identifiers: [TokenSyntax] = []
   init(function: FunctionDeclSyntax, includeBody: Bool = true) {
     super.init(viewMode: .sourceAccurate)
     identifiers = function.signature.parameterClause.parameters.map { $0.secondName ?? $0.firstName }
     if includeBody, let body = function.body { walk(body) }
+  }
+  init(initializer: InitializerDeclSyntax, includeBody: Bool = true) {
+    super.init(viewMode: .sourceAccurate)
+    identifiers = initializer.signature.parameterClause.parameters.map { $0.secondName ?? $0.firstName }
+    if includeBody, let body = initializer.body { walk(body) }
   }
   override func visit(_ node: IdentifierPatternSyntax) -> SyntaxVisitorContinueKind {
     identifiers.append(node.identifier)

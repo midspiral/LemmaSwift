@@ -145,7 +145,9 @@ extension ExpressionTranslator {
           output.append(.continued)
         } else if let returned = item.item.as(ReturnStmtSyntax.self) {
           if let value = returned.expression {
-            if let (prelude, rawResult) = try unwrapCollectionMutation(value) {
+            if value.is(NilLiteralExprSyntax.self), case .optional = resultType {
+              output.append(.returned(.builtin("optional.none", [], resultType)))
+            } else if let (prelude, rawResult) = try unwrapCollectionMutation(value) {
               output += prelude
               output.append(.returned(try wrapInOptionalIfNeeded(rawResult, to: resultType)))
             } else {
@@ -153,8 +155,14 @@ extension ExpressionTranslator {
               output.append(.returned(expression))
             }
           } else {
-            guard resultType == .void else { throw TranslationError("Non-Void function return requires a value") }
-            output.append(.returned(nil))
+            if let selfParam, resultType == selfParam.type {
+              output.append(.returned(.variable(selfParam.id, selfParam.type)))
+            } else if let selfParam, resultType == .optional(selfParam.type) {
+              output.append(.returned(.builtin("optional.some", [.variable(selfParam.id, selfParam.type)], resultType)))
+            } else {
+              guard resultType == .void else { throw TranslationError("Non-Void function return requires a value") }
+              output.append(.returned(nil))
+            }
           }
         } else if let thrown = item.item.as(ThrowStmtSyntax.self) {
           guard let errorType = currentErrorType else {

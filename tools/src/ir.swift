@@ -68,10 +68,16 @@ struct RawComputedProperty {
   let contracts: [(kind: String, text: String)]
 }
 
+struct RawInitializer {
+  let syntax: InitializerDeclSyntax
+  let contracts: [(kind: String, text: String)]
+}
+
 struct RawModule {
   let source: String
   let functions: [RawFunction]
   var computedProperties: [RawComputedProperty] = []
+  var initializers: [RawInitializer] = []
 }
 
 struct VerificationParameter {

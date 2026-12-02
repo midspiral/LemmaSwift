@@ -202,9 +202,12 @@ final class AnnotationScanner: SyntaxVisitor {
   override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind { documented(node) }
 
   override func visit(_ node: InitializerDeclSyntax) -> SyntaxVisitorContinueKind {
-    let leading = annotations.attached(to: node.firstToken(viewMode: .sourceAccurate))
-    let clauses = annotations.take(leading + bodyPrefix(node.body), kinds: ["contract"])
-    annotations.declarations[node.positionAfterSkippingLeadingTrivia.utf8Offset] = clauses
+    record {
+      let leading = annotations.attached(to: node.firstToken(viewMode: .sourceAccurate))
+      let clauses = annotations.take(leading + bodyPrefix(node.body), kinds: declarationKinds)
+      try SourceAnnotations.validate(clauses)
+      annotations.declarations[node.positionAfterSkippingLeadingTrivia.utf8Offset] = clauses
+    }
     return .visitChildren
   }
 

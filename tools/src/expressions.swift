@@ -196,6 +196,10 @@ struct ExpressionTranslator {
         let construction = try recordConstruction(call, typeID: typeID, typeArguments: typeArgs) {
         return construction
       }
+      if case .optional(.nominal(let typeID, let typeArgs)) = type,
+        let construction = try failableInitCall(call, typeID: typeID, typeArguments: typeArgs) {
+        return construction
+      }
       if let resultGet = try resultGetCall(call, type: type) { return resultGet }
       if let memberCall = try verifiedMemberCall(call, type: type) { return memberCall }
       guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
@@ -1342,6 +1346,21 @@ struct ExpressionTranslator {
     guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else {
       throw TranslationError("Structural construction does not accept trailing closures")
     }
+    if let ctorSym = ([binding] + binding.secondarySymbols).first(where: { signaturesByID[$0.usr]?.isInitializer == true }),
+      let sig = signaturesByID[ctorSym.usr], !sig.isFailableInit {
+      guard !inSpecification || pureFunctions.contains(sig.id) else {
+        throw TranslationError("Only verified pure initializers are callable in specifications")
+      }
+      let fnType = try compilerFunctionType(call.calledExpression)
+      guard fnType.parameters.count == call.arguments.count else {
+        throw TranslationError("Initializer argument count differs from compiler signature")
+      }
+      let args = try zip(call.arguments, fnType.parameters).map { argument, parameter in
+        try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
+          generics: generics, nominals: nominals))
+      }
+      return .call(sig.id, args, .nominal(typeID, typeArguments))
+    }
     let construction = try nominals.catalog.construction(at: offset, session: session,
       argumentCount: call.arguments.count, resultTypeID: typeID)
     let constructor = try nominals.substitutedConstructors(for: typeID, arguments: typeArguments)[0]
@@ -1358,6 +1377,29 @@ struct ExpressionTranslator {
       return index
     }
     return .construct(constructor.id, arguments, .nominal(typeID, typeArguments), fieldOrder: order)
+  }
+
+  private func failableInitCall(_ call: FunctionCallExprSyntax, typeID: String,
+    typeArguments: [VerificationType]) throws -> VerificationExpression? {
+    let callee = call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression ?? call.calledExpression
+    let token = callee.as(DeclReferenceExprSyntax.self)?.baseName
+      ?? callee.as(MemberAccessExprSyntax.self)?.declName.baseName
+    guard let token, call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+    let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard let ctorSym = ([binding] + binding.secondarySymbols).first(where: { signaturesByID[$0.usr]?.isInitializer == true }),
+      let sig = signaturesByID[ctorSym.usr], sig.isFailableInit, sig.ownerTypeID == typeID else { return nil }
+    guard !inSpecification || pureFunctions.contains(sig.id) else {
+      throw TranslationError("Only verified pure initializers are callable in specifications")
+    }
+    let fnType = try compilerFunctionType(call.calledExpression)
+    guard fnType.parameters.count == call.arguments.count else {
+      throw TranslationError("Initializer argument count differs from compiler signature")
+    }
+    let args = try zip(call.arguments, fnType.parameters).map { argument, parameter in
+      try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
+        generics: generics, nominals: nominals))
+    }
+    return .call(sig.id, args, .optional(.nominal(typeID, typeArguments)))
   }
 
   private func binaryExpression(_ syntax: InfixOperatorExprSyntax, type: VerificationType) throws -> VerificationExpression {
