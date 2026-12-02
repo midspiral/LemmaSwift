@@ -852,13 +852,9 @@ struct SpecificationSource {
     }
     for (propIndex, property) in raw.computedProperties.enumerated() {
       let owner = raw.functions.count + propIndex
-      let propType = property.binding.typeAnnotation?.type
-      let propTypeSpelling = propType.map { t in
-        t.as(ImplicitlyUnwrappedOptionalTypeSyntax.self)
-          .map { $0.wrappedType.trimmedDescription + "?" } ?? t.trimmedDescription
-      }
       let isStatic = property.decl.modifiers.contains { $0.name.text == "static" }
       let staticPrefix = isStatic ? "static " : ""
+      let (ownerName, accessPrefix) = propertyHelperOwner(property.decl, isStatic: isStatic)
       var clauses: [SourceAnnotation] = [SourceAnnotation(offset: -owner - 1, kind: "ensures", text: "true")]
       clauses += annotations.declaration(property.decl).filter { ["requires", "ensures", "decreases"].contains($0.kind) }
       for annotation in clauses {
@@ -873,16 +869,12 @@ struct SpecificationSource {
         }
         let expectedType = annotation.kind == "decreases" ? "Swift.Int" : "Swift.Bool"
         let text: String
-        if let propTypeSpelling {
-          let params = annotation.kind == "ensures" ? "\(resultName): \(propTypeSpelling)" : ""
-          text = "\(staticPrefix)func \(name)(\(params)) -> \(expectedType) { return \(expression.trimmedDescription) }"
-        } else if annotation.kind == "ensures" {
+        if annotation.kind == "ensures" {
           let touch = annotation.offset < 0 ? "_ = \(resultName); " : ""
-          text = "\(staticPrefix)func \(name)() -> \(expectedType) { let \(resultName) = \(property.name.text); \(touch)return \(expression.trimmedDescription) }"
+          text = "\(staticPrefix)func \(name)() -> \(expectedType) { let \(resultName) = \(accessPrefix)\(property.name.text); \(touch)return \(expression.trimmedDescription) }"
         } else {
           text = "\(staticPrefix)func \(name)() -> \(expectedType) { return \(expression.trimmedDescription) }"
         }
-        let ownerName = sourceOwner(property.decl)
         let wrapper = ownerName.map { "\nextension \($0) {\n" } ?? "\n"
         let start = source.utf8.count + wrapper.utf8.count
         source += wrapper + text + (ownerName == nil ? "\n" : "\n}\n")

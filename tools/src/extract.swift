@@ -283,6 +283,30 @@ func sourceOwner(_ node: some SyntaxProtocol) -> String? {
   return parts.isEmpty ? nil : parts.joined(separator: ".")
 }
 
+func propertyHelperOwner(_ node: some SyntaxProtocol, isStatic: Bool) -> (owner: String?, accessPrefix: String) {
+  var parts: [(name: String, isPrivate: Bool)] = []
+  var parent = node.parent
+  while let current = parent {
+    if let type = current.as(StructDeclSyntax.self) {
+      parts.insert((type.name.text, type.modifiers.contains { $0.name.text == "private" }), at: 0)
+    } else if let type = current.as(EnumDeclSyntax.self) {
+      parts.insert((type.name.text, type.modifiers.contains { $0.name.text == "private" }), at: 0)
+    } else if let type = current.as(ClassDeclSyntax.self) {
+      parts.insert((type.name.text, type.modifiers.contains { $0.name.text == "private" }), at: 0)
+    } else if let extended = current.as(ExtensionDeclSyntax.self) {
+      parts.insert((extended.extendedType.trimmedDescription, false), at: 0)
+    }
+    parent = current.parent
+  }
+  if parts.isEmpty { return (nil, "") }
+  if isStatic, let firstNestedPrivate = parts.indices.dropFirst().first(where: { parts[$0].isPrivate }) {
+    let owner = parts[..<firstNestedPrivate].map(\.name).joined(separator: ".")
+    let prefix = parts[firstNestedPrivate...].map(\.name).joined(separator: ".") + "."
+    return (owner, prefix)
+  }
+  return (parts.map(\.name).joined(separator: "."), isStatic ? "Self." : "self.")
+}
+
 final class FunctionSyntaxCollector: SyntaxVisitor {
   var functions: [FunctionDeclSyntax] = []
   init() { super.init(viewMode: .sourceAccurate) }

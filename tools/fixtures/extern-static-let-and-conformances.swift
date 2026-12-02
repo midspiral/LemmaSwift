@@ -54,3 +54,38 @@ func padToBlock(_ padded: UInt64) -> UInt64 {
 func millisToNanos(_ ms: UInt64) -> UInt64 {
   return ms * NSEC_PER_MSEC
 }
+
+struct PrivateOwner {
+  private enum Inner {
+    //@ extern
+    //@ pure
+    //@ ensures \result == 16
+    static let block = UInt64(kCCBlockSizeAES128)
+  }
+
+  //@ verify
+  //@ ensures \result == nil <==> x > UInt64.max - 16
+  //@ ensures \result != nil ==> \result! == x + 16
+  static func checkedAddBlock(_ x: UInt64) -> UInt64? {
+    let result = x.addingReportingOverflow(Inner.block)
+    if result.overflow { return nil }
+    return result.partialValue
+  }
+}
+
+enum OuterNamespace {
+  enum Choice { case one, two }
+  enum Kind {
+    case a, b
+    //@ verify
+    //@ pure
+    //@ ensures self == .a ==> \result == .one
+    //@ ensures self == .b ==> \result == .two
+    var defaultChoice: Choice {
+      switch self {
+      case .a: return .one
+      case .b: return .two
+      }
+    }
+  }
+}

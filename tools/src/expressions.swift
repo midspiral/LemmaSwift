@@ -1657,8 +1657,8 @@ struct ExpressionTranslator {
     let call = syntax.as(FunctionCallExprSyntax.self)
     guard let member = (call?.calledExpression ?? syntax).as(MemberAccessExprSyntax.self),
       member.declName.baseName.identifier != nil else { return nil }
-    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-    guard binding.kind.hasSuffix(".enumelement") else { return nil }
+    guard let binding = try? session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset),
+      binding.kind.hasSuffix(".enumelement") else { return nil }
     if let operation = optionalCase(binding) {
       let type = try compilerType(syntax)
       guard case .optional(let wrapped) = type else { throw TranslationError("Optional case lacks its compiler type") }
