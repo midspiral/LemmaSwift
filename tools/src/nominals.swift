@@ -69,6 +69,42 @@ struct NominalConstruction {
   let argumentFieldIDs: [String]
 }
 
+func equatableGenericParameters(
+  _ clause: GenericParameterClauseSyntax?,
+  whereClause: GenericWhereClauseSyntax?
+) -> Set<String> {
+  let allowed: Set<String> = ["Equatable", "Swift.Equatable", "Hashable", "Swift.Hashable"]
+  var result = Set<String>()
+  for p in clause?.parameters ?? [] {
+    if let inherited = p.inheritedType?.trimmedDescription, allowed.contains(inherited),
+      let name = try? swiftIdentifier(p.name) {
+      result.insert(name)
+    }
+  }
+  for req in whereClause?.requirements ?? [] {
+    if let conformance = req.requirement.as(ConformanceRequirementSyntax.self),
+      let left = conformance.leftType.as(IdentifierTypeSyntax.self),
+      left.genericArgumentClause == nil,
+      allowed.contains(conformance.rightType.trimmedDescription),
+      let name = try? swiftIdentifier(left.name) {
+      result.insert(name)
+    }
+  }
+  return result
+}
+
+func whereClauseSupportsOnlyEquatable(_ whereClause: GenericWhereClauseSyntax?, generics: Set<String>) -> Bool {
+  guard let whereClause else { return true }
+  let allowed: Set<String> = ["Equatable", "Swift.Equatable", "Hashable", "Swift.Hashable"]
+  return whereClause.requirements.allSatisfy { req in
+    guard let conformance = req.requirement.as(ConformanceRequirementSyntax.self),
+      let left = conformance.leftType.as(IdentifierTypeSyntax.self),
+      left.genericArgumentClause == nil,
+      let name = try? swiftIdentifier(left.name) else { return false }
+    return generics.contains(name) && allowed.contains(conformance.rightType.trimmedDescription)
+  }
+}
+
 func typeIdentity(_ syntax: TypeSyntax, session: CompilerSession) throws -> String {
   let token: TokenSyntax
   if let identifier = syntax.as(IdentifierTypeSyntax.self) { token = identifier.name }
@@ -144,21 +180,13 @@ final class NominalCatalog {
   private func collect(_ syntax: DeclSyntax, session: CompilerSession, parent: String?, genericParent: Bool) throws {
     if let structure = syntax.as(StructDeclSyntax.self) {
       let gp = try structure.genericParameterClause?.parameters.map { try swiftIdentifier($0.name) } ?? []
-      let eqGp = Set((structure.genericParameterClause?.parameters ?? []).compactMap { p -> String? in
-        guard let inherited = p.inheritedType?.trimmedDescription,
-          ["Equatable", "Swift.Equatable", "Hashable", "Swift.Hashable"].contains(inherited) else { return nil }
-        return try? swiftIdentifier(p.name)
-      })
+      let eqGp = equatableGenericParameters(structure.genericParameterClause, whereClause: structure.genericWhereClause)
       try add(syntax, name: structure.name, kind: .structure, members: structure.memberBlock.members,
         inherited: structure.inheritanceClause, generic: genericParent || !gp.isEmpty,
         genericParameters: gp, equatableGenerics: eqGp, session: session, parent: parent)
     } else if let enumeration = syntax.as(EnumDeclSyntax.self) {
       let gp = try enumeration.genericParameterClause?.parameters.map { try swiftIdentifier($0.name) } ?? []
-      let eqGp = Set((enumeration.genericParameterClause?.parameters ?? []).compactMap { p -> String? in
-        guard let inherited = p.inheritedType?.trimmedDescription,
-          ["Equatable", "Swift.Equatable", "Hashable", "Swift.Hashable"].contains(inherited) else { return nil }
-        return try? swiftIdentifier(p.name)
-      })
+      let eqGp = equatableGenericParameters(enumeration.genericParameterClause, whereClause: enumeration.genericWhereClause)
       try add(syntax, name: enumeration.name, kind: .enumeration, members: enumeration.memberBlock.members,
         inherited: enumeration.inheritanceClause, generic: genericParent || !gp.isEmpty,
         genericParameters: gp, equatableGenerics: eqGp, session: session, parent: parent)

@@ -157,13 +157,7 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
   session: CompilerSession, nominals: NominalModels) throws -> FunctionSignature {
   let syntax = raw.syntax
   var generics = try syntax.genericParameterClause?.parameters.map { try swiftIdentifier($0.name) } ?? []
-  var equatableGenerics = Set<String>()
-  for param in syntax.genericParameterClause?.parameters ?? [] {
-    if let inherited = param.inheritedType?.trimmedDescription,
-      ["Equatable", "Swift.Equatable", "Hashable", "Swift.Hashable"].contains(inherited) {
-      equatableGenerics.insert(try swiftIdentifier(param.name))
-    }
-  }
+  var equatableGenerics = equatableGenericParameters(syntax.genericParameterClause, whereClause: syntax.genericWhereClause)
   let function = try session.symbol(at: syntax.name.positionAfterSkippingLeadingTrivia.utf8Offset)
   let isStatic = syntax.modifiers.contains { $0.name.text == "static" }
   let isMutating = syntax.modifiers.contains { $0.name.text == "mutating" }

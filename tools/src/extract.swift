@@ -18,8 +18,10 @@ private func validateDeclaration(_ function: FunctionDeclSyntax, selected: Bool,
     throw TranslationError("function attributes and non-access modifiers are unsupported")
   }
   try validateFunctionOwner(function)
-  guard (isExtern || function.body != nil), function.genericWhereClause == nil else {
-    throw TranslationError("verified functions need a body and cannot have where requirements")
+  let fnGenericNames = Set((function.genericParameterClause?.parameters ?? []).compactMap { try? swiftIdentifier($0.name) })
+  guard (isExtern || function.body != nil),
+    whereClauseSupportsOnlyEquatable(function.genericWhereClause, generics: fnGenericNames) else {
+    throw TranslationError("verified functions need a body and support only Equatable/Hashable where requirements")
   }
   if let effects = function.signature.effectSpecifiers {
     guard effects.asyncSpecifier == nil else {
