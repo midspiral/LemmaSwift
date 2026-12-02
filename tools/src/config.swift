@@ -45,8 +45,21 @@ struct WorkspaceConfiguration {
         }
       }
     }
-    for proof in proofRoots where sourceRoots.contains(where: { proof == $0 || proof.hasPrefix($0 + "/") }) {
-      throw TranslationError("Proof root must not be inside a configured source root: \(proof)")
+    for proof in proofRoots {
+      for (index, module) in modules.enumerated() {
+        let scopes: [String]
+        if let selected = module.sources {
+          let compiled = module.compilationSources ?? []
+          scopes = (selected + compiled).map {
+            absolute(module.sourceRoot).appendingPathComponent($0).standardizedFileURL.resolvingSymlinksInPath().path
+          }
+        } else {
+          scopes = [sourceRoots[index]]
+        }
+        if scopes.contains(where: { proof == $0 || proof.hasPrefix($0 + "/") || $0.hasPrefix(proof + "/") }) {
+          throw TranslationError("Proof root must not overlap configured sources: \(proof)")
+        }
+      }
     }
   }
 

@@ -157,6 +157,37 @@ func translateModule(sources: [TranslationInput], moduleName: String,
       """
     try write("shared-wildcard.toml", sharedWildcard)
     try fails { _ = try WorkspaceConfiguration(url: root.appendingPathComponent("shared-wildcard.toml")) }
+    // Proof root inside sourceRoot is permitted when explicit sources do not overlap proofRoot,
+    // and rejected when wildcard discovery or an explicit source overlaps proofRoot.
+    let explicitRootDisjoint = """
+      version = 1
+      [[modules]]
+      name = "RootScoped"
+      sourceRoot = "."
+      proofRoot = "Proofs/RootScoped"
+      sources = ["Sources/Selected/First.swift"]
+      """
+    try write("explicit-root-disjoint.toml", explicitRootDisjoint)
+    _ = try WorkspaceConfiguration(url: root.appendingPathComponent("explicit-root-disjoint.toml"))
+    let explicitRootOverlap = """
+      version = 1
+      [[modules]]
+      name = "RootOverlap"
+      sourceRoot = "."
+      proofRoot = "Sources/Selected"
+      sources = ["Sources/Selected/First.swift"]
+      """
+    try write("explicit-root-overlap.toml", explicitRootOverlap)
+    try fails { _ = try WorkspaceConfiguration(url: root.appendingPathComponent("explicit-root-overlap.toml")) }
+    let wildcardRootOverlap = """
+      version = 1
+      [[modules]]
+      name = "WildcardOverlap"
+      sourceRoot = "."
+      proofRoot = "Proofs/WildcardOverlap"
+      """
+    try write("wildcard-root-overlap.toml", wildcardRootOverlap)
+    try fails { _ = try WorkspaceConfiguration(url: root.appendingPathComponent("wildcard-root-overlap.toml")) }
     print("Workspace contract tests passed: selection, defaults, fresh rendering, merge, freshness, atomic planning, concurrent edit guards.")
   }
 }
