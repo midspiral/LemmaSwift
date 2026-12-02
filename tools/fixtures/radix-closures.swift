@@ -148,3 +148,48 @@ extension Data {
     Data(singleHexByte: hex)
   }
 }
+
+//@ verify
+//@ pure
+//@ ensures \result == x
+func bitPatternRoundTrip64(_ x: Int64) -> Int64 {
+  return Int64(bitPattern: UInt64(bitPattern: x))
+}
+
+//@ verify
+//@ pure
+//@ ensures x >= 0 ==> \result == UInt64(x)
+//@ ensures x < 0 ==> \result > UInt64(Int64.max)
+func bitPatternSign64(_ x: Int64) -> UInt64 {
+  return UInt64(bitPattern: x)
+}
+
+//@ verify
+//@ pure
+//@ ensures \result == x
+func bitPatternRoundTrip32(_ x: Int32) -> Int32 {
+  return Int32(bitPattern: UInt32(bitPattern: x))
+}
+
+struct AliasMapBox {
+  typealias ValueAlias = UInt64
+  typealias MapAlias = [Int: ValueAlias]
+  var items = MapAlias()
+
+  //@ verify
+  //@ ensures \result.items.isEmpty
+  init() {}
+
+  //@ verify
+  //@ ensures \result.items == initial
+  init(initial: MapAlias = MapAlias()) {
+    self.items = initial
+  }
+
+  //@ verify
+  //@ requires items.count < Int.max
+  //@ ensures self.items[key] == value
+  mutating func setOptional(_ key: Int, _ value: ValueAlias?) {
+    items[key] = value
+  }
+}

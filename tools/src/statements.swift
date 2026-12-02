@@ -1374,6 +1374,20 @@ extension ExpressionTranslator {
           if assignment.rightOperand.is(NilLiteralExprSyntax.self) {
             return .dictionaryRemove(id, key)
           }
+          let rhsRaw = try expression(assignment.rightOperand)
+          if rhsRaw.type == .optional(valType) {
+            let offset = assignment.positionAfterSkippingLeadingTrivia.utf8Offset
+            let keyParam = VerificationParameter(id: "dict_key#\(offset)", type: keyType)
+            let valParam = VerificationParameter(id: "dict_val#\(offset)", type: valType)
+            let curDict = VerificationExpression.variable(id, type)
+            let updated = VerificationExpression.letIn(keyParam, key,
+              .optionalMatch(VerificationOptionalMatch(
+                input: rhsRaw,
+                binding: valParam,
+                present: .builtin("dictionary.updateKey", [curDict, .variable(keyParam.id, keyType), .variable(valParam.id, valType)], type),
+                absent: .builtin("dictionary.removeKey", [curDict, .variable(keyParam.id, keyType)], type))))
+            return .assign(id, updated)
+          }
           let value = try expression(assignment.rightOperand, expected: valType)
           return .dictionaryUpdate(id, key, value)
         }
@@ -1385,6 +1399,19 @@ extension ExpressionTranslator {
         if assignment.rightOperand.is(NilLiteralExprSyntax.self) {
           let updated = VerificationExpression.builtin("dictionary.removeKey", [curDict, key], baseType)
           return steps.isEmpty ? .dictionaryRemove(rootID, key) : .pathUpdate(rootID, steps, updated)
+        }
+        let rhsRaw = try expression(assignment.rightOperand)
+        if rhsRaw.type == .optional(valType) {
+          let offset = assignment.positionAfterSkippingLeadingTrivia.utf8Offset
+          let keyParam = VerificationParameter(id: "dict_key#\(offset)", type: keyType)
+          let valParam = VerificationParameter(id: "dict_val#\(offset)", type: valType)
+          let updated = VerificationExpression.letIn(keyParam, key,
+            .optionalMatch(VerificationOptionalMatch(
+              input: rhsRaw,
+              binding: valParam,
+              present: .builtin("dictionary.updateKey", [curDict, .variable(keyParam.id, keyType), .variable(valParam.id, valType)], baseType),
+              absent: .builtin("dictionary.removeKey", [curDict, .variable(keyParam.id, keyType)], baseType))))
+          return steps.isEmpty ? .assign(rootID, updated) : .pathUpdate(rootID, steps, updated)
         }
         let value = try expression(assignment.rightOperand, expected: valType)
         let updated = VerificationExpression.builtin("dictionary.updateKey", [curDict, key, value], baseType)

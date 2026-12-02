@@ -170,9 +170,9 @@ func extractModule(source: String, file: String = "<input>") throws -> RawModule
       }
       for parameter in initializer.signature.parameterClause.parameters {
         guard parameter.attributes.isEmpty, parameter.modifiers.isEmpty,
-          parameter.ellipsis == nil, parameter.defaultValue == nil,
+          parameter.ellipsis == nil,
           !parameter.type.is(AttributedTypeSyntax.self) else {
-          throw TranslationError("parameter attributes, ownership, inout, variadics, and defaults are unsupported")
+          throw TranslationError("parameter attributes, ownership, inout, and variadics are unsupported")
         }
       }
       let unsupported = UnsupportedSyntax()

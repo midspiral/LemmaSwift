@@ -98,19 +98,19 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
     }
   }
   if let array = syntax.as(ArrayTypeSyntax.self) {
-    return .sequence(try mapType(array.element, generics: generics, nominals: nominals))
+    return .sequence(try mapType(array.element, generics: generics, nominals: nominals, visitedAliases: visitedAliases, aliasModule: aliasModule))
   }
   if let dict = syntax.as(DictionaryTypeSyntax.self) {
-    let keyType = try mapType(dict.key, generics: generics, nominals: nominals)
+    let keyType = try mapType(dict.key, generics: generics, nominals: nominals, visitedAliases: visitedAliases, aliasModule: aliasModule)
     if containsNonHashableOpaque(keyType, nominals: nominals) {
       throw TranslationError("Opaque type used as Dictionary key must be declared //@ extern opaque(hashable)")
     }
     return .dictionary(
       key: keyType,
-      value: try mapType(dict.value, generics: generics, nominals: nominals))
+      value: try mapType(dict.value, generics: generics, nominals: nominals, visitedAliases: visitedAliases, aliasModule: aliasModule))
   }
   if let optional = syntax.as(OptionalTypeSyntax.self) {
-    return .optional(try mapType(optional.wrappedType, generics: generics, nominals: nominals))
+    return .optional(try mapType(optional.wrappedType, generics: generics, nominals: nominals, visitedAliases: visitedAliases, aliasModule: aliasModule))
   }
   if let member = syntax.as(MemberTypeSyntax.self),
     member.genericArgumentClause == nil,

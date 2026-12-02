@@ -314,33 +314,84 @@ final class NominalCatalog {
     } else {
       return
     }
+    if let targetQualified = qualifyTypeSyntax(alias.initializer.value, session: session, fallbackModule: ownerModule),
+       targetQualified != aliasCanonical {
+      typeAliases[aliasCanonical] = (targetQualified, ownerModule)
+      return
+    }
     if let resolvedBase = Self.metatypeBaseSpelling(symbol.type, stripGenerics: false) {
-      let qualified = (resolvedBase.hasPrefix("Swift.") || resolvedBase.hasPrefix("Foundation.") || resolvedBase.hasPrefix(ownerModule + ".") || resolvedBase.hasPrefix("("))
-        ? resolvedBase : (ownerModule + "." + resolvedBase)
+      let needsModule = !resolvedBase.hasPrefix("Swift.") && !resolvedBase.hasPrefix("Foundation.")
+        && !resolvedBase.hasPrefix(ownerModule + ".") && !resolvedBase.hasPrefix("(")
+        && !resolvedBase.hasPrefix("[")
+      let qualified = needsModule ? (ownerModule + "." + resolvedBase) : resolvedBase
       if qualified != aliasCanonical && resolvedBase != alias.name.text {
         typeAliases[aliasCanonical] = (qualified, ownerModule)
         return
       }
     }
-    let rhs = alias.initializer.value
+  }
+
+  private func qualifyTypeSyntax(_ syntax: TypeSyntax, session: CompilerSession, fallbackModule: String) -> String? {
+    if let dict = syntax.as(DictionaryTypeSyntax.self) {
+      guard let k = qualifyTypeSyntax(dict.key, session: session, fallbackModule: fallbackModule),
+            let v = qualifyTypeSyntax(dict.value, session: session, fallbackModule: fallbackModule) else { return nil }
+      return "[\(k): \(v)]"
+    }
+    if let arr = syntax.as(ArrayTypeSyntax.self) {
+      guard let e = qualifyTypeSyntax(arr.element, session: session, fallbackModule: fallbackModule) else { return nil }
+      return "[\(e)]"
+    }
+    if let opt = syntax.as(OptionalTypeSyntax.self) {
+      guard let w = qualifyTypeSyntax(opt.wrappedType, session: session, fallbackModule: fallbackModule) else { return nil }
+      return "(\(w))?"
+    }
+    if let tuple = syntax.as(TupleTypeSyntax.self) {
+      var parts: [String] = []
+      for el in tuple.elements {
+        guard let q = qualifyTypeSyntax(el.type, session: session, fallbackModule: fallbackModule) else { return nil }
+        parts.append(q)
+      }
+      return "(\(parts.joined(separator: ", ")))"
+    }
     let leafToken: TokenSyntax?
-    if let member = rhs.as(MemberTypeSyntax.self), member.genericArgumentClause == nil {
+    let genericClause: GenericArgumentClauseSyntax?
+    if let member = syntax.as(MemberTypeSyntax.self) {
       leafToken = member.name
-    } else if let ident = rhs.as(IdentifierTypeSyntax.self), ident.genericArgumentClause == nil {
+      genericClause = member.genericArgumentClause
+    } else if let ident = syntax.as(IdentifierTypeSyntax.self) {
       leafToken = ident.name
+      genericClause = ident.genericArgumentClause
     } else {
       leafToken = nil
+      genericClause = nil
     }
-    if let leafToken,
-       let targetSym = try? session.symbol(at: leafToken.positionAfterSkippingLeadingTrivia.utf8Offset),
-       let targetModule = targetSym.moduleName,
-       let targetBase = Self.metatypeBaseSpelling(targetSym.type, stripGenerics: false) {
-      let targetQualified = (targetBase.hasPrefix("Swift.") || targetBase.hasPrefix("Foundation.") || targetBase.hasPrefix(targetModule + ".") || targetBase.hasPrefix("("))
-        ? targetBase : (targetModule + "." + targetBase)
-      if targetQualified != aliasCanonical {
-        typeAliases[aliasCanonical] = (targetQualified, targetModule)
-      }
+    guard let leafToken,
+          let targetSym = try? session.symbol(at: leafToken.positionAfterSkippingLeadingTrivia.utf8Offset),
+          let targetModule = targetSym.moduleName,
+          let targetBase = Self.metatypeBaseSpelling(targetSym.type, stripGenerics: genericClause != nil) else {
+      return nil
     }
+    let builtinPrimitives: Set<String> = [
+      "Int", "UInt8", "UInt16", "UInt32", "UInt64", "Int32", "Int64", "UInt",
+      "Bool", "String", "Substring", "Character", "Void", "Data", "UUID",
+      "Array", "ArraySlice", "Set", "Dictionary", "Optional", "Result", "Range", "ClosedRange",
+    ]
+    let baseQualified: String
+    if targetBase.hasPrefix("Swift.") || targetBase.hasPrefix("Foundation.")
+      || targetBase.hasPrefix(targetModule + ".") || targetBase.hasPrefix("(")
+      || targetBase.hasPrefix("[") || builtinPrimitives.contains(targetBase) {
+      baseQualified = targetBase
+    } else {
+      baseQualified = targetModule + "." + targetBase
+    }
+    guard let genericClause else { return baseQualified }
+    var args: [String] = []
+    for arg in genericClause.arguments {
+      guard let t = arg.argument.as(TypeSyntax.self),
+            let q = qualifyTypeSyntax(t, session: session, fallbackModule: fallbackModule) else { return nil }
+      args.append(q)
+    }
+    return "\(baseQualified)<\(args.joined(separator: ", "))>"
   }
 
   private func register(_ syntax: DeclSyntax, token: TokenSyntax, modifiers: DeclModifierListSyntax,

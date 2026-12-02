@@ -561,6 +561,19 @@ extension DafnyContext {
     case "fixed.convert" where a.count == 1:
       if let bounds = type.fixedBounds { return "\(bounds.asHelper)(\(a[0]))" }
       return execution && checked ? "AsInt64(\(a[0]))" : "(\(a[0]) as int)"
+    case "fixed.bitPattern" where a.count == 1:
+      if let bounds = type.fixedBounds {
+        if bounds.isSigned {
+          return "\(bounds.asHelper)(var bpVal := (\(a[0]) as int); if bpVal <= \(bounds.max) then bpVal else bpVal - \(bounds.mod))"
+        } else {
+          return "\(bounds.asHelper)(var bpVal := (\(a[0]) as int); if bpVal >= 0 then bpVal else bpVal + \(bounds.mod))"
+        }
+      }
+      if type == .int {
+        let expr = "(var bpVal := (\(a[0]) as int); if bpVal <= \(swiftIntMaximum) then bpVal else bpVal - 18446744073709551616)"
+        return execution && checked ? "AsInt64\(expr)" : expr
+      }
+      throw TranslationError("unsupported fixed.bitPattern target type")
     case "fixed.exactly" where a.count == 1:
       if case .optional(let inner) = type {
         if let bounds = inner.fixedBounds {

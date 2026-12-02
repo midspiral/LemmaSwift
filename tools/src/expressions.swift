@@ -934,6 +934,33 @@ struct ExpressionTranslator {
     guard call.arguments.count == 1, let argument = call.arguments.first else {
       return nil
     }
+    // Total two's-complement `T(bitPattern: x)` between same-width signed/unsigned integers
+    if argument.label?.text == "bitPattern", let targetName = integerSwiftName(type) {
+      let token: TokenSyntax
+      if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == targetName {
+        token = ref.baseName
+      } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+        member.declName.baseName.text == targetName,
+        let base = member.base, isStaticTypeQualifier(base) {
+        token = member.declName.baseName
+      } else { return nil }
+      let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else { return nil }
+      let inner = try expression(argument.expression)
+      let validPair: Bool
+      switch (type, inner.type) {
+      case (.fixedInt(.uint64), .fixedInt(.int64)), (.fixedInt(.int64), .fixedInt(.uint64)),
+           (.fixedInt(.uint32), .fixedInt(.int32)), (.fixedInt(.int32), .fixedInt(.uint32)),
+           (.fixedInt(.uint), .int), (.int, .fixedInt(.uint)):
+        validPair = true
+      default:
+        validPair = false
+      }
+      guard validPair else {
+        throw TranslationError("\(targetName)(bitPattern:) requires a matching-width opposite-signedness integer argument")
+      }
+      return .builtin("fixed.bitPattern", [inner], type)
+    }
     // Failable `T(exactly: x)` returning `T?`
     if argument.label?.text == "exactly", case .optional(let target) = type,
       let targetName = integerSwiftName(target) {
@@ -1481,12 +1508,23 @@ struct ExpressionTranslator {
   private func setOrDictionaryCall(_ call: FunctionCallExprSyntax,
     type: VerificationType) throws -> VerificationExpression? {
     guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
-    // [K: V]() / Dictionary<K, V>()
-    if case .dictionary = type, call.arguments.isEmpty,
-      call.calledExpression.is(DictionaryExprSyntax.self)
-      || call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Dictionary"
-      || call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Dictionary" {
-      return .builtin("dictionary.literal", [], type)
+    // [K: V]() / Dictionary<K, V>() / MyDictAlias()
+    if case .dictionary = type, call.arguments.isEmpty {
+      let isEmptyDictCtor: Bool
+      if call.calledExpression.is(DictionaryExprSyntax.self)
+        || call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Dictionary"
+        || call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Dictionary" {
+        isEmptyDictCtor = true
+      } else if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self),
+        let sym = try? session.symbol(at: ref.baseName.positionAfterSkippingLeadingTrivia.utf8Offset),
+        sym.kind.contains("typealias") || sym.moduleName == "Swift" {
+        isEmptyDictCtor = true
+      } else {
+        isEmptyDictCtor = false
+      }
+      if isEmptyDictCtor {
+        return .builtin("dictionary.literal", [], type)
+      }
     }
     // Set() / Set(seq) / Set(dict.keys)
     if case .set(let element) = type {
