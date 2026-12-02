@@ -353,8 +353,8 @@ func initializerSignature(_ raw: RawInitializer, owner: Int, specifications: Spe
   let initSym = try session.symbol(at: syntax.initKeyword.positionAfterSkippingLeadingTrivia.utf8Offset)
   guard let ownerTypeID = nominals.catalog.owners[initSym.usr],
     let ownerDecl = nominals.catalog.types[ownerTypeID],
-    ownerDecl.kind == .structure else {
-    throw TranslationError("Verified initializers require a modeled struct owner")
+    ownerDecl.kind == .structure || ownerDecl.kind == .enumeration else {
+    throw TranslationError("Verified initializers require a modeled struct or enum owner")
   }
   let generics = ownerDecl.genericParameters
   let equatableGenerics = ownerDecl.equatableGenerics
@@ -383,6 +383,16 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
     throw TranslationError("Initializer owner must be a modeled struct")
   }
   let shape = try translator.nominals.catalog.shape(for: ownerTypeID)
+  if shape.declaration.kind == .enumeration {
+    let initReturnType: VerificationType = isFailable ? .optional(selfType) : selfType
+    var enumOut: [VerificationStatement] = [.declare(receiverID, selfType)]
+    enumOut += try translator.statements(body.statements, resultType: initReturnType, implicitReturn: false)
+    let finalResult: VerificationExpression = isFailable
+      ? .builtin("optional.some", [.variable(receiverID, selfType)], .optional(selfType))
+      : .variable(receiverID, selfType)
+    enumOut.append(.returned(finalResult))
+    return enumOut
+  }
   let constructor = try translator.nominals.substitutedConstructors(for: ownerTypeID, arguments: ownerArgs)[0]
   let items = Array(body.statements)
   var output: [VerificationStatement] = []

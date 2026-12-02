@@ -143,6 +143,10 @@ struct ExpressionTranslator {
           if name.baseName.text == "startIndex", type == .int { return .builtin("data.startIndex", [selfExpr], .int) }
           if name.baseName.text == "endIndex", type == .int { return .builtin("data.endIndex", [selfExpr], .int) }
         }
+        if case .nominal(let ownerID, _) = selfParam.type, name.baseName.text == "rawValue",
+          let rawExpr = try enumRawValueAccess(receiver: selfExpr, typeID: ownerID, expectedType: type) {
+          return rawExpr
+        }
         if let sig = signaturesByID[binding.usr], sig.isComputedProperty, sig.ownerTypeID == selfParam.ownerTypeID {
           guard !inSpecification || pureFunctions.contains(sig.id) else {
             throw TranslationError("Only verified pure properties are callable in specifications")
@@ -328,6 +332,10 @@ struct ExpressionTranslator {
               throw TranslationError("Only verified pure properties are callable in specifications")
             }
             return .call(sig.id, [value], type)
+          }
+          if member.declName.baseName.text == "rawValue",
+            let rawExpr = try enumRawValueAccess(receiver: value, typeID: typeID, expectedType: type) {
+            return rawExpr
           }
           throw TranslationError("Record access requires a compiler-bound stored field; computed properties must be annotated //@ verify")
         }
@@ -1695,8 +1703,125 @@ struct ExpressionTranslator {
     return .construct(constructor.id, arguments, .nominal(typeID, typeArguments), fieldOrder: order)
   }
 
+  private func enumRawValues(for typeID: String) throws -> (rawType: VerificationType, pairs: [(caseID: String, expr: VerificationExpression)])? {
+    guard let shape = try? nominals.catalog.shape(for: typeID),
+      shape.declaration.kind == .enumeration,
+      let rawSyntax = shape.rawType,
+      shape.cases.allSatisfy({ $0.payloads.isEmpty }) else { return nil }
+    let rawName = rawSyntax.trimmedDescription
+    let rawType: VerificationType
+    switch rawName {
+    case "Int", "Swift.Int": rawType = .int
+    case "UInt8", "Swift.UInt8": rawType = .uint8
+    case "UInt16", "Swift.UInt16": rawType = .fixedInt(.uint16)
+    case "UInt32", "Swift.UInt32": rawType = .fixedInt(.uint32)
+    case "UInt64", "Swift.UInt64": rawType = .fixedInt(.uint64)
+    case "Int32", "Swift.Int32": rawType = .fixedInt(.int32)
+    case "Int64", "Swift.Int64": rawType = .fixedInt(.int64)
+    case "UInt", "Swift.UInt": rawType = .fixedInt(.uint)
+    case "String", "Swift.String": rawType = .text
+    default: return nil
+    }
+    var pairs: [(String, VerificationExpression)] = []
+    if rawType == .text {
+      let profile = try TextProfile(validating: textProfile)
+      for c in shape.cases {
+        let value: String
+        if let rawExpr = c.rawValue {
+          guard let lit = rawExpr.as(StringLiteralExprSyntax.self) else {
+            throw TranslationError("String raw-value enum cases require string literals")
+          }
+          value = try decodeTextLiteral(lit, profile: textProfile)
+        } else {
+          try profile.validate(c.name)
+          value = profile.normalizeLiteral(c.name)
+        }
+        pairs.append((c.id, .text(value)))
+      }
+      return (rawType, pairs)
+    }
+    var nextUnsigned: UInt64 = 0
+    var nextSigned: Int64 = 0
+    let isUnsigned = rawType == .uint8 || rawType.fixedBounds?.isSigned == false
+    for c in shape.cases {
+      if isUnsigned {
+        let value: UInt64
+        if let rawExpr = c.rawValue {
+          guard let lit = rawExpr.as(IntegerLiteralExprSyntax.self),
+            let parsed = UInt64(parseIntegerLiteralDigits(lit.literal.text) ?? "") else {
+            throw TranslationError("Unsigned raw-value enum cases require integer literals")
+          }
+          value = parsed
+        } else {
+          value = nextUnsigned
+        }
+        nextUnsigned = value &+ 1
+        pairs.append((c.id, .typedInteger(String(value), rawType)))
+      } else {
+        let value: Int64
+        if let rawExpr = c.rawValue {
+          if let prefix = rawExpr.as(PrefixOperatorExprSyntax.self), prefix.operator.text == "-",
+            let lit = prefix.expression.as(IntegerLiteralExprSyntax.self),
+            let digits = parseIntegerLiteralDigits(lit.literal.text),
+            let parsed = Int64("-\(digits)") {
+            value = parsed
+          } else if let lit = rawExpr.as(IntegerLiteralExprSyntax.self),
+            let digits = parseIntegerLiteralDigits(lit.literal.text),
+            let parsed = Int64(digits) {
+            value = parsed
+          } else {
+            throw TranslationError("Integer raw-value enum cases require integer literals")
+          }
+        } else {
+          value = nextSigned
+        }
+        nextSigned = value &+ 1
+        let expr: VerificationExpression
+        if value < 0 {
+          let absDigits = value == Int64.min ? "9223372036854775808" : String(-value)
+          expr = .unary("-", rawType == .int ? .integer(absDigits) : .typedInteger(absDigits, rawType), rawType)
+        } else {
+          expr = rawType == .int ? .integer(String(value)) : .typedInteger(String(value), rawType)
+        }
+        pairs.append((c.id, expr))
+      }
+    }
+    return (rawType, pairs)
+  }
+
+  private func enumRawValueAccess(receiver: VerificationExpression, typeID: String,
+    expectedType: VerificationType) throws -> VerificationExpression? {
+    guard let (rawType, pairs) = try enumRawValues(for: typeID), rawType == expectedType else { return nil }
+    let cases = pairs.map { VerificationMatchCase(constructorID: $0.caseID, bindings: [], body: $0.expr) }
+    return .matched(VerificationMatch(input: receiver, cases: cases), rawType)
+  }
+
   private func failableInitCall(_ call: FunctionCallExprSyntax, typeID: String,
     typeArguments: [VerificationType]) throws -> VerificationExpression? {
+    if typeArguments.isEmpty, call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      call.arguments.count == 1, let arg = call.arguments.first, arg.label?.text == "rawValue",
+      let (rawType, pairs) = try enumRawValues(for: typeID) {
+      let enumType = VerificationType.nominal(typeID, [])
+      let optEnumType = VerificationType.optional(enumType)
+      let rawArg = try expression(arg.expression, expected: rawType)
+      if rawType == .text { try TextProfile(validating: textProfile).require("text.equal") }
+      let off = call.positionAfterSkippingLeadingTrivia.utf8Offset
+      let tmpID = "#raw_init:\(off)"
+      let tmpRef = VerificationExpression.variable(tmpID, rawType)
+      var chain = VerificationExpression.builtin("optional.none", [], optEnumType)
+      for (caseID, rawExpr) in pairs.reversed() {
+        let eq = rawType == .text
+          ? VerificationExpression.builtin("text.equal", [tmpRef, rawExpr], .bool)
+          : VerificationExpression.binary("==", tmpRef, rawExpr, .bool)
+        let someCase = VerificationExpression.builtin("optional.some", [.construct(caseID, [], enumType)], optEnumType)
+        chain = .conditional(eq, someCase, chain, optEnumType)
+      }
+      return .optionalMatch(VerificationOptionalMatch(
+        input: .builtin("optional.some", [rawArg], .optional(rawType)),
+        binding: VerificationParameter(id: tmpID, type: rawType),
+        present: chain,
+        absent: .builtin("optional.none", [], optEnumType)))
+    }
     let callee = call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression ?? call.calledExpression
     let token = callee.as(DeclReferenceExprSyntax.self)?.baseName
       ?? callee.as(MemberAccessExprSyntax.self)?.declName.baseName
