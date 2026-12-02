@@ -459,6 +459,24 @@ struct ExpressionTranslator {
           if propName == "count" { return .builtin("collection.count", [value], .int) }
           if propName == "isEmpty" { return .builtin("collection.isEmpty", [value], .bool) }
         }
+        if value.type == .uuid {
+          let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+          if let sig = signaturesByID[binding.usr], sig.isComputedProperty, !sig.isStatic {
+            guard !inSpecification || pureFunctions.contains(sig.id) else {
+              throw TranslationError("Only verified pure properties are callable in specifications")
+            }
+            return .call(sig.id, [value], type)
+          }
+        }
+        if case .opaque = value.type {
+          let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+          if let sig = signaturesByID[binding.usr], sig.isComputedProperty, !sig.isStatic {
+            guard !inSpecification || pureFunctions.contains(sig.id) else {
+              throw TranslationError("Only verified pure properties are callable in specifications")
+            }
+            return .call(sig.id, [value], type)
+          }
+        }
         if value.type == .data {
           let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
           if let sig = signaturesByID[binding.usr], sig.isComputedProperty, !sig.isStatic {
@@ -1488,6 +1506,9 @@ struct ExpressionTranslator {
             }
           }
           let seq = try expression(arg.expression, expected: .sequence(element))
+          if case .array(let elems, _) = seq {
+            return .builtin("set.literal", elems, type)
+          }
           return .builtin("set.fromSeq", [seq], type)
         }
       }
@@ -1503,6 +1524,36 @@ struct ExpressionTranslator {
         let key = try expression(arg.expression, expected: keyType)
         return .builtin("dictionary.contains", [dict, key], .bool)
       }
+    }
+    let setRelationLabels: [String: String] = [
+      "isSubset": "of",
+      "isSuperset": "of",
+      "isStrictSubset": "of",
+      "isStrictSuperset": "of",
+      "isDisjoint": "with",
+    ]
+    if let expectedLabel = setRelationLabels[op], type == .bool,
+      call.arguments.count == 1, let arg = call.arguments.first, arg.label?.text == expectedLabel {
+      let receiver = try memberReceiver(base)
+      guard case .set(let element) = receiver.type else { return nil }
+      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else {
+        throw TranslationError("\(op) is not the Swift.Set standard-library operation")
+      }
+      let rhsRaw = try expression(arg.expression)
+      let rhsSet: VerificationExpression
+      if rhsRaw.type == receiver.type {
+        rhsSet = rhsRaw
+      } else if rhsRaw.type == .sequence(element) {
+        if case .array(let elems, _) = rhsRaw {
+          rhsSet = .builtin("set.literal", elems, receiver.type)
+        } else {
+          rhsSet = .builtin("set.fromSeq", [rhsRaw], receiver.type)
+        }
+      } else {
+        throw TranslationError("Set.\(op) requires a Set or Array of matching element type")
+      }
+      return .builtin("set.\(op)", [receiver, rhsSet], .bool)
     }
     guard ["contains", "union", "intersection", "subtracting"].contains(op),
       call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil else { return nil }
@@ -2210,6 +2261,12 @@ struct ExpressionTranslator {
       guard opBinding.moduleName == "Swift" || opBinding.isSynthesized || nominals.catalog.members[opBinding.usr] == nil else {
         throw TranslationError("Custom equality operator is not supported; use compiler-synthesized Equatable")
       }
+    } else if lhs.type == .uuid {
+      guard opBinding.moduleName == "Swift" || opBinding.moduleName == "Foundation" else {
+        throw TranslationError("Equality on Foundation.UUID must use Foundation/Swift equality")
+      }
+    } else if case .opaque = lhs.type {
+      // Equality on opaque(equatable) / opaque(hashable) is explicitly audited via `type {:axiom} T(==, !new)`.
     } else {
       try requireSwiftOperator(op)
     }

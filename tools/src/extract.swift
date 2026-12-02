@@ -182,6 +182,56 @@ func extractModule(source: String, file: String = "<input>") throws -> RawModule
         contracts: annotations.map { (kind: $0.kind, text: $0.text) }))
     }
   }
+  var opaqueTypes: [RawOpaqueType] = []
+  let typeCollector = OpaqueTypeSyntaxCollector()
+  typeCollector.walk(parsed)
+  for decl in typeCollector.declarations {
+    let annotations = attachment.declaration(decl)
+    guard let externAnn = annotations.first(where: { $0.kind == "extern" }),
+      let capability = OpaqueCapability(annotationText: externAnn.text) else { continue }
+    try locating(decl, file: file) {
+      let typeName: String
+      if let ext = decl.as(ExtensionDeclSyntax.self) {
+        guard ext.memberBlock.members.isEmpty else {
+          throw TranslationError("//@ extern opaque(...) extension must have an empty body; put //@ extern methods in a separate extension")
+        }
+        guard ext.genericWhereClause == nil, ext.inheritanceClause == nil else {
+          throw TranslationError("//@ extern opaque(...) extension cannot have where or inheritance clauses")
+        }
+        guard !isInsideFunctionOrCondition(decl) else {
+          throw TranslationError("//@ extern opaque(...) cannot be declared inside a function or conditional block")
+        }
+        typeName = ext.extendedType.trimmedDescription
+      } else if let s = decl.as(StructDeclSyntax.self) {
+        guard s.genericParameterClause == nil, s.genericWhereClause == nil else {
+          throw TranslationError("//@ extern opaque(...) does not support generic types")
+        }
+        guard !isInsideFunctionOrCondition(decl) else {
+          throw TranslationError("//@ extern opaque(...) cannot be declared inside a function or conditional block")
+        }
+        typeName = sourceOwner(decl).map { "\($0).\(s.name.text)" } ?? s.name.text
+      } else if let e = decl.as(EnumDeclSyntax.self) {
+        guard e.genericParameterClause == nil, e.genericWhereClause == nil else {
+          throw TranslationError("//@ extern opaque(...) does not support generic types")
+        }
+        guard !isInsideFunctionOrCondition(decl) else {
+          throw TranslationError("//@ extern opaque(...) cannot be declared inside a function or conditional block")
+        }
+        typeName = sourceOwner(decl).map { "\($0).\(e.name.text)" } ?? e.name.text
+      } else if let c = decl.as(ClassDeclSyntax.self) {
+        guard c.genericParameterClause == nil, c.genericWhereClause == nil else {
+          throw TranslationError("//@ extern opaque(...) does not support generic types")
+        }
+        guard !isInsideFunctionOrCondition(decl) else {
+          throw TranslationError("//@ extern opaque(...) cannot be declared inside a function or conditional block")
+        }
+        typeName = sourceOwner(decl).map { "\($0).\(c.name.text)" } ?? c.name.text
+      } else {
+        throw TranslationError("//@ extern opaque(...) can only annotate a struct, enum, class, or empty extension")
+      }
+      opaqueTypes.append(RawOpaqueType(syntax: decl, typeName: typeName, capability: capability))
+    }
+  }
   let selectedOffsets = Set(functions.map { $0.syntax.positionAfterSkippingLeadingTrivia.utf8Offset })
     .union(computedProperties.map { $0.decl.positionAfterSkippingLeadingTrivia.utf8Offset })
     .union(initializers.map { $0.syntax.positionAfterSkippingLeadingTrivia.utf8Offset })
@@ -191,7 +241,8 @@ func extractModule(source: String, file: String = "<input>") throws -> RawModule
         span: sourceSpan(at: offset, in: parsed, file: file))
     }
   }
-  return RawModule(source: source, functions: functions, computedProperties: computedProperties, initializers: initializers)
+  return RawModule(source: source, functions: functions, computedProperties: computedProperties,
+    initializers: initializers, opaqueTypes: opaqueTypes)
 }
 
 private func isStatelessClassMethod(_ function: FunctionDeclSyntax) -> Bool {
@@ -339,6 +390,38 @@ final class PropertySyntaxCollector: SyntaxVisitor {
     if node.bindings.contains(where: { $0.accessorBlock != nil }) || isStaticLet {
       properties.append(node)
     }
+    return .visitChildren
+  }
+}
+
+private func isInsideFunctionOrCondition(_ node: some SyntaxProtocol) -> Bool {
+  var parent = node.parent
+  while let current = parent {
+    if current.is(FunctionDeclSyntax.self) || current.is(ProtocolDeclSyntax.self) || current.is(IfConfigDeclSyntax.self) {
+      return true
+    }
+    parent = current.parent
+  }
+  return false
+}
+
+final class OpaqueTypeSyntaxCollector: SyntaxVisitor {
+  var declarations: [DeclSyntax] = []
+  init() { super.init(viewMode: .sourceAccurate) }
+  override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind {
+    declarations.append(DeclSyntax(node))
+    return .visitChildren
+  }
+  override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind {
+    declarations.append(DeclSyntax(node))
+    return .visitChildren
+  }
+  override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind {
+    declarations.append(DeclSyntax(node))
+    return .visitChildren
+  }
+  override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind {
+    declarations.append(DeclSyntax(node))
     return .visitChildren
   }
 }

@@ -41,6 +41,9 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
         visitedAliases: visitedAliases.union([trimmed]), aliasModule: entry.module)
     }
   }
+  if let opaque = nominals.opaqueType(forSpelling: trimmed, aliasModule: aliasModule) {
+    return .opaque(opaque.id, opaque.capability)
+  }
   if let id = try nominals.catalog.identity(forCompilerSpelling: trimmed) {
     return try nominals.reference(id)
   }
@@ -98,8 +101,12 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
     return .sequence(try mapType(array.element, generics: generics, nominals: nominals))
   }
   if let dict = syntax.as(DictionaryTypeSyntax.self) {
+    let keyType = try mapType(dict.key, generics: generics, nominals: nominals)
+    if containsNonHashableOpaque(keyType, nominals: nominals) {
+      throw TranslationError("Opaque type used as Dictionary key must be declared //@ extern opaque(hashable)")
+    }
     return .dictionary(
-      key: try mapType(dict.key, generics: generics, nominals: nominals),
+      key: keyType,
       value: try mapType(dict.value, generics: generics, nominals: nominals))
   }
   if let optional = syntax.as(OptionalTypeSyntax.self) {
@@ -141,7 +148,12 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
     let value = try mapType(element, generics: generics, nominals: nominals)
     if name == "Array" { return .sequence(value) }
     if name == "ArraySlice" { return .arraySlice(value) }
-    if name == "Set" { return .set(value) }
+    if name == "Set" {
+      if containsNonHashableOpaque(value, nominals: nominals) {
+        throw TranslationError("Opaque type used in Set must be declared //@ extern opaque(hashable)")
+      }
+      return .set(value)
+    }
     if name == "Range" { return .range(value) }
     if name == "ClosedRange" { return .closedRange(value) }
     return .optional(value)
@@ -151,8 +163,12 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
     guard let k = args[0].argument.as(TypeSyntax.self), let v = args[1].argument.as(TypeSyntax.self) else {
       throw TranslationError("Dictionary requires key and value type arguments")
     }
+    let keyType = try mapType(k, generics: generics, nominals: nominals)
+    if containsNonHashableOpaque(keyType, nominals: nominals) {
+      throw TranslationError("Opaque type used as Dictionary key must be declared //@ extern opaque(hashable)")
+    }
     return .dictionary(
-      key: try mapType(k, generics: generics, nominals: nominals),
+      key: keyType,
       value: try mapType(v, generics: generics, nominals: nominals))
   }
   if name == "Result", let arguments, arguments.arguments.count == 2 {
@@ -175,6 +191,7 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
   case "Int64": return .fixedInt(.int64)
   case "UInt": return .fixedInt(.uint)
   case "Data": return .data
+  case "UUID": return .uuid
   case "Bool": return .bool
   case "String", "Substring": return .text
   case "Character": return .character
@@ -191,8 +208,62 @@ final class NominalModels {
   private var models: [String: VerificationDatatype] = [:]
   private var building = Set<String>()
   private(set) var declarations: [VerificationDatatype] = []
+  private(set) var opaqueDeclarations: [VerificationOpaqueType] = []
+  private(set) var opaqueTypesByID: [String: VerificationOpaqueType] = [:]
+  private(set) var opaqueCanonicalSpellings: [String: String] = [:]
+  private var opaqueTypesBySpelling: [String: VerificationOpaqueType] = [:]
+  private var ambiguousOpaqueSpellings = Set<String>()
   private(set) var names: [String: String] = [:]
   var activeSameTypeSubst: [String: VerificationType] = [:]
+
+  func registerOpaqueType(id: String, name: String, canonicalSpelling: String,
+    shortSpelling: String?, capability: OpaqueCapability) throws {
+    let builtinSpellings: Set<String> = [
+      "Swift.Int", "Swift.UInt8", "Swift.UInt16", "Swift.UInt32", "Swift.UInt64",
+      "Swift.Int32", "Swift.Int64", "Swift.UInt", "Swift.Bool", "Swift.String",
+      "Swift.Substring", "Swift.Character", "Swift.Void", "Foundation.Data", "Foundation.UUID",
+    ]
+    guard !builtinSpellings.contains(canonicalSpelling) else {
+      throw TranslationError("Built-in modeled type '\(canonicalSpelling)' cannot be redeclared //@ extern opaque")
+    }
+    if let existing = opaqueTypesByID[id] {
+      guard existing.capability == capability else {
+        throw TranslationError("Conflicting //@ extern opaque capability for type '\(name)'")
+      }
+      return
+    }
+    let entry = VerificationOpaqueType(id: id, name: name, capability: capability)
+    opaqueTypesByID[id] = entry
+    opaqueCanonicalSpellings[id] = canonicalSpelling
+    opaqueDeclarations.append(entry)
+    names[id] = name
+    opaqueTypesBySpelling[canonicalSpelling] = entry
+    if let shortSpelling, shortSpelling != canonicalSpelling {
+      if let prev = opaqueTypesBySpelling[shortSpelling], prev.id != id {
+        opaqueTypesBySpelling.removeValue(forKey: shortSpelling)
+        ambiguousOpaqueSpellings.insert(shortSpelling)
+      } else if !ambiguousOpaqueSpellings.contains(shortSpelling) {
+        opaqueTypesBySpelling[shortSpelling] = entry
+      }
+    }
+  }
+
+  func opaqueType(forSpelling spelling: String, aliasModule: String? = nil) -> VerificationOpaqueType? {
+    if let op = opaqueTypesBySpelling[spelling] { return op }
+    if let aliasModule, !spelling.hasPrefix(aliasModule + "."),
+       let op = opaqueTypesBySpelling["\(aliasModule).\(spelling)"] {
+      return op
+    }
+    return nil
+  }
+
+  var equatableOpaqueCanonicalSpellings: Set<String> {
+    Set(opaqueDeclarations.filter { $0.capability.supportsEquatable }.compactMap { opaqueCanonicalSpellings[$0.id] })
+  }
+
+  var allOpaqueCanonicalSpellings: Set<String> {
+    Set(opaqueCanonicalSpellings.values)
+  }
 
   func withSameTypeSubst<R>(_ subst: [String: VerificationType], body: () throws -> R) rethrows -> R {
     let previous = activeSameTypeSubst
@@ -343,8 +414,9 @@ final class NominalModels {
 func supportsEquality(_ type: VerificationType, nominals: NominalModels? = nil,
   equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
   switch type {
-  case .int, .natural, .bool, .uint8, .fixedInt, .data, .text, .textIndex, .character: true
+  case .int, .natural, .bool, .uint8, .fixedInt, .data, .uuid, .text, .textIndex, .character: true
   case .void: false
+  case .opaque(_, let capability): capability.supportsEquatable
   case .sequence(let element), .arraySlice(let element), .optional(let element), .set(let element),
     .range(let element), .closedRange(let element):
     supportsEquality(element, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
@@ -366,8 +438,9 @@ func supportsEquality(_ type: VerificationType, nominals: NominalModels? = nil,
 func supportsHashability(_ type: VerificationType, nominals: NominalModels? = nil,
   equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
   switch type {
-  case .int, .natural, .bool, .uint8, .fixedInt, .data, .text, .textIndex, .character: true
+  case .int, .natural, .bool, .uint8, .fixedInt, .data, .uuid, .text, .textIndex, .character: true
   case .void: false
+  case .opaque(_, let capability): capability.supportsHashable
   case .parameter(let name): equatableGenerics.contains(name)
   case .sequence(let element), .arraySlice(let element), .optional(let element), .set(let element),
     .range(let element), .closedRange(let element):
@@ -382,5 +455,30 @@ func supportsHashability(_ type: VerificationType, nominals: NominalModels? = ni
     elements.allSatisfy { supportsHashability($0, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting) }
   case .nominal(let id, let args):
     nominals?.supportsStructuralHashability(id, arguments: args, equatableGenerics: equatableGenerics, visiting: visiting) == true
+  }
+}
+
+private func containsNonHashableOpaque(_ type: VerificationType, nominals: NominalModels, visiting: Set<String> = []) -> Bool {
+  switch type {
+  case .opaque(_, let capability): return !capability.supportsHashable
+  case .sequence(let e), .arraySlice(let e), .optional(let e), .set(let e), .range(let e), .closedRange(let e):
+    return containsNonHashableOpaque(e, nominals: nominals, visiting: visiting)
+  case .dictionary(let k, let v):
+    return containsNonHashableOpaque(k, nominals: nominals, visiting: visiting)
+      || containsNonHashableOpaque(v, nominals: nominals, visiting: visiting)
+  case .result(let s, let f):
+    return containsNonHashableOpaque(s, nominals: nominals, visiting: visiting)
+      || containsNonHashableOpaque(f, nominals: nominals, visiting: visiting)
+  case .tuple(let es):
+    return es.contains { containsNonHashableOpaque($0, nominals: nominals, visiting: visiting) }
+  case .nominal(let id, let args):
+    if args.contains(where: { containsNonHashableOpaque($0, nominals: nominals, visiting: visiting) }) { return true }
+    if visiting.contains(id) { return false }
+    guard let constructors = try? nominals.substitutedConstructors(for: id, arguments: args) else { return false }
+    let next = visiting.union([id])
+    return constructors.contains { c in
+      c.fields.contains { containsNonHashableOpaque($0.type, nominals: nominals, visiting: next) }
+    }
+  default: return false
   }
 }

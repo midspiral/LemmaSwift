@@ -126,8 +126,14 @@ final class SourceAnnotations {
       guard markers.contains(kind) || clauses.contains(kind) else {
         throw TranslationError("unsupported specification directive: //@ \(kind)", span: span)
       }
-      guard markers.contains(kind) ? text.isEmpty : !text.isEmpty else {
-        throw TranslationError("//@ \(kind) \(markers.contains(kind) ? "does not accept arguments" : "needs an argument")", span: span)
+      if kind == "extern" {
+        guard text.isEmpty || OpaqueCapability(annotationText: text) != nil else {
+          throw TranslationError("//@ extern accepts no arguments or one of opaque, opaque(equatable), opaque(hashable)", span: span)
+        }
+      } else {
+        guard markers.contains(kind) ? text.isEmpty : !text.isEmpty else {
+          throw TranslationError("//@ \(kind) \(markers.contains(kind) ? "does not accept arguments" : "needs an argument")", span: span)
+        }
       }
       let annotation = SourceAnnotation(offset: pieceOffset, kind: kind, text: text)
       if kind == "type" {
@@ -162,6 +168,9 @@ final class AnnotationScanner: SyntaxVisitor {
       if combined.contains(where: { $0.kind == "verify" }), node.body == nil {
         throw TranslationError("verified declarations require an implementation body")
       }
+      if combined.contains(where: { $0.kind == "extern" && !$0.text.isEmpty }) {
+        throw TranslationError("//@ extern opaque(...) can only annotate a type or empty extension declaration")
+      }
       if combined.contains(where: { $0.kind == "extern" }), prefix.contains(where: { $0.kind == "extern" }) {
         throw TranslationError("extern must be placed above the function declaration")
       }
@@ -195,17 +204,20 @@ final class AnnotationScanner: SyntaxVisitor {
     loop(node, body: node.body, isFor: true)
     return .visitChildren
   }
-  override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind { documented(node) }
-  override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind { documented(node) }
-  override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind { documented(node) }
+  override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind { documentedType(node) }
+  override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind { documentedType(node) }
+  override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind { documentedType(node) }
   override func visit(_ node: ProtocolDeclSyntax) -> SyntaxVisitorContinueKind { documented(node) }
-  override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind { documented(node) }
+  override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind { documentedType(node) }
 
   override func visit(_ node: InitializerDeclSyntax) -> SyntaxVisitorContinueKind {
     record {
       let leading = annotations.attached(to: node.firstToken(viewMode: .sourceAccurate))
       let clauses = annotations.take(leading + bodyPrefix(node.body), kinds: declarationKinds)
       try SourceAnnotations.validate(clauses)
+      if clauses.contains(where: { $0.kind == "extern" && !$0.text.isEmpty }) {
+        throw TranslationError("//@ extern opaque(...) can only annotate a type or empty extension declaration")
+      }
       annotations.declarations[node.positionAfterSkippingLeadingTrivia.utf8Offset] = clauses
     }
     return .visitChildren
@@ -229,6 +241,9 @@ final class AnnotationScanner: SyntaxVisitor {
       let kinds = (blocks.isEmpty && !isStaticLet) ? Set(["contract"]) : declarationKinds
       let clauses = annotations.take(leading + prefix, kinds: kinds)
       try SourceAnnotations.validate(clauses)
+      if clauses.contains(where: { $0.kind == "extern" && !$0.text.isEmpty }) {
+        throw TranslationError("//@ extern opaque(...) can only annotate a type or empty extension declaration")
+      }
       if clauses.contains(where: { $0.kind == "extern" }) {
         guard !prefix.contains(where: { $0.kind == "extern" }) else {
           throw TranslationError("extern must be placed above the property declaration")
@@ -255,6 +270,18 @@ final class AnnotationScanner: SyntaxVisitor {
   private func documented(_ node: some SyntaxProtocol) -> SyntaxVisitorContinueKind {
     let clauses = annotations.take(annotations.attached(to: node.firstToken(viewMode: .sourceAccurate)), kinds: ["contract"])
     annotations.declarations[node.positionAfterSkippingLeadingTrivia.utf8Offset] = clauses
+    return .visitChildren
+  }
+
+  private func documentedType(_ node: some SyntaxProtocol) -> SyntaxVisitorContinueKind {
+    record {
+      let clauses = annotations.take(annotations.attached(to: node.firstToken(viewMode: .sourceAccurate)), kinds: ["contract", "extern"])
+      try SourceAnnotations.validate(clauses)
+      if clauses.contains(where: { $0.kind == "extern" && OpaqueCapability(annotationText: $0.text) == nil }) {
+        throw TranslationError("types and extensions require //@ extern opaque, //@ extern opaque(equatable), or //@ extern opaque(hashable)")
+      }
+      annotations.declarations[node.positionAfterSkippingLeadingTrivia.utf8Offset] = clauses
+    }
     return .visitChildren
   }
 

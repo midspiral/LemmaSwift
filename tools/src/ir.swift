@@ -54,10 +54,35 @@ enum FixedIntKind: String, CaseIterable, Equatable {
   }
 }
 
+enum OpaqueCapability: String, Equatable {
+  case opaque
+  case equatable
+  case hashable
+
+  init?(annotationText: String) {
+    switch annotationText {
+    case "opaque": self = .opaque
+    case "opaque(equatable)": self = .equatable
+    case "opaque(hashable)": self = .hashable
+    default: return nil
+    }
+  }
+
+  var supportsEquatable: Bool { self == .equatable || self == .hashable }
+  var supportsHashable: Bool { self == .hashable }
+}
+
+struct VerificationOpaqueType: Equatable {
+  let id: String
+  let name: String
+  let capability: OpaqueCapability
+}
+
 indirect enum VerificationType: Equatable {
   case int, natural, bool, void, sequence(VerificationType), arraySlice(VerificationType), parameter(String)
-  case uint8, fixedInt(FixedIntKind), data, text, textIndex, character, optional(VerificationType), set(VerificationType)
+  case uint8, fixedInt(FixedIntKind), data, uuid, text, textIndex, character, optional(VerificationType), set(VerificationType)
   case dictionary(key: VerificationType, value: VerificationType), nominal(String, [VerificationType] = [])
+  case opaque(String, OpaqueCapability)
   case result(success: VerificationType, failure: VerificationType)
   case range(VerificationType), closedRange(VerificationType)
   case tuple([VerificationType])
@@ -145,11 +170,18 @@ struct RawInitializer {
   let contracts: [(kind: String, text: String)]
 }
 
+struct RawOpaqueType {
+  let syntax: DeclSyntax
+  let typeName: String
+  let capability: OpaqueCapability
+}
+
 struct RawModule {
   let source: String
   let functions: [RawFunction]
   var computedProperties: [RawComputedProperty] = []
   var initializers: [RawInitializer] = []
+  var opaqueTypes: [RawOpaqueType] = []
 }
 
 struct VerificationParameter {

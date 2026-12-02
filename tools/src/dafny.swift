@@ -8,6 +8,7 @@ struct DafnyOptions {
   var includeSupport = true
   var functions: [VerificationFunction] = []
   var datatypes: [VerificationDatatype] = []
+  var opaqueTypes: [VerificationOpaqueType] = []
   var textProfile = "asciiNoCR"
   var textLiterals: [String] = []
 }
@@ -50,6 +51,8 @@ struct DafnyContext {
     case .uint8: "SwiftUInt8"
     case .fixedInt(let kind): kind.dafnyTypeName
     case .data: "SwiftData"
+    case .uuid: "SwiftUUID"
+    case .opaque(let id, _): datatype(id)
     case .text: "SwiftText"
     case .textIndex: "SwiftTextIndex"
     case .character: "SwiftCharacter"
@@ -74,7 +77,7 @@ struct DafnyContext {
     case .uint8: return nested ? nil : "(0 <= \(value) <= 255)"
     case .fixedInt(let kind): return nested ? nil : "(\(kind.minLiteral) <= \(value) <= \(kind.maxLiteral))"
     case .data: return "(|\(value).bytes| <= \(swiftIntMaximum) && 0 <= \(value).startIndex && \(value).startIndex + |\(value).bytes| <= \(swiftIntMaximum))"
-    case .bool, .void, .parameter, .text, .textIndex, .character, .range, .closedRange: return nil
+    case .bool, .void, .uuid, .opaque, .parameter, .text, .textIndex, .character, .range, .closedRange: return nil
     case .optional(let wrapped):
       guard let inner = validity("(\(value)).value", type: wrapped, nested: true, visited: visited) else { return nil }
       return "((\(value)).Some? ==> \(inner))"
@@ -208,6 +211,9 @@ struct DafnyNameAllocator {
 
 func dafnyGlobalNames(_ functions: [VerificationFunction], options: DafnyOptions) -> DafnyNameAllocator {
   var names = DafnyNameAllocator()
+  for opaque in options.opaqueTypes {
+    names.allocate(.declaration(opaque.id), preferred: options.names[opaque.id] ?? opaque.name)
+  }
   for shape in options.datatypes {
     names.allocate(.declaration(shape.id), preferred: options.names[shape.id] ?? shape.name)
     for constructor in shape.constructors {
@@ -264,7 +270,7 @@ private let dafnyKeywords: Set<String> = [
   "SwiftInt", "SwiftArray", "InInt64", "AsInt64", "JSTruncDiv", "JSRem", "AddInt64",
   "SubtractInt64", "MultiplyInt64", "DivideInt64", "RemainderInt64", "NegateInt64",
   "SwiftSet", "SwiftMap", "SwiftUInt8", "SwiftUInt16", "SwiftUInt32", "SwiftUInt64",
-  "SwiftInt32", "SwiftInt64", "SwiftUInt", "SwiftData", "MakeSwiftData", "SwiftRange", "SwiftClosedRange", "MakeRange", "MakeClosedRange",
+  "SwiftInt32", "SwiftInt64", "SwiftUInt", "SwiftData", "MakeSwiftData", "SwiftUUID", "SwiftRange", "SwiftClosedRange", "MakeRange", "MakeClosedRange",
   "SeqLastIndexFrom", "SeqLastIndex",
   "Option", "Some", "None", "SwiftResult", "Ok", "Err", "MapAddUnique",
   "AsUInt8", "AsSwiftUInt16", "AsSwiftUInt32", "AsSwiftUInt64", "AsSwiftInt32", "AsSwiftInt64", "AsSwiftUInt",
@@ -627,6 +633,11 @@ extension DafnyContext {
     case "set.union" where a.count == 2: return "(\(a[0]) + \(a[1]))"
     case "set.intersection" where a.count == 2: return "(\(a[0]) * \(a[1]))"
     case "set.subtracting" where a.count == 2: return "(\(a[0]) - \(a[1]))"
+    case "set.isSubset" where a.count == 2: return "(\(a[0]) <= \(a[1]))"
+    case "set.isSuperset" where a.count == 2: return "(\(a[0]) >= \(a[1]))"
+    case "set.isStrictSubset" where a.count == 2: return "(\(a[0]) < \(a[1]))"
+    case "set.isStrictSuperset" where a.count == 2: return "(\(a[0]) > \(a[1]))"
+    case "set.isDisjoint" where a.count == 2: return "(\(a[0]) !! \(a[1]))"
     case "dictionary.distinctLiteral":
       guard a.count % 2 == 0 else { throw TranslationError("dictionary literal requires key/value pairs") }
       guard case .dictionary(let keyType, let valType) = type else {
@@ -1133,6 +1144,7 @@ private struct DafnySupportNeeds {
   var mapUnion = false
   var ranges = false
   var data = false
+  var uuid = false
   var characters = false
   var textIndex = false
   var asciiUppercased = false
@@ -1166,6 +1178,7 @@ private struct DafnySupportNeeds {
   private mutating func visit(type: VerificationType) {
     switch type {
     case .data: data = true
+    case .uuid: uuid = true
     case .range(let inner), .closedRange(let inner): ranges = true; visit(type: inner)
     case .character: characters = true
     case .textIndex: textIndex = true
@@ -1176,7 +1189,7 @@ private struct DafnySupportNeeds {
     case .dictionary(let k, let v): visit(type: k); visit(type: v)
     case .nominal(_, let args): for arg in args { visit(type: arg) }
     case .tuple(let elems): for elem in elems { visit(type: elem) }
-    case .int, .natural, .bool, .void, .uint8, .text, .parameter: break
+    case .int, .natural, .bool, .void, .uint8, .text, .parameter, .opaque: break
     }
   }
 
@@ -1599,6 +1612,9 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
   if needs.data {
     result += "datatype SwiftData = MakeSwiftData(bytes: seq<SwiftUInt8>, startIndex: int)\n"
   }
+  if needs.uuid {
+    result += "type SwiftUUID(==, !new)\n"
+  }
   result += "function AsUInt8(value: int): SwiftUInt8 requires 0 <= value <= 255 { value }\n"
   for (name, operation) in [("Add", "+"), ("Subtract", "-"), ("Multiply", "*")] {
     result += "function \(name)UInt8(a: int, b: int): SwiftUInt8\n"
@@ -1733,6 +1749,14 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
     }
   }
   result += "\n"
+  if !options.opaqueTypes.isEmpty {
+    let opaqueContext = DafnyContext(options: options, names: names)
+    for opaque in options.opaqueTypes {
+      let chars = opaque.capability.supportsEquatable ? "==, !new" : "!new"
+      result += "type {:axiom} \(opaqueContext.datatype(opaque.id))(\(chars))\n"
+    }
+    result += "\n"
+  }
   for shape in options.datatypes {
     guard !shape.constructors.isEmpty else { continue }
     var dtContext = DafnyContext(options: options, names: names)

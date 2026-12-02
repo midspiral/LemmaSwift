@@ -41,7 +41,90 @@ private func SyntaxProtocol(_ node: some SwiftSyntax.SyntaxProtocol) -> SwiftSyn
 struct TranslationResult {
   let functions: [VerificationFunction]
   let datatypes: [VerificationDatatype]
+  var opaqueTypes: [VerificationOpaqueType] = []
   let names: [String: String]
+}
+
+func registerOpaqueTypes(specifications: SpecificationSource, session: CompilerSession,
+  nominals: NominalModels, file: String) throws {
+  guard !specifications.opaqueProbes.isEmpty else { return }
+  let tree = try parseSwiftSyntax(specifications.source)
+  let collector = FunctionSyntaxCollector()
+  collector.walk(tree)
+  for probe in specifications.opaqueProbes {
+    try locating(probe.opaque.syntax, file: file) {
+      guard let decl = collector.functions.first(where: { $0.name.text == probe.name }),
+        let param = decl.signature.parameterClause.parameters.first else {
+        throw TranslationError("Missing compiler probe for opaque type '\(probe.opaque.typeName)'")
+      }
+      let paramName = param.secondName ?? param.firstName
+      let paramSym = try session.symbol(at: paramName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      let canonical = paramSym.type.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !canonical.contains("<"), !canonical.contains("->"), !canonical.hasPrefix("(") else {
+        throw TranslationError("//@ extern opaque(...) does not support generic or compound type '\(canonical)'")
+      }
+      let leafToken: TokenSyntax?
+      if let ident = param.type.as(IdentifierTypeSyntax.self) {
+        leafToken = ident.name
+      } else if let member = param.type.as(MemberTypeSyntax.self) {
+        leafToken = member.name
+      } else {
+        leafToken = nil
+      }
+      guard let leafToken else {
+        throw TranslationError("//@ extern opaque(...) requires a named struct, enum, or class type")
+      }
+      let typeSym = try session.symbol(at: leafToken.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard typeSym.kind.contains(".struct") || typeSym.kind.contains(".enum") || typeSym.kind.contains(".class") else {
+        throw TranslationError("//@ extern opaque(...) must target a concrete struct, enum, or class, not '\(probe.opaque.typeName)'")
+      }
+      let simpleName = typeSym.name.isEmpty
+        ? (canonical.split(separator: ".").last.map(String.init) ?? canonical)
+        : typeSym.name
+      let qualifiedSpelling: String
+      if let mod = typeSym.moduleName, !canonical.hasPrefix(mod + "."), !canonical.contains(".") {
+        qualifiedSpelling = "\(mod).\(canonical)"
+      } else {
+        qualifiedSpelling = canonical
+      }
+      try nominals.registerOpaqueType(
+        id: typeSym.usr,
+        name: simpleName,
+        canonicalSpelling: qualifiedSpelling,
+        shortSpelling: canonical,
+        capability: probe.opaque.capability
+      )
+      if simpleName != canonical && simpleName != qualifiedSpelling {
+        try nominals.registerOpaqueType(
+          id: typeSym.usr,
+          name: simpleName,
+          canonicalSpelling: qualifiedSpelling,
+          shortSpelling: simpleName,
+          capability: probe.opaque.capability
+        )
+      }
+    }
+  }
+}
+
+private func opaqueProbeDeclarations(for opaqueTypes: [RawOpaqueType], prefix: String) -> (source: String, probes: [SpecificationSource.OpaqueProbe]) {
+  var text = ""
+  var probes: [SpecificationSource.OpaqueProbe] = []
+  for (index, opaque) in opaqueTypes.enumerated() {
+    let probeName = "\(prefix)_opaque_\(index)"
+    let body: String
+    switch opaque.capability {
+    case .opaque:
+      body = "_ = x"
+    case .equatable:
+      body = "func __reqEq<__E: Swift.Equatable>(_: __E) {}; __reqEq(x)"
+    case .hashable:
+      body = "func __reqHash<__H: Swift.Hashable>(_: __H) {}; __reqHash(x)"
+    }
+    text += "\nprivate func \(probeName)(_ x: \(opaque.typeName)) { \(body) }\n"
+    probes.append(SpecificationSource.OpaqueProbe(opaque: opaque, name: probeName))
+  }
+  return (text, probes)
 }
 
 func translateSource(_ source: String, moduleName: String, file: String = "<input>", textProfile: String = "asciiNoCR") throws -> TranslationResult {
@@ -52,11 +135,21 @@ func translateSource(_ source: String, moduleName: String, file: String = "<inpu
   let input = directory.appendingPathComponent("Input.swift")
   try source.write(to: input, atomically: true, encoding: .utf8)
   try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: input.path, moduleName: moduleName))
+  if !raw.opaqueTypes.isEmpty {
+    let probeText = opaqueProbeDeclarations(for: raw.opaqueTypes, prefix: "__lemma_opaque_check").source
+    try (source + probeText).write(to: input, atomically: true, encoding: .utf8)
+    do {
+      try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: input.path, moduleName: moduleName))
+    } catch let error as SwiftCompilerError {
+      throw TranslationError("Opaque type conformance check failed: \(error.description)")
+    }
+  }
   let nestedTypes = try NestedTypeScopeTable(files: [(file, source)])
   let specifications = try SpecificationSource(raw: raw, file: file, nestedTypes: nestedTypes)
   try specifications.source.write(to: input, atomically: true, encoding: .utf8)
   let session = try CompilerSession(sourcePath: input.path, moduleName: moduleName)
   let nominals = try NominalModels(sessions: [session])
+  try registerOpaqueTypes(specifications: specifications, session: session, nominals: nominals, file: file)
   let functionSigs = try raw.functions.enumerated().map { offset, rawFunction in
     try locating(rawFunction.syntax, file: file) {
       try signature(rawFunction, owner: offset, specifications: specifications, session: session, nominals: nominals)
@@ -76,7 +169,8 @@ func translateSource(_ source: String, moduleName: String, file: String = "<inpu
   let signatures = functionSigs + propertySigs + initSigs
   let functions = try translateFunctions(raw: raw, specifications: specifications, session: session,
     signatures: signatures, allSignatures: signatures, nominals: nominals, textProfile: textProfile, file: file)
-  return TranslationResult(functions: functions, datatypes: nominals.declarations, names: nominals.names)
+  return TranslationResult(functions: functions, datatypes: nominals.declarations,
+    opaqueTypes: nominals.opaqueDeclarations, names: nominals.names)
 }
 
 func translateFunctions(raw: RawModule, specifications: SpecificationSource, session: CompilerSession,
@@ -254,8 +348,16 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
   let isStatic = syntax.modifiers.contains { $0.name.text == "static" }
   let isMutating = syntax.modifiers.contains { $0.name.text == "mutating" }
   let rawOwnerTypeID = nominals.catalog.owners[function.usr]
-  let ownerTypeID = rawOwnerTypeID.flatMap { nominals.catalog.types[$0] != nil ? $0 : nil }
-  let externalOwner = ownerTypeID == nil ? externalExtensionOwnerType(syntax) : nil
+  let opaqueOwner = rawOwnerTypeID.flatMap { nominals.opaqueTypesByID[$0] }
+  let ownerTypeID = opaqueOwner == nil ? rawOwnerTypeID.flatMap { nominals.catalog.types[$0] != nil ? $0 : nil } : nil
+  let externalOwner: (id: String, type: VerificationType)?
+  if let opaqueOwner {
+    externalOwner = (opaqueOwner.id, .opaque(opaqueOwner.id, opaqueOwner.capability))
+  } else if ownerTypeID == nil {
+    externalOwner = externalExtensionOwnerType(syntax, session: session, nominals: nominals)
+  } else {
+    externalOwner = nil
+  }
   var extSameType: [String: VerificationType] = [:]
   if let ownerTypeID, let ownerDecl = nominals.catalog.types[ownerTypeID] {
     let extConstraints = try enclosingExtensionConstraints(syntax, ownerGenerics: ownerDecl.genericParameters,
@@ -269,8 +371,16 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
   }
   let effectiveOwnerID = ownerTypeID ?? externalOwner?.id
   let scope = Set(generics)
-  if isMutating && effectiveOwnerID == nil {
-    throw TranslationError("mutating requires a modeled struct, enum, or Foundation.Data owner")
+  if isMutating {
+    if let externalOwner, case .opaque = externalOwner.type {
+      throw TranslationError("mutating methods are not supported on opaque types")
+    }
+    if let externalOwner, externalOwner.type == .uuid {
+      throw TranslationError("mutating methods are not supported on Foundation.UUID")
+    }
+    if effectiveOwnerID == nil {
+      throw TranslationError("mutating requires a modeled struct, enum, or Foundation.Data owner")
+    }
   }
   if isMutating && raw.contracts.contains(where: { $0.kind == "pure" }) {
     throw TranslationError("a mutating method cannot be annotated //@ pure")
@@ -365,7 +475,8 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
   }
 }
 
-func externalExtensionOwnerType(_ node: some SyntaxProtocol) -> (id: String, type: VerificationType)? {
+func externalExtensionOwnerType(_ node: some SyntaxProtocol, session: CompilerSession,
+  nominals: NominalModels) -> (id: String, type: VerificationType)? {
   var parent = node.parent
   while let current = parent {
     if let ext = current.as(ExtensionDeclSyntax.self) {
@@ -373,8 +484,18 @@ func externalExtensionOwnerType(_ node: some SyntaxProtocol) -> (id: String, typ
       if spelling == "Data" || spelling == "Foundation.Data" {
         return ("#ext:Foundation.Data", .data)
       }
+      if spelling == "UUID" || spelling == "Foundation.UUID" {
+        return ("#ext:Foundation.UUID", .uuid)
+      }
       if spelling == "String" || spelling == "Swift.String" {
         return ("#ext:Swift.String", .text)
+      }
+      let leafToken: TokenSyntax? = ext.extendedType.as(MemberTypeSyntax.self)?.name
+        ?? ext.extendedType.as(IdentifierTypeSyntax.self)?.name
+      if let leafToken,
+        let sym = try? session.symbol(at: leafToken.positionAfterSkippingLeadingTrivia.utf8Offset),
+        let opaque = nominals.opaqueTypesByID[sym.usr] {
+        return (opaque.id, .opaque(opaque.id, opaque.capability))
       }
       return nil
     }
@@ -389,8 +510,16 @@ func propertySignature(_ raw: RawComputedProperty, owner: Int, specifications: S
   let property = try session.symbol(at: raw.name.positionAfterSkippingLeadingTrivia.utf8Offset)
   let isStatic = raw.decl.modifiers.contains { $0.name.text == "static" }
   let rawOwnerTypeID = nominals.catalog.owners[property.usr]
-  let ownerTypeID = rawOwnerTypeID.flatMap { nominals.catalog.types[$0] != nil ? $0 : nil }
-  let externalOwner = ownerTypeID == nil ? externalExtensionOwnerType(raw.decl) : nil
+  let opaqueOwner = rawOwnerTypeID.flatMap { nominals.opaqueTypesByID[$0] }
+  let ownerTypeID = opaqueOwner == nil ? rawOwnerTypeID.flatMap { nominals.catalog.types[$0] != nil ? $0 : nil } : nil
+  let externalOwner: (id: String, type: VerificationType)?
+  if let opaqueOwner {
+    externalOwner = (opaqueOwner.id, .opaque(opaqueOwner.id, opaqueOwner.capability))
+  } else if ownerTypeID == nil {
+    externalOwner = externalExtensionOwnerType(raw.decl, session: session, nominals: nominals)
+  } else {
+    externalOwner = nil
+  }
   let effectiveOwnerID = ownerTypeID ?? externalOwner?.id
   let rawOwnerGenerics = ownerTypeID.flatMap { nominals.catalog.types[$0]?.genericParameters } ?? []
   let extConstraints = try enclosingExtensionConstraints(raw.decl, ownerGenerics: rawOwnerGenerics,
@@ -442,9 +571,12 @@ func initializerSignature(_ raw: RawInitializer, owner: Int, specifications: Spe
   let syntax = raw.syntax
   let initSym = try session.symbol(at: syntax.initKeyword.positionAfterSkippingLeadingTrivia.utf8Offset)
   let rawOwnerTypeID = nominals.catalog.owners[initSym.usr]
+  if let rawOwnerTypeID, nominals.opaqueTypesByID[rawOwnerTypeID] != nil {
+    throw TranslationError("Verified initializers are not supported on opaque types")
+  }
   let ownerDecl = rawOwnerTypeID.flatMap { nominals.catalog.types[$0] }
   let isModeledNominal = ownerDecl.map { $0.kind == .structure || $0.kind == .enumeration } ?? false
-  let externalOwner = isModeledNominal ? nil : externalExtensionOwnerType(syntax)
+  let externalOwner = isModeledNominal ? nil : externalExtensionOwnerType(syntax, session: session, nominals: nominals)
   let ownerTypeID: String
   let rawGenerics: [String]
   let ownerEquatableBase: Set<String>
@@ -735,7 +867,7 @@ private let forbiddenStubExtensionTypes: Set<String> = [
   "UInt", "UInt8", "UInt16", "UInt32", "UInt64",
   "Bool", "String", "Substring", "Character", "UnicodeScalar",
   "Array", "ArraySlice", "Set", "Dictionary", "Optional", "Result",
-  "Data", "Range", "ClosedRange",
+  "Data", "UUID", "Range", "ClosedRange",
   "Sequence", "Collection", "Equatable", "Hashable", "Comparable", "Error",
 ]
 
@@ -770,14 +902,38 @@ private func validateStubModuleExtensions(_ stub: StubModuleInput) throws {
   }
 }
 
-private func typeMentionsStubModule(_ spelling: String, stubModules: Set<String>) -> String? {
+private func maskAllowedOpaqueSpellings(_ spelling: String, allowedOpaqueSpellings: Set<String>) -> String {
+  guard !allowedOpaqueSpellings.isEmpty else { return spelling }
+  let isIdent: (Character) -> Bool = { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
+  var masked = spelling
+  for allowed in allowedOpaqueSpellings.sorted(by: { $0.count > $1.count }) {
+    var search = masked.startIndex
+    while let range = masked.range(of: allowed, range: search..<masked.endIndex) {
+      let beforeOK = range.lowerBound == masked.startIndex
+        || !isIdent(masked[masked.index(before: range.lowerBound)])
+      let afterOK = range.upperBound == masked.endIndex
+        || !isIdent(masked[range.upperBound])
+      if beforeOK && afterOK {
+        masked.replaceSubrange(range, with: "__OPAQUE__")
+        search = masked.index(range.lowerBound, offsetBy: "__OPAQUE__".count)
+      } else {
+        search = range.upperBound
+      }
+    }
+  }
+  return masked
+}
+
+private func typeMentionsStubModule(_ spelling: String, stubModules: Set<String>,
+  allowedOpaqueSpellings: Set<String> = []) -> String? {
+  let effective = maskAllowedOpaqueSpellings(spelling, allowedOpaqueSpellings: allowedOpaqueSpellings)
   let isIdent: (Character) -> Bool = { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
   for mod in stubModules {
     let needle = mod + "."
-    var search = spelling.startIndex
-    while let range = spelling.range(of: needle, range: search..<spelling.endIndex) {
-      let boundaryBefore = range.lowerBound == spelling.startIndex
-        || !isIdent(spelling[spelling.index(before: range.lowerBound)])
+    var search = effective.startIndex
+    while let range = effective.range(of: needle, range: search..<effective.endIndex) {
+      let boundaryBefore = range.lowerBound == effective.startIndex
+        || !isIdent(effective[effective.index(before: range.lowerBound)])
       if boundaryBefore { return mod }
       search = range.upperBound
     }
@@ -790,9 +946,21 @@ private func enforceStubModuleIsolation(
   specifications: SpecificationSource,
   session: CompilerSession,
   stubModules: Set<String>,
+  nominals: NominalModels,
   file: String
 ) throws {
   guard !stubModules.isEmpty else { return }
+  let allowedOpaqueUSRs = Set(nominals.opaqueTypesByID.keys)
+  let allOpaqueSpellings = nominals.allOpaqueCanonicalSpellings
+  let equatableOpaqueSpellings = nominals.equatableOpaqueCanonicalSpellings
+  func isAllowedStubSymbol(_ sym: CompilerSymbol) -> Bool {
+    if allowedOpaqueUSRs.contains(sym.usr) { return true }
+    if (sym.name == "==" || sym.name == "!="),
+      typeMentionsStubModule(sym.type, stubModules: stubModules, allowedOpaqueSpellings: equatableOpaqueSpellings) == nil {
+      return true
+    }
+    return false
+  }
   final class TokenCollector: SyntaxVisitor {
     var tokens: [TokenSyntax] = []
     init() { super.init(viewMode: .sourceAccurate) }
@@ -821,19 +989,19 @@ private func enforceStubModuleIsolation(
     for token in collector.tokens {
       let off = token.positionAfterSkippingLeadingTrivia.utf8Offset
       if let sym = try? session.symbol(at: off) {
-        if let mod = sym.moduleName, stubModules.contains(mod) {
+        if let mod = sym.moduleName, stubModules.contains(mod), !isAllowedStubSymbol(sym) {
           throw TranslationError(
             "Verified declaration references symbol '\(sym.name)' from stub module '\(mod)'; stubModules may only satisfy unverified sibling code",
             span: inOriginal ? sourceSpan(of: token, file: file) : nil)
         }
         for sec in sym.secondarySymbols {
-          if let mod = sec.moduleName, stubModules.contains(mod) {
+          if let mod = sec.moduleName, stubModules.contains(mod), !allowedOpaqueUSRs.contains(sec.usr) {
             throw TranslationError(
               "Verified declaration references symbol '\(sec.name)' from stub module '\(mod)'; stubModules may only satisfy unverified sibling code",
               span: inOriginal ? sourceSpan(of: token, file: file) : nil)
           }
         }
-        if let mod = typeMentionsStubModule(sym.type, stubModules: stubModules) {
+        if let mod = typeMentionsStubModule(sym.type, stubModules: stubModules, allowedOpaqueSpellings: allOpaqueSpellings) {
           throw TranslationError(
             "Verified declaration references type '\(sym.type)' from stub module '\(mod)'; stubModules may only satisfy unverified sibling code",
             span: inOriginal ? sourceSpan(of: token, file: file) : nil)
@@ -841,7 +1009,7 @@ private func enforceStubModuleIsolation(
       }
     }
     for fact in session.report.types where fact.offset >= startOffset && fact.offset + fact.length <= endOffset {
-      if let mod = typeMentionsStubModule(fact.type, stubModules: stubModules) {
+      if let mod = typeMentionsStubModule(fact.type, stubModules: stubModules, allowedOpaqueSpellings: allOpaqueSpellings) {
         throw TranslationError(
           "Verified declaration has expression or variable type '\(fact.type)' from stub module '\(mod)'; stubModules may only satisfy unverified sibling code",
           span: inOriginal ? sourceSpan(of: node, file: file) : nil)
@@ -950,6 +1118,21 @@ func translateModule(sources: [TranslationInput], moduleName: String,
   if let first = paths.first {
     try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: first, moduleName: moduleName,
       sourcePaths: paths, context: compilerContext))
+    if raw.contains(where: { !$0.opaqueTypes.isEmpty }) {
+      for index in inputs.indices where !raw[index].opaqueTypes.isEmpty {
+        let probeText = opaqueProbeDeclarations(for: raw[index].opaqueTypes, prefix: "__lemma_opaque_check_\(index)").source
+        try (inputs[index].source + probeText).write(to: URL(fileURLWithPath: paths[index]), atomically: true, encoding: .utf8)
+      }
+      do {
+        try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: first, moduleName: moduleName,
+          sourcePaths: paths, context: compilerContext))
+      } catch let error as SwiftCompilerError {
+        throw TranslationError("Opaque type conformance check failed: \(error.description)")
+      }
+      for index in inputs.indices where !raw[index].opaqueTypes.isEmpty {
+        try inputs[index].source.write(to: URL(fileURLWithPath: paths[index]), atomically: true, encoding: .utf8)
+      }
+    }
   }
   let nestedTypes = try NestedTypeScopeTable(files: inputs.map { ($0.path, $0.source) })
   let specifications: [SpecificationSource?] = try inputs.indices.map { index in
@@ -969,11 +1152,15 @@ func translateModule(sources: [TranslationInput], moduleName: String,
     sessions[index] = session
   }
   let nominals = try NominalModels(sessions: inputs.indices.compactMap { sessions[$0] })
+  for index in inputs.indices {
+    guard let session = sessions[index], let specification = specifications[index] else { continue }
+    try registerOpaqueTypes(specifications: specification, session: session, nominals: nominals, file: inputs[index].path)
+  }
   if !stubModuleNames.isEmpty {
     for index in inputs.indices {
       guard let session = sessions[index], let specification = specifications[index] else { continue }
       try enforceStubModuleIsolation(raw: raw[index], specifications: specification,
-        session: session, stubModules: stubModuleNames, file: inputs[index].path)
+        session: session, stubModules: stubModuleNames, nominals: nominals, file: inputs[index].path)
     }
   }
   for index in inputs.indices {
@@ -1006,16 +1193,19 @@ func translateModule(sources: [TranslationInput], moduleName: String,
       textProfile: textProfile, file: inputs[index].path)
   }
   if !stubModuleNames.isEmpty {
+    let allowedOpaqueSpellings = nominals.allOpaqueCanonicalSpellings
     for datatype in nominals.declarations {
       if let shape = try? nominals.catalog.shape(for: datatype.id) {
         for field in shape.fields {
-          if let mod = typeMentionsStubModule(field.compilerType, stubModules: stubModuleNames) {
+          if let mod = typeMentionsStubModule(field.compilerType, stubModules: stubModuleNames,
+            allowedOpaqueSpellings: allowedOpaqueSpellings) {
             throw TranslationError("Modeled type '\(datatype.name)' field '\(field.name)' uses type '\(field.compilerType)' from stub module '\(mod)'")
           }
         }
         for c in shape.cases {
           for p in c.payloads {
-            if let mod = typeMentionsStubModule(p.compilerType, stubModules: stubModuleNames) {
+            if let mod = typeMentionsStubModule(p.compilerType, stubModules: stubModuleNames,
+              allowedOpaqueSpellings: allowedOpaqueSpellings) {
               throw TranslationError("Modeled enum '\(datatype.name)' case '\(c.name)' uses payload type '\(p.compilerType)' from stub module '\(mod)'")
             }
           }
@@ -1029,6 +1219,7 @@ func translateModule(sources: [TranslationInput], moduleName: String,
   options.includeSupport = false
   options.functions = inputs.indices.flatMap { functions[$0] ?? [] }
   options.datatypes = nominals.declarations
+  options.opaqueTypes = nominals.opaqueDeclarations
   options.names = nominals.names
   var artifacts = ["__LemmaSwiftSupport.dfy": try emitDafnySupport(options: options)]
   for index in inputs.indices {
@@ -1226,8 +1417,13 @@ struct SpecificationSource {
     let start: Int
     let edited: EditedSource
   }
+  struct OpaqueProbe {
+    let opaque: RawOpaqueType
+    let name: String
+  }
   let source: String
   let helpers: [Helper]
+  let opaqueProbes: [OpaqueProbe]
   let quantifierHelpers: [GeneratedQuantifier]
   let permHelperOffset: Int
   let oldHelperOffset: Int
@@ -1438,8 +1634,11 @@ struct SpecificationSource {
           start: start, edited: edited))
       }
     }
+    let opaqueGenerated = opaqueProbeDeclarations(for: raw.opaqueTypes, prefix: prefix)
+    source += opaqueGenerated.source
     self.source = source
     self.helpers = helpers
+    self.opaqueProbes = opaqueGenerated.probes
     self.quantifierHelpers = quantifierHelpers
   }
 

@@ -126,6 +126,7 @@ func runTranslation(command: String, arguments: [String]) throws {
   let translated = try translateSource(source, moduleName: "LemmaSwiftInput", file: file)
   var options = DafnyOptions()
   options.datatypes = translated.datatypes
+  options.opaqueTypes = translated.opaqueTypes
   options.names = translated.names
   let dafny = try emitDafny(translated.functions, options: options)
   let proof = command == "check" ? try verifyDafny(dafny) : nil

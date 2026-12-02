@@ -1,6 +1,6 @@
 # Design: Opaque `Equatable`/`Hashable` Types (`LS-B16`)
 
-> **Status: Proposed** (for design review before implementation).
+> **Status: Implemented** (approved design implemented in `tools/src/` with positive, audit, and fail-closed negative test coverage in `tools/test-opaque-types.sh`).
 
 ## 1. Motivation
 
