@@ -31,6 +31,7 @@ struct ExpressionTranslator {
   var implicitCatchError: (id: String, type: VerificationType)? = nil
   var inTryContext = false
   var inTryOptional = false
+  var visitedConstants: Set<String> = []
 
   func tupleSlotIndex(of memberName: String, on base: ExprSyntax, count: Int) throws -> Int? {
     if let index = Int(memberName), index >= 0, index < count { return index }
@@ -99,11 +100,11 @@ struct ExpressionTranslator {
       return .text(try decodeTextLiteral(value, profile: textProfile))
     }
     if let value = syntax.as(IntegerLiteralExprSyntax.self) {
-      guard type == .int || type == .uint8,
+      guard type.isIntegerLike,
         let digits = parseIntegerLiteralDigits(value.literal.text) else {
-        throw TranslationError("Only decimal, hex, or binary Int/UInt8 literals are supported")
+        throw TranslationError("Only decimal, hex, or binary integer literals are supported")
       }
-      return type == .uint8 ? .typedInteger(digits, .uint8) : .integer(digits)
+      return type == .int ? .integer(digits) : .typedInteger(digits, type)
     }
     if let value = syntax.as(BooleanLiteralExprSyntax.self) { return .boolean(value.literal.text == "true") }
     if let name = syntax.as(DeclReferenceExprSyntax.self) {
@@ -142,6 +143,9 @@ struct ExpressionTranslator {
           return .call(sig.id, sig.isStatic ? [] : [selfExpr], type)
         }
       }
+      if let constant = try staticLetConstant(binding: binding, expected: type) {
+        return constant
+      }
       throw TranslationError("Reference is not a compiler-bound local or parameter: \(name.trimmedDescription)")
     }
     if let tuple = syntax.as(TupleExprSyntax.self) {
@@ -169,17 +173,17 @@ struct ExpressionTranslator {
     if let prefix = syntax.as(PrefixOperatorExprSyntax.self) {
       // Swift reports a signed literal as one typed constant; its unsigned
       // SwiftSyntax child need not have an independent compiler type fact.
-      if prefix.operator.text == "-", type == .int,
+      if prefix.operator.text == "-", (type == .int || type.fixedBounds?.isSigned == true),
         let literal = prefix.expression.as(IntegerLiteralExprSyntax.self) {
-        let text = literal.literal.text.replacingOccurrences(of: "_", with: "")
-        guard text.allSatisfy({ $0.isASCII && $0.isNumber }) else {
-          throw TranslationError("Only decimal Int literals are supported")
+        guard let digits = parseIntegerLiteralDigits(literal.literal.text) else {
+          throw TranslationError("Only decimal, hex, or binary signed integer literals are supported")
         }
-        return .unary("-", .integer(text), .int)
+        return .unary("-", type == .int ? .integer(digits) : .typedInteger(digits, type), type)
       }
-      let operand = try expression(prefix.expression, expected: prefix.operator.text == "!" ? .bool : .int)
+      let expectedOperand: VerificationType = prefix.operator.text == "!" ? .bool : type
+      let operand = try expression(prefix.expression, expected: expectedOperand)
       guard (prefix.operator.text == "!" && operand.type == .bool && type == .bool)
-        || (prefix.operator.text == "-" && operand.type == .int && type == .int) else {
+        || (prefix.operator.text == "-" && (operand.type == .int || operand.type.fixedBounds?.isSigned == true) && operand.type == type) else {
         throw TranslationError("Unsupported prefix operator")
       }
       try requireSwiftOperator(prefix.operator)
@@ -188,6 +192,8 @@ struct ExpressionTranslator {
     if let call = syntax.as(FunctionCallExprSyntax.self) {
       if let optional = try optionalInitializer(call, type: type) { return optional }
       if let converted = try integerConversionCall(call, type: type) { return converted }
+      if let intMethod = try integerMethodCall(call, type: type) { return intMethod }
+      if let rangeOp = try rangeMethodCall(call, type: type) { return rangeOp }
       if let setOp = try setOrDictionaryCall(call, type: type) { return setOp }
       if let sliced = try arraySliceExpression(call, type: type) { return sliced }
       if let contains = try sequenceContains(call, type: type) { return contains }
@@ -262,6 +268,9 @@ struct ExpressionTranslator {
       return .call(binding.usr, allArgs, type)
     }
     if let member = syntax.as(MemberAccessExprSyntax.self) {
+      if type.isIntegerLike, let boundExpr = try integerStaticBound(member, type: type) {
+        return boundExpr
+      }
       if let base = member.base {
         if isStaticTypeQualifier(base) {
           let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
@@ -271,8 +280,23 @@ struct ExpressionTranslator {
             }
             return .call(sig.id, [], type)
           }
+          if let constant = try staticLetConstant(binding: binding, expected: type) {
+            return constant
+          }
         }
         let value = try memberReceiver(base)
+        if case .range(let elem) = value.type {
+          let propName = member.declName.baseName.text
+          if propName == "lowerBound", type == elem { return .builtin("range.lowerBound", [value], elem) }
+          if propName == "upperBound", type == elem { return .builtin("range.upperBound", [value], elem) }
+          if propName == "isEmpty", type == .bool { return .builtin("range.isEmpty", [value], .bool) }
+        }
+        if case .closedRange(let elem) = value.type {
+          let propName = member.declName.baseName.text
+          if propName == "lowerBound", type == elem { return .builtin("range.lowerBound", [value], elem) }
+          if propName == "upperBound", type == elem { return .builtin("range.upperBound", [value], elem) }
+          if propName == "isEmpty", type == .bool { return .boolean(false) }
+        }
         if case .tuple(let elementTypes) = value.type,
           let index = try tupleSlotIndex(of: member.declName.baseName.text, on: base, count: elementTypes.count) {
           return .project(value, "tuple#\(index)", elementTypes[index])
@@ -618,13 +642,79 @@ struct ExpressionTranslator {
     return text
   }
 
+  private func staticLetConstant(binding: CompilerSymbol, expected: VerificationType) throws -> VerificationExpression? {
+    guard let memberDecl = nominals.catalog.members[binding.usr], memberDecl.isStatic,
+      let varDecl = memberDecl.syntax.as(VariableDeclSyntax.self),
+      varDecl.bindingSpecifier.tokenKind == .keyword(.let),
+      !visitedConstants.contains(binding.usr) else { return nil }
+    guard let patBinding = varDecl.bindings.first(where: {
+      $0.pattern.as(IdentifierPatternSyntax.self)?.identifier.text == binding.name && $0.accessorBlock == nil
+    }), let initExpr = patBinding.initializer?.value else { return nil }
+    var constTranslator = ExpressionTranslator(session: memberDecl.session, generics: [],
+      functions: functions, variables: [:], nominals: nominals)
+    constTranslator.textProfile = textProfile
+    constTranslator.displayPath = displayPath
+    constTranslator.signaturesByID = signaturesByID
+    constTranslator.pureFunctions = pureFunctions
+    constTranslator.equatableGenerics = equatableGenerics
+    constTranslator.inSpecification = inSpecification
+    constTranslator.visitedConstants = visitedConstants.union([binding.usr])
+    return try constTranslator.expression(initExpr, expected: expected)
+  }
+
+  private func integerStaticBound(_ member: MemberAccessExprSyntax, type: VerificationType) throws -> VerificationExpression? {
+    let propName = member.declName.baseName.text
+    guard propName == "min" || propName == "max" else { return nil }
+    if let base = member.base { guard isStaticTypeQualifier(base) else { return nil } }
+    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift" else { return nil }
+    let literal: String
+    if let bounds = type.fixedBounds {
+      literal = propName == "min" ? bounds.min : bounds.max
+    } else if type == .int {
+      literal = propName == "min" ? swiftIntMinimum : swiftIntMaximum
+    } else { return nil }
+    if literal.hasPrefix("-") {
+      let pos = String(literal.dropFirst())
+      return .unary("-", type == .int ? .integer(pos) : .typedInteger(pos, type), type)
+    }
+    return type == .int ? .integer(literal) : .typedInteger(literal, type)
+  }
+
+  private func integerSwiftName(_ type: VerificationType) -> String? {
+    switch type {
+    case .int: "Int"
+    case .uint8: "UInt8"
+    case .fixedInt(let kind): kind.swiftName
+    default: nil
+    }
+  }
+
   private func integerConversionCall(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
-    guard type == .uint8 || type == .int,
-      call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
-      call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil else {
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      call.arguments.count == 1, let argument = call.arguments.first else {
       return nil
     }
-    let targetName = type == .uint8 ? "UInt8" : "Int"
+    // Failable `T(exactly: x)` returning `T?`
+    if argument.label?.text == "exactly", case .optional(let target) = type,
+      let targetName = integerSwiftName(target) {
+      let token: TokenSyntax
+      if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == targetName {
+        token = ref.baseName
+      } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+        member.declName.baseName.text == targetName,
+        let base = member.base, isStaticTypeQualifier(base) {
+        token = member.declName.baseName
+      } else { return nil }
+      let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else { return nil }
+      let inner = try expression(argument.expression)
+      guard inner.type.isIntegerLike else {
+        throw TranslationError("\(targetName)(exactly:) conversion requires a modeled integer argument")
+      }
+      return .builtin("fixed.exactly", [inner], type)
+    }
+    guard argument.label == nil, let targetName = integerSwiftName(type) else { return nil }
     let token: TokenSyntax
     if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == targetName {
       token = ref.baseName
@@ -638,13 +728,57 @@ struct ExpressionTranslator {
     let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
     guard binding.moduleName == "Swift" else { return nil }
     let inner = try expression(argument.expression)
-    guard inner.type == .int || inner.type == .uint8 else {
-      throw TranslationError("\(targetName)(_:) conversion is supported only between Int and UInt8")
+    guard inner.type.isIntegerLike else {
+      throw TranslationError("\(targetName)(_:) conversion requires a modeled integer argument")
     }
-    if type == .uint8 {
-      return inner.type == .uint8 ? inner : .builtin("uint8.convert", [inner], .uint8)
+    if inner.type == type { return inner }
+    if type == .uint8 { return .builtin("uint8.convert", [inner], .uint8) }
+    if type == .int { return .builtin("int.convert", [inner], .int) }
+    return .builtin("fixed.convert", [inner], type)
+  }
+
+  private func integerMethodCall(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      call.arguments.count == 1, let argument = call.arguments.first,
+      let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      let base = member.base,
+      let opName = member.declName.baseName.identifier?.name,
+      ["addingReportingOverflow", "subtractingReportingOverflow", "advanced"].contains(opName) else { return nil }
+    let receiver = try memberReceiver(base)
+    guard receiver.type.isIntegerLike else { return nil }
+    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift" else { return nil }
+    if opName == "advanced" {
+      guard argument.label?.text == "by", type == receiver.type else { return nil }
+      let delta = try expression(argument.expression, expected: .int)
+      return .builtin("fixed.advanced", [receiver, delta], type)
     }
-    return inner.type == .int ? inner : .builtin("int.convert", [inner], .int)
+    guard argument.label == nil, type == .tuple([receiver.type, .bool]) else { return nil }
+    let rhs = try expression(argument.expression, expected: receiver.type)
+    let builtinOp = opName == "addingReportingOverflow" ? "fixed.addOverflow" : "fixed.subOverflow"
+    return .builtin(builtinOp, [receiver, rhs], type)
+  }
+
+  private func rangeMethodCall(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
+    guard type == .bool, call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil,
+      let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.identifier?.name == "contains",
+      let base = member.base else { return nil }
+    let receiver = try memberReceiver(base)
+    if case .range(let elem) = receiver.type, elem.isIntegerLike {
+      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else { return nil }
+      let val = try expression(argument.expression, expected: elem)
+      return .builtin("range.contains", [receiver, val], .bool)
+    }
+    if case .closedRange(let elem) = receiver.type, elem.isIntegerLike {
+      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else { return nil }
+      let val = try expression(argument.expression, expected: elem)
+      return .builtin("closedRange.contains", [receiver, val], .bool)
+    }
+    return nil
   }
 
   private func sequenceContains(_ call: FunctionCallExprSyntax,
@@ -1456,7 +1590,7 @@ struct ExpressionTranslator {
       throw TranslationError("Optional equality is not a Swift standard-library operation")
     }
     if lhs.type != rhs.type {
-      if (lhs.type == .int && rhs.type == .uint8) || (lhs.type == .uint8 && rhs.type == .int), type == .bool {
+      if lhs.type.isIntegerLike && rhs.type.isIntegerLike, type == .bool {
         try requireSwiftOperator(op)
         return .binary(spelling, lhs, rhs, type)
       }
@@ -1515,16 +1649,32 @@ struct ExpressionTranslator {
       try TextProfile(validating: textProfile).require("text.concat")
       return .builtin("text.concat", [lhs, rhs], .text)
     }
+    if spelling == "..<", case .range(let elem) = type, elem.isIntegerLike {
+      let lhs = try expression(syntax.leftOperand, expected: elem)
+      let rhs = try expression(syntax.rightOperand, expected: elem)
+      try requireSwiftOperator(op)
+      return .builtin("range.make", [lhs, rhs], type)
+    }
+    if spelling == "...", case .closedRange(let elem) = type, elem.isIntegerLike {
+      let lhs = try expression(syntax.leftOperand, expected: elem)
+      let rhs = try expression(syntax.rightOperand, expected: elem)
+      try requireSwiftOperator(op)
+      return .builtin("closedRange.make", [lhs, rhs], type)
+    }
+    if ["<", "<=", ">", ">="].contains(spelling), type == .bool {
+      let lhs = try expression(syntax.leftOperand)
+      let rhs = try expression(syntax.rightOperand)
+      guard lhs.type.isIntegerLike && rhs.type.isIntegerLike else {
+        throw TranslationError("No verification model for operator '\(spelling)'")
+      }
+      try requireSwiftOperator(op)
+      return .binary(spelling, lhs, rhs, type)
+    }
     let operandType: VerificationType
     if ["&&", "||"].contains(spelling) {
       operandType = .bool
     } else if ["+", "-", "*", "/", "%"].contains(spelling) {
-      operandType = type == .uint8 ? .uint8 : .int
-    } else if ["<", "<=", ">", ">="].contains(spelling),
-      let firstParam = try? compilerFunctionType(op).parameters.first,
-      let mapped = try? verificationType(firstParam.type.trimmedDescription, generics: generics, nominals: nominals),
-      mapped == .uint8 || mapped == .int {
-      operandType = mapped
+      operandType = type.isIntegerLike ? type : .int
     } else {
       operandType = .int
     }
@@ -1533,11 +1683,7 @@ struct ExpressionTranslator {
     let accepted: Bool
     switch spelling {
     case "+", "-", "*", "/", "%":
-      accepted = (lhs.type == .int && rhs.type == .int && type == .int)
-        || (lhs.type == .uint8 && rhs.type == .uint8 && type == .uint8)
-    case "<", "<=", ">", ">=":
-      accepted = ((lhs.type == .int && rhs.type == .int) || (lhs.type == .uint8 && rhs.type == .uint8))
-        && type == .bool
+      accepted = lhs.type.isIntegerLike && lhs.type == rhs.type && lhs.type == type
     case "&&", "||": accepted = lhs.type == .bool && rhs.type == .bool && type == .bool
     default: accepted = false
     }

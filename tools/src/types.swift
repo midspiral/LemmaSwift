@@ -97,7 +97,7 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
     guard arguments == nil else { throw TranslationError("Generic parameters cannot have type arguments") }
     return .parameter(name)
   }
-  if ["Array", "ArraySlice", "Optional", "Set"].contains(name), let arguments, arguments.arguments.count == 1 {
+  if ["Array", "ArraySlice", "Optional", "Set", "Range", "ClosedRange"].contains(name), let arguments, arguments.arguments.count == 1 {
     guard let element = arguments.arguments.first?.argument.as(TypeSyntax.self) else {
       throw TranslationError("\(name) requires a type argument")
     }
@@ -105,6 +105,8 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
     if name == "Array" { return .sequence(value) }
     if name == "ArraySlice" { return .arraySlice(value) }
     if name == "Set" { return .set(value) }
+    if name == "Range" { return .range(value) }
+    if name == "ClosedRange" { return .closedRange(value) }
     return .optional(value)
   }
   if name == "Dictionary", let arguments, arguments.arguments.count == 2 {
@@ -129,6 +131,12 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
   switch name {
   case "Int": return .int
   case "UInt8": return .uint8
+  case "UInt16": return .fixedInt(.uint16)
+  case "UInt32": return .fixedInt(.uint32)
+  case "UInt64": return .fixedInt(.uint64)
+  case "Int32": return .fixedInt(.int32)
+  case "Int64": return .fixedInt(.int64)
+  case "UInt": return .fixedInt(.uint)
   case "Bool": return .bool
   case "String": return .text
   case "Void": return .void
@@ -195,8 +203,14 @@ final class NominalModels {
     case .enumeration:
       if let rawType = shape.rawType {
         let rawName = rawType.trimmedDescription
-        guard ["Int", "Swift.Int", "String", "Swift.String"].contains(rawName) else {
-          throw TranslationError("Only Int and String raw-value enums are supported")
+        let supportedRawTypes: Set<String> = [
+          "Int", "Swift.Int", "String", "Swift.String",
+          "UInt", "Swift.UInt", "UInt8", "Swift.UInt8", "UInt16", "Swift.UInt16",
+          "UInt32", "Swift.UInt32", "UInt64", "Swift.UInt64",
+          "Int32", "Swift.Int32", "Int64", "Swift.Int64",
+        ]
+        guard supportedRawTypes.contains(rawName) else {
+          throw TranslationError("Unsupported raw-value enum type '\(rawName)'")
         }
       }
       guard !shape.cases.isEmpty else { throw TranslationError("Empty enums are unsupported") }
@@ -280,9 +294,10 @@ final class NominalModels {
 func supportsEquality(_ type: VerificationType, nominals: NominalModels? = nil,
   equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
   switch type {
-  case .int, .natural, .bool, .uint8, .text: true
+  case .int, .natural, .bool, .uint8, .fixedInt, .text: true
   case .void, .character: false
-  case .sequence(let element), .arraySlice(let element), .optional(let element), .set(let element):
+  case .sequence(let element), .arraySlice(let element), .optional(let element), .set(let element),
+    .range(let element), .closedRange(let element):
     supportsEquality(element, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
   case .dictionary(let key, let value):
     supportsEquality(key, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
@@ -302,10 +317,11 @@ func supportsEquality(_ type: VerificationType, nominals: NominalModels? = nil,
 func supportsHashability(_ type: VerificationType, nominals: NominalModels? = nil,
   equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
   switch type {
-  case .int, .natural, .bool, .uint8, .text: true
+  case .int, .natural, .bool, .uint8, .fixedInt, .text: true
   case .void, .character: false
   case .parameter(let name): equatableGenerics.contains(name)
-  case .sequence(let element), .arraySlice(let element), .optional(let element), .set(let element):
+  case .sequence(let element), .arraySlice(let element), .optional(let element), .set(let element),
+    .range(let element), .closedRange(let element):
     supportsHashability(element, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
   case .dictionary(let key, let value):
     supportsHashability(key, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)

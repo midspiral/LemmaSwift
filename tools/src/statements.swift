@@ -799,8 +799,8 @@ extension ExpressionTranslator {
 
   private func compoundAssignmentStatement(_ assignment: InfixOperatorExprSyntax, op: String) throws -> VerificationStatement {
     let (rootID, steps, targetType) = try mutablePath(assignment.leftOperand)
-    guard targetType == .int || targetType == .uint8 else {
-      throw TranslationError("Compound assignment '\(op)=' is supported only on Int and UInt8")
+    guard targetType.isIntegerLike else {
+      throw TranslationError("Compound assignment '\(op)=' is supported only on integer types")
     }
     let current = try expression(assignment.leftOperand, expected: targetType)
     let delta = try expression(assignment.rightOperand, expected: targetType)

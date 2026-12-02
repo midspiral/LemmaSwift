@@ -203,14 +203,17 @@ struct DafnyLowering {
     case .text: return try context.expression(value, execution: true)
     case .boolean(let value):
       return value ? "true" : "false"
-    case .unary(let operation, let operand, _):
+    case .unary(let operation, let operand, let type):
       // A signed literal is one Swift constant: Int.min does not evaluate an
       // out-of-range positive Int before applying unary minus.
       if operation == "-", case .integer(let digits) = operand {
-        return try checkedInteger("(-\(dafnyInteger(digits)))")
+        return try checkedInteger("(-\(dafnyInteger(digits)))", type: type)
+      }
+      if operation == "-", case .typedInteger(let digits, _) = operand {
+        return try checkedInteger("(-\(dafnyInteger(digits)))", type: type)
       }
       let lowered = try expression(operand)
-      if operation == "-" { return checkedInteger("(-\(lowered))") }
+      if operation == "-" { return checkedInteger("(-\(lowered))", type: type) }
       guard operation == "!" else {
         throw TranslationError("unsupported unary operator '\(operation)'")
       }
@@ -223,11 +226,15 @@ struct DafnyLowering {
       let right = try expression(rhs)
       if operation == "/" || operation == "%" {
         write("assert \(right) != 0;")
-        if context.checked && type == .int { write("assert !(\(left) == \(swiftIntMinimum) && \(right) == -1);") }
+        if let bounds = type.fixedBounds, bounds.isSigned {
+          write("assert !(\(left) == \(bounds.min) && \(right) == -1);")
+        } else if context.checked && type == .int {
+          write("assert !(\(left) == \(swiftIntMinimum) && \(right) == -1);")
+        }
         return checkedInteger("\(operation == "/" ? "JSTruncDiv" : "JSRem")(\(left), \(right))", type: type)
       }
       let term = "(\(left) \(try dafnyOperator(operation)) \(right))"
-      if ["+", "-", "*"].contains(operation) && (type == .int || type == .uint8) { return checkedInteger(term, type: type) }
+      if ["+", "-", "*"].contains(operation) && type.isIntegerLike { return checkedInteger(term, type: type) }
       return term
     case .call(let id, let arguments, let resultType):
       var lowered: [String] = []
@@ -354,6 +361,23 @@ struct DafnyLowering {
       if ["array.dropFirst", "array.prefix", "array.suffix"].contains(operation), arguments.count == 2 {
         write("assert \(arguments[1]) >= 0;")
       }
+      if operation == "range.make" || operation == "closedRange.make", arguments.count == 2 {
+        write("assert \(arguments[0]) <= \(arguments[1]);")
+      }
+      if operation == "fixed.convert", arguments.count == 1 {
+        if let bounds = type.fixedBounds {
+          write("assert \(bounds.min) <= \(arguments[0]) <= \(bounds.max);")
+        } else if type == .int && context.checked {
+          write("assert \(swiftIntMinimum) <= \(arguments[0]) <= \(swiftIntMaximum);")
+        }
+      }
+      if operation == "fixed.advanced", arguments.count == 2 {
+        if let bounds = type.fixedBounds {
+          write("assert \(bounds.min) <= (\(arguments[0]) as int) + (\(arguments[1]) as int) <= \(bounds.max);")
+        } else if type == .int && context.checked {
+          write("assert \(swiftIntMinimum) <= (\(arguments[0]) as int) + (\(arguments[1]) as int) <= \(swiftIntMaximum);")
+        }
+      }
       if operation == "text.concat", arguments.count == 2 {
         write("assert |\(arguments[0])| + |\(arguments[1])| <= \(swiftIntMaximum);")
       }
@@ -409,8 +433,8 @@ struct DafnyLowering {
   mutating func checkedInteger(_ term: String, type: VerificationType = .int) -> String {
     let result = temporary()
     write("var \(result): int := \(term);")
-    if type == .uint8 {
-      write("assert 0 <= \(result) <= 255;")
+    if let bounds = type.fixedBounds {
+      write("assert \(bounds.min) <= \(result) <= \(bounds.max);")
     } else if context.checked {
       write("assert \(swiftIntMinimum) <= \(result) <= \(swiftIntMaximum);")
     }

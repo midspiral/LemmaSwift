@@ -1,16 +1,86 @@
 import SwiftSyntax
 
+enum FixedIntKind: String, CaseIterable, Equatable {
+  case uint16, uint32, uint64, int32, int64, uint
+
+  var swiftName: String {
+    switch self {
+    case .uint16: "UInt16"
+    case .uint32: "UInt32"
+    case .uint64: "UInt64"
+    case .int32: "Int32"
+    case .int64: "Int64"
+    case .uint: "UInt"
+    }
+  }
+
+  var dafnyTypeName: String { "Swift" + swiftName }
+  var asHelperName: String { "AsSwift" + swiftName }
+
+  var minLiteral: String {
+    switch self {
+    case .uint16, .uint32, .uint64, .uint: "0"
+    case .int32: "-2147483648"
+    case .int64: "-9223372036854775808"
+    }
+  }
+
+  var maxLiteral: String {
+    switch self {
+    case .uint16: "65535"
+    case .uint32: "4294967295"
+    case .uint64, .uint: "18446744073709551615"
+    case .int32: "2147483647"
+    case .int64: "9223372036854775807"
+    }
+  }
+
+  var modulusLiteral: String {
+    switch self {
+    case .uint16: "65536"
+    case .uint32, .int32: "4294967296"
+    case .uint64, .int64, .uint: "18446744073709551616"
+    }
+  }
+
+  var isSigned: Bool { self == .int32 || self == .int64 }
+
+  var bitWidth: Int {
+    switch self {
+    case .uint16: 16
+    case .uint32, .int32: 32
+    case .uint64, .int64, .uint: 64
+    }
+  }
+}
+
 indirect enum VerificationType: Equatable {
   case int, natural, bool, void, sequence(VerificationType), arraySlice(VerificationType), parameter(String)
-  case uint8, text, character, optional(VerificationType), set(VerificationType)
+  case uint8, fixedInt(FixedIntKind), text, character, optional(VerificationType), set(VerificationType)
   case dictionary(key: VerificationType, value: VerificationType), nominal(String, [VerificationType] = [])
   case result(success: VerificationType, failure: VerificationType)
+  case range(VerificationType), closedRange(VerificationType)
   case tuple([VerificationType])
 
   var isSequenceOrSlice: Bool {
     switch self {
     case .sequence, .arraySlice: true
     default: false
+    }
+  }
+
+  var isIntegerLike: Bool {
+    switch self {
+    case .int, .uint8, .fixedInt: true
+    default: false
+    }
+  }
+
+  var fixedBounds: (min: String, max: String, mod: String, isSigned: Bool, bitWidth: Int, asHelper: String)? {
+    switch self {
+    case .uint8: ("0", "255", "256", false, 8, "AsUInt8")
+    case .fixedInt(let k): (k.minLiteral, k.maxLiteral, k.modulusLiteral, k.isSigned, k.bitWidth, k.asHelperName)
+    default: nil
     }
   }
 
@@ -25,6 +95,8 @@ indirect enum VerificationType: Equatable {
     case .dictionary(let k, let v): return .dictionary(key: k.substituting(map), value: v.substituting(map))
     case .nominal(let id, let args): return .nominal(id, args.map { $0.substituting(map) })
     case .result(let s, let f): return .result(success: s.substituting(map), failure: f.substituting(map))
+    case .range(let e): return .range(e.substituting(map))
+    case .closedRange(let e): return .closedRange(e.substituting(map))
     case .tuple(let elems): return .tuple(elems.map { $0.substituting(map) })
     default: return self
     }

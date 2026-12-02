@@ -48,10 +48,13 @@ struct DafnyContext {
     case .bool: "bool"
     case .void: "()"
     case .uint8: "SwiftUInt8"
+    case .fixedInt(let kind): kind.dafnyTypeName
     case .text: "SwiftText"
     case .character: "SwiftCharacter"
     case .optional(let value): "Option<\(self.type(value))>"
     case .result(let success, let failure): "SwiftResult<\(self.type(success)), \(self.type(failure))>"
+    case .range(let value): "SwiftRange<\(self.type(value))>"
+    case .closedRange(let value): "SwiftClosedRange<\(self.type(value))>"
     case .set(let element): "\(checked ? "SwiftSet" : "set")<\(self.type(element))>"
     case .dictionary(let key, let value): "\(checked ? "SwiftMap" : "map")<\(self.type(key)), \(self.type(value))>"
     case .nominal(let id, let args):
@@ -67,7 +70,8 @@ struct DafnyContext {
     switch type {
     case .int, .natural: return "(\(swiftIntMinimum) <= \(value) <= \(swiftIntMaximum))"
     case .uint8: return "(0 <= \(value) <= 255)"
-    case .bool, .void, .parameter, .text, .character, .optional, .result, .nominal, .tuple: return nil
+    case .fixedInt(let kind): return "(\(kind.minLiteral) <= \(value) <= \(kind.maxLiteral))"
+    case .bool, .void, .parameter, .text, .character, .optional, .result, .nominal, .tuple, .range, .closedRange: return nil
     case .set, .dictionary: return "(|\(value)| <= \(swiftIntMaximum))"
     case .sequence(let element), .arraySlice(let element):
       let length = "(|\(value)| <= \(swiftIntMaximum))"
@@ -224,8 +228,11 @@ private let dafnyKeywords: Set<String> = [
   "trait", "true", "twostate", "type", "unchanged", "var", "while", "witness", "yield",
   "SwiftInt", "SwiftArray", "InInt64", "AsInt64", "JSTruncDiv", "JSRem", "AddInt64",
   "SubtractInt64", "MultiplyInt64", "DivideInt64", "RemainderInt64", "NegateInt64",
-  "SwiftSet", "SwiftMap", "SwiftUInt8", "Option", "Some", "None", "SwiftResult", "Ok", "Err", "MapAddUnique",
-  "AsUInt8", "AddUInt8", "SubtractUInt8", "MultiplyUInt8", "DivideUInt8", "RemainderUInt8", "IsASCII", "IsASCIIWithoutCR",
+  "SwiftSet", "SwiftMap", "SwiftUInt8", "SwiftUInt16", "SwiftUInt32", "SwiftUInt64",
+  "SwiftInt32", "SwiftInt64", "SwiftUInt", "SwiftRange", "SwiftClosedRange", "MakeRange", "MakeClosedRange",
+  "Option", "Some", "None", "SwiftResult", "Ok", "Err", "MapAddUnique",
+  "AsUInt8", "AsSwiftUInt16", "AsSwiftUInt32", "AsSwiftUInt64", "AsSwiftInt32", "AsSwiftInt64", "AsSwiftUInt",
+  "AddUInt8", "SubtractUInt8", "MultiplyUInt8", "DivideUInt8", "RemainderUInt8", "IsASCII", "IsASCIIWithoutCR",
   "UTF8ScalarLength", "UTF8Length", "UTF8LengthAdditive", "NFC", "IsNFC", "NFCConcatCongruence",
   "ConcatString", "SwiftText", "SwiftCharacter", "IsDecimalText", "DigitChar", "NatToString",
   "IntToString", "BoolToString", "Flatten", "FlattenLengthBound", "IsCluster", "Clusters",
@@ -274,25 +281,39 @@ extension DafnyContext {
       return execution && checked ? "AsInt64(\(literal))" : literal
     case .typedInteger(let value, let type):
       let literal = try dafnyInteger(value)
-      if type == .uint8 { return execution ? "AsUInt8(\(literal))" : literal }
+      if let bounds = type.fixedBounds { return execution ? "\(bounds.asHelper)(\(literal))" : literal }
       return execution && checked ? "AsInt64(\(literal))" : literal
     case .text(let value): return dafnyTextLiteral(value, profile: options.textProfile)
     case .boolean(let value): return value ? "true" : "false"
-    case .unary(let operation, let operand, _):
+    case .unary(let operation, let operand, let type):
       guard ["!", "-"].contains(operation) else { throw TranslationError("unsupported unary operator '\(operation)'") }
       if operation == "-", case .integer(let digits) = operand {
         let literal = "(-\(try dafnyInteger(digits)))"
+        if let bounds = type.fixedBounds { return execution ? "\(bounds.asHelper)(\(literal))" : literal }
+        return execution && checked ? "AsInt64(\(literal))" : literal
+      }
+      if operation == "-", case .typedInteger(let digits, _) = operand {
+        let literal = "(-\(try dafnyInteger(digits)))"
+        if let bounds = type.fixedBounds { return execution ? "\(bounds.asHelper)(\(literal))" : literal }
         return execution && checked ? "AsInt64(\(literal))" : literal
       }
       var value = try self.expression(operand, execution: execution)
-      if operation == "-", !execution && checked { value = "(\(value) as int)" }
-      return execution && checked && operation == "-" ? "NegateInt64(\(value))" : "(\(operation)\(value))"
+      if operation == "-", !execution && (checked || type.fixedBounds != nil) { value = "(\(value) as int)" }
+      if execution && operation == "-" {
+        if let bounds = type.fixedBounds { return "\(bounds.asHelper)(-\(value))" }
+        if checked { return "NegateInt64(\(value))" }
+      }
+      return "(\(operation)\(value))"
     case .binary(let operation, let lhs, let rhs, let type):
       var left = try self.expression(lhs, execution: execution)
       var right = try self.expression(rhs, execution: execution)
       if operation == "/" || operation == "%" {
         if execution && type == .uint8 {
           return "\(operation == "/" ? "DivideUInt8" : "RemainderUInt8")(\(left), \(right))"
+        }
+        if execution, let bounds = type.fixedBounds {
+          let fn = operation == "/" ? "JSTruncDiv" : "JSRem"
+          return "\(bounds.asHelper)(\(fn)(\(left), \(right)))"
         }
         let function = execution && checked ? (operation == "/" ? "DivideInt64" : "RemainderInt64")
           : (operation == "/" ? "JSTruncDiv" : "JSRem")
@@ -302,11 +323,14 @@ extension DafnyContext {
         let function = ["+": "AddUInt8", "-": "SubtractUInt8", "*": "MultiplyUInt8"][operation] {
         return "\(function)(\(left), \(right))"
       }
+      if execution, let bounds = type.fixedBounds, ["+", "-", "*"].contains(operation) {
+        return "\(bounds.asHelper)((\(left) as int) \(try dafnyOperator(operation)) (\(right) as int))"
+      }
       if execution && checked && type == .int,
         let function = ["+": "AddInt64", "-": "SubtractInt64", "*": "MultiplyInt64"][operation] {
         return "\(function)(\(left), \(right))"
       }
-      if !execution && (checked || type == .uint8) && ["+", "-", "*"].contains(operation) && (type == .int || type == .uint8) {
+      if !execution && (checked || type.fixedBounds != nil) && ["+", "-", "*"].contains(operation) && type.isIntegerLike {
         left = "(\(left) as int)"; right = "(\(right) as int)"
       }
       return "(\(left) \(try dafnyOperator(operation)) \(right))"
@@ -465,6 +489,45 @@ extension DafnyContext {
     case "result.error" where a.count == 1: return "(\(a[0])).error"
     case "uint8.convert" where a.count == 1: return "AsUInt8(\(a[0]))"
     case "int.convert" where a.count == 1: return execution && checked ? "AsInt64(\(a[0]))" : "(\(a[0]) as int)"
+    case "fixed.convert" where a.count == 1:
+      if let bounds = type.fixedBounds { return "\(bounds.asHelper)(\(a[0]))" }
+      return execution && checked ? "AsInt64(\(a[0]))" : "(\(a[0]) as int)"
+    case "fixed.exactly" where a.count == 1:
+      if case .optional(let inner) = type {
+        if let bounds = inner.fixedBounds {
+          return "(if \(bounds.min) <= (\(a[0]) as int) <= \(bounds.max) then Some(\(bounds.asHelper)(\(a[0]))) else None)"
+        }
+        if inner == .int {
+          return checked
+            ? "(if \(swiftIntMinimum) <= (\(a[0]) as int) <= \(swiftIntMaximum) then Some(AsInt64(\(a[0]))) else None)"
+            : "Some(\(a[0]) as int)"
+        }
+      }
+      throw TranslationError("unsupported fixed.exactly target type")
+    case "fixed.addOverflow" where a.count == 2:
+      if case .tuple(let elems) = type, elems.count == 2 {
+        let (minL, maxL, modL) = intBoundsOrInt64(elems[0])
+        return "(var rawVal := (\(a[0]) as int) + (\(a[1]) as int); if \(minL) <= rawVal <= \(maxL) then (rawVal, false) else if rawVal > \(maxL) then (rawVal - \(modL), true) else (rawVal + \(modL), true))"
+      }
+      throw TranslationError("unsupported fixed.addOverflow type")
+    case "fixed.subOverflow" where a.count == 2:
+      if case .tuple(let elems) = type, elems.count == 2 {
+        let (minL, maxL, modL) = intBoundsOrInt64(elems[0])
+        return "(var rawVal := (\(a[0]) as int) - (\(a[1]) as int); if \(minL) <= rawVal <= \(maxL) then (rawVal, false) else if rawVal > \(maxL) then (rawVal - \(modL), true) else (rawVal + \(modL), true))"
+      }
+      throw TranslationError("unsupported fixed.subOverflow type")
+    case "fixed.advanced" where a.count == 2:
+      if let bounds = type.fixedBounds {
+        return "\(bounds.asHelper)((\(a[0]) as int) + (\(a[1]) as int))"
+      }
+      return execution && checked ? "AsInt64((\(a[0]) as int) + (\(a[1]) as int))" : "((\(a[0]) as int) + (\(a[1]) as int))"
+    case "range.make" where a.count == 2: return "MakeRange(\(a[0]), \(a[1]))"
+    case "closedRange.make" where a.count == 2: return "MakeClosedRange(\(a[0]), \(a[1]))"
+    case "range.lowerBound" where a.count == 1: return "(\(a[0])).lowerBound"
+    case "range.upperBound" where a.count == 1: return "(\(a[0])).upperBound"
+    case "range.contains" where a.count == 2: return "((\(a[0])).lowerBound <= \(a[1]) && \(a[1]) < (\(a[0])).upperBound)"
+    case "closedRange.contains" where a.count == 2: return "((\(a[0])).lowerBound <= \(a[1]) && \(a[1]) <= (\(a[0])).upperBound)"
+    case "range.isEmpty" where a.count == 1: return "((\(a[0])).lowerBound == (\(a[0])).upperBound)"
     case "set.literal": return "{\(a.joined(separator: ", "))}"
     case "set.fromSeq" where a.count == 1: return "(set x | x in \(a[0]))"
     case "set.contains" where a.count == 2: return "(\(a[1]) in \(a[0]))"
@@ -508,6 +571,11 @@ extension DafnyContext {
     default: throw TranslationError("unsupported modeled operation '\(operation)'")
     }
   }
+}
+
+private func intBoundsOrInt64(_ type: VerificationType) -> (String, String, String) {
+  if let bounds = type.fixedBounds { return (bounds.min, bounds.max, bounds.mod) }
+  return (swiftIntMinimum, swiftIntMaximum, "18446744073709551616")
 }
 
 private func isAtomicLogicalExpression(_ expr: VerificationExpression) -> Bool {
@@ -972,7 +1040,9 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
 
     """
   result += "datatype Option<+T> = None | Some(value: T)\n"
-  result += "datatype SwiftResult<+T, +E> = Ok(value: T) | Err(error: E)\n\n"
+  result += "datatype SwiftResult<+T, +E> = Ok(value: T) | Err(error: E)\n"
+  result += "datatype SwiftRange<+T> = MakeRange(lowerBound: T, upperBound: T)\n"
+  result += "datatype SwiftClosedRange<+T> = MakeClosedRange(lowerBound: T, upperBound: T)\n\n"
   result += "function MapAddUnique<K, V>(values: map<K, V>, key: K, value: V): map<K, V>\n"
     + "  requires key !in values\n{ values[key := value] }\n\n"
   result += try dafnyTextSupport(profile: options.textProfile, literals: options.textLiterals)
@@ -985,6 +1055,10 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
   for (name, operation) in [("Divide", "JSTruncDiv"), ("Remainder", "JSRem")] {
     result += "function \(name)UInt8(a: int, b: int): SwiftUInt8\n"
       + "  requires 0 <= a <= 255 && 0 <= b <= 255\n  requires b != 0\n  requires 0 <= \(operation)(a, b) <= 255\n{ \(operation)(a, b) }\n"
+  }
+  for kind in FixedIntKind.allCases {
+    result += "type \(kind.dafnyTypeName) = value: int | \(kind.minLiteral) <= value <= \(kind.maxLiteral) witness 0\n"
+    result += "function \(kind.asHelperName)(value: int): \(kind.dafnyTypeName) requires \(kind.minLiteral) <= value <= \(kind.maxLiteral) { value }\n"
   }
   result += "\n"
   for shape in options.datatypes {

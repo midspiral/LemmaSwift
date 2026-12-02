@@ -67,6 +67,7 @@ verified mutating-old
 verified collection-mutations
 verified assert-and-slices
 verified verified-init
+verified fixed-ints-ranges-constants
 
 rejected bad-postcondition postcondition
 rejected overflow assertion
@@ -98,6 +99,8 @@ rejected collection-mutations-false postcondition
 rejected assert-failure assertion
 rejected slice-raw-index-rejected "Only integer Array subscripts"
 rejected verified-init-false postcondition
+rejected fixed-int-overflow assertion
+rejected range-inverted-failure assertion
 
 # These are translatable Swift programs, not frontend refusals. `gen` emits
 # them; only `check` invokes Dafny and rejects the datatype/proof obligations.
