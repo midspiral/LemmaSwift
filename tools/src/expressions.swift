@@ -201,9 +201,9 @@ struct ExpressionTranslator {
       if let converted = try integerConversionCall(call, type: type) { return converted }
       if let randomVal = try integerRandomCall(call, type: type) { return randomVal }
       if let intMethod = try integerMethodCall(call, type: type) { return intMethod }
-      if let rangeOp = try rangeMethodCall(call, type: type) { return rangeOp }
       if let dataOp = try dataCallExpression(call, type: type) { return dataOp }
       if let setOp = try setOrDictionaryCall(call, type: type) { return setOp }
+      if let rangeOp = try rangeMethodCall(call, type: type) { return rangeOp }
       if let sliced = try arraySliceExpression(call, type: type) { return sliced }
       if let contains = try sequenceContains(call, type: type) { return contains }
       if let stringOp = try stringMethodCall(call, type: type) { return stringOp }
@@ -1355,7 +1355,9 @@ struct ExpressionTranslator {
     } else { return nil }
     let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
     guard binding.moduleName == "Swift" || binding.moduleName == "Foundation" else {
-      throw TranslationError("\(opName) is not a modeled standard-library collection operation")
+      throw TranslationError(isDataReceiver
+        ? "\(opName) is not a modeled Foundation.Data operation"
+        : "\(opName) is not the Swift standard-library Array operation")
     }
     let closure: ClosureExprSyntax
     if let trailing = call.trailingClosure, call.arguments.isEmpty { closure = trailing }

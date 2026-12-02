@@ -49,8 +49,8 @@ import Foundation
     precondition(childCount(emptyForest()) == 0)
 
     let refusals: [(name: String, diagnostic: String, source: String)] = [
-      ("raw Int64 enum", "raw-value enums", """
-        enum E: Int64 { case a, b }
+      ("raw Double enum", "raw-value enum", """
+        enum E: Double { case a = 1.0, b = 2.0 }
         //@ verify
         func f(_ e: E) -> E { e }
         """),
