@@ -32,7 +32,7 @@ enum Level: UInt, Comparable {
 //@ verify
 //@ ensures \result <= a && \result <= b
 //@ ensures \result == a || \result == b
-func clampLevel(_ a: Level, _ b: Level) -> Level {
+func clampLevel(_ a: Level, _ b: Level = .high) -> Level {
   return min(a, b)
 }
 

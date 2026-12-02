@@ -58,10 +58,10 @@ private func validateDeclaration(_ function: FunctionDeclSyntax, selected: Bool,
   if !isExtern {
     for parameter in function.signature.parameterClause.parameters {
       guard parameter.attributes.isEmpty, parameter.modifiers.isEmpty,
-        parameter.ellipsis == nil, parameter.defaultValue == nil,
+        parameter.ellipsis == nil,
         !parameter.type.is(AttributedTypeSyntax.self)
       else {
-        throw TranslationError("parameter attributes, ownership, inout, variadics, and defaults are unsupported")
+        throw TranslationError("parameter attributes, ownership, inout, and variadics are unsupported")
       }
     }
   }
