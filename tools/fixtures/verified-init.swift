@@ -58,6 +58,22 @@ struct PositiveBox {
   init(incremented n: Int) {
     self.init(value: n + 1)
   }
+
+  //@ verify
+  //@ requires n >= 0 && n < 100
+  //@ ensures \result.value == (enabled ? n + 1 : 1)
+  init(enabled: Bool, base n: Int) {
+    assert(n >= 0)
+    let adjusted = enabled ? n + 1 : 1
+    self.init(value: adjusted)
+  }
+
+  //@ verify
+  //@ requires n >= 0 && n < 100
+  //@ ensures \result.value == n + 1
+  static func makeViaLeadingDot(_ n: Int) -> Self {
+    return .init(enabled: true, base: n)
+  }
 }
 
 //@ verify

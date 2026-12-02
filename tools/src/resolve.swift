@@ -388,9 +388,39 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
   var output: [VerificationStatement] = []
   var consumed = 0
 
-  // Handle delegating `self.init(...)` as first statement.
-  if let first = items.first,
-    let expr = first.item.as(ExprSyntax.self) ?? first.item.as(ExpressionStmtSyntax.self)?.expression,
+  // Allow leading prelude statements (local bindings, guard-return-nil checks,
+  // runtime assertions, and void/never extern checks) before `self.init(...)`
+  // or stored-field initialization.
+  while consumed < items.count {
+    let item = items[consumed]
+    let expr = item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression
+    if let call = expr?.as(FunctionCallExprSyntax.self),
+      let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.text == "init",
+      let baseRef = member.base?.as(DeclReferenceExprSyntax.self), baseRef.baseName.text == "self" {
+      break
+    }
+    if let assignment = expr?.as(InfixOperatorExprSyntax.self),
+      assignment.operator.is(AssignmentExprSyntax.self) {
+      break
+    }
+    let isBoolGuard = item.item.as(GuardStmtSyntax.self).map { g in
+      g.conditions.allSatisfy { $0.condition.is(ExprSyntax.self) }
+    } ?? false
+    if item.item.is(VariableDeclSyntax.self)
+      || isBoolGuard
+      || expr?.is(FunctionCallExprSyntax.self) == true {
+      output += try translator.statements([item],
+        resultType: isFailable ? .optional(selfType) : selfType, implicitReturn: false)
+      consumed += 1
+    } else {
+      break
+    }
+  }
+
+  // Handle delegating `self.init(...)`.
+  if consumed < items.count,
+    let expr = items[consumed].item.as(ExprSyntax.self) ?? items[consumed].item.as(ExpressionStmtSyntax.self)?.expression,
     let call = expr.as(FunctionCallExprSyntax.self),
     let member = call.calledExpression.as(MemberAccessExprSyntax.self),
     member.declName.baseName.text == "init",
@@ -418,8 +448,8 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
           present: [],
           absent: [.returned(.builtin("optional.none", [], .optional(selfType)))])))
         // Return early for simple delegating failable init if no more statements.
-        if items.count == 1 {
-          return [.returned(optExpr)]
+        if consumed + 1 == items.count {
+          return Array(output.dropLast(2)) + [.returned(optExpr)]
         }
         throw TranslationError("Statements after delegating failable self.init are unsupported")
       }
@@ -441,7 +471,7 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
       }
       output.append(.bind(receiverID, selfType, .construct(constructor.id, arguments, selfType, fieldOrder: order)))
     }
-    consumed = 1
+    consumed += 1
   } else {
     // Collect leading direct stored-field assignments (`field = expr` or `self.field = expr`).
     var assigned: [String: VerificationExpression] = [:]
