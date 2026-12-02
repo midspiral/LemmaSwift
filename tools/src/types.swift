@@ -56,6 +56,16 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
       return try nominals.reference(id, arguments: mapped)
     }
   }
+  if let member = syntax.as(MemberTypeSyntax.self), member.genericArgumentClause == nil,
+    let memberName = member.name.identifier?.name,
+    memberName == "SubSequence" || memberName == "Index",
+    let base = try? mapType(member.baseType, generics: generics, nominals: nominals) {
+    if memberName == "Index", (base.isSequenceOrSlice) { return .int }
+    if memberName == "SubSequence" {
+      if case .sequence(let elem) = base { return .arraySlice(elem) }
+      if case .arraySlice(let elem) = base { return .arraySlice(elem) }
+    }
+  }
   if let array = syntax.as(ArrayTypeSyntax.self) {
     return .sequence(try mapType(array.element, generics: generics, nominals: nominals))
   }
@@ -87,12 +97,13 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
     guard arguments == nil else { throw TranslationError("Generic parameters cannot have type arguments") }
     return .parameter(name)
   }
-  if ["Array", "Optional", "Set"].contains(name), let arguments, arguments.arguments.count == 1 {
+  if ["Array", "ArraySlice", "Optional", "Set"].contains(name), let arguments, arguments.arguments.count == 1 {
     guard let element = arguments.arguments.first?.argument.as(TypeSyntax.self) else {
       throw TranslationError("\(name) requires a type argument")
     }
     let value = try mapType(element, generics: generics, nominals: nominals)
     if name == "Array" { return .sequence(value) }
+    if name == "ArraySlice" { return .arraySlice(value) }
     if name == "Set" { return .set(value) }
     return .optional(value)
   }
@@ -271,7 +282,7 @@ func supportsEquality(_ type: VerificationType, nominals: NominalModels? = nil,
   switch type {
   case .int, .natural, .bool, .uint8, .text: true
   case .void, .character: false
-  case .sequence(let element), .optional(let element), .set(let element):
+  case .sequence(let element), .arraySlice(let element), .optional(let element), .set(let element):
     supportsEquality(element, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
   case .dictionary(let key, let value):
     supportsEquality(key, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
@@ -294,7 +305,7 @@ func supportsHashability(_ type: VerificationType, nominals: NominalModels? = ni
   case .int, .natural, .bool, .uint8, .text: true
   case .void, .character: false
   case .parameter(let name): equatableGenerics.contains(name)
-  case .sequence(let element), .optional(let element), .set(let element):
+  case .sequence(let element), .arraySlice(let element), .optional(let element), .set(let element):
     supportsHashability(element, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
   case .dictionary(let key, let value):
     supportsHashability(key, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)

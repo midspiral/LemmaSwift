@@ -313,6 +313,12 @@ struct ExpressionTranslator {
             return .builtin("array.last", [value], type)
           }
         }
+        if case .arraySlice = value.type {
+          let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+          guard binding.moduleName == "Swift" else { throw TranslationError("\(propName) is not a Swift.ArraySlice property") }
+          if propName == "count" { return .count(value) }
+          if propName == "isEmpty" { return .builtin("collection.isEmpty", [value], .bool) }
+        }
         if case .set = value.type {
           let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
           if propName == "length", inSpecification, specLengthUSRs.contains(binding.usr) {
@@ -359,6 +365,24 @@ struct ExpressionTranslator {
         }
         let key = try expression(argument.expression, expected: keyType)
         return .builtin("dictionary.lookup", [base, key], .optional(valType))
+      }
+      if case .sequence(let element) = base.type, case .arraySlice(let sliceElem) = type, sliceElem == element {
+        if let rangeExpr = argument.expression.as(InfixOperatorExprSyntax.self),
+          let rangeOp = rangeExpr.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
+          rangeOp == "..<" || rangeOp == "..." {
+          let lo = try expression(rangeExpr.leftOperand, expected: .int)
+          let hiRaw = try expression(rangeExpr.rightOperand, expected: .int)
+          let hi: VerificationExpression = rangeOp == "..." ? .binary("+", hiRaw, .integer("1"), .int) : hiRaw
+          return .slice(base, lo, hi, type)
+        }
+        if let postfix = argument.expression.as(PostfixOperatorExprSyntax.self), postfix.operator.text == "..." {
+          let lo = try expression(postfix.expression, expected: .int)
+          return .slice(base, lo, nil, type)
+        }
+        if let prefix = argument.expression.as(PrefixOperatorExprSyntax.self), prefix.operator.text == "..<" {
+          let hi = try expression(prefix.expression, expected: .int)
+          return .slice(base, nil, hi, type)
+        }
       }
       let index = try expression(argument.expression, expected: .int)
       guard case .sequence(let element) = base.type, index.type == .int else {
@@ -621,11 +645,31 @@ struct ExpressionTranslator {
 
   private func sequenceContains(_ call: FunctionCallExprSyntax,
     type: VerificationType) throws -> VerificationExpression? {
-    guard type == .bool,
-      let member = call.calledExpression.as(MemberAccessExprSyntax.self),
-      member.declName.baseName.identifier?.name == "contains", let base = member.base,
-      call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil,
+    guard let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      let opName = member.declName.baseName.identifier?.name,
+      let base = member.base,
+      call.arguments.count == 1, let argument = call.arguments.first,
       call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+    if opName == "firstIndex", type == .optional(.int), argument.label?.text == "of" {
+      let sequence = try memberReceiver(base)
+      guard case .sequence(let element) = sequence.type else { return nil }
+      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else {
+        throw TranslationError("firstIndex(of:) is not the Swift standard-library Array operation")
+      }
+      guard supportsEquality(element, nominals: nominals, equatableGenerics: equatableGenerics) else {
+        throw TranslationError("Array.firstIndex(of:) requires an element type with supported equality")
+      }
+      let target = try expression(argument.expression, expected: element)
+      let paramID = "#firstIndex-elem:\(call.positionAfterSkippingLeadingTrivia.utf8Offset)"
+      let eqBody: VerificationExpression = element == .text
+        ? .builtin("text.equal", [.variable(paramID, element), target], .bool)
+        : .binary("==", .variable(paramID, element), target, .bool)
+      if element == .text { try TextProfile(validating: textProfile).require("text.equal") }
+      return .collectionClosure(.firstIndexWhere, sequence: sequence,
+        parameter: VerificationParameter(id: paramID, type: element), body: eqBody, type: .optional(.int))
+    }
+    guard type == .bool, opName == "contains", argument.label == nil else { return nil }
     let sequence = try memberReceiver(base)
     guard case .sequence(let element) = sequence.type else { return nil }
     let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
@@ -646,11 +690,20 @@ struct ExpressionTranslator {
   private func arraySliceExpression(_ call: FunctionCallExprSyntax,
     type: VerificationType) throws -> VerificationExpression? {
     guard case .sequence(let element) = type,
-      call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
-      call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil else { return nil }
+      call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
     let calleeName = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text
       ?? call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text
     guard calleeName == "Array" else { return nil }
+    if call.arguments.count == 2 {
+      let args = Array(call.arguments)
+      if args[0].label?.text == "repeating", args[1].label?.text == "count" {
+        let repeated = try expression(args[0].expression, expected: element)
+        let count = try expression(args[1].expression, expected: .int)
+        return .builtin("array.repeating", [repeated, count], type)
+      }
+      return nil
+    }
+    guard call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil else { return nil }
     let inner = arg.expression
     if let sliceCall = inner.as(FunctionCallExprSyntax.self),
       let member = sliceCall.calledExpression.as(MemberAccessExprSyntax.self),
@@ -682,6 +735,11 @@ struct ExpressionTranslator {
       let hiRaw = try expression(rangeExpr.rightOperand, expected: .int)
       let hi: VerificationExpression = rangeOp == "..." ? .binary("+", hiRaw, .integer("1"), .int) : hiRaw
       return .slice(seq, lo, hi, type)
+    }
+    let innerType = try compilerType(inner)
+    if innerType == .arraySlice(element) || innerType == .sequence(element) {
+      let sliceVal = try expression(inner)
+      return .builtin("array.fromSlice", [sliceVal], type)
     }
     return nil
   }
@@ -1390,11 +1448,23 @@ struct ExpressionTranslator {
   private func ordinaryBinaryExpression(_ syntax: InfixOperatorExprSyntax, op: TokenSyntax,
     type: VerificationType) throws -> VerificationExpression {
     let spelling = op.text
-    if spelling == "+", case .sequence = type {
-      let lhs = try expression(syntax.leftOperand, expected: type)
-      let rhs = try expression(syntax.rightOperand, expected: type)
-      try requireSwiftOperator(op)
-      return .builtin("array.concat", [lhs, rhs], type)
+    if spelling == "+" {
+      let elemType: VerificationType?
+      switch type {
+      case .sequence(let e), .arraySlice(let e): elemType = e
+      default: elemType = nil
+      }
+      if let elemType {
+        let lhs = try expression(syntax.leftOperand)
+        let rhs = try expression(syntax.rightOperand)
+        let lhsOK = lhs.type == .sequence(elemType) || lhs.type == .arraySlice(elemType)
+        let rhsOK = rhs.type == .sequence(elemType) || rhs.type == .arraySlice(elemType)
+        guard lhsOK && rhsOK else {
+          throw TranslationError("Array/ArraySlice concatenation requires matching element types")
+        }
+        try requireSwiftOperator(op)
+        return .builtin("array.concat", [lhs, rhs], type)
+      }
     }
     if spelling == "+", type == .text {
       let lhs = try expression(syntax.leftOperand, expected: .text)

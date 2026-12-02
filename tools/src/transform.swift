@@ -171,6 +171,9 @@ struct DafnyLowering {
         let loweredKey = try expression(key)
         write("\(context.variable(id)) := \(context.variable(id)) - {\(loweredKey)};")
       case .asserted(let value): write("assert \(try context.expression(value));")
+      case .runtimeAssert(let value):
+        let lowered = try expression(value)
+        write("assert \(lowered);")
       case .assumed(let value): write("assume {:axiom} \(try context.expression(value));")
       case .ghostBind(let id, let type, let value):
         localTypes[id] = type
@@ -330,6 +333,10 @@ struct DafnyLowering {
       for value in values { arguments.append(try expression(value)) }
       if operation == "array.concat", context.checked, arguments.count == 2 {
         write("assert |\(arguments[0])| + |\(arguments[1])| <= \(swiftIntMaximum);")
+      }
+      if operation == "array.repeating", arguments.count == 2 {
+        write("assert \(arguments[1]) >= 0;")
+        if context.checked { write("assert \(arguments[1]) <= \(swiftIntMaximum);") }
       }
       if operation == "array.insertAt", arguments.count == 3 {
         write("assert 0 <= \(arguments[2]) <= |\(arguments[0])|;")

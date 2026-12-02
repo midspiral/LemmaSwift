@@ -1,17 +1,25 @@
 import SwiftSyntax
 
 indirect enum VerificationType: Equatable {
-  case int, natural, bool, void, sequence(VerificationType), parameter(String)
+  case int, natural, bool, void, sequence(VerificationType), arraySlice(VerificationType), parameter(String)
   case uint8, text, character, optional(VerificationType), set(VerificationType)
   case dictionary(key: VerificationType, value: VerificationType), nominal(String, [VerificationType] = [])
   case result(success: VerificationType, failure: VerificationType)
   case tuple([VerificationType])
+
+  var isSequenceOrSlice: Bool {
+    switch self {
+    case .sequence, .arraySlice: true
+    default: false
+    }
+  }
 
   func substituting(_ map: [String: VerificationType]) -> VerificationType {
     guard !map.isEmpty else { return self }
     switch self {
     case .parameter(let name): return map[name] ?? self
     case .sequence(let e): return .sequence(e.substituting(map))
+    case .arraySlice(let e): return .arraySlice(e.substituting(map))
     case .optional(let e): return .optional(e.substituting(map))
     case .set(let e): return .set(e.substituting(map))
     case .dictionary(let k, let v): return .dictionary(key: k.substituting(map), value: v.substituting(map))
@@ -189,6 +197,7 @@ indirect enum VerificationStatement {
   case loop(VerificationExpression, invariants: [VerificationExpression],
     decreases: [VerificationExpression], body: [VerificationStatement])
   case asserted(VerificationExpression)
+  case runtimeAssert(VerificationExpression)
   case assumed(VerificationExpression)
   case ghostBind(String, VerificationType, VerificationExpression)
   case ghostAssign(String, VerificationExpression)

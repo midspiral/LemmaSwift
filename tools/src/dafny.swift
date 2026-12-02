@@ -57,7 +57,7 @@ struct DafnyContext {
     case .nominal(let id, let args):
       args.isEmpty ? datatype(id) : "\(datatype(id))<\(args.map { self.type($0) }.joined(separator: ", "))>"
     case .parameter(let name): names.name(.typeParameter(name))
-    case .sequence(let element): "\(checked ? "SwiftArray" : "seq")<\(self.type(element))>"
+    case .sequence(let element), .arraySlice(let element): "\(checked ? "SwiftArray" : "seq")<\(self.type(element))>"
     case .tuple(let elements): "(\(elements.map { self.type($0) }.joined(separator: ", ")))"
     }
   }
@@ -69,7 +69,7 @@ struct DafnyContext {
     case .uint8: return "(0 <= \(value) <= 255)"
     case .bool, .void, .parameter, .text, .character, .optional, .result, .nominal, .tuple: return nil
     case .set, .dictionary: return "(|\(value)| <= \(swiftIntMaximum))"
-    case .sequence(let element):
+    case .sequence(let element), .arraySlice(let element):
       let length = "(|\(value)| <= \(swiftIntMaximum))"
       var scope = self
       let index = scope.fresh("i")
@@ -491,6 +491,8 @@ extension DafnyContext {
     case "collection.count" where a.count == 1:
       return execution && checked ? "AsInt64(|\(a[0])|)" : "|\(a[0])|"
     case "array.concat" where a.count == 2: return "(\(a[0]) + \(a[1]))"
+    case "array.repeating" where a.count == 2: return "seq(\(a[1]), _ => \(a[0]))"
+    case "array.fromSlice" where a.count == 1: return a[0]
     case "array.insertAt" where a.count == 3:
       return "(\(a[0])[..\(a[2])] + [\(a[1])] + \(a[0])[\(a[2])..])"
     case "array.removeAt" where a.count == 2:
@@ -846,7 +848,7 @@ func derivedLogicalBody(_ body: [VerificationStatement], context: DafnyContext,
       guard let present = try derivedLogicalBody(match.present + rest, context: inner, wrappingOk: wrappingOk, voidDefaultOk: voidDefaultOk) else { return nil }
       return "(var \(value) := \(inputStr); if \(value).Some? then \(present) else \(absent))"
     }
-  case .asserted, .assumed, .ghostBind, .ghostAssign: break
+  case .asserted, .runtimeAssert, .assumed, .ghostBind, .ghostAssign: break
   case .loop, .forRange, .forSequence, .broken, .continued: return nil
   }
   return try derivedLogicalBody(rest, context: scope, wrappingOk: wrappingOk, voidDefaultOk: voidDefaultOk)

@@ -173,7 +173,7 @@ extension ExpressionTranslator {
             output.append(try assignmentStatement(assignment))
           } else if let compound = syntax.as(InfixOperatorExprSyntax.self),
             let op = compound.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
-            ["+=", "-=", "*="].contains(op) {
+            ["+=", "-=", "*=", "/=", "%="].contains(op) {
             output.append(try compoundAssignmentStatement(compound, op: String(op.dropLast())))
           } else if implicitReturn && items.count == 1 {
             let value = try expression(syntax, expected: resultType)
@@ -185,7 +185,9 @@ extension ExpressionTranslator {
             }
             output.append(.discard(lowered))
           } else if let call = syntax.as(FunctionCallExprSyntax.self) {
-            if let mutatingStmt = try mutatingMethodStatement(call, bindResult: nil) {
+            if let assertStmt = try runtimeAssertStatement(call) {
+              output.append(assertStmt)
+            } else if let mutatingStmt = try mutatingMethodStatement(call, bindResult: nil) {
               output.append(mutatingStmt)
             } else if let (prelude, _) = try collectionMutationCall(call) {
               output += prelude
@@ -797,6 +799,31 @@ extension ExpressionTranslator {
     let combined = VerificationExpression.binary(op, current, delta, targetType)
     if steps.isEmpty { return .assign(rootID, combined) }
     return .pathUpdate(rootID, steps, combined)
+  }
+
+  private func runtimeAssertStatement(_ call: FunctionCallExprSyntax) throws -> VerificationStatement? {
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+    let token: TokenSyntax
+    if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self) {
+      token = ref.baseName
+    } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      let base = member.base?.as(DeclReferenceExprSyntax.self), base.baseName.text == "Swift" {
+      token = member.declName.baseName
+    } else { return nil }
+    let name = token.text
+    guard ["assert", "precondition", "fatalError", "preconditionFailure", "assertionFailure"].contains(name) else {
+      return nil
+    }
+    let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift" else { return nil }
+    if name == "assert" || name == "precondition" {
+      guard let first = call.arguments.first, first.label == nil else {
+        throw TranslationError("Swift.\(name) requires a Boolean condition argument")
+      }
+      let cond = try expression(first.expression, expected: .bool)
+      return .runtimeAssert(cond)
+    }
+    return .runtimeAssert(.boolean(false))
   }
 
   private func mutatingMethodStatement(_ call: FunctionCallExprSyntax,
