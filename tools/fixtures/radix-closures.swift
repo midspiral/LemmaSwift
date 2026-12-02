@@ -193,3 +193,38 @@ struct AliasMapBox {
     items[key] = value
   }
 }
+
+struct TagValue: Equatable {
+  let code: Int
+
+  //@ verify
+  //@ pure
+  //@ ensures \result == TagValue(code: 0)
+  static var empty: TagValue { TagValue(code: 0) }
+}
+
+//@ verify
+//@ pure
+//@ ensures \result == (t.code == 0)
+func isTagEmpty(_ t: TagValue) -> Bool {
+  return t == .empty
+}
+
+//@ verify
+//@ pure
+//@ requires a.count + b.count <= Int.max
+//@ ensures a < b ==> \result == a + b
+//@ ensures !(a < b) ==> \result == b + a
+func asciiOrderedConcat(_ a: String, _ b: String) -> String {
+  if a < b {
+    return a + b
+  }
+  return b + a
+}
+
+//@ verify
+//@ pure
+//@ ensures \result == (a <= b && b >= a)
+func asciiLeqMirror(_ a: String, _ b: String) -> Bool {
+  return a <= b && b >= a
+}

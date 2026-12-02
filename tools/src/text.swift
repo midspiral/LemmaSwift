@@ -45,7 +45,8 @@ enum TextProfile: String, CaseIterable {
     switch self {
     case .asciiNoCR:
       supported = [
-        "text.count", "text.isEmpty", "text.concat", "text.equal",
+        "text.count", "text.isEmpty", "text.concat", "text.equal", "text.compare",
+        "text.less", "text.greater", "text.lessOrEqual", "text.greaterOrEqual",
         "text.sequenceContains", "text.hasPrefix", "text.hasSuffix",
         "text.chars", "text.appendChar", "text.dropFirst", "text.prefix",
         "text.fromChar", "text.parseInt", "text.parseIntRadix",
@@ -102,7 +103,8 @@ func dafnyTextOperation(_ operation: String, _ arguments: [String], profile: Str
   try model.require(operation)
   let ternary: Set<String> = ["text.indexOffset", "text.sliceRange"]
   let binary: Set<String> = [
-    "text.concat", "text.equal", "text.sequenceContains", "text.hasPrefix", "text.hasSuffix",
+    "text.concat", "text.equal", "text.less", "text.greater", "text.lessOrEqual", "text.greaterOrEqual",
+    "text.sequenceContains", "text.hasPrefix", "text.hasSuffix",
     "text.appendChar", "text.dropFirst", "text.prefix",
     "text.slicePrefix", "text.sliceSuffix", "text.charAtIndex",
   ]
@@ -131,6 +133,10 @@ func dafnyTextOperation(_ operation: String, _ arguments: [String], profile: Str
   case "text.sliceRange": return "(\(arguments[0]))[(\(arguments[1])).offset..(\(arguments[2])).offset]"
   case "text.charAtIndex": return "((\(arguments[0]))[(\(arguments[1])).offset] as SwiftCharacter)"
   case "text.equal": return "(\(value) == \(other))"
+  case "text.less": return "AsciiLexLess(\(value), \(other))"
+  case "text.greater": return "AsciiLexLess(\(other), \(value))"
+  case "text.lessOrEqual": return "(!AsciiLexLess(\(other), \(value)))"
+  case "text.greaterOrEqual": return "(!AsciiLexLess(\(value), \(other)))"
   case "text.sequenceContains": return "TextSequenceContains(\(value), \(other))"
   case "text.hasPrefix": return "(|\(other)| <= |\(value)| && \(value)[..|\(other)|] == \(other))"
   case "text.hasSuffix": return "(|\(other)| <= |\(value)| && \(value)[|\(value)| - |\(other)|..] == \(other))"

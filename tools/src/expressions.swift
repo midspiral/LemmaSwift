@@ -361,6 +361,19 @@ struct ExpressionTranslator {
       if type.isIntegerLike, let boundExpr = try integerStaticBound(member, type: type) {
         return boundExpr
       }
+      if member.base == nil {
+        if let binding = try? session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset) {
+          if let sig = signaturesByID[binding.usr], sig.isComputedProperty, sig.isStatic {
+            guard !inSpecification || pureFunctions.contains(sig.id) else {
+              throw TranslationError("Only verified pure properties are callable in specifications")
+            }
+            return .call(sig.id, [], type)
+          }
+          if let constant = try staticLetConstant(binding: binding, expected: type) {
+            return constant
+          }
+        }
+      }
       if let base = member.base {
         if isStaticTypeQualifier(base) {
           let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
@@ -2390,6 +2403,18 @@ struct ExpressionTranslator {
       if lhs.type.isIntegerLike && rhs.type.isIntegerLike {
         try requireSwiftOperator(op)
         return .binary(spelling, lhs, rhs, type)
+      }
+      if lhs.type == .text && rhs.type == .text {
+        try requireSwiftOperator(op)
+        try TextProfile(validating: textProfile).require("text.compare")
+        let builtinOp: String
+        switch spelling {
+        case "<": builtinOp = "text.less"
+        case "<=": builtinOp = "text.lessOrEqual"
+        case ">": builtinOp = "text.greater"
+        default: builtinOp = "text.greaterOrEqual"
+        }
+        return .builtin(builtinOp, [lhs, rhs], .bool)
       }
       if ["<=", ">", ">="].contains(spelling), lhs.type == rhs.type,
         case .nominal(let typeID, _) = lhs.type,

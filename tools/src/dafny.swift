@@ -288,7 +288,7 @@ private let dafnyKeywords: Set<String> = [
   "PrefixClusters", "DropFirstClusters", "DropLastClusters", "FirstCluster", "LastCluster",
   "ContainsIn", "ContainsInIff", "ContainsCluster", "TextSequenceContains",
   "DropFirst", "PrefixSeq", "SuffixSeq", "ReverseSeq", "SeqToSet", "ParseAsciiDigits", "ParseAsciiSigned",
-  "AsciiDigitValue", "ParseAsciiRadixDigits", "ParseAsciiRadixSigned", "AsciiUpperChar", "AsciiUppercased",
+  "AsciiDigitValue", "ParseAsciiRadixDigits", "ParseAsciiRadixSigned", "AsciiUpperChar", "AsciiUppercased", "AsciiLexLess", "AsciiLexLessStrictTotalOrder",
   "SwiftTextIndex", "SeqMap", "SeqCompactMap", "MapFromSeq", "SeqFilter", "SeqFirst", "SeqFirstIndex", "Perm", "OpaqueText",
 ]
 
@@ -1161,6 +1161,7 @@ private struct DafnySupportNeeds {
   var characters = false
   var textIndex = false
   var asciiUppercased = false
+  var asciiLexLess = false
   var reverseSeq = false
   var seqToSet = false
   var parseAsciiInt = false
@@ -1294,6 +1295,7 @@ private struct DafnySupportNeeds {
     case .builtin(let op, let args, _):
       if op == "text.chars" || op == "text.appendChar" || op == "text.fromChar" || op == "text.first" || op == "text.charAtIndex" || op == "char.literal" { characters = true }
       if op == "text.uppercased" { asciiUppercased = true }
+      if op == "text.less" || op == "text.greater" || op == "text.lessOrEqual" || op == "text.greaterOrEqual" { asciiLexLess = true }
       if op == "text.startIndex" || op == "text.endIndex" || op == "text.indexOffset"
         || op == "text.slicePrefix" || op == "text.sliceSuffix" || op == "text.sliceRange" || op == "text.charAtIndex" { textIndex = true }
       if op == "seq.reversed" { reverseSeq = true }
@@ -1618,6 +1620,30 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
         ensures forall i :: 0 <= i < |s| ==> AsciiUppercased(s)[i] == AsciiUpperChar(s[i])
       {
         seq(|s|, i requires 0 <= i < |s| => AsciiUpperChar(s[i]))
+      }
+      """ + "\n"
+  }
+  if options.textProfile == "asciiNoCR" && needs.asciiLexLess {
+    result += """
+      function AsciiLexLess(a: SwiftText, b: SwiftText): bool
+        decreases |a| + |b|
+      {
+        if |b| == 0 then false
+        else if |a| == 0 then true
+        else if a[0] != b[0] then (a[0] as int) < (b[0] as int)
+        else AsciiLexLess(a[1..], b[1..])
+      }
+      lemma AsciiLexLessStrictTotalOrder(a: SwiftText, b: SwiftText)
+        ensures !AsciiLexLess(a, a)
+        ensures !(AsciiLexLess(a, b) && AsciiLexLess(b, a))
+        ensures a != b ==> (AsciiLexLess(a, b) || AsciiLexLess(b, a))
+        decreases |a| + |b|
+      {
+        if |a| > 0 && |b| > 0 && a[0] == b[0] {
+          AsciiLexLessStrictTotalOrder(a[1..], b[1..]);
+        } else if |a| > 0 {
+          AsciiLexLessStrictTotalOrder(a[1..], "");
+        }
       }
       """ + "\n"
   }
