@@ -1,0 +1,131 @@
+# Design: `stubModules` and Compilation-Boundary Isolation (`D1`)
+
+## 1. Motivation
+
+In brownfield, comments-only verification of real iOS/macOS applications, executable Swift files cannot be refactored or split to satisfy the verifier. A recurring pattern we hit immediately in `Signal-iOS` is **import pollution from unverified sibling code**: a pure, self-contained Swift function lives in a file that imports heavy third-party or app-internal modules at the top purely for *unrelated* declarations elsewhere in the same file.
+
+Concrete examples from `Signal-iOS`:
+
+- **`Data.removeFirstVarint() throws(VarintDecodingError) -> UInt64`** (`SignalServiceKit/Util/Data+SSK.swift:63-90`): uses only `Foundation.Data`, `UInt8`, `UInt64`, and its local error enum — yet line 7 has `import LibSignalClient` for sibling hex/crypto helpers.
+- **`BackupNonce.MetadataHeader`** (`SignalServiceKit/Backups/Archiving/BackupNonceMetadataStore.swift:10-114`): pure framing parser/serializer (`from(prefixBytes:) throws(ParsingError)` ↔ `serializedBackupFilePrefix()`) — yet line 7 has `public import LibSignalClient` for `BackupNonceMetadataStore` at line 116.
+- **`GroupCallRecordStatusTransitionManager`** (`SignalServiceKit/Calls/CallRecord/GroupCallRecordManager.swift:302-411`): pure enum state machine — yet line 6 has `public import LibSignalClient` for database/networking code at lines 1–298.
+- **`BackupArchive.IncludedContentFilter`** (`SignalServiceKit/Backups/Archiving/BackupArchive+IncludedContentFilter.swift:10-105`): pure `UInt64` retention logic — yet line 6 has `import LibSignalClient`.
+
+LemmaSwift already handles **same-module** sibling noise cleanly via `compilationSources` (files compiled by `swiftc` for typechecking only, never verified). However, `compilationSources` cannot satisfy an external `import SomeModule`: `swiftc -typecheck` aborts on line 6 with `no such module 'LibSignalClient'` before SourceKit can even inspect the verified declaration.
+
+Passing real Xcode/SwiftPM `-I` and `-F` flags in `compilerArguments` is already supported by [sourcekit.swift](../tools/src/sourcekit.swift) and remains the gold standard in a full CI build environment. In practice, however, requiring every contributor, reviewer, or offline verification checkout to fetch and compile Rust XCFrameworks, CocoaPods/SPM graphs, or multi-million-line Xcode targets just to verify a 25-line varint decoder is a major adoption barrier.
+
+This document proposes **`stubModules`**: a small, general, **fail-closed** workspace mechanism for unreached external imports, paired with a symmetric isolation guardrail for `compilationSources`.
+
+---
+
+## 2. Alternatives Considered
+
+| Approach | Comments-only? | Offline / fast? | Soundness & compiler fidelity | Verdict |
+| --- | :---: | :---: | --- | --- |
+| **1. Real `-I` / `-F` build flags** (`compilerArguments`) | Yes | No (needs full app build) | Exact upstream `.swiftmodule`s | **Gold standard in full CI** (already supported) |
+| **2. `stubModules` + fail-closed isolation guardrail** | Yes | Yes (~150 ms/stub) | Real `swiftc` + `sourcekitd` on unmodified `.swift`; mechanically proves verified code never touches stubbed modules | **Proposed for brownfield/offline workflows** |
+| **3. AST declaration & `import` slicing** (strip file into temp copy) | Yes | Yes | Risky: deleting siblings perturbs overload resolution, breaks byte-offset snapshot validation in `CompilerSession`, and forces fragile pre-typecheck syntactic dependency graphs | **Rejected** |
+
+---
+
+## 3. Proposed Design
+
+### 3.1 Workspace Configuration (`lemmaswift.toml`)
+
+Add an optional `stubModules` array to `[[modules]]` in [config.swift](../tools/src/config.swift):
+
+```toml
+[[modules]]
+name = "SignalVarint"
+sourceRoot = "."
+proofRoot = "Proofs/SignalVarint"
+integerModel = "swiftChecked"
+sources = [
+  "SignalServiceKit/Util/StreamTransform/Output/ChunkedOutputStreamTransform.swift",
+  "SignalServiceKit/Util/Data+SSK.swift",
+]
+compilationSources = ["LemmaSwiftSupport/DataSSKSiblings.swift"]
+stubModules = ["LibSignalClient:LemmaSwiftSupport/Modules/LibSignalClient.swift"]
+compilerArguments = ["-sdk", "...", "-target", "arm64-apple-ios15.0-simulator"]
+```
+
+Validation rules:
+- Each entry has the form `"<ModuleName>:<relative/path/to/Stub.swift>"`.
+- `<ModuleName>` must be a valid Swift module identifier, unique within the module's `stubModules`, and distinct from `Swift`, `Foundation`, and the configured module's own `name`.
+- The stub path must satisfy `safeRelativePath` (relative to the module's `sourceRoot`, no `..`, must not overlap `proofRoot` or `sources`).
+
+### 3.2 Compilation Pipeline
+
+Before invoking `swiftc -typecheck` and `sourcekitd` for a configured module ([workspace.swift](../tools/src/workspace.swift), [sourcekit.swift](../tools/src/sourcekit.swift)):
+
+1. Create a deterministic, ephemeral build directory (`tmpDir`) for the run (cleaned up on exit).
+2. Compile each declared stub in listed order using the same `swiftc` executable and relevant context flags (`-sdk`, `-target`, `-target-variant`, `-swift-version`, `-module-cache-path`, `-I <tmpDir>`):
+   ```text
+   swiftc -emit-module -module-name <ModuleName> -parse-as-library \
+     <inherited sdk/target flags> -I <tmpDir> \
+     <stub.swift> -emit-module-path <tmpDir>/<ModuleName>.swiftmodule
+   ```
+   (Passing `-I <tmpDir>` allows later stubs in the list to import earlier stubs cleanly if needed.)
+3. Prepend `-I <tmpDir>` to the module's `SwiftCompilationContext`, then run the normal unmodified `swiftc -typecheck` + `sourcekitd` pipeline on the original Swift sources.
+
+### 3.3 Fail-Closed Isolation Guardrails (The Soundness Mechanism)
+
+A naive `.swiftmodule` stub would be dangerous if a verified declaration accidentally called into it or relied on a stubbed type. Because SourceKit already reports `symbol.moduleName` and `symbol.typeUSR` on every resolved symbol ([sourcekit.swift](../tools/src/sourcekit.swift)), LemmaSwift can enforce **mechanical isolation**:
+
+1. **Rule 1 — Zero verified references to `stubModules`**
+   - For every `//@ verify` declaration (parameter/return types, generic constraints, body expressions/statements, and `//@` contract expressions), inspect every resolved `CompilerSymbol` (including `secondarySymbols` and modeled nominal/type references).
+   - If **any** symbol has `moduleName ∈ stubModules`, or any `typeUSR` / canonical type originates from a stubbed module, **fail closed** with a source-located `TranslationError` naming the symbol and stub module.
+   - Result: a stub module can *only* satisfy unverified sibling declarations in the file — never any code or type inside a verified declaration.
+
+2. **Rule 2 — Symmetric guardrail for `compilationSources`**
+   - Today `compilationSources` lets unverified sibling stubs satisfy same-module references, and also holds `//@ extern` declarations (e.g., `owsPrecondition`, `Logger.warn`).
+   - Enforce explicitly: if a `//@ verify` declaration references any function, method, property, or initializer declared in `compilationSources`, it is **rejected unless that declaration is explicitly `//@ extern`** (so `dafny audit` always reports 100% of the trust boundary).
+
+3. **Rule 3 — No retroactive extensions on stdlib / modeled types in stub modules**
+   - Before compiling a stub file with `swiftc -emit-module`, reject any top-level `extension` inside the stub that extends a standard/modeled type (`Swift.*`, `Int*`, `UInt*`, `Bool`, `String`, `Character`, `Array`, `Set`, `Dictionary`, `Optional`, `Result`, `Data`, `Range`, `ClosedRange`).
+   - This prevents a stub module from introducing overloaded members that could alter name lookup inside verified code.
+
+### 3.4 Manifest, Freshness, and Upgrade Path to Full CI
+
+- **Proof manifest & freshness**: `proof-manifest.json` records each stub module's name, relative path, and SHA-256 content hash. Editing a stub invalidates `lemmaswift freshness`, and `lemmaswift check` prints a clear one-line notice listing active `stubModules` (analogous to `dafny audit` visibility).
+- **Zero-diff upgrade to real builds**: When running in a full Xcode/SPM CI environment where `LibSignalClient.xcframework` or `SignalServiceKit.swiftmodule` is built, drop `stubModules` from `lemmaswift.toml` and pass the real `-F` / `-I` flags in `compilerArguments`. Neither the verified Swift annotations nor the generated/authored Dafny proofs change by a single line.
+
+---
+
+## 4. Soundness Scope & Honest Residual Assumptions
+
+- **What is mechanically guaranteed**:
+  - The unmodified original `.swift` file is parsed and typechecked by the real `swiftc` and `sourcekitd` toolchain.
+  - Zero verified declarations reference any symbol, operator, or type from any stubbed module.
+  - Every trusted boundary referenced by verified code must be an explicit `//@ extern` visible to `dafny audit`.
+- **Residual assumption (retroactive stdlib shadowing)**:
+  - Offline verification with `stubModules` assumes that the *real* upstream module (`LibSignalClient`, etc.) does not declare a retroactive extension that shadows a stdlib/Foundation method called by a verified declaration (for example, shadowing `Foundation.Data.removeFirst()`).
+  - Running `lemmaswift check` against the real built modules via `-F` / `-I` in CI closes even this assumption.
+- **Explicit non-goal (opaque external types)**:
+  - `stubModules` is strictly for *unreached* imports. If a verified function intentionally accepts and compares an external `Equatable`/`Hashable` identity type (e.g., `LibSignalClient.Aci` or `Foundation.UUID`), that should be modeled via a separate, explicit, `dafny audit`-visible opaque-type annotation (`LS-B16`), never silently via `stubModules`.
+
+---
+
+## 5. Implementation & Test Plan
+
+- **Files to update**:
+  - [tools/src/config.swift](../tools/src/config.swift): parse and validate `stubModules` on `ModuleConfiguration`.
+  - [tools/src/sourcekit.swift](../tools/src/sourcekit.swift): helper to compile `stubModules` into a temp `-I` directory using inherited context flags; helper to check `typeUSR` / `moduleName` ownership.
+  - [tools/src/workspace.swift](../tools/src/workspace.swift): build module stubs during `gen`/`check`/`freshness`, include stub hashes in `proof-manifest.json`, and log active `stubModules`.
+  - [tools/src/extract.swift](../tools/src/extract.swift) & [tools/src/resolve.swift](../tools/src/resolve.swift): enforce Rules 1–3 during extraction/resolution.
+- **Test matrix** (in `tools/test-compiler-context.sh` / `tools/test-workspace.sh`):
+  1. *Positive*: File with `import FakeExternal` used only by an unverified sibling verifies cleanly when `FakeExternal` is in `stubModules`; `lemmaswift freshness` passes.
+  2. *Negative (Rule 1 — call)*: Verified function calling a function from `FakeExternal` is rejected fail-closed.
+  3. *Negative (Rule 1 — type)*: Verified function taking/returning a type from `FakeExternal` is rejected fail-closed.
+  4. *Negative (Rule 2 — `compilationSources`)*: Verified function calling a non-`//@ extern` helper from `compilationSources` is rejected fail-closed.
+  5. *Negative (Rule 3 — retroactive extension)*: Stub file containing `extension Array` or `extension Data` is rejected fail-closed.
+  6. *Freshness*: Modifying a stub file causes `lemmaswift freshness` to report stale artifacts.
+
+---
+
+## 6. Open Questions for Review
+
+1. **Config spelling**: Do we prefer inline `"ModuleName:path/to/Stub.swift"` strings (keeping our minimal single-line TOML parser untouched), or deriving `<ModuleName>` from the filename stem (`StubDir/LibSignalClient.swift` → `LibSignalClient`)?
+2. **Rule 3 strictness**: Should stub modules forbid *all* `extension` declarations on non-stub types, or allow them only when the extended type is unmodeled (e.g. `extension NSObject` or `extension UIView` needed by unverified UIKit sibling code)? Allowing extensions on *unmodeled* external types while forbidding extensions on *modeled* stdlib/Foundation types (`Swift.*`, `Data`, `Range`, etc.) is likely the right practical balance.
+3. **Audit reporting**: Should `stubModules` appear only in `lemmaswift check` output + `proof-manifest.json`, or should LemmaSwift also emit a comment header in generated `.dfy` files listing the stubbed modules used during compilation?
