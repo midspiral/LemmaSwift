@@ -15,7 +15,7 @@ See the [tools guide](../tools/README.md) for commands and the
 - `//@ verify` selects a declaration for translation. Supported targets are:
   - free functions;
   - `struct` and `enum` instance methods, `static` methods, `mutating` methods, and `init` / `init?` initializers (including stored-property default values and `self.init` delegation);
-  - `extension Foundation.Data` instance/mutating methods and computed properties;
+  - `extension Foundation.Data` instance/mutating methods, initializers (`init` / `init?` delegating via `self.init(...)`), and computed properties;
   - stateless `static func` declarations on `class` owners (no instance/heap access);
   - verified computed properties (`//@ verify` on a getter `var name: T { ... }`);
   - `Void`-returning functions and `mutating` methods.
@@ -46,8 +46,8 @@ See the [tools guide](../tools/README.md) for commands and the
 Function effects (`async`, untyped `throws`, `rethrows`),
 `where` clauses beyond `Equatable`/`Hashable`, parameter packs, `inout`
 parameters, variadic parameters, and
-instance methods on classes, actors, protocols, or nested functions are rejected.
-(Default parameter values on verified function declarations are verified universally over all argument values; verified call sites must pass all arguments explicitly.)
+instance methods on classes, actors, protocols, or capturing/recursive nested functions are rejected.
+(Non-capturing, non-recursive nested local `func` helpers inside verified bodies are supported by inline lowering. Default parameter values on verified function declarations are verified universally over all argument values; verified call sites must pass all arguments explicitly.)
 
 ## Types
 
@@ -140,11 +140,11 @@ switch `break` are rejected.
 | `&&`, `||`, `!`, `condition ? a : b`, `if` / `if let` / `switch` expressions | Short-circuit evaluation is preserved. |
 | `==` / `!=` | `Int`, `Bool`, `String`, `Equatable`-constrained generics, synthesized-`Equatable` structs/enums, tuples, arrays, sets, dictionaries, and optionals. Custom `==` is rejected. |
 | Calls | Compiler-bound free functions, instance/`static`/`mutating` methods, and verified computed properties. |
-| `Array` operations | Literals, `[T]()`, `Array<T>()`, `.count`, `.isEmpty`, `.first`, `.last`, subscripts, `+`, `append`, `insert(_:at:)`, `remove(at:)`, `Array(a.dropFirst(...))`, `Array(a.prefix(...))`, `Array(a.suffix(...))`, `Array(a[lo..<hi])`, `.contains(x)`. |
-| Pure array closures | `map`, `filter`, `allSatisfy`, `contains(where:)`, `first(where:)`, `firstIndex(where:)` with inline total closures (see below). |
+| `Array` operations | Literals, `[T]()`, `Array<T>()`, `.count`, `.isEmpty`, `.first`, `.last`, subscripts, `+`, `append`, `insert(_:at:)`, `remove(at:)`, `reserveCapacity(_:)`, `Array(a.dropFirst(...))`, `Array(a.prefix(...))`, `Array(a.suffix(...))`, `Array(a[lo..<hi])`, `.contains(x)`. |
+| Collection closures | Pure `map`, `compactMap`, `filter`, `allSatisfy`, `contains(where:)`, `first(where:)`, `firstIndex(where:)` (on `[T]`, and `map`/`compactMap`/`filter`/`allSatisfy`/`contains` on `asciiNoCR` `String`) plus `reduce(_:_:)` (multi-statement checked inline closures). |
 | `Set<T>` operations | Literals, `Set()`, `Set(arr)`, `Set(dict.keys)`, `.count`, `.isEmpty`, `.contains`, `.union`, `.intersection`, `.subtracting`, `.formUnion` (accepting `Set<T>` or `[T]`), `.insert`, `.remove`. |
-| `Dictionary<K, V>` operations | `[:]`, `[K: V]()`, `Dictionary<K, V>()`, `[k: v]`, `d[k]`, `d[k] = v`, `d[k] = nil`, `.removeValue(forKey:)`, `.count`, `.isEmpty`, `.keys.contains(k)`, `.merging(_:uniquingKeysWith:)` (inline total 2-arg closure). |
-| `String` (`opaque` / `asciiNoCR`) | Under `opaque`: any Unicode literal, `==`, `!=`, `.isEmpty`, `Set`/`Dictionary`/array membership. Under `asciiNoCR`: adds `.count`, `+`, `.hasPrefix`, `.starts(with:)`, `.hasSuffix`, `.prefix(_:)` / `.dropFirst(_:)` / `Substring` / `String(sub)`, `Character`, `String(Character)`, `Array(string)`, `String.append(Character)`, `for c in str`, `for c in str.reversed()`, and pure ASCII decimal `Int(str)`/`UInt8(str)`/fixed-width `T(str)`. |
+| `Dictionary<K, V>` operations | `[:]`, `[K: V]()`, `Dictionary<K, V>()`, `[k: v]` (large distinct literal dictionaries lowered via zero-axiom opaque `MapFromSeq`), `d[k]`, `d[k] = v`, `d[k] = nil`, `.removeValue(forKey:)`, `.count`, `.isEmpty`, `.keys.contains(k)`, `.merging(_:uniquingKeysWith:)` (inline total 2-arg closure). |
+| `String` (`opaque` / `asciiNoCR`) | Under `opaque`: any Unicode literal, `==`, `!=`, `.isEmpty`, `Set`/`Dictionary`/array membership. Under `asciiNoCR`: adds `.count`, `+`, `.hasPrefix`, `.starts(with:)`, `.hasSuffix`, `.uppercased()`, `.first`, `.prefix(_:)` / `.dropFirst(_:)` / `Substring` / `String(sub)`, sound `String.Index` (`startIndex`, `endIndex`, `index(_:offsetBy:)`, `[...]`, `[..<n]`, `[n...]`, `[a..<b]`, `[n]`), `Character` (incl. 1-char literals), `String(Character)`, `Array(string)`, `String.append(Character)`, `for c in str`, `for c in str.reversed()`, and pure ASCII `Int(str)`/`T(str)`/`T(str, radix: r)` (`2...36`). |
 | Tuples | `(a, b, ...)` construction and `.0`, `.1`, ... projection. |
 | `Optional` operations | `nil`, `.none`, `.some(v)`, `Optional(v)`, implicit wrapping, `if let`/`guard let`/`while let`, `!`, `?.`/`?[]`, `??`, optional `switch`. |
 | `Result` & typed `throws(E)` | `.success(v)`, `.failure(e)`, `Result.get()`, exhaustive `switch` on `Result`, `throw e`, `try expr`, `try? expr`, `do { ... } catch ...` (catch-all, `catch let e`, implicit `error`, and enum case patterns with automatic rethrow). |
