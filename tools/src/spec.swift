@@ -42,7 +42,7 @@ private func foldSyntax(_ parsed: SourceFileSyntax, operators: OperatorTable) th
 
 func parseSpecification(_ text: String, resultName: String = "__lemma_result",
   helperPrefix: String = "__lemma_spec") throws -> ExprSyntax {
-  let normalized = SpecificationTokens(resultName: resultName).rewrite(Parser.parse(source: text)).description
+  let normalized = SpecificationTokens(resultName: resultName, helperPrefix: helperPrefix).rewrite(Parser.parse(source: text)).description
   var operators = OperatorTable()
   // Insert the two proof groups below ternary into the official precedence
   // graph. SwiftOperators still performs every grouping and associativity step.
@@ -100,12 +100,17 @@ func specificationExpression(in parsed: SourceFileSyntax) throws -> ExprSyntax {
 
 private final class SpecificationTokens: SyntaxRewriter {
   let resultName: String
-  init(resultName: String) { self.resultName = resultName; super.init(viewMode: .sourceAccurate) }
+  let helperPrefix: String
+  init(resultName: String, helperPrefix: String) {
+    self.resultName = resultName
+    self.helperPrefix = helperPrefix
+    super.init(viewMode: .sourceAccurate)
+  }
 
   override func visit(_ token: TokenSyntax) -> TokenSyntax {
     if token.tokenKind == .backslash,
       let next = token.nextToken(viewMode: .sourceAccurate),
-      next.tokenKind == .identifier("result"),
+      (next.tokenKind == .identifier("result") || next.tokenKind == .identifier("old")),
       token.endPositionBeforeTrailingTrivia == next.positionAfterSkippingLeadingTrivia {
       return token.with(\.tokenKind, .identifier(""))
     }
@@ -114,6 +119,12 @@ private final class SpecificationTokens: SyntaxRewriter {
       previous.tokenKind == .backslash,
       previous.endPositionBeforeTrailingTrivia == token.positionAfterSkippingLeadingTrivia {
       return token.with(\.tokenKind, .identifier(resultName))
+    }
+    if token.tokenKind == .identifier("old"),
+      let previous = token.previousToken(viewMode: .sourceAccurate),
+      previous.tokenKind == .backslash,
+      previous.endPositionBeforeTrailingTrivia == token.positionAfterSkippingLeadingTrivia {
+      return token.with(\.tokenKind, .identifier("\(helperPrefix)_old"))
     }
     if token.tokenKind == .binaryOperator("===") { return token.with(\.tokenKind, .binaryOperator("==")) }
     if token.tokenKind == .binaryOperator("!==") { return token.with(\.tokenKind, .binaryOperator("!=")) }

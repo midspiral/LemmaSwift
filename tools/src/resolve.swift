@@ -77,6 +77,7 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
     quantifiers[symbol.usr] = helper
   }
   let permHelperUSR = try session.symbol(at: specifications.permHelperOffset).usr
+  let oldHelperUSR = try session.symbol(at: specifications.oldHelperOffset).usr
   let specLengthUSRs = Set(try specifications.specLengthOffsets.map { try session.symbol(at: $0).usr })
   let names = sourceFunctionNames(allSignatures)
   let result = try signatures.enumerated().map { index, function in
@@ -92,6 +93,7 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
       translator.signaturesByID = signaturesByID
       translator.equatableGenerics = function.equatableGenerics
       translator.permHelperUSR = permHelperUSR
+      translator.oldHelperUSR = oldHelperUSR
       translator.specLengthUSRs = specLengthUSRs
       translator.currentErrorType = function.errorType
       if let receiverID = function.receiverID, let ownerTypeID = function.ownerTypeID,
@@ -108,9 +110,11 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
         return sig.id
       })
       translator.refinements = try functionRefinements(function, session: session, nominals: nominals)
+      translator.allowOld = false
       let requires = try proof.declaration("requires", translator: translator)
-      let ensures = try proof.declaration("ensures", translator: translator)
       let decreases = try proof.declaration("decreases", translator: translator)
+      translator.allowOld = function.isMutating
+      let ensures = try proof.declaration("ensures", translator: translator)
       let loweredBody: [VerificationStatement]
       if isExtern {
         loweredBody = []
@@ -400,6 +404,7 @@ struct SpecificationSource {
   let helpers: [Helper]
   let quantifierHelpers: [GeneratedQuantifier]
   let permHelperOffset: Int
+  let oldHelperOffset: Int
   let specLengthOffsets: [Int]
   let annotations: SourceAnnotations
   let prefix: String
@@ -436,6 +441,13 @@ struct SpecificationSource {
     }
     permHelperOffset = source.utf8.count + permFn.name.positionAfterSkippingLeadingTrivia.utf8Offset
     source += permDecl
+    let oldDecl = "\nfunc \(prefix)_old<__LemmaOld>(_ value: __LemmaOld) -> __LemmaOld { value }\n"
+    let oldTree = try parseSwiftSyntax(oldDecl)
+    guard let oldFn = oldTree.statements.first?.item.as(FunctionDeclSyntax.self) else {
+      throw TranslationError("Invalid generated old declaration")
+    }
+    oldHelperOffset = source.utf8.count + oldFn.name.positionAfterSkippingLeadingTrivia.utf8Offset
+    source += oldDecl
     var lengthOffsets: [Int] = []
     for stdType in ["Swift.Array", "Swift.Set", "Swift.Dictionary", "Swift.String"] {
       let extDecl = "\nprivate extension \(stdType) { var length: Swift.Int { 0 } }\n"

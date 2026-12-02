@@ -17,6 +17,7 @@ struct DafnyContext {
   var names: DafnyNameAllocator
   var result = "res"
   var substitutions: [String: String] = [:]
+  var oldSelfSubstitution: (id: String, name: String)? = nil
   var checked: Bool { options.integerModel == .swiftChecked }
 
   init(options: DafnyOptions, names: DafnyNameAllocator? = nil) {
@@ -425,6 +426,14 @@ extension DafnyContext {
       }
       return comp
     case .builtin(let operation, let arguments, let type):
+      if operation == "spec.old", arguments.count == 1 {
+        guard let oldSub = oldSelfSubstitution else {
+          throw TranslationError("\\old(...) requires a mutating method pre-state")
+        }
+        var oldCtx = self
+        oldCtx.substitutions[oldSub.id] = oldSub.name
+        return try oldCtx.expression(arguments[0], execution: execution)
+      }
       return try builtin(operation, arguments: arguments.map { try self.expression($0, execution: execution) }, type: type,
         execution: execution)
     case .tryPropagate:
@@ -1116,6 +1125,10 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
       lines.append("  decreases \(try function.decreases.map { try reqContext.expression($0) }.joined(separator: ", "))")
     }
     var contractContext = context
+    if function.isMutating, let receiverID = function.receiverID, let mutatingInSelf {
+      contractContext.oldSelfSubstitution = (receiverID, mutatingInSelf)
+      context.oldSelfSubstitution = (receiverID, mutatingInSelf)
+    }
     if function.isPure { contractContext.result = application }
     var postconditions: [String] = []
     if effectiveResultType != .void, let domain = contractContext.validity(contractContext.result, type: effectiveResultType) {

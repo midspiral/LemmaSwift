@@ -23,6 +23,8 @@ struct ExpressionTranslator {
   var shorthandClosureParam: (id: String, type: VerificationType)? = nil
   var shorthandClosureParam2: (id: String, type: VerificationType)? = nil
   var permHelperUSR: String? = nil
+  var oldHelperUSR: String? = nil
+  var allowOld = false
   var specLengthUSRs: Set<String> = []
   var ghostNames: [String: String] = [:]
   var currentErrorType: VerificationType? = nil
@@ -197,6 +199,16 @@ struct ExpressionTranslator {
           throw TranslationError("perm requires two arrays of the same equality-supporting element type")
         }
         return .builtin("seq.perm", [lhs, rhs], .bool)
+      }
+      if binding.usr == oldHelperUSR, inSpecification {
+        guard allowOld else {
+          throw TranslationError("\\old(...) is only supported in ensures clauses and body specifications of mutating methods")
+        }
+        guard call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil else {
+          throw TranslationError("\\old(...) requires one unlabeled argument")
+        }
+        let inner = try expression(arg.expression)
+        return .builtin("spec.old", [inner], inner.type)
       }
       guard functions.contains(binding.usr) else {
         throw TranslationError("Call target must be a selected verified function: \(callee.baseName.text)")
