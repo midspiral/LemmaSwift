@@ -19,9 +19,10 @@ See the [tools guide](../tools/README.md) for commands and the
   - stateless `static func` declarations on `class` owners (no instance/heap access);
   - verified computed properties (`//@ verify` on a getter `var name: T { ... }`);
   - `Void`-returning functions and `mutating` methods.
-- `//@ extern` on a function or `static func` emits a trusted `function {:axiom}` or `method {:axiom}`
+- `//@ extern` on a function, `static func`, or computed property emits a trusted `function {:axiom}` or `method {:axiom}`
   with its contracts and skips body translation (visible to `dafny audit`). Supports default
-  parameters (`#fileID`/`#function`/`#line`), `@autoclosure` diagnostic parameters, and `Void` calls.
+  parameters (`#fileID`/`#function`/`#line`), `@autoclosure` diagnostic parameters (rejecting
+  trapping/mutating ignored diagnostic arguments), `Void` calls, and `Never`-returning functions (`ensures false`).
 - Selected declarations may have unconstrained generic parameters (`T`) or
   `Equatable` / `Hashable` constraints (`T: Equatable`, `T: Hashable`, or generic
   `where` clauses `where T: Equatable`, lowered to Dafny `T(==)`).
@@ -78,9 +79,11 @@ Supported operations:
 - Pass, return, copy, replace, and compare (`==`/`!=` with synthesized `Equatable`)
   struct values.
 - Read stored fields and verified computed properties (`//@ verify`).
-- Construct values with the synthesized memberwise initializer or a local
-  direct-assignment initializer (`self.field = param`), evaluating arguments
-  left-to-right.
+- Construct values with the synthesized memberwise initializer or a verified local
+  initializer (`init` / `init?`), including prelude bindings/assertions/guards,
+  `self.init` delegation, and branching/`guard let` field-local initialization,
+  evaluating arguments left-to-right.
+- Declare and verify nested value types inside `extension SomeClass` containers.
 - Mutate local struct fields and nested value paths (`next.field = v`,
   `arr[i].field = v`, `self.field = v` inside `mutating func`), lowered as
   immutable value updates.
@@ -100,18 +103,22 @@ attributes (`@frozen`, `@usableFromInline`, `@inlinable`, `@discardableResult`,
 Supported enums include fieldless enums, associated-value enums, `indirect`
 recursive enums, generic enums, and `Int`/`String` raw-value enums.
 
-- Construct cases with `Type.case(...)`, contextual `.case(...)`, or nullary `.case`.
+- Construct cases with `Type.case(...)`, contextual `.case(...)`, nullary `.case`,
+  or verified enum `init` / `init?` (`self = .case(...)`).
+- For raw-value enums (`Int`, fixed-width integers, `String`), access `.rawValue`
+  and construct via `E(rawValue:)` (lowered with zero axioms).
 - Compare enum values with synthesized `Equatable` (`==`/`!=`).
 - Exhaustive `switch` statements and `switch` expressions in Swift bodies and
   specifications, including grouped case patterns (`case .a, .b:`), payload
-  bindings (`let`/`var`), wildcards (`_`), and `default`.
+  bindings (`let`/`var`), wildcards (`_`), `default`, and unconditional
+  `fallthrough` into non-binding cases.
 - Recursive value types (`indirect enum` / array-recursive structs) become
   ordinary inductive Dafny datatypes; Dafny checks structural termination and
   datatype inhabitance with zero axioms.
 
 Custom `static func ==`, empty enums, defaulted payloads, `where` clauses,
-nested patterns, `@unknown default`, `fallthrough`, and switch-targeted `break`
-are rejected.
+nested patterns, `@unknown default`, conditional `fallthrough` (or `fallthrough`
+into a binding case), and switch-targeted `break` are rejected.
 
 ## Expressions and statements
 
@@ -122,19 +129,19 @@ are rejected.
 | `&&`, `||`, `!`, `condition ? a : b`, `if` / `if let` / `switch` expressions | Short-circuit evaluation is preserved. |
 | `==` / `!=` | `Int`, `Bool`, `String`, `Equatable`-constrained generics, synthesized-`Equatable` structs/enums, tuples, arrays, sets, dictionaries, and optionals. Custom `==` is rejected. |
 | Calls | Compiler-bound free functions, instance/`static`/`mutating` methods, and verified computed properties. |
-| `Array` operations | Literals, `.count`, `.isEmpty`, `.first`, `.last`, subscripts, `+`, `append`, `insert(_:at:)`, `remove(at:)`, `Array(a.dropFirst(...))`, `Array(a.prefix(...))`, `Array(a.suffix(...))`, `Array(a[lo..<hi])`, `.contains(x)`. |
+| `Array` operations | Literals, `[T]()`, `Array<T>()`, `.count`, `.isEmpty`, `.first`, `.last`, subscripts, `+`, `append`, `insert(_:at:)`, `remove(at:)`, `Array(a.dropFirst(...))`, `Array(a.prefix(...))`, `Array(a.suffix(...))`, `Array(a[lo..<hi])`, `.contains(x)`. |
 | Pure array closures | `map`, `filter`, `allSatisfy`, `contains(where:)`, `first(where:)`, `firstIndex(where:)` with inline total closures (see below). |
 | `Set<T>` operations | Literals, `Set()`, `Set(arr)`, `Set(dict.keys)`, `.count`, `.isEmpty`, `.contains`, `.union`, `.intersection`, `.subtracting` (accepting `Set<T>` or `[T]`), `.insert`, `.remove`. |
-| `Dictionary<K, V>` operations | `[:]`, `[k: v]`, `d[k]`, `d[k] = v`, `d[k] = nil`, `.removeValue(forKey:)`, `.count`, `.isEmpty`, `.keys.contains(k)`, `.merging(_:uniquingKeysWith:)` (inline total 2-arg closure). |
-| `String` (`opaque` / `asciiNoCR`) | Under `opaque`: any Unicode literal, `==`, `!=`, `.isEmpty`, `Set`/`Dictionary`/array membership. Under `asciiNoCR`: adds `.count`, `+`, `.hasPrefix`, `.hasSuffix`. |
+| `Dictionary<K, V>` operations | `[:]`, `[K: V]()`, `Dictionary<K, V>()`, `[k: v]`, `d[k]`, `d[k] = v`, `d[k] = nil`, `.removeValue(forKey:)`, `.count`, `.isEmpty`, `.keys.contains(k)`, `.merging(_:uniquingKeysWith:)` (inline total 2-arg closure). |
+| `String` (`opaque` / `asciiNoCR`) | Under `opaque`: any Unicode literal, `==`, `!=`, `.isEmpty`, `Set`/`Dictionary`/array membership. Under `asciiNoCR`: adds `.count`, `+`, `.hasPrefix`, `.hasSuffix`, `.dropFirst(_:)` / `Substring` / `String(sub)`, `Character`, `Array(string)`, and `String.append(Character)`. |
 | Tuples | `(a, b, ...)` construction and `.0`, `.1`, ... projection. |
 | `Optional` operations | `nil`, `.none`, `.some(v)`, `Optional(v)`, implicit wrapping, `if let`/`guard let`/`while let`, `!`, `?.`/`?[]`, `??`, optional `switch`. |
 | `Result` & typed `throws(E)` | `.success(v)`, `.failure(e)`, `Result.get()`, exhaustive `switch` on `Result`, `throw e`, `try expr`, `try? expr`, `do { ... } catch ...` (catch-all, `catch let e`, implicit `error`, and enum case patterns with automatic rethrow). |
 | Bindings & mutation | `let`/`var` (including definite-init uninitialized locals, `let _ = ...`, and tuple destructuring `let (a, b) = ...`), reassignment, compound assignment (`+=`, `-=`, `*=`), local struct/array path updates. |
-| Control flow | `if`/`else if`/`else`, `guard`, `switch`, `while`, `for i in lo..<hi`, `for i in lo...hi`, `for x in xs`, unlabelled `break`/`continue`, `return` / implicit return. |
+| Control flow | `if`/`else if`/`else`, `guard`, `switch` (with unconditional `fallthrough`), `while`, `for i in lo..<hi`, `for i in lo...hi`, `for x in xs`, unlabelled `break`/`continue`, `return` / implicit return. |
 
 `repeat`, labelled loop control, `defer`, untyped `throws`, `try!`, bitwise/shift
-operators, and escaping or mutating closures are rejected.
+operators on `Int`, and escaping or mutating closures are rejected.
 
 ### Pure inline collection closures
 
@@ -179,11 +186,12 @@ Two text profiles are supported in `lemmaswift.toml`:
   fail-closed.
 - `textProfile = "asciiNoCR"` (current default): models ASCII strings without
   `\r` and with bounded UTF-8 length. Admits `==`, `!=`, `.count`, `.isEmpty`,
-  `+`, `.hasPrefix`, and `.hasSuffix` with additive length semantics; rejects
-  non-ASCII and `\r` literals and requires callers to uphold the ASCII/no-CR
-  premise at the boundary.
+  `+`, `.hasPrefix`, `.hasSuffix`, `.dropFirst(_:)` / `Substring` / `String(sub)`,
+  `Character`, `Array(string)`, and `String.append(Character)` with additive
+  length semantics; rejects non-ASCII and `\r` literals and requires callers to
+  uphold the ASCII/no-CR premise at the boundary.
 
-`Character` and string interpolation are rejected under both profiles.
+String interpolation is rejected under both profiles (`Character` is rejected under `opaque`).
 
 ## Contracts, ghost state, and workspaces
 
