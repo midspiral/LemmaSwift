@@ -84,7 +84,9 @@ Supported operations:
   initializer (`init` / `init?`), including prelude bindings/assertions/guards,
   `self.init` delegation, and branching/`guard let` field-local initialization,
   evaluating arguments left-to-right.
-- Declare and verify nested value types inside `extension SomeClass` containers.
+- Declare and verify nested value types inside `extension SomeClass` and
+  `extension Foundation.Data` containers, including unqualified references to
+  ancestor-sibling nested types and compiler-resolved non-generic `typealias`es.
 - Mutate local struct fields and nested value paths (`next.field = v`,
   `arr[i].field = v`, `self.field = v` inside `mutating func`), lowered as
   immutable value updates.
@@ -221,6 +223,15 @@ Configured workspaces (`lemmaswift.toml`) support:
 
 - `proofFiles = ["Relative/Proof.dfy", ...]` to include standalone authored
   Dafny proof files in `dfyconfig.toml`, `lemmaswift check`, and `freshness`.
+- `compilationSources = [...]` for unverified peer Swift files compiled for
+  typechecking only, and `stubModules = ["ModuleName:relative/path/Stub.swift", ...]`
+  for unreached external imports with fail-closed isolation guardrails (verified
+  signatures, bodies, specs, and nominals may never reference symbols or types
+  from a stub module, and stub modules may not extend modeled stdlib/Foundation
+  types; stub sources are hashed in `proof-manifest.json` for freshness).
+- Structural `SwiftData` and collection length/index validity invariants under
+  `swiftChecked` are propagated recursively through `Optional`, `Result`,
+  tuples, and modeled `struct` fields.
 - Additions-only `ProofMerge` anchored by declaration signature so authored
   proofs (including companion `*_ensures` lemmas and `*_pure` slots) survive
   regeneration while preventing generated obligations from being weakened.

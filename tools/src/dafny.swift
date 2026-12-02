@@ -1588,7 +1588,7 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
       return "\(paramName): \(context.type(function.refinements[param.id] ?? param.type))"
     }.joined(separator: ", ")
     let signature = "\(name)\(generics)(\(parameterList))"
-    let application = "\(name)(\(function.parameters.map { context.variable($0.id) }.joined(separator: ", ")))"
+    let application = "\(name)\(ghostGenerics)(\(function.parameters.map { context.variable($0.id) }.joined(separator: ", ")))"
     var lines = ["// Swift: \(function.sourceName)\(function.isExtern ? " (extern)" : "")"]
     if function.isExtern {
       if function.isPure {
@@ -1669,7 +1669,7 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
       wrappingOk: function.errorType != nil, voidDefaultOk: function.errorType != nil && function.resultType == .void) : nil
     let usesSlot = function.isPure && (derived == nil || options.logicalBodies[function.id] != nil)
     if function.isPure {
-      let body = usesSlot ? "\(context.names.name(.pure(function.id)))(\(function.parameters.map { context.variable($0.id) }.joined(separator: ", ")))" : derived!
+      let body = usesSlot ? "\(context.names.name(.pure(function.id)))\(ghostGenerics)(\(function.parameters.map { context.variable($0.id) }.joined(separator: ", ")))" : derived!
       lines += ["{", "  \(body)", "}", "by method {"]
     } else {
       lines += postconditions + ["{"]

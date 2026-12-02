@@ -1,5 +1,7 @@
 # Design: `stubModules` and Compilation-Boundary Isolation (`D1`)
 
+> **Status: Implemented** (`a2dff8b` on `brownfield-ios`; verified with positive, negative, and freshness tests in `tools/test-compiler-context.sh` and `tools/test-workspace.sh`, and validated on 4 `LibSignalClient`-importing production files in `Signal-iOS`).
+
 ## 1. Motivation
 
 In brownfield, comments-only verification of real iOS/macOS applications, executable Swift files cannot be refactored or split to satisfy the verifier. A recurring pattern we hit immediately in `Signal-iOS` is **import pollution from unverified sibling code**: a pure, self-contained Swift function lives in a file that imports heavy third-party or app-internal modules at the top purely for *unrelated* declarations elsewhere in the same file.
