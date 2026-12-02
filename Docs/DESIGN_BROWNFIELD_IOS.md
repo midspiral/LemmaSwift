@@ -1,0 +1,45 @@
+# Design Decisions for Brownfield In-Place iOS Verification
+
+This document records the general Swift verification models and workspace design decisions implemented on the `brownfield-ios` branch so existing production Swift code can be verified **in-place, comments-only** (without modifying executable Swift code, signatures, or imports).
+
+Every feature follows three acceptability invariants:
+1. **Zero app-specific logic in `LemmaSwift`**: only general Swift stdlib / Foundation / verification constructs.
+2. **Sound and auditable**: faithfully models Swift trapping/slice semantics; zero silent axioms (`dafny audit` reports only explicit `//@ extern` or `//@ assume` boundaries).
+3. **Tested positively and negatively**: every feature ships with both a verifying fixture and a counterexample/rejection test in `tools/test-verification.sh` or `tools/test-workspace.sh`.
+
+---
+
+## 1. `Foundation.Data` with Sound Slice `startIndex`
+- **Model**: `datatype SwiftData = MakeSwiftData(bytes: seq<SwiftUInt8>, startIndex: int)` with invariant `0 <= startIndex && startIndex + |bytes| <= Int.max`.
+- **Equality**: `a == b` compares `a.bytes == b.bytes` (ignoring `startIndex`), matching Foundation `Data.==`.
+- **Indexing & slicing**: `data[i]` asserts `data.startIndex <= i < data.startIndex + |data.bytes|` and accesses `data.bytes[i - data.startIndex]`. Slicing (`data[lo..<hi]`, `data[..<hi]`, `data.dropFirst(k)`) preserves or advances `startIndex`, while freshly constructed `Data` (`Data()`, `Data(count:)`, `Data([...])`, `+`) resets `startIndex` to `0`.
+- **Why**: Treating `Data` as a 0-based `seq<UInt8>` would be unsound for sliced `Data` values — a real source of iOS runtime crashes (`data-slice-index-bug.swift`). Modeling `startIndex` explicitly lets proofs both catch 0-index slice bugs and verify slice-safe codecs (like `Data.withoutPadding()`).
+
+## 2. Fail-Closed `ArraySlice<T>`
+- Partial-range array slices (`a[i...]`, `a[..<i]`) map to a distinct `.arraySlice(T)` type (supporting `Array(slice)` and concatenation `a[i...] + a[..<i]`).
+- Direct subscripting `slice[idx]` is rejected fail-closed so `LemmaSwift` never silently assumes `ArraySlice` is 0-indexed.
+
+## 3. Zero-Axiom Pure-Arithmetic Bitwise & Shift Model
+- Fixed-width integers (`UInt8`, `UInt16`, `UInt32`, `UInt64`, `Int32`, `Int64`, `UInt`) and `Int` support `&`, `|`, `^`, `<<`, `>>` (and compound assignments) with explicit Swift shift-width bounds checks (`0 <= shift < bitWidth`).
+- **Why pure arithmetic instead of Dafny `bvN` casts**: Experimentation showed Dafny's `bv16`/`bv32`/`bv64` <-> `int` (`bv2int`) bridge caused Z3 timeouts (30s+) on multi-byte shifts and masks. Replacing `bvN` casts with pure recursive arithmetic helpers (`Pow2`, `BitAndNat`, `BitOrBounded`, `BitXorBounded`, `BitShrNat`) yields exact bit semantics with **zero axioms** and verifies bit-packing codecs (Base32, ASN.1 DER length decoding, LEB128 varints) in 2–4 seconds.
+
+## 4. Zero-Axiom `T.random(in:)` via Nondeterministic Choice
+- `T.random(in: lo..<hi)` and `T.random(in: lo...hi)` emit a checked non-empty range assertion (`lo < hi` / `lo <= hi`) followed by Dafny's assign-such-that statement (`var r: T :| lo <= r < hi;`).
+- This requires **zero `{:axiom}` declarations** and verifies postconditions universally over every possible runtime draw.
+
+## 5. Runtime Traps (`assert`/`precondition`) & Rich Audited `//@ extern`
+- `Swift.assert(cond, ...)` and `Swift.precondition(cond, ...)` lower directly to Dafny `assert cond;` (proving production assertions never trap). `fatalError` / `preconditionFailure` / `assertionFailure` lower to `assert false;` (proving unreachability).
+- App-defined assertion and telemetry wrappers (e.g., `owsPrecondition`, `Logger.warn`) use `//@ extern` with default arguments (`#fileID`, `#function`, `#line`), `@autoclosure` diagnostic parameters, `static func` owners, and `Void` return types. Every `//@ extern` stays explicitly visible to `dafny audit`.
+
+## 6. Mutating Method Proofs (`\old(...)`, Guard Conditions, Typed Throws)
+- `\old(expr)` is supported in `ensures` clauses and body invariants/assertions of `mutating` methods, evaluated against the pre-state `self_in` parameter.
+- `mutating` methods may appear directly inside `if`/`guard` boolean conditions and `== nil`/`!= nil` checks (e.g., `guard read() != nil else { return false }`), and may use Swift 6 typed `throws(E)` (preserving `self` value mutations on both `Ok` and `Err` outcomes).
+
+## 7. Initializers (`init`/`init?`) & Stateless `static func` on `class`
+- `//@ verify` on struct `init` and failable `init?` lowers to Dafny factory methods supporting stored-property default initializers, leading field assignments, loops, `return nil`, and `self.init(...)` delegation.
+- Stateless `static func` declarations inside `class` owners (with zero reference-type `self` or instance state access) are permitted soundly without introducing heap/aliasing assumptions.
+
+## 8. Brownfield Workspace Scoping (`lemmaswift.toml`)
+- Multiple `[[modules]]` may share a `sourceRoot` when their explicit `sources` file sets are pairwise disjoint (enabling distinct `textProfile` or `-import-objc-header` settings for files in the same directory).
+- `proofRoot` overlap is validated against each module's explicit `sources` and `compilationSources` rather than its parent `sourceRoot`, allowing brownfield repositories to keep `Proofs/` and `LemmaSwiftSupport/` cleanly outside Xcode app target directories.
+- Unreached sibling declarations in large Xcode files can be satisfied via `compilationSources` (typechecked by `swiftc`, never verified, emitting zero Dafny code and zero `dafny audit` axioms).

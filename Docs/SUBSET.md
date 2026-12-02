@@ -14,14 +14,17 @@ See the [tools guide](../tools/README.md) for commands and the
 
 - `//@ verify` selects a declaration for translation. Supported targets are:
   - free functions;
-  - `struct` and `enum` instance methods, `static` methods, and `mutating` methods;
+  - `struct` and `enum` instance methods, `static` methods, `mutating` methods, and `init` / `init?` initializers (including stored-property default values and `self.init` delegation);
+  - `extension Foundation.Data` instance/mutating methods and computed properties;
+  - stateless `static func` declarations on `class` owners (no instance/heap access);
   - verified computed properties (`//@ verify` on a getter `var name: T { ... }`);
   - `Void`-returning functions and `mutating` methods.
-- `//@ extern` on a function emits a trusted `function {:axiom}` or `method {:axiom}`
-  with its contracts and skips body translation (visible to `dafny audit`).
+- `//@ extern` on a function or `static func` emits a trusted `function {:axiom}` or `method {:axiom}`
+  with its contracts and skips body translation (visible to `dafny audit`). Supports default
+  parameters (`#fileID`/`#function`/`#line`), `@autoclosure` diagnostic parameters, and `Void` calls.
 - Selected declarations may have unconstrained generic parameters (`T`) or
-  `Equatable` / `Hashable` constraints (`T: Equatable`, `T: Hashable`, lowered
-  to Dafny `T(==)`).
+  `Equatable` / `Hashable` constraints (`T: Equatable`, `T: Hashable`, or generic
+  `where` clauses `where T: Equatable`, lowered to Dafny `T(==)`).
 - Calls to selected free functions, value-type instance/static methods, and
   verified computed properties use the compiler-selected USR identity,
   including overload and shadowing decisions.
@@ -33,13 +36,14 @@ See the [tools guide](../tools/README.md) for commands and the
 
 - Selected declarations may use Swift 6 typed throws (`throws(MyError)` where
   `MyError` is a modeled value type conforming to `Error`), including `//@ pure`
-  throwing functions and non-mutating methods. In `//@ ensures`, `\result` has
-  type `Result<ReturnType, MyError>`.
+  throwing functions, non-mutating methods, and `mutating` throwing methods
+  (preserving `self` value updates on both `Ok` and `Err` paths). In `//@ ensures`,
+  `\result` has type `Result<ReturnType, MyError>`.
 
-Function effects (`async`, untyped `throws`, `rethrows`, `mutating` + `throws`),
+Function effects (`async`, untyped `throws`, `rethrows`),
 `where` clauses beyond `Equatable`/`Hashable`, parameter packs, `inout`
-parameters, variadic parameters, default parameter values, and
-class/actor/protocol/nested-function owners are rejected.
+parameters, variadic parameters, default parameter values on verified bodies, and
+instance methods on classes, actors, protocols, or nested functions are rejected.
 
 ## Types
 
@@ -47,20 +51,21 @@ class/actor/protocol/nested-function owners are rejected.
 | --- | --- |
 | `Bool` | Dafny `bool`. |
 | `Int` | Integer representation selected by the integer model below; the exercised Swift target is 64-bit. |
-| `UInt8` | Checked unsigned byte `SwiftUInt8` (`0 <= value <= 255`) with decimal/hex/binary literals, checked `+ - * / %`, comparisons, and `UInt8(_:)` / `Int(_:)` conversions. |
-| `String` | `SwiftText` under `textProfile = "asciiNoCR"` (ASCII without `\r`) or `textProfile = "opaque"` (arbitrary Unicode, canonical NFC equality). |
+| Fixed-width integers (`UInt8`, `UInt16`, `UInt32`, `UInt64`, `Int32`, `Int64`, `UInt`) | Checked subset types with exact bit-width bounds, `.min`/`.max`, checked arithmetic, bitwise/shift ops (`& \| ^ << >>`), `T(_:)` / `T(exactly:)`, `addingReportingOverflow` / `subtractingReportingOverflow`, `advanced(by:)`, and zero-axiom `T.random(in:)`. |
+| `Foundation.Data` | `SwiftData(bytes: seq<SwiftUInt8>, startIndex: int)` preserving Foundation slice-index soundness (`Data.==` compares `.bytes`). Supports `Data()`, `Data(count:)`, `Data([...])`, `+`, `append`, `append(contentsOf:)`, `removeFirst()`, `prefix`, `dropFirst`, `lastIndex(where:)`, slicing, and `for byte in data`. |
+| `Range<T>` / `ClosedRange<T>` | `SwiftRange<T>` / `SwiftClosedRange<T>` (`..<` / `...`) for integer-like `T` with validity bounds, `.lowerBound`, `.upperBound`, `.contains(_:)`. |
+| `String` & `Character` | `SwiftText` under `textProfile = "asciiNoCR"` (ASCII without `\r`; supports `Character`, `Array(string)`, `String.append(Character)`) or `textProfile = "opaque"` (arbitrary Unicode, canonical NFC equality). |
 | Type parameter `T` | Dafny `T` (unconstrained) or `T(==)` (`T: Equatable` / `T: Hashable`). |
-| `[T]` / `Array<T>` | Dafny sequence `seq<T>` of any supported element type, including nested arrays. |
+| `[T]` / `Array<T>` & `ArraySlice<T>` | Dafny sequence `seq<T>`; partial-range slices (`a[i...]`, `a[..<i]`) produce fail-closed `ArraySlice` (usable via `Array(slice)` / concatenation; raw `slice[i]` is rejected to prevent 0-index slice bugs). |
 | `Set<T>` | Dafny finite `set<T>` for any modeled `Hashable` element type. |
 | `Dictionary<K, V>` | Dafny finite `map<K, V>` for any modeled `Hashable` key and modeled value type. |
-| Tuples `(A, B, ...)` | Dafny tuples with positional projection (`.0`, `.1`, ...). |
+| Tuples `(A, B, ...)` | Dafny tuples with positional (`.0`, `.1`) and labeled (`.inserted`, `.partialValue`, `.overflow`) projection. |
 | `T?` / `Swift.Optional<T>` | `Option<T> = None \| Some(value: T)` for any supported wrapped type, including nested optionals. |
 | `Result<T, E>` | `SwiftResult<T, E> = Ok(value: T) \| Err(error: E)` for any supported success and error value types. |
-| Local stored `struct` (non-generic or generic) | Named Dafny value datatype with compiler-identified stored fields. |
-| Local `enum` (non-generic or generic) | Dafny datatype: associated-value sums, recursive `indirect` enums, and `Int`/`String` raw-value enums. |
+| Local stored `struct` (non-generic or generic) | Named Dafny value datatype with compiler-identified stored fields and `static let` constant inlining. |
+| Local `enum` (non-generic or generic) | Dafny datatype: associated-value sums, recursive `indirect` enums, and `Int`/`UInt*`/`Int*`/`String` raw-value enums. |
 
-Unsupported types include `Character`, other fixed-width integers (`Int32`, `UInt16`, `UInt64`, etc.),
-floating point, first-class function values, classes, and actors.
+Unsupported types include floating point, first-class function values, mutable class instances, and actors. See [DESIGN_BROWNFIELD_IOS.md](DESIGN_BROWNFIELD_IOS.md) for the brownfield design decisions behind these models.
 
 ### Stored structs and value methods
 
