@@ -6,6 +6,7 @@ struct DafnyLowering {
   private(set) var lines: [String] = []
   var indentation = 1
   var localTypes: [String: VerificationType] = [:]
+  var uninitializedLocals: Set<String> = []
 
   mutating func write(_ line: String) {
     lines.append(String(repeating: "  ", count: indentation) + line)
@@ -32,17 +33,21 @@ struct DafnyLowering {
       switch statement {
       case .declare(let id, let type):
         localTypes[id] = type
+        uninitializedLocals.insert(id)
         write("var \(context.variable(id)): \(context.type(type));")
       case .bind(let id, let type, let value):
         let lowered = try expression(value)
         localTypes[id] = type
+        uninitializedLocals.remove(id)
         write("var \(context.variable(id)): \(context.type(type)) := \(lowered);")
       case .refinedBind(let id, let type, let value):
         let lowered = try expression(value)
         localTypes[id] = type
+        uninitializedLocals.remove(id)
         write("var \(context.variable(id)): \(context.type(type)) := \(lowered);")
       case .assign(let id, let value):
         let lowered = try expression(value)
+        uninitializedLocals.remove(id)
         write("\(context.variable(id)) := \(lowered);")
       case .pathUpdate(let id, let steps, let value):
         try emitPathUpdate(rootID: id, steps: steps, rhsExpr: value)
@@ -629,7 +634,7 @@ extension DafnyLowering {
     }
     write("while \(directCondition ?? "true")")
     for invariant in invariants { write("  invariant \(try context.expression(invariant))") }
-    for id in localTypes.keys.sorted() {
+    for id in localTypes.keys.sorted() where !uninitializedLocals.contains(id) {
       if let type = localTypes[id], let validity = context.validity(context.variable(id), type: type) {
         write("  invariant \(validity)")
       }
