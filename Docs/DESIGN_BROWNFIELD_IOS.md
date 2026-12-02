@@ -29,17 +29,21 @@ Every feature follows three acceptability invariants:
 
 ## 5. Runtime Traps (`assert`/`precondition`) & Rich Audited `//@ extern`
 - `Swift.assert(cond, ...)` and `Swift.precondition(cond, ...)` lower directly to Dafny `assert cond;` (proving production assertions never trap). `fatalError` / `preconditionFailure` / `assertionFailure` lower to `assert false;` (proving unreachability).
-- App-defined assertion and telemetry wrappers (e.g., `owsPrecondition`, `Logger.warn`) use `//@ extern` with default arguments (`#fileID`, `#function`, `#line`), `@autoclosure` diagnostic parameters, `static func` owners, and `Void` return types. Every `//@ extern` stays explicitly visible to `dafny audit`.
+- App-defined assertion and telemetry wrappers (e.g., `owsPrecondition`, `owsAssertDebug`, `owsFailDebug`, `owsFail -> Never`, `Logger.warn`, `String.isStructurallyValidE164`) use `//@ extern` with default arguments (`#fileID`, `#function`, `#line`), `@autoclosure` diagnostic parameters, `static func` owners, `Void`/`Never` return types, and `//@ extern` computed properties. Every `//@ extern` stays explicitly visible to `dafny audit`.
+- **Soundness guard on ignored diagnostic arguments**: `IgnoredExternArgValidator` rejects potentially trapping or mutating expressions (`[i]`, `!`, `try`, calls, closures, assignments, arithmetic/shift operators) inside skipped diagnostic arguments so an ignored argument can never hide a runtime trap.
 
 ## 6. Mutating Method Proofs (`\old(...)`, Guard Conditions, Typed Throws)
 - `\old(expr)` is supported in `ensures` clauses and body invariants/assertions of `mutating` methods, evaluated against the pre-state `self_in` parameter.
 - `mutating` methods may appear directly inside `if`/`guard` boolean conditions and `== nil`/`!= nil` checks (e.g., `guard read() != nil else { return false }`), and may use Swift 6 typed `throws(E)` (preserving `self` value mutations on both `Ok` and `Err` outcomes).
 
-## 7. Initializers (`init`/`init?`) & Stateless `static func` on `class`
-- `//@ verify` on struct `init` and failable `init?` lowers to Dafny factory methods supporting stored-property default initializers, leading field assignments, loops, `return nil`, and `self.init(...)` delegation.
-- Stateless `static func` declarations inside `class` owners (with zero reference-type `self` or instance state access) are permitted soundly without introducing heap/aliasing assumptions.
+## 7. Initializers (`init`/`init?`), Raw-Value Enums, `fallthrough` & Stateless `class` Owners
+- `//@ verify` on struct and enum `init` / `init?` lowers to Dafny factory methods supporting stored-property defaults, prelude bindings/assertions, branching / `guard let` field initialization, loops, `return nil`, `self = ...`, and `self.init(...)` / `.init(...)` delegation.
+- Raw-value enums (`Int`, `UInt*`, `Int*`, `String`) support `.rawValue` and `EnumType(rawValue:)` via exhaustive match / single-evaluation chained conditionals (zero axioms).
+- Exhaustive `switch` statements support `fallthrough` into non-binding cases.
+- Stateless `static func` and stateless instance methods on fieldless `class` owners, as well as nested value types (`struct`/`enum`) inside `class` and `extension Class`, are permitted soundly without introducing heap/aliasing assumptions.
 
-## 8. Brownfield Workspace Scoping (`lemmaswift.toml`)
+## 8. Brownfield Workspace Scoping & On-Demand Support Emission
 - Multiple `[[modules]]` may share a `sourceRoot` when their explicit `sources` file sets are pairwise disjoint (enabling distinct `textProfile` or `-import-objc-header` settings for files in the same directory).
 - `proofRoot` overlap is validated against each module's explicit `sources` and `compilationSources` rather than its parent `sourceRoot`, allowing brownfield repositories to keep `Proofs/` and `LemmaSwiftSupport/` cleanly outside Xcode app target directories.
+- Optional `__LemmaSwiftSupport.dfy` helpers (`SwiftData`, `SwiftRange`/`SwiftClosedRange`, `SwiftCharacter`/`StringChars`, `SeqLastIndex`, `FixedInt`, `Pow2`/`Bit*`) are emitted **on demand** based on the module's IR, cutting baseline Dafny proof obligations roughly in half.
 - Unreached sibling declarations in large Xcode files can be satisfied via `compilationSources` (typechecked by `swiftc`, never verified, emitting zero Dafny code and zero `dafny audit` axioms).
