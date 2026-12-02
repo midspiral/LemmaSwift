@@ -620,13 +620,31 @@ struct ExpressionTranslator {
         throw TranslationError("Dictionary requires a Hashable key type")
       }
       var pairs: [VerificationExpression] = []
+      var literalKeys: Set<String> = []
+      var allDistinctLiteralKeys = true
       if let elements = dict.content.as(DictionaryElementListSyntax.self) {
         for element in elements {
-          pairs.append(try expression(element.key, expected: keyType))
-          pairs.append(try expression(element.value, expected: valType))
+          let k = try expression(element.key, expected: keyType)
+          let v = try expression(element.value, expected: valType)
+          pairs.append(k)
+          pairs.append(v)
+          let keyTag: String?
+          switch k {
+          case .text(let s): keyTag = "s:\(s)"
+          case .integer(let n): keyTag = "i:\(n)"
+          case .typedInteger(let n, _): keyTag = "t:\(n)"
+          case .boolean(let b): keyTag = "b:\(b)"
+          default: keyTag = nil
+          }
+          if let keyTag, !literalKeys.contains(keyTag) {
+            literalKeys.insert(keyTag)
+          } else {
+            allDistinctLiteralKeys = false
+          }
         }
       }
-      return .builtin("dictionary.literal", pairs, type)
+      let op = (allDistinctLiteralKeys && pairs.count >= 4) ? "dictionary.distinctLiteral" : "dictionary.literal"
+      return .builtin(op, pairs, type)
     }
     throw TranslationError("Unsupported expression: \(syntax.trimmedDescription)")
   }

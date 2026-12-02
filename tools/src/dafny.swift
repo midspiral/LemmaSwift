@@ -283,7 +283,7 @@ private let dafnyKeywords: Set<String> = [
   "ContainsIn", "ContainsInIff", "ContainsCluster", "TextSequenceContains",
   "DropFirst", "PrefixSeq", "SuffixSeq", "ReverseSeq", "SeqToSet", "ParseAsciiDigits", "ParseAsciiSigned",
   "AsciiDigitValue", "ParseAsciiRadixDigits", "ParseAsciiRadixSigned", "AsciiUpperChar", "AsciiUppercased",
-  "SwiftTextIndex", "SeqMap", "SeqCompactMap", "SeqFilter", "SeqFirst", "SeqFirstIndex", "Perm", "OpaqueText",
+  "SwiftTextIndex", "SeqMap", "SeqCompactMap", "MapFromSeq", "SeqFilter", "SeqFirst", "SeqFirstIndex", "Perm", "OpaqueText",
 ]
 
 func dafnySourceName(_ source: String) -> String {
@@ -627,6 +627,27 @@ extension DafnyContext {
     case "set.union" where a.count == 2: return "(\(a[0]) + \(a[1]))"
     case "set.intersection" where a.count == 2: return "(\(a[0]) * \(a[1]))"
     case "set.subtracting" where a.count == 2: return "(\(a[0]) - \(a[1]))"
+    case "dictionary.distinctLiteral":
+      guard a.count % 2 == 0 else { throw TranslationError("dictionary literal requires key/value pairs") }
+      guard case .dictionary(let keyType, let valType) = type else {
+        throw TranslationError("dictionary literal requires Dictionary type")
+      }
+      if a.count <= 16 {
+        let entries = stride(from: 0, to: a.count, by: 2).map { "\(a[$0]) := \(a[$0 + 1])" }
+        return "map[\(entries.joined(separator: ", "))]"
+      }
+      let pairs = stride(from: 0, to: a.count, by: 2).map { "(\(a[$0]), \(a[$0 + 1]))" }
+      var chunks: [String] = []
+      for start in stride(from: 0, to: pairs.count, by: 8) {
+        let end = min(start + 8, pairs.count)
+        chunks.append("[\(pairs[start..<end].joined(separator: ", "))]")
+      }
+      func concatBalanced(_ slice: ArraySlice<String>) -> String {
+        if slice.count == 1 { return slice.first! }
+        let mid = slice.startIndex + slice.count / 2
+        return "(\(concatBalanced(slice[..<mid])) + \(concatBalanced(slice[mid...])))"
+      }
+      return "MapFromSeq<\(self.type(keyType)), \(self.type(valType))>(\(concatBalanced(chunks[...])))"
     case "dictionary.literal":
       guard a.count % 2 == 0 else { throw TranslationError("dictionary literal requires key/value pairs") }
       var map = "map[]"
@@ -1109,6 +1130,7 @@ func functionalPathUpdate(root: String, steps: [VerificationPathStep], rhs: Stri
 private struct DafnySupportNeeds {
   var seqLastIndex = false
   var seqCompactMap = false
+  var mapUnion = false
   var ranges = false
   var data = false
   var characters = false
@@ -1252,6 +1274,7 @@ private struct DafnySupportNeeds {
       if op == "set.fromSeq" { seqToSet = true }
       if op == "text.parseInt" { parseAsciiInt = true }
       if op == "text.parseIntRadix" { parseAsciiRadix = true }
+      if op == "dictionary.distinctLiteral" && args.count > 16 { mapUnion = true }
       for a in args { visit(expr: a) }
     case .conditional(let c, let y, let n, _): visit(expr: c); visit(expr: y); visit(expr: n)
     case .letIn(let p, let v, let b): visit(type: p.type); visit(expr: v); visit(expr: b)
@@ -1438,8 +1461,9 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
     result += """
       function SeqCompactMap<T, U>(s: seq<T>, f: T -> Option<U>): seq<U>
         ensures |SeqCompactMap(s, f)| <= |s|
-        ensures (forall i :: 0 <= i < |s| ==> f(s[i]).Some?) ==>
-          |SeqCompactMap(s, f)| == |s| && forall i :: 0 <= i < |s| ==> SeqCompactMap(s, f)[i] == f(s[i]).value
+        ensures |SeqCompactMap(s, f)| == |s| <==> (forall i :: 0 <= i < |s| ==> f(s[i]).Some?)
+        ensures |SeqCompactMap(s, f)| == |s| ==>
+          forall i :: 0 <= i < |s| ==> f(s[i]).Some? && SeqCompactMap(s, f)[i] == f(s[i]).value
         ensures forall v :: v in SeqCompactMap(s, f) ==> exists x :: x in s && f(x) == Some(v)
         decreases |s|
       {
@@ -1451,6 +1475,21 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
           var rest := SeqCompactMap(s[1..], f);
           var mapped := f(s[0]);
           if mapped.Some? then [mapped.value] + rest else rest
+      }
+      """ + "\n"
+  }
+  if needs.mapUnion {
+    result += """
+      function {:opaque} MapFromSeq<K(==), V>(entries: seq<(K, V)>): map<K, V>
+        ensures |MapFromSeq(entries)| <= |entries|
+        ensures forall k :: k in MapFromSeq(entries) ==> (k, MapFromSeq(entries)[k]) in entries
+        ensures forall i :: 0 <= i < |entries| ==> entries[i].0 in MapFromSeq(entries)
+        ensures (forall i, j :: 0 <= i < j < |entries| ==> entries[i].0 != entries[j].0) ==>
+          forall i :: 0 <= i < |entries| ==> MapFromSeq(entries)[entries[i].0] == entries[i].1
+        decreases |entries|
+      {
+        if |entries| == 0 then map[]
+        else MapFromSeq(entries[..|entries| - 1])[entries[|entries| - 1].0 := entries[|entries| - 1].1]
       }
       """ + "\n"
   }

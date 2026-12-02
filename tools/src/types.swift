@@ -20,49 +20,58 @@ func verificationType(_ spelling: String, generics: Set<String>, nominals: Nomin
   return subst.isEmpty ? mapped : mapped.substituting(subst)
 }
 
-private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: NominalModels, visitedAliases: Set<String> = []) throws -> VerificationType {
+private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: NominalModels,
+  visitedAliases: Set<String> = [], aliasModule: String? = nil) throws -> VerificationType {
   if let attributed = syntax.as(AttributedTypeSyntax.self) {
-    return try mapType(attributed.baseType, generics: generics, nominals: nominals, visitedAliases: visitedAliases)
+    return try mapType(attributed.baseType, generics: generics, nominals: nominals, visitedAliases: visitedAliases, aliasModule: aliasModule)
   }
   if let tuple = syntax.as(TupleTypeSyntax.self) {
     if tuple.elements.isEmpty { return .void }
     if tuple.elements.count == 1, let only = tuple.elements.first {
-      return try mapType(only.type, generics: generics, nominals: nominals, visitedAliases: visitedAliases)
+      return try mapType(only.type, generics: generics, nominals: nominals, visitedAliases: visitedAliases, aliasModule: aliasModule)
     }
-    return .tuple(try tuple.elements.map { try mapType($0.type, generics: generics, nominals: nominals, visitedAliases: visitedAliases) })
+    return .tuple(try tuple.elements.map { try mapType($0.type, generics: generics, nominals: nominals, visitedAliases: visitedAliases, aliasModule: aliasModule) })
   }
   let trimmed = syntax.trimmedDescription
-  if !visitedAliases.contains(trimmed), let target = nominals.catalog.typeAliases[trimmed] {
-    let parsed = Parser.parse(source: "typealias __LemmaType = \(target)")
+  if !visitedAliases.contains(trimmed), let entry = nominals.catalog.typeAliases[trimmed] {
+    let parsed = Parser.parse(source: "typealias __LemmaType = \(entry.target)")
     if !parsed.hasError, parsed.statements.count == 1,
        let decl = parsed.statements.first?.item.as(TypeAliasDeclSyntax.self) {
       return try mapType(decl.initializer.value, generics: generics, nominals: nominals,
-        visitedAliases: visitedAliases.union([trimmed]))
+        visitedAliases: visitedAliases.union([trimmed]), aliasModule: entry.module)
     }
   }
   if let id = try nominals.catalog.identity(forCompilerSpelling: trimmed) {
     return try nominals.reference(id)
   }
+  if let aliasModule, !trimmed.hasPrefix(aliasModule + "."),
+    let id = try nominals.catalog.identity(forCompilerSpelling: "\(aliasModule).\(trimmed)") {
+    return try nominals.reference(id)
+  }
   if let member = syntax.as(MemberTypeSyntax.self), let args = member.genericArgumentClause {
     let baseSpelling = member.with(\.genericArgumentClause, nil).trimmedDescription
-    if let id = try nominals.catalog.identity(forCompilerSpelling: baseSpelling) {
+    let resolvedID = try nominals.catalog.identity(forCompilerSpelling: baseSpelling)
+      ?? aliasModule.flatMap { try nominals.catalog.identity(forCompilerSpelling: "\($0).\(baseSpelling)") }
+    if let id = resolvedID {
       let mapped = try args.arguments.map { arg -> VerificationType in
         guard let t = arg.argument.as(TypeSyntax.self) else {
           throw TranslationError("Generic type argument must be a type")
         }
-        return try mapType(t, generics: generics, nominals: nominals)
+        return try mapType(t, generics: generics, nominals: nominals, aliasModule: aliasModule)
       }
       return try nominals.reference(id, arguments: mapped)
     }
   }
   if let ident = syntax.as(IdentifierTypeSyntax.self), let args = ident.genericArgumentClause {
     let baseSpelling = ident.with(\.genericArgumentClause, nil).trimmedDescription
-    if let id = try nominals.catalog.identity(forCompilerSpelling: baseSpelling) {
+    let resolvedID = try nominals.catalog.identity(forCompilerSpelling: baseSpelling)
+      ?? aliasModule.flatMap { try nominals.catalog.identity(forCompilerSpelling: "\($0).\(baseSpelling)") }
+    if let id = resolvedID {
       let mapped = try args.arguments.map { arg -> VerificationType in
         guard let t = arg.argument.as(TypeSyntax.self) else {
           throw TranslationError("Generic type argument must be a type")
         }
-        return try mapType(t, generics: generics, nominals: nominals)
+        return try mapType(t, generics: generics, nominals: nominals, aliasModule: aliasModule)
       }
       return try nominals.reference(id, arguments: mapped)
     }

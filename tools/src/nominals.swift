@@ -150,7 +150,7 @@ final class NominalCatalog {
   var shapeBoundaryReason: String?
   private var canonicalIdentities: [String: Set<String>] = [:]
   private var ownerCanonicalNames: [String: String] = [:]
-  private(set) var typeAliases: [String: String] = [:]
+  private(set) var typeAliases: [String: (target: String, module: String)] = [:]
   private var cachedShapes: [String: NominalShape] = [:]
 
   init(sessions: [CompilerSession]) throws {
@@ -318,7 +318,7 @@ final class NominalCatalog {
       let qualified = (resolvedBase.hasPrefix("Swift.") || resolvedBase.hasPrefix("Foundation.") || resolvedBase.hasPrefix(ownerModule + ".") || resolvedBase.hasPrefix("("))
         ? resolvedBase : (ownerModule + "." + resolvedBase)
       if qualified != aliasCanonical && resolvedBase != alias.name.text {
-        typeAliases[aliasCanonical] = qualified
+        typeAliases[aliasCanonical] = (qualified, ownerModule)
         return
       }
     }
@@ -338,7 +338,7 @@ final class NominalCatalog {
       let targetQualified = (targetBase.hasPrefix("Swift.") || targetBase.hasPrefix("Foundation.") || targetBase.hasPrefix(targetModule + ".") || targetBase.hasPrefix("("))
         ? targetBase : (targetModule + "." + targetBase)
       if targetQualified != aliasCanonical {
-        typeAliases[aliasCanonical] = targetQualified
+        typeAliases[aliasCanonical] = (targetQualified, targetModule)
       }
     }
   }
