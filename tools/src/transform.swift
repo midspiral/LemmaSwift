@@ -201,8 +201,8 @@ struct DafnyLowering {
         try loop(condition, invariants: invariants, decreases: decreases, body: body)
       case .forRange(let id, let lower, let upper, let inclusive, let invariants, let body):
         try forRange(id, lower: lower, upper: upper, inclusive: inclusive, invariants: invariants, body: body)
-      case .forSequence(let id, let type, let sequence, let invariants, let body):
-        try forSequence(id, type: type, sequence: sequence, invariants: invariants, body: body)
+      case .forSequence(let id, let indexID, let type, let sequence, let invariants, let body):
+        try forSequence(id, indexID: indexID, type: type, sequence: sequence, invariants: invariants, body: body)
       }
     }
   }
@@ -372,6 +372,19 @@ struct DafnyLowering {
       let result = temporary()
       write("var \(result): \(context.type(type)) := \(term);")
       return result
+    case .zipMap(let lhs, let rhs, let leftParam, let rightParam, let body, let type):
+      let aVar = try expression(lhs)
+      let bVar = try expression(rhs)
+      let aPlaceholder = VerificationExpression.variable("#zip-a", lhs.type)
+      let bPlaceholder = VerificationExpression.variable("#zip-b", rhs.type)
+      var scoped = context
+      scoped.substitutions["#zip-a"] = aVar
+      scoped.substitutions["#zip-b"] = bVar
+      let term = try scoped.expression(.zipMap(lhs: aPlaceholder, rhs: bPlaceholder,
+        leftParam: leftParam, rightParam: rightParam, body: body, type: type))
+      let result = temporary()
+      write("var \(result): \(context.type(type)) := \(term);")
+      return result
     case .dictionaryMerge(let lhs, let rhs, let leftParam, let rightParam, let body, let type):
       let aVar = try expression(lhs)
       let bVar = try expression(rhs)
@@ -511,11 +524,15 @@ struct DafnyLowering {
       let term = try context.builtin(operation, arguments: arguments, type: type, execution: true)
       write("var \(result): \(context.type(type)) := \(term);")
       return result
-    case .tryPropagate(let inner, let successType, _):
+    case .tryPropagate(let inner, let successType, let targetErrorType):
       let res = try expression(inner)
       write("if (\(res)).Err? {")
       indentation += 1
-      emitThrow("(\(res)).error")
+      if targetErrorType == .anyError, case .result(_, let srcErr) = inner.type, srcErr != .anyError {
+        emitThrow("AnyError")
+      } else {
+        emitThrow("(\(res)).error")
+      }
       indentation -= 1
       write("}")
       if successType == .void { return "()" }
@@ -606,13 +623,15 @@ extension DafnyLowering {
     localTypes = savedTypes
   }
 
-  mutating func forSequence(_ id: String, type: VerificationType, sequence: VerificationExpression,
+  mutating func forSequence(_ id: String, indexID: String? = nil, type: VerificationType, sequence: VerificationExpression,
     invariants: [VerificationExpression], body: [VerificationStatement]) throws {
     let value = try expression(sequence)
     let snapshot = temporary()
     write("var \(snapshot): \(context.type(sequence.type)) := \(value);")
     let iterator = temporary()
     let savedTypes = localTypes
+    let prevIndexSub = indexID.flatMap { context.substitutions[$0] }
+    if let indexID { context.substitutions[indexID] = iterator }
     write("for \(iterator): int := 0 to |\(snapshot)|")
     for invariant in invariants { write("  invariant \(try context.expression(invariant))") }
     write("{")
@@ -622,6 +641,7 @@ extension DafnyLowering {
     try statements(body)
     indentation -= 1
     write("}")
+    if let indexID { context.substitutions[indexID] = prevIndexSub }
     localTypes = savedTypes
   }
 

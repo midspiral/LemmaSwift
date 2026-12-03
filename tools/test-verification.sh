@@ -61,6 +61,7 @@ verified all-satisfy
 verified string-frontend
 verified value-core
 verified throws-result
+verified untyped-throws
 verified uint8
 verified where-clauses
 verified mutating-old
@@ -98,7 +99,6 @@ rejected optional-unwrap-failure destructor
 rejected source-invalid-unselected "cannot find 'missingOriginalName'"
 rejected specification-missing-name "Missing compiler type"
 rejected specification-wrong-type "cannot convert return expression"
-rejected untyped-throws "untyped 'throws' is unsupported"
 rejected uint8-overflow assertion
 rejected where-clause-unsupported "Equatable/Hashable where requirements"
 rejected mutating-old-false postcondition

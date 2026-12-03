@@ -39,12 +39,19 @@ See the [tools guide](../tools/README.md) for commands and the
   are supported.
 
 - Selected declarations may use Swift 6 typed throws (`throws(MyError)` where
-  `MyError` is a modeled value type conforming to `Error`), including `//@ pure`
-  throwing functions, non-mutating methods, and `mutating` throwing methods
-  (preserving `self` value updates on both `Ok` and `Err` paths). In `//@ ensures`,
-  `\result` has type `Result<ReturnType, MyError>`.
+  `MyError` is a modeled value type conforming to `Error`) or untyped `throws`
+  (`any Swift.Error`, modeled via zero-axiom on-demand `datatype SwiftAnyError = AnyError`
+  with equality/hashability disabled), including `//@ pure` throwing functions,
+  `Void`-returning throwing functions, non-mutating methods, and `mutating`
+  throwing methods (preserving `self` value updates on both `Ok` and `Err` paths).
+  In `//@ ensures`, `\result` has type `Result<ReturnType, MyError>` (typed) or
+  `Result<ReturnType, any Swift.Error>` (untyped; inspect via root `switch \result { case .success(let v): ...; case .failure: ... }`).
+  `//@ extern` may also annotate non-failable `init(...)` on `Error`-conforming types
+  (verified by `swiftc` `Error`-conformance probe, audited by `dafny audit`, with
+  `IgnoredExternArgValidator` checking ignored diagnostic/interpolated arguments).
+  See [DESIGN_THROWS.md](DESIGN_THROWS.md).
 
-Function effects (`async`, untyped `throws`, `rethrows`),
+Function effects (`async`, `rethrows`),
 `where` clauses beyond `Equatable`/`Hashable`, parameter packs, `inout`
 parameters, variadic parameters, and
 instance methods on classes, actors, protocols, or capturing/recursive nested functions are rejected.
@@ -57,7 +64,7 @@ instance methods on classes, actors, protocols, or capturing/recursive nested fu
 | `Bool` | Dafny `bool`. |
 | `Int` | Integer representation selected by the integer model below; the exercised Swift target is 64-bit. |
 | Fixed-width integers (`UInt8`, `UInt16`, `UInt32`, `UInt64`, `Int32`, `Int64`, `UInt`) | Checked subset types with exact bit-width bounds, `.min`/`.max`, checked arithmetic, bitwise/shift ops (`& \| ^ << >>`), `T(_:)` / `T(exactly:)` / `T(bitPattern:)`, `addingReportingOverflow` / `subtractingReportingOverflow`, `advanced(by:)`, and zero-axiom `T.random(in:)`. |
-| `Foundation.Data` | `SwiftData(bytes: seq<SwiftUInt8>, startIndex: int)` preserving Foundation slice-index soundness (`Data.==` compares `.bytes`). Supports `Data()`, `Data(count:)`, `Data([...])`, `+`, `append`, `append(contentsOf:)`, `removeFirst()`, `prefix`, `dropFirst`, `lastIndex(where:)`, slicing, and `for byte in data`. |
+| `Foundation.Data` | `SwiftData(bytes: seq<SwiftUInt8>, startIndex: int)` preserving Foundation slice-index soundness (`Data.==` compares `.bytes`). Supports `Data()`, `Data(count:)`, `Data([...])`, `+`, `append`, `append(contentsOf:)`, `removeFirst()`, `prefix`, `dropFirst`, `lastIndex(where:)`, slicing (inline or via `Range<Int>`/`ClosedRange<Int>` values), `zip(a, b).map { ... }`, and `for byte in data`. |
 | `Foundation.UUID` | Built-in `type SwiftUUID(==, !new)` emitted on demand (zero `dafny audit` findings). Supports value passing, struct/enum fields, `==`/`!=`, `Set<UUID>`, and `Dictionary<UUID, V>`. |
 | Opaque types (`//@ extern opaque(...)`) | Audited `type {:axiom} Name(!new)` (`opaque`) or `type {:axiom} Name(==, !new)` (`opaque(equatable)`, `opaque(hashable)`), with `swiftc`-checked protocol conformances and zero field/init/mutation leakage. |
 | `Range<T>` / `ClosedRange<T>` | `SwiftRange<T>` / `SwiftClosedRange<T>` (`..<` / `...`) for integer-like `T` with validity bounds, `.lowerBound`, `.upperBound`, `.contains(_:)`. |
@@ -69,6 +76,7 @@ instance methods on classes, actors, protocols, or capturing/recursive nested fu
 | Tuples `(A, B, ...)` | Dafny tuples with positional (`.0`, `.1`) and labeled (`.inserted`, `.partialValue`, `.overflow`) projection. |
 | `T?` / `Swift.Optional<T>` | `Option<T> = None \| Some(value: T)` for any supported wrapped type, including nested optionals. |
 | `Result<T, E>` | `SwiftResult<T, E> = Ok(value: T) \| Err(error: E)` for any supported success and error value types. |
+| `any Error` / `Error` | On-demand zero-axiom `datatype SwiftAnyError = AnyError` (non-`Equatable`, non-`Hashable`; supports untyped `throws`, `Result<T, any Error>`, catch-all `do`/`catch`, typed→untyped widening, and `//@ extern` error initializers). |
 | Local stored `struct` (non-generic or generic) | Named Dafny value datatype with compiler-identified stored fields and `static let` constant inlining. |
 | Local `enum` (non-generic or generic) | Dafny datatype: associated-value sums, recursive `indirect` enums, and `Int`/`UInt*`/`Int*`/`String` raw-value enums. |
 
@@ -150,18 +158,20 @@ switch `break` are rejected.
 | `String` (`opaque` / `asciiNoCR`) | Under `opaque`: any Unicode literal, `==`, `!=`, `.isEmpty`, `Set`/`Dictionary`/array membership. Under `asciiNoCR`: adds `.count`, `+`, lexicographic `<`/`<=`/`>`/`>=` (`AsciiLexLess` with zero-axiom strict total order lemma), `.hasPrefix`, `.starts(with:)`, `.hasSuffix`, `.uppercased()`, `.first`, `.prefix(_:)` / `.dropFirst(_:)` / `Substring` / `String(sub)`, sound `String.Index` (`startIndex`, `endIndex`, `index(_:offsetBy:)`, `[...]`, `[..<n]`, `[n...]`, `[a..<b]`, `[n]`), `Character` (incl. 1-char literals), `String(Character)`, `Array(string)`, `String.append(Character)`, `for c in str`, `for c in str.reversed()`, and pure ASCII `Int(str)`/`T(str)`/`T(str, radix: r)` (`2...36`). |
 | Tuples | `(a, b, ...)` construction and `.0`, `.1`, ... projection. |
 | `Optional` operations | `nil`, `.none`, `.some(v)`, `Optional(v)`, implicit wrapping, `if let`/`guard let`/`while let`, `!`, `?.`/`?[]`, `??`, optional `switch`. |
-| `Result` & typed `throws(E)` | `.success(v)`, `.failure(e)`, `Result.get()`, exhaustive `switch` on `Result`, `throw e`, `try expr`, `try? expr`, `do { ... } catch ...` (catch-all, `catch let e`, implicit `error`, and enum case patterns with automatic rethrow). |
+| `Result`, typed `throws(E)` & untyped `throws` | `.success(v)`, `.failure(e)`, `Result.get()`, exhaustive `switch` on `Result`, `throw e` (evaluating modeled errors or audited `//@ extern` error initializers), `try expr` (including typed→untyped widening), `try? expr` (with optional flattening), `do { ... } catch ...` (catch-all, `catch let e`, implicit `error`; enum case patterns with automatic rethrow on typed `do`; downcast/pattern catches on untyped `do` rejected fail-closed). |
 | Bindings & mutation | `let`/`var` (including definite-init uninitialized locals, `let _ = ...`, and tuple destructuring `let (a, b) = ...`), reassignment, compound assignment (`+=`, `-=`, `*=`), local struct/array path updates. |
 | Control flow | `if`/`else if`/`else`, `guard`, `if case`/`guard case`, `switch` (including tuple patterns, unconditional `fallthrough`, and unlabeled tail `break`), `while`, `for i in lo..<hi`, `for i in lo...hi`, `for x in xs` (including `Data`, `String`, and `.reversed()`), unlabelled `break`/`continue`, `return` / implicit return. |
 
-`repeat`, labelled loop control, `defer`, untyped `throws`, `try!`, bitwise/shift
+`repeat`, labelled loop control, `defer`, `try!`, throwing initializers, bitwise/shift
 operators on `Int`, and escaping or mutating closures are rejected.
 
 ### Pure inline collection closures
 
 `[T]` supports standard-library `map`, `filter`, `allSatisfy`, `contains(where:)`,
-`first(where:)`, and `firstIndex(where:)` in both Swift bodies and specifications
-when given a single-expression inline closure (named parameter or `$0`).
+`first(where:)`, `firstIndex(where:)`, and `zip(a, b).map { ... }` (on `[T]` and `Data`)
+in both Swift bodies and specifications when given a single-expression inline closure
+(named parameter(s) or `$0`/`$1`). Inside `for x in seq` sequence loops, `\index`
+refers to the zero-based iteration count in `//@ invariant` and `//@ assert` clauses.
 
 - Allowed inside the closure body: total value expressions over the element and
   immutable captures — field reads, comparisons, Boolean logic, arithmetic,

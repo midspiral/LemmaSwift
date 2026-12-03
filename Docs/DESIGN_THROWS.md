@@ -2,7 +2,7 @@
 
 > **Status**:
 > - **Part I — Typed `throws(E)` & `Result<T, E>`**: **Implemented** (verified across 3 `Signal-iOS` modules).
-> - **Part II — Untyped `throws` (`any Error`)**: **Proposed** (for design review before implementation).
+> - **Part II — Untyped `throws` (`any Error`)**: **Implemented** (approved and verified in [test-untyped-throws.sh](../tools/test-untyped-throws.sh), 14/14 positive & fail-closed tests, and validated in-place on `Signal-iOS` modules `SignalAttachmentLimits` and `SignalSVR2Crypto`).
 
 ---
 
@@ -67,8 +67,7 @@ datatype SwiftAnyError = AnyError
 
 ```swift
 //@ verify
-//@ ensures data.count != 32 || key.count != 32 ==> (switch \result { case .success: false case .failure: true })
-//@ ensures data.count == 32 && key.count == 32 ==> (switch \result { case .success(let pair): pair.iv.count == 16 && pair.ciphertext.count == 32 case .failure: false })
+//@ ensures switch \result { case .success(let pair): data.count == 32 && key.count == 32 && pair.iv.count == 16 && pair.ciphertext.count == 32; case .failure: data.count != 32 || key.count != 32 }
 static func encrypt(data: Data, key: Data) throws -> (iv: Data, ciphertext: Data)
 ```
 
@@ -98,9 +97,9 @@ Discarding `throw expr` blindly would hide runtime traps (`throw makeErr(1 / x)`
 
 ---
 
-## 5. Open Questions for Review
+## 5. Approved Decisions
 
-1. **`datatype SwiftAnyError = AnyError` (0 axioms) vs. `type {:axiom} SwiftAnyError(!new)`**: With `supportsEquality(.anyError) == false` and downcast catches rejected, `datatype SwiftAnyError = AnyError` is sound, deterministic (`//@ pure`-friendly), and zero-axiom (while `//@ extern` error factories are still audited). Prefer zero-axiom `datatype` or audited `type {:axiom}`?
-2. **`//@ extern` on error initializers**: Production Swift frequently writes `throw OWSGenericError("msg \(x)")`. Should we allow `//@ extern` on `init(...)` of unmodeled `Error`-conforming types in `Externs.swift` (validated by `IgnoredExternArgValidator` and surfaced by `dafny audit`)?
-3. **Contract ergonomics**: Stick strictly to `switch \result { case .success(let v): ... case .failure: ... }` in `//@ ensures` for v1 (matching typed `throws(E)`), or add convenience helpers?
-4. **Throwing initializers (`init(...) throws` / `throws(E)`)**: Defer to a follow-up, or include in this pass?
+1. **Zero-axiom carrier**: Uses on-demand `datatype SwiftAnyError = AnyError` (`0 dafny audit findings` for the carrier), with `supportsEquality(.anyError) == false`, `supportsHashability(.anyError) == false`, and downcast/pattern `catch` clauses rejected fail-closed.
+2. **`//@ extern` error initializers**: Allowed on non-failable `init(...)` of `Error`-conforming types (mechanically verified by a `swiftc` `Swift.Error` conformance probe, surfaced by `dafny audit`, with `IgnoredExternArgValidator` checking ignored diagnostic/interpolated arguments).
+3. **Contract ergonomics**: Uses root `switch \result { case .success(let v): ...; case .failure: ... }` in `//@ ensures`, natively typechecked by `swiftc` against `Swift.Result<T, any Swift.Error>`.
+4. **Throwing initializers (`init(...) throws` / `throws(E)`)**: Deferred to a follow-up.

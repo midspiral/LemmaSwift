@@ -30,6 +30,8 @@ struct ExpressionTranslator {
   var shorthandClosureParam2: (id: String, type: VerificationType)? = nil
   var permHelperUSR: String? = nil
   var oldHelperUSR: String? = nil
+  var indexHelperUSR: String? = nil
+  var activeForIndexID: String? = nil
   var allowOld = false
   var specLengthUSRs: Set<String> = []
   var ghostNames: [String: String] = [:]
@@ -85,8 +87,10 @@ struct ExpressionTranslator {
       return try translateTryExpression(tryExpr)
     }
     if let construction = try enumConstruction(syntax) { return construction }
+    if let call = syntax.as(FunctionCallExprSyntax.self), let zipOp = try zipMapExpression(call) { return zipOp }
     if let call = syntax.as(FunctionCallExprSyntax.self), let closureOp = try collectionClosureExpression(call) { return closureOp }
     if let call = syntax.as(FunctionCallExprSyntax.self), let mergeOp = try dictionaryMergeExpression(call) { return mergeOp }
+    if let call = syntax.as(FunctionCallExprSyntax.self), let externError = try externErrorInitCall(call) { return externError }
     if let match = syntax.as(SwitchExprSyntax.self) {
       guard let type = try? compilerType(syntax) else {
         throw TranslationError("A switch expression requires a contextual result type")
@@ -144,6 +148,12 @@ struct ExpressionTranslator {
         return .variable(catchErr.id, catchErr.type)
       }
       let binding = try session.symbol(at: name.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      if inSpecification, binding.usr == indexHelperUSR {
+        guard let activeForIndexID else {
+          throw TranslationError("\\index is only valid inside 'for ... in ...' sequence loop invariants and assertions")
+        }
+        return .variable(activeForIndexID, .int)
+      }
       if variables[binding.usr] == type {
         return .variable(aliases[binding.usr] ?? binding.usr, type)
       }
@@ -351,7 +361,7 @@ struct ExpressionTranslator {
       } else {
         allArgs = arguments
       }
-      if let sig = signaturesByID[binding.usr], let calleeErr = sig.errorType, let signature {
+      if let sig = signaturesByID[binding.usr], let calleeErr = sig.errorType {
         return try wrapThrowingCall(calleeID: binding.usr, sourceName: sig.sourceName,
           arguments: allArgs, successType: type, declaredError: calleeErr, functionType: signature)
       }
@@ -598,6 +608,21 @@ struct ExpressionTranslator {
           if let prefix = argument.expression.as(PrefixOperatorExprSyntax.self), prefix.operator.text == "..<" {
             let hi = try expression(prefix.expression, expected: .int)
             return .builtin("data.sliceTo", [base, hi], .data)
+          }
+          let rangeVal = try expression(argument.expression)
+          let rID = "#data-range:\(argument.expression.positionAfterSkippingLeadingTrivia.utf8Offset)"
+          if case .range(.int) = rangeVal.type {
+            let rParam = VerificationParameter(id: rID, type: .range(.int))
+            let rVar = VerificationExpression.variable(rID, .range(.int))
+            return .letIn(rParam, rangeVal,
+              .builtin("data.slice", [base, .builtin("range.lowerBound", [rVar], .int), .builtin("range.upperBound", [rVar], .int)], .data))
+          }
+          if case .closedRange(.int) = rangeVal.type {
+            let rParam = VerificationParameter(id: rID, type: .closedRange(.int))
+            let rVar = VerificationExpression.variable(rID, .closedRange(.int))
+            let lo = VerificationExpression.builtin("range.lowerBound", [rVar], .int)
+            let hi = VerificationExpression.binary("+", .builtin("range.upperBound", [rVar], .int), .integer("1"), .int)
+            return .letIn(rParam, rangeVal, .builtin("data.slice", [base, lo, hi], .data))
           }
         }
         let index = try expression(argument.expression, expected: .int)
@@ -1423,7 +1448,7 @@ struct ExpressionTranslator {
       let receiver = try memberReceiver(base)
       allArgs = [receiver] + args
     }
-    if let calleeErr = sig.errorType, let signature {
+    if let calleeErr = sig.errorType {
       return try wrapThrowingCall(calleeID: sig.id, sourceName: sig.sourceName,
         arguments: allArgs, successType: type, declaredError: calleeErr, functionType: signature)
     }
@@ -1455,12 +1480,48 @@ struct ExpressionTranslator {
       return .tryOptional(resultExpr, resultType: optType, flatten: false)
     }
     guard currentErrorType != nil else {
-      throw TranslationError("'try' requires an enclosing typed throwing function or do/catch block")
+      throw TranslationError("'try' requires an enclosing throwing function or do/catch block")
     }
     var scope = self
     scope.inTryContext = true
     scope.inTryOptional = false
     return try scope.expression(tryExpr.expression)
+  }
+
+  func isExternErrorInitCall(_ call: FunctionCallExprSyntax) -> Bool {
+    let callee = call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression ?? call.calledExpression
+    guard let token = callee.as(DeclReferenceExprSyntax.self)?.baseName
+      ?? callee.as(MemberAccessExprSyntax.self)?.declName.baseName,
+      let binding = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset) else {
+      return false
+    }
+    return ([binding] + binding.secondarySymbols).contains {
+      guard let sig = signaturesByID[$0.usr] else { return false }
+      return sig.isInitializer && sig.isExtern && sig.resultType == .anyError
+    }
+  }
+
+  private func externErrorInitCall(_ call: FunctionCallExprSyntax) throws -> VerificationExpression? {
+    let callee = call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression ?? call.calledExpression
+    guard let token = callee.as(DeclReferenceExprSyntax.self)?.baseName
+      ?? callee.as(MemberAccessExprSyntax.self)?.declName.baseName else { return nil }
+    guard let binding = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset) else {
+      return nil
+    }
+    guard let ctorSym = ([binding] + binding.secondarySymbols).first(where: {
+      guard let sig = signaturesByID[$0.usr] else { return false }
+      return sig.isInitializer && sig.isExtern && sig.resultType == .anyError
+    }), let sig = signaturesByID[ctorSym.usr], let externSpecs = sig.externParamSpecs else {
+      return nil
+    }
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else {
+      throw TranslationError("Extern error initializer does not accept trailing closures")
+    }
+    guard !inSpecification || pureFunctions.contains(sig.id) else {
+      throw TranslationError("Only verified pure extern error initializers are callable in specifications")
+    }
+    let args = try externCallArguments(call, specs: externSpecs)
+    return .call(sig.id, args, .anyError)
   }
 
   private func resultGetCall(_ call: FunctionCallExprSyntax,
@@ -1482,20 +1543,25 @@ struct ExpressionTranslator {
     guard inTryContext else {
       throw TranslationError("Result.get() requires 'try'")
     }
-    if !inTryOptional {
-      guard currentErrorType == failureType else {
-        throw TranslationError("Result.get() error type does not match enclosing typed throws/do-catch error type")
-      }
+    let targetError: VerificationType
+    if inTryOptional {
+      targetError = failureType
+    } else if currentErrorType == failureType {
+      targetError = failureType
+    } else if currentErrorType == .anyError {
+      targetError = .anyError
+    } else {
+      throw TranslationError("Result.get() error type does not match enclosing throws/do-catch error type")
     }
     guard successType == type else {
       throw TranslationError("Result.get() success type mismatch")
     }
-    return .tryPropagate(receiver, successType: successType, errorType: failureType)
+    return .tryPropagate(receiver, successType: successType, errorType: targetError)
   }
 
   private func wrapThrowingCall(calleeID: String, sourceName: String,
     arguments: [VerificationExpression], successType: VerificationType,
-    declaredError: VerificationType, functionType: FunctionTypeSyntax) throws -> VerificationExpression {
+    declaredError: VerificationType, functionType: FunctionTypeSyntax?) throws -> VerificationExpression {
     guard !inSpecification else {
       throw TranslationError("Throwing function '\(sourceName)' cannot be called in specifications")
     }
@@ -1503,19 +1569,24 @@ struct ExpressionTranslator {
       throw TranslationError("Call to throwing function '\(sourceName)' requires 'try'")
     }
     let resolvedError: VerificationType
-    if let specErrorSyntax = functionType.effectSpecifiers?.throwsClause?.type,
+    if let specErrorSyntax = functionType?.effectSpecifiers?.throwsClause?.type,
       let mapped = try? verificationType(specErrorSyntax.trimmedDescription, generics: generics, nominals: nominals) {
       resolvedError = mapped
     } else {
       resolvedError = declaredError
     }
-    if !inTryOptional {
-      guard currentErrorType == resolvedError else {
-        throw TranslationError("Thrown error type from '\(sourceName)' does not match enclosing typed throws/do-catch error type")
-      }
+    let targetError: VerificationType
+    if inTryOptional {
+      targetError = resolvedError
+    } else if currentErrorType == resolvedError {
+      targetError = resolvedError
+    } else if currentErrorType == .anyError {
+      targetError = .anyError
+    } else {
+      throw TranslationError("Thrown error type from '\(sourceName)' does not match enclosing throws/do-catch error type")
     }
     let rawCall = VerificationExpression.call(calleeID, arguments, .result(success: successType, failure: resolvedError))
-    return .tryPropagate(rawCall, successType: successType, errorType: resolvedError)
+    return .tryPropagate(rawCall, successType: successType, errorType: targetError)
   }
 
   private func setOrDictionaryCall(_ call: FunctionCallExprSyntax,
@@ -1717,6 +1788,103 @@ struct ExpressionTranslator {
 
   // General compositional lowering for total single-expression collection closures:
   // map, filter, allSatisfy, contains(where:), first(where:), firstIndex(where:).
+  private func zipMapExpression(_ call: FunctionCallExprSyntax) throws -> VerificationExpression? {
+    guard let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.identifier?.name == "map",
+      let zipCall = member.base?.as(FunctionCallExprSyntax.self),
+      let zipRef = zipCall.calledExpression.as(DeclReferenceExprSyntax.self),
+      zipRef.baseName.text == "zip",
+      zipCall.arguments.count == 2,
+      zipCall.trailingClosure == nil, zipCall.additionalTrailingClosures.isEmpty,
+      call.trailingClosure != nil || call.arguments.first?.expression.is(ClosureExprSyntax.self) == true
+    else { return nil }
+    let zipBinding = try session.symbol(at: zipRef.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard zipBinding.moduleName == "Swift" else { return nil }
+    let zipArgs = Array(zipCall.arguments)
+    guard zipArgs[0].label == nil && zipArgs[1].label == nil else { return nil }
+    let rawLhs = try expression(zipArgs[0].expression)
+    let rawRhs = try expression(zipArgs[1].expression)
+    let lhsSeq: VerificationExpression
+    let lhsElem: VerificationType
+    if rawLhs.type == .data {
+      lhsSeq = .builtin("data.bytes", [rawLhs], .sequence(.uint8))
+      lhsElem = .uint8
+    } else if case .sequence(let e) = rawLhs.type {
+      lhsSeq = rawLhs; lhsElem = e
+    } else { return nil }
+    let rhsSeq: VerificationExpression
+    let rhsElem: VerificationType
+    if rawRhs.type == .data {
+      rhsSeq = .builtin("data.bytes", [rawRhs], .sequence(.uint8))
+      rhsElem = .uint8
+    } else if case .sequence(let e) = rawRhs.type {
+      rhsSeq = rawRhs; rhsElem = e
+    } else { return nil }
+    let closure: ClosureExprSyntax
+    if let trailing = call.trailingClosure, call.arguments.isEmpty { closure = trailing }
+    else if call.trailingClosure == nil, call.arguments.count == 1,
+      let argument = call.arguments.first, argument.label == nil,
+      let inline = argument.expression.as(ClosureExprSyntax.self) { closure = inline }
+    else { throw TranslationError("zip(...).map requires one inline closure") }
+    guard call.additionalTrailingClosures.isEmpty,
+      closure.statements.count == 1, let item = closure.statements.first,
+      let bodySyntax = item.item.as(ReturnStmtSyntax.self)?.expression
+        ?? item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression else {
+      throw TranslationError("zip(...).map requires a single-expression closure body")
+    }
+    let leftID: String
+    let rightID: String
+    var scope = self
+    if let signature = closure.signature {
+      guard signature.capture == nil, signature.attributes.isEmpty, signature.effectSpecifiers == nil else {
+        throw TranslationError("zip(...).map closure does not support capture lists or effects")
+      }
+      if let shorthand = signature.parameterClause?.as(ClosureShorthandParameterListSyntax.self),
+        shorthand.count == 2 {
+        let params = Array(shorthand)
+        guard params[0].name.identifier != nil, params[1].name.identifier != nil else {
+          throw TranslationError("zip(...).map closure requires two named parameters")
+        }
+        let s0 = try session.symbol(at: params[0].name.positionAfterSkippingLeadingTrivia.utf8Offset)
+        let s1 = try session.symbol(at: params[1].name.positionAfterSkippingLeadingTrivia.utf8Offset)
+        leftID = s0.usr; rightID = s1.usr
+        scope.variables[leftID] = lhsElem; scope.variables[rightID] = rhsElem
+      } else if let clause = signature.parameterClause?.as(ClosureParameterClauseSyntax.self),
+        clause.parameters.count == 2 {
+        let params = Array(clause.parameters)
+        let t0 = params[0].secondName ?? params[0].firstName
+        let t1 = params[1].secondName ?? params[1].firstName
+        guard t0.identifier != nil, t1.identifier != nil else {
+          throw TranslationError("zip(...).map closure requires two named parameters")
+        }
+        let s0 = try session.symbol(at: t0.positionAfterSkippingLeadingTrivia.utf8Offset)
+        let s1 = try session.symbol(at: t1.positionAfterSkippingLeadingTrivia.utf8Offset)
+        leftID = s0.usr; rightID = s1.usr
+        scope.variables[leftID] = lhsElem; scope.variables[rightID] = rhsElem
+      } else {
+        throw TranslationError("zip(...).map requires two parameters or $0/$1")
+      }
+    } else {
+      let off = closure.positionAfterSkippingLeadingTrivia.utf8Offset
+      leftID = "#zip-lhs:\(off)"
+      rightID = "#zip-rhs:\(off)"
+      scope.shorthandClosureParam = (leftID, lhsElem)
+      scope.shorthandClosureParam2 = (rightID, rhsElem)
+    }
+    scope.inSpecification = true
+    let resultType = try compilerType(ExprSyntax(call))
+    guard case .sequence(let mappedElem) = resultType else {
+      throw TranslationError("zip(...).map result must be an Array")
+    }
+    let body = try scope.expression(bodySyntax, expected: mappedElem)
+    try requireTotalClosureBody(body)
+    return .zipMap(
+      lhs: lhsSeq, rhs: rhsSeq,
+      leftParam: VerificationParameter(id: leftID, type: lhsElem),
+      rightParam: VerificationParameter(id: rightID, type: rhsElem),
+      body: body, type: resultType)
+  }
+
   private func collectionClosureExpression(_ call: FunctionCallExprSyntax) throws -> VerificationExpression? {
     guard let member = call.calledExpression.as(MemberAccessExprSyntax.self),
       let opName = member.declName.baseName.identifier?.name,
@@ -1911,7 +2079,8 @@ struct ExpressionTranslator {
       for a in args { try requireTotalClosureBody(a) }
     case .collectionClosure(_, let seq, _, let body, _):
       try requireTotalClosureBody(seq); try requireTotalClosureBody(body)
-    case .dictionaryMerge(let lhs, let rhs, _, _, let body, _):
+    case .dictionaryMerge(let lhs, let rhs, _, _, let body, _),
+      .zipMap(let lhs, let rhs, _, _, let body, _):
       try requireTotalClosureBody(lhs); try requireTotalClosureBody(rhs); try requireTotalClosureBody(body)
     case .quantified(_, _, let body):
       try requireTotalClosureBody(body)
@@ -1937,6 +2106,9 @@ struct ExpressionTranslator {
   // layer remains explicit: nil, Some(None), and Some(Some(x)) are distinct.
   func wrapInOptionalIfNeeded(_ value: VerificationExpression, to type: VerificationType) throws -> VerificationExpression {
     if value.type == type { return value }
+    if type == .anyError {
+      return .builtin("error.erase", [value], .anyError)
+    }
     if case .optional(let wrapped) = type {
       return .builtin("optional.some", [try wrapInOptionalIfNeeded(value, to: wrapped)], type)
     }
@@ -2344,6 +2516,10 @@ struct ExpressionTranslator {
       }
       let lhs = try expression(syntax.leftOperand, expected: sig.parameters[0].type)
       let rhs = try expression(syntax.rightOperand, expected: sig.parameters[1].type)
+      if let calleeErr = sig.errorType {
+        return try wrapThrowingCall(calleeID: sig.id, sourceName: sig.sourceName,
+          arguments: [lhs, rhs], successType: type, declaredError: calleeErr, functionType: nil)
+      }
       return .call(sig.id, [lhs, rhs], type)
     }
     if spelling == "+" {

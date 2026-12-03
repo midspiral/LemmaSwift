@@ -7,7 +7,7 @@ private func validateDeclaration(_ function: FunctionDeclSyntax, selected: Bool,
   if case .identifier = function.name.tokenKind { isIdentifierName = true }
   let isSupportedOperator: Bool
   if case .binaryOperator(let op) = function.name.tokenKind,
-    ["<", "-", "+"].contains(op),
+    ["<", "-", "+", "^"].contains(op),
     function.modifiers.contains(where: { $0.name.text == "static" }),
     function.signature.parameterClause.parameters.count == 2 {
     isSupportedOperator = true
@@ -42,9 +42,6 @@ private func validateDeclaration(_ function: FunctionDeclSyntax, selected: Bool,
     if let throwsClause = effects.throwsClause {
       guard throwsClause.throwsSpecifier.text == "throws" else {
         throw TranslationError("rethrows verified functions are unsupported")
-      }
-      guard throwsClause.type != nil else {
-        throw TranslationError("untyped 'throws' is unsupported; use Swift 6 typed throws 'throws(MyError)' or Result<T, MyError>")
       }
     }
   }
@@ -155,11 +152,12 @@ func extractModule(source: String, file: String = "<input>") throws -> RawModule
   initCollector.walk(parsed)
   for initializer in initCollector.initializers {
     let annotations = attachment.declaration(initializer)
-    let selected = annotations.contains { $0.kind == "verify" }
+    let isExtern = annotations.contains { $0.kind == "extern" }
+    let selected = annotations.contains { $0.kind == "verify" } || (isExtern && !isInsideProtocol(initializer))
     guard selected else { continue }
     try locating(initializer, file: file) {
-      try validateFunctionOwner(initializer)
-      guard initializer.body != nil, initializer.genericParameterClause == nil,
+      try validateFunctionOwner(initializer, allowStaticClass: isExtern)
+      guard (isExtern || initializer.body != nil), initializer.genericParameterClause == nil,
         initializer.genericWhereClause == nil else {
         throw TranslationError("verified initializers require a body and no extra generic clauses")
       }
@@ -168,16 +166,18 @@ func extractModule(source: String, file: String = "<input>") throws -> RawModule
           throw TranslationError("async and throwing verified initializers are unsupported")
         }
       }
-      for parameter in initializer.signature.parameterClause.parameters {
-        guard parameter.attributes.isEmpty, parameter.modifiers.isEmpty,
-          parameter.ellipsis == nil,
-          !parameter.type.is(AttributedTypeSyntax.self) else {
-          throw TranslationError("parameter attributes, ownership, inout, and variadics are unsupported")
+      if !isExtern {
+        for parameter in initializer.signature.parameterClause.parameters {
+          guard parameter.attributes.isEmpty, parameter.modifiers.isEmpty,
+            parameter.ellipsis == nil,
+            !parameter.type.is(AttributedTypeSyntax.self) else {
+            throw TranslationError("parameter attributes, ownership, inout, and variadics are unsupported")
+          }
         }
+        let unsupported = UnsupportedSyntax()
+        unsupported.walk(initializer)
+        if let reason = unsupported.reason { throw TranslationError(reason) }
       }
-      let unsupported = UnsupportedSyntax()
-      unsupported.walk(initializer)
-      if let reason = unsupported.reason { throw TranslationError(reason) }
       initializers.append(RawInitializer(syntax: initializer,
         contracts: annotations.map { (kind: $0.kind, text: $0.text) }))
     }

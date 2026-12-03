@@ -110,7 +110,7 @@ private final class SpecificationTokens: SyntaxRewriter {
   override func visit(_ token: TokenSyntax) -> TokenSyntax {
     if token.tokenKind == .backslash,
       let next = token.nextToken(viewMode: .sourceAccurate),
-      (next.tokenKind == .identifier("result") || next.tokenKind == .identifier("old")),
+      (next.tokenKind == .identifier("result") || next.tokenKind == .identifier("old") || next.tokenKind == .identifier("index")),
       token.endPositionBeforeTrailingTrivia == next.positionAfterSkippingLeadingTrivia {
       return token.with(\.tokenKind, .identifier(""))
     }
@@ -125,6 +125,12 @@ private final class SpecificationTokens: SyntaxRewriter {
       previous.tokenKind == .backslash,
       previous.endPositionBeforeTrailingTrivia == token.positionAfterSkippingLeadingTrivia {
       return token.with(\.tokenKind, .identifier("\(helperPrefix)_old"))
+    }
+    if token.tokenKind == .identifier("index"),
+      let previous = token.previousToken(viewMode: .sourceAccurate),
+      previous.tokenKind == .backslash,
+      previous.endPositionBeforeTrailingTrivia == token.positionAfterSkippingLeadingTrivia {
+      return token.with(\.tokenKind, .identifier("\(helperPrefix)_index"))
     }
     if token.tokenKind == .binaryOperator("===") { return token.with(\.tokenKind, .binaryOperator("==")) }
     if token.tokenKind == .binaryOperator("!==") { return token.with(\.tokenKind, .binaryOperator("!=")) }

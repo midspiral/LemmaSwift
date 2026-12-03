@@ -25,6 +25,13 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
   if let attributed = syntax.as(AttributedTypeSyntax.self) {
     return try mapType(attributed.baseType, generics: generics, nominals: nominals, visitedAliases: visitedAliases, aliasModule: aliasModule)
   }
+  if let someOrAny = syntax.as(SomeOrAnyTypeSyntax.self),
+    someOrAny.someOrAnySpecifier.text == "any" {
+    let constraint = someOrAny.constraint.trimmedDescription
+    if constraint == "Error" || constraint == "Swift.Error" {
+      return .anyError
+    }
+  }
   if let tuple = syntax.as(TupleTypeSyntax.self) {
     if tuple.elements.isEmpty { return .void }
     if tuple.elements.count == 1, let only = tuple.elements.first {
@@ -196,6 +203,7 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
   case "String", "Substring": return .text
   case "Character": return .character
   case "Void": return .void
+  case "Error": return .anyError
   default:
     throw TranslationError("No verification model for type '\(name)'")
   }
@@ -221,7 +229,8 @@ final class NominalModels {
     let builtinSpellings: Set<String> = [
       "Swift.Int", "Swift.UInt8", "Swift.UInt16", "Swift.UInt32", "Swift.UInt64",
       "Swift.Int32", "Swift.Int64", "Swift.UInt", "Swift.Bool", "Swift.String",
-      "Swift.Substring", "Swift.Character", "Swift.Void", "Foundation.Data", "Foundation.UUID",
+      "Swift.Substring", "Swift.Character", "Swift.Void", "Swift.Error",
+      "Foundation.Data", "Foundation.UUID",
     ]
     guard !builtinSpellings.contains(canonicalSpelling) else {
       throw TranslationError("Built-in modeled type '\(canonicalSpelling)' cannot be redeclared //@ extern opaque")
@@ -415,7 +424,7 @@ func supportsEquality(_ type: VerificationType, nominals: NominalModels? = nil,
   equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
   switch type {
   case .int, .natural, .bool, .uint8, .fixedInt, .data, .uuid, .text, .textIndex, .character: true
-  case .void: false
+  case .void, .anyError: false
   case .opaque(_, let capability): capability.supportsEquatable
   case .sequence(let element), .arraySlice(let element), .optional(let element), .set(let element),
     .range(let element), .closedRange(let element):
@@ -439,7 +448,7 @@ func supportsHashability(_ type: VerificationType, nominals: NominalModels? = ni
   equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
   switch type {
   case .int, .natural, .bool, .uint8, .fixedInt, .data, .uuid, .text, .textIndex, .character: true
-  case .void: false
+  case .void, .anyError: false
   case .opaque(_, let capability): capability.supportsHashable
   case .parameter(let name): equatableGenerics.contains(name)
   case .sequence(let element), .arraySlice(let element), .optional(let element), .set(let element),

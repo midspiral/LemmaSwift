@@ -83,6 +83,7 @@ indirect enum VerificationType: Equatable {
   case uint8, fixedInt(FixedIntKind), data, uuid, text, textIndex, character, optional(VerificationType), set(VerificationType)
   case dictionary(key: VerificationType, value: VerificationType), nominal(String, [VerificationType] = [])
   case opaque(String, OpaqueCapability)
+  case anyError
   case result(success: VerificationType, failure: VerificationType)
   case range(VerificationType), closedRange(VerificationType)
   case tuple([VerificationType])
@@ -269,6 +270,9 @@ indirect enum VerificationExpression {
   case dictionaryMerge(lhs: VerificationExpression, rhs: VerificationExpression,
     leftParam: VerificationParameter, rightParam: VerificationParameter,
     body: VerificationExpression, type: VerificationType)
+  case zipMap(lhs: VerificationExpression, rhs: VerificationExpression,
+    leftParam: VerificationParameter, rightParam: VerificationParameter,
+    body: VerificationExpression, type: VerificationType)
   case tryPropagate(VerificationExpression, successType: VerificationType, errorType: VerificationType)
   case tryOptional(VerificationExpression, resultType: VerificationType, flatten: Bool)
   case builtin(String, [VerificationExpression], VerificationType)
@@ -280,7 +284,8 @@ indirect enum VerificationExpression {
       .conditional(_, _, _, let type), .slice(_, _, _, let type), .typedInteger(_, let type),
       .construct(_, _, let type, _), .project(_, _, let type), .builtin(_, _, let type),
       .matched(_, let type), .collectionClosure(_, _, _, _, let type),
-      .dictionaryMerge(_, _, _, _, _, let type), .tryPropagate(_, let type, _),
+      .dictionaryMerge(_, _, _, _, _, let type), .zipMap(_, _, _, _, _, let type),
+      .tryPropagate(_, let type, _),
       .tryOptional(_, let type, _): type
     case .integer, .count: .int
     case .letIn(_, _, let body): body.type
@@ -317,7 +322,7 @@ indirect enum VerificationStatement {
   case broken, continued
   case forRange(String, lower: VerificationExpression, upper: VerificationExpression,
     inclusive: Bool, invariants: [VerificationExpression], body: [VerificationStatement])
-  case forSequence(String, type: VerificationType, sequence: VerificationExpression,
+  case forSequence(String, indexID: String? = nil, type: VerificationType, sequence: VerificationExpression,
     invariants: [VerificationExpression], body: [VerificationStatement])
   case setInsert(String, VerificationExpression)
   case setRemove(String, VerificationExpression)

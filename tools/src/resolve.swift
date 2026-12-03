@@ -24,6 +24,10 @@ struct FunctionSignature {
   let receiverID: String?
   let contracts: [(kind: String, text: String)]
 
+  var isExtern: Bool {
+    contracts.contains { $0.kind == "extern" }
+  }
+
   var dafnyResultType: VerificationType {
     if let errorType { return .result(success: resultType, failure: errorType) }
     return resultType
@@ -127,6 +131,16 @@ private func opaqueProbeDeclarations(for opaqueTypes: [RawOpaqueType], prefix: S
   return (text, probes)
 }
 
+private func externErrorInitProbeDeclarations(for initializers: [RawInitializer], prefix: String) -> String {
+  var text = ""
+  for (index, initializer) in initializers.enumerated()
+    where initializer.contracts.contains(where: { $0.kind == "extern" }) {
+    guard let ownerName = sourceOwner(initializer.syntax) else { continue }
+    text += "\nprivate func \(prefix)_err_init_\(index)(_ x: \(ownerName)) { func __reqErr<__E: Swift.Error>(_: __E) {}; __reqErr(x) }\n"
+  }
+  return text
+}
+
 func translateSource(_ source: String, moduleName: String, file: String = "<input>", textProfile: String = "asciiNoCR") throws -> TranslationResult {
   let raw = try extractModule(source: source, file: file)
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent("LemmaSwift-\(UUID().uuidString)")
@@ -135,13 +149,17 @@ func translateSource(_ source: String, moduleName: String, file: String = "<inpu
   let input = directory.appendingPathComponent("Input.swift")
   try source.write(to: input, atomically: true, encoding: .utf8)
   try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: input.path, moduleName: moduleName))
-  if !raw.opaqueTypes.isEmpty {
-    let probeText = opaqueProbeDeclarations(for: raw.opaqueTypes, prefix: "__lemma_opaque_check").source
-    try (source + probeText).write(to: input, atomically: true, encoding: .utf8)
+  let opaqueProbeText = raw.opaqueTypes.isEmpty ? "" : opaqueProbeDeclarations(for: raw.opaqueTypes, prefix: "__lemma_opaque_check").source
+  let errInitProbeText = externErrorInitProbeDeclarations(for: raw.initializers, prefix: "__lemma_err_init_check")
+  if !opaqueProbeText.isEmpty || !errInitProbeText.isEmpty {
+    try (source + opaqueProbeText + errInitProbeText).write(to: input, atomically: true, encoding: .utf8)
     do {
       try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: input.path, moduleName: moduleName))
     } catch let error as SwiftCompilerError {
-      throw TranslationError("Opaque type conformance check failed: \(error.description)")
+      let label = !errInitProbeText.isEmpty && opaqueProbeText.isEmpty
+        ? "//@ extern error initializer requires an Error-conforming owner type"
+        : "Opaque type conformance check failed"
+      throw TranslationError("\(label): \(error.description)")
     }
   }
   let nestedTypes = try NestedTypeScopeTable(files: [(file, source)])
@@ -189,6 +207,7 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
   }
   let permHelperUSR = try session.symbol(at: specifications.permHelperOffset).usr
   let oldHelperUSR = try session.symbol(at: specifications.oldHelperOffset).usr
+  let indexHelperUSR = try session.symbol(at: specifications.indexHelperOffset).usr
   let specLengthUSRs = Set(try specifications.specLengthOffsets.map { try session.symbol(at: $0).usr })
   let names = sourceFunctionNames(allSignatures)
   let result = try signatures.enumerated().map { index, function in
@@ -206,6 +225,7 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
       translator.equatableGenerics = function.equatableGenerics
       translator.permHelperUSR = permHelperUSR
       translator.oldHelperUSR = oldHelperUSR
+      translator.indexHelperUSR = indexHelperUSR
       translator.specLengthUSRs = specLengthUSRs
       translator.currentErrorType = function.errorType
       if let receiverID = function.receiverID, let ownerTypeID = function.ownerTypeID {
@@ -465,7 +485,7 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
     resultType = try verificationType(resultSymbol.type, generics: scope, nominals: nominals)
     errorType = nil
   }
-  let operatorNames: [String: String] = ["<": "op_lt", "-": "op_sub", "+": "op_add"]
+  let operatorNames: [String: String] = ["<": "op_lt", "-": "op_sub", "+": "op_add", "^": "op_xor"]
   let resolvedSourceName = operatorNames[syntax.name.text] ?? syntax.name.text
   return FunctionSignature(raw: raw, rawProperty: nil, id: function.usr, sourceName: resolvedSourceName,
     generics: generics, equatableGenerics: equatableGenerics, parameters: parameters,
@@ -571,6 +591,37 @@ func initializerSignature(_ raw: RawInitializer, owner: Int, specifications: Spe
   let syntax = raw.syntax
   let initSym = try session.symbol(at: syntax.initKeyword.positionAfterSkippingLeadingTrivia.utf8Offset)
   let rawOwnerTypeID = nominals.catalog.owners[initSym.usr]
+  if raw.contracts.contains(where: { $0.kind == "extern" }) {
+    guard syntax.optionalMark == nil else {
+      throw TranslationError("//@ extern error initializers cannot be failable")
+    }
+    let hasContracts = raw.contracts.contains { $0.kind == "requires" || $0.kind == "ensures" }
+    var parameters: [VerificationParameter] = []
+    var externSpecs: [(label: String?, isModeled: Bool, type: VerificationType?)] = []
+    for parameter in syntax.signature.parameterClause.parameters {
+      let name = parameter.secondName ?? parameter.firstName
+      let labelText = parameter.firstName.text == "_" ? nil : parameter.firstName.text
+      let hasSpecialDefault = parameter.defaultValue != nil
+      let hasAttr = !parameter.attributes.isEmpty || parameter.type.is(AttributedTypeSyntax.self)
+      if hasSpecialDefault || hasAttr || name.identifier == nil {
+        externSpecs.append((label: labelText, isModeled: false, type: nil))
+        continue
+      }
+      let binding = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
+      if let mapped = try? verificationType(binding.type, generics: [], nominals: nominals),
+        (hasContracts || mapped != .text) {
+        parameters.append(VerificationParameter(id: binding.usr, type: mapped))
+        externSpecs.append((label: labelText, isModeled: true, type: mapped))
+      } else {
+        externSpecs.append((label: labelText, isModeled: false, type: nil))
+      }
+    }
+    return FunctionSignature(raw: nil, rawProperty: nil, rawInitializer: raw, id: initSym.usr, sourceName: "init",
+      generics: [], equatableGenerics: [], parameters: parameters, resultType: .anyError,
+      errorType: nil, ownerTypeID: rawOwnerTypeID, isStatic: true, isMutating: false,
+      isComputedProperty: false, isInitializer: true, isFailableInit: false,
+      externParamSpecs: externSpecs, sameTypeSubst: [:], receiverID: nil, contracts: raw.contracts)
+  }
   if let rawOwnerTypeID, nominals.opaqueTypesByID[rawOwnerTypeID] != nil {
     throw TranslationError("Verified initializers are not supported on opaque types")
   }
@@ -1041,10 +1092,11 @@ private func enforceStubModuleIsolation(
     }
   }
   for ini in raw.initializers {
+    let isExtern = ini.contracts.contains { $0.kind == "extern" }
     try checkNode(ini.syntax.signature,
       startOffset: ini.syntax.signature.positionAfterSkippingLeadingTrivia.utf8Offset,
       endOffset: ini.syntax.signature.endPositionBeforeTrailingTrivia.utf8Offset, inOriginal: true)
-    if let body = ini.syntax.body {
+    if !isExtern, let body = ini.syntax.body {
       try checkNode(body,
         startOffset: body.positionAfterSkippingLeadingTrivia.utf8Offset,
         endOffset: body.endPositionBeforeTrailingTrivia.utf8Offset, inOriginal: true)
@@ -1118,18 +1170,28 @@ func translateModule(sources: [TranslationInput], moduleName: String,
   if let first = paths.first {
     try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: first, moduleName: moduleName,
       sourcePaths: paths, context: compilerContext))
-    if raw.contains(where: { !$0.opaqueTypes.isEmpty }) {
-      for index in inputs.indices where !raw[index].opaqueTypes.isEmpty {
-        let probeText = opaqueProbeDeclarations(for: raw[index].opaqueTypes, prefix: "__lemma_opaque_check_\(index)").source
-        try (inputs[index].source + probeText).write(to: URL(fileURLWithPath: paths[index]), atomically: true, encoding: .utf8)
+    let hasOpaqueProbes = raw.contains { !$0.opaqueTypes.isEmpty }
+    let hasErrInitProbes = raw.contains { r in r.initializers.contains { $0.contracts.contains { $0.kind == "extern" } } }
+    if hasOpaqueProbes || hasErrInitProbes {
+      var modifiedIndices: [Int] = []
+      for index in inputs.indices {
+        let opaqueProbeText = raw[index].opaqueTypes.isEmpty ? "" : opaqueProbeDeclarations(for: raw[index].opaqueTypes, prefix: "__lemma_opaque_check_\(index)").source
+        let errInitProbeText = externErrorInitProbeDeclarations(for: raw[index].initializers, prefix: "__lemma_err_init_check_\(index)")
+        if !opaqueProbeText.isEmpty || !errInitProbeText.isEmpty {
+          try (inputs[index].source + opaqueProbeText + errInitProbeText).write(to: URL(fileURLWithPath: paths[index]), atomically: true, encoding: .utf8)
+          modifiedIndices.append(index)
+        }
       }
       do {
         try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: first, moduleName: moduleName,
           sourcePaths: paths, context: compilerContext))
       } catch let error as SwiftCompilerError {
-        throw TranslationError("Opaque type conformance check failed: \(error.description)")
+        let label = hasErrInitProbes && !hasOpaqueProbes
+          ? "//@ extern error initializer requires an Error-conforming owner type"
+          : "Opaque type conformance check failed"
+        throw TranslationError("\(label): \(error.description)")
       }
-      for index in inputs.indices where !raw[index].opaqueTypes.isEmpty {
+      for index in modifiedIndices {
         try inputs[index].source.write(to: URL(fileURLWithPath: paths[index]), atomically: true, encoding: .utf8)
       }
     }
@@ -1427,6 +1489,7 @@ struct SpecificationSource {
   let quantifierHelpers: [GeneratedQuantifier]
   let permHelperOffset: Int
   let oldHelperOffset: Int
+  let indexHelperOffset: Int
   let specLengthOffsets: [Int]
   let annotations: SourceAnnotations
   let prefix: String
@@ -1470,6 +1533,14 @@ struct SpecificationSource {
     }
     oldHelperOffset = source.utf8.count + oldFn.name.positionAfterSkippingLeadingTrivia.utf8Offset
     source += oldDecl
+    let indexDecl = "\nprivate let \(prefix)_index: Swift.Int = 0\n"
+    let indexTree = try parseSwiftSyntax(indexDecl)
+    guard let indexVar = indexTree.statements.first?.item.as(VariableDeclSyntax.self),
+      let indexPat = indexVar.bindings.first?.pattern.as(IdentifierPatternSyntax.self) else {
+      throw TranslationError("Invalid generated index declaration")
+    }
+    indexHelperOffset = source.utf8.count + indexPat.identifier.positionAfterSkippingLeadingTrivia.utf8Offset
+    source += indexDecl
     var lengthOffsets: [Int] = []
     for stdType in ["Swift.Array", "Swift.Set", "Swift.Dictionary", "Swift.String"] {
       let extDecl = "\nprivate extension \(stdType) { var length: Swift.Int { 0 } }\n"
@@ -1580,7 +1651,8 @@ struct SpecificationSource {
     }
     for (initIndex, initializer) in raw.initializers.enumerated() {
       let owner = raw.functions.count + raw.computedProperties.count + initIndex
-      let sites = ProofSites(initializer: initializer.syntax, annotations: annotations)
+      let isExtern = initializer.contracts.contains { $0.kind == "extern" }
+      let sites = ProofSites(initializer: initializer.syntax, annotations: annotations, includeBody: !isExtern)
       var ghosts: [GhostClause] = []
       for (annotation, insertion) in sites.clauses where annotation.kind == "ghost" {
         guard let insertion else { continue }
@@ -1621,7 +1693,7 @@ struct SpecificationSource {
         let ownerName = sourceOwner(initializer.syntax)
         let baseEdited = try Self.cloneInit(initializer.syntax, name: name, resultName: resultName,
           marker: marker, insertion: insertion, annotation: annotation, expression: expression,
-          precedingGhosts: preceding)
+          precedingGhosts: preceding, isExtern: isExtern)
         let qualEdits = nestedTypes.qualifyEdits(in: initializer.syntax,
           start: initializer.syntax.positionAfterSkippingLeadingTrivia.utf8Offset,
           existingEdits: baseEdited.edits, ownerName: ownerName, file: file)
@@ -1749,7 +1821,11 @@ struct SpecificationSource {
       if let effects = function.signature.effectSpecifiers {
         edits.append(SourceEdit(range: range(effects), replacement: ""))
       }
-      let throwsType = function.signature.effectSpecifiers?.throwsClause?.type
+      let throwsClause = function.signature.effectSpecifiers?.throwsClause
+      let qualifiedThrowsError: String? = throwsClause.map { clause in
+        clause.type.map { nestedTypes.qualifyTypeSyntax($0, ownerName: ownerName, file: file) }
+          ?? "any Swift.Error"
+      }
       let bodyEnd = function.endPositionBeforeTrailingTrivia.utf8Offset - start
       if let result = function.signature.returnClause {
         edits.append(SourceEdit(range: range(result.type), replacement: expectedType))
@@ -1765,7 +1841,7 @@ struct SpecificationSource {
           let baseResultType = result.type.as(ImplicitlyUnwrappedOptionalTypeSyntax.self)
             .map { nestedTypes.qualifyTypeSyntax($0.wrappedType, ownerName: ownerName, file: file) + "?" }
             ?? nestedTypes.qualifyTypeSyntax(result.type, ownerName: ownerName, file: file)
-          let resultType = throwsType.map { "Swift.Result<\(baseResultType), \(nestedTypes.qualifyTypeSyntax($0, ownerName: ownerName, file: file))>" } ?? baseResultType
+          let resultType = qualifiedThrowsError.map { "Swift.Result<\(baseResultType), \($0)>" } ?? baseResultType
           edits.append(SourceEdit(range: offset..<offset,
             replacement: "\(separator)\(resultName): \(resultType)"))
         }
@@ -1775,13 +1851,12 @@ struct SpecificationSource {
         } else {
           edits.append(SourceEdit(range: bodyEnd..<bodyEnd, replacement: " -> \(expectedType) { return \(expression.trimmedDescription) }"))
         }
-        if annotation.kind == "ensures", let throwsType {
+        if annotation.kind == "ensures", let qualifiedThrowsError {
           let parameters = function.signature.parameterClause
           let offset = parameters.rightParen.positionAfterSkippingLeadingTrivia.utf8Offset - start
           let separator = parameters.parameters.isEmpty || parameters.parameters.last?.trailingComma != nil ? "" : ", "
-          let qualifiedThrows = nestedTypes.qualifyTypeSyntax(throwsType, ownerName: ownerName, file: file)
           edits.append(SourceEdit(range: offset..<offset,
-            replacement: "\(separator)\(resultName): Swift.Result<Swift.Void, \(qualifiedThrows)>"))
+            replacement: "\(separator)\(resultName): Swift.Result<Swift.Void, \(qualifiedThrowsError)>"))
         }
       }
     }
@@ -1831,7 +1906,7 @@ struct SpecificationSource {
 
   private static func cloneInit(_ initializer: InitializerDeclSyntax, name: String, resultName: String,
     marker: String?, insertion: Int?, annotation: SourceAnnotation, expression: ExprSyntax,
-    precedingGhosts: [GhostClause] = []) throws -> EditedSource {
+    precedingGhosts: [GhostClause] = [], isExtern: Bool = false) throws -> EditedSource {
     let start = initializer.positionAfterSkippingLeadingTrivia.utf8Offset
     func range(_ syntax: some SyntaxProtocol) -> Range<Int> {
       (syntax.positionAfterSkippingLeadingTrivia.utf8Offset - start)..<(syntax.endPositionBeforeTrailingTrivia.utf8Offset - start)
@@ -1851,16 +1926,22 @@ struct SpecificationSource {
         edits.append(SourceEdit(range: off..<off, replacement: text))
       }
     } else {
+      for modifier in initializer.modifiers where modifier.name.text == "convenience" || modifier.name.text == "required" {
+        edits.append(SourceEdit(range: range(modifier), replacement: ""))
+      }
       edits.append(SourceEdit(range: initStart..<initEnd, replacement: "static func \(name)"))
       if annotation.kind == "ensures" {
         let parameters = initializer.signature.parameterClause
         let offset = parameters.rightParen.positionAfterSkippingLeadingTrivia.utf8Offset - start
         let separator = parameters.parameters.isEmpty || parameters.parameters.last?.trailingComma != nil ? "" : ", "
-        let resultType = initializer.optionalMark != nil ? "Self?" : "Self"
+        let resultType = isExtern ? "any Swift.Error" : (initializer.optionalMark != nil ? "Self?" : "Self")
         edits.append(SourceEdit(range: offset..<offset, replacement: "\(separator)\(resultName): \(resultType)"))
       }
       if let body = initializer.body {
         edits.append(SourceEdit(range: range(body), replacement: "-> \(expectedType) { return \(expression.trimmedDescription) }"))
+      } else {
+        let bodyEnd = initializer.endPositionBeforeTrailingTrivia.utf8Offset - start
+        edits.append(SourceEdit(range: bodyEnd..<bodyEnd, replacement: " -> \(expectedType) { return \(expression.trimmedDescription) }"))
       }
     }
     return EditedSource(original: initializer.trimmedDescription, edits: edits)
@@ -1893,13 +1974,13 @@ final class ProofSites: SyntaxVisitor {
     if includeBody, let body = function.body { walk(body) }
   }
 
-  init(initializer: InitializerDeclSyntax, annotations: SourceAnnotations) {
+  init(initializer: InitializerDeclSyntax, annotations: SourceAnnotations, includeBody: Bool = true) {
     self.annotations = annotations
     super.init(viewMode: .sourceAccurate)
     clauses = annotations.declaration(initializer).filter {
       ["requires", "ensures", "decreases"].contains($0.kind)
     }.map { ($0, nil) }
-    if let body = initializer.body { walk(body) }
+    if includeBody, let body = initializer.body { walk(body) }
   }
 
   override func visit(_ node: CodeBlockItemSyntax) -> SyntaxVisitorContinueKind {

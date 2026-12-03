@@ -224,7 +224,7 @@ extension ExpressionTranslator {
           }
         } else if let thrown = item.item.as(ThrowStmtSyntax.self) {
           guard let errorType = currentErrorType else {
-            throw TranslationError("'throw' requires an enclosing typed throwing function or do/catch block")
+            throw TranslationError("'throw' requires an enclosing throwing function or do/catch block")
           }
           let value = try expression(thrown.expression, expected: errorType)
           output.append(.thrown(value))
@@ -429,17 +429,19 @@ extension ExpressionTranslator {
     } else {
       seq = try expression(syntax.sequence)
     }
+    let indexID = "#for_index:\(syntax.positionAfterSkippingLeadingTrivia.utf8Offset)"
+    context.activeForIndexID = indexID
     if seq.type == .data {
       context.variables[iterID] = .uint8
       let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
-      return .forSequence(iterID, type: .uint8, sequence: .builtin("data.bytes", [seq], .sequence(.uint8)),
+      return .forSequence(iterID, indexID: indexID, type: .uint8, sequence: .builtin("data.bytes", [seq], .sequence(.uint8)),
         invariants: invariants, body: try context.blockStatements(syntax.body, resultType: resultType))
     }
     if seq.type == .text {
       try TextProfile(validating: textProfile).require("text.chars")
       context.variables[iterID] = .character
       let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
-      return .forSequence(iterID, type: .character, sequence: .builtin("text.chars", [seq], .sequence(.character)),
+      return .forSequence(iterID, indexID: indexID, type: .character, sequence: .builtin("text.chars", [seq], .sequence(.character)),
         invariants: invariants, body: try context.blockStatements(syntax.body, resultType: resultType))
     }
     guard case .sequence(let elemType) = seq.type else {
@@ -447,7 +449,7 @@ extension ExpressionTranslator {
     }
     context.variables[iterID] = elemType
     let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
-    return .forSequence(iterID, type: elemType, sequence: seq,
+    return .forSequence(iterID, indexID: indexID, type: elemType, sequence: seq,
       invariants: invariants, body: try context.blockStatements(syntax.body, resultType: resultType))
   }
 
@@ -523,13 +525,16 @@ extension ExpressionTranslator {
     }
     let uncovered = constructors.filter { !covered.contains($0.id) }
     if !uncovered.isEmpty {
-      guard currentErrorType == caughtErrorType else {
-        throw TranslationError("Non-exhaustive catch clauses require an enclosing throwing function with matching error type")
+      guard currentErrorType == caughtErrorType || currentErrorType == .anyError else {
+        throw TranslationError("Non-exhaustive catch clauses require an enclosing throwing function with compatible error type")
       }
+      let rethrowVal: VerificationExpression = currentErrorType == .anyError && caughtErrorType != .anyError
+        ? .builtin("error.erase", [.variable(errorParam.id, caughtErrorType)], .anyError)
+        : .variable(errorParam.id, caughtErrorType)
       for constructor in uncovered {
         matchCases.append(VerificationMatchCase(constructorID: constructor.id,
           bindings: constructor.fields.map { _ in nil },
-          body: [.thrown(.variable(errorParam.id, caughtErrorType))]))
+          body: [.thrown(rethrowVal)]))
       }
     }
     let matchStmt = VerificationStatement.matched(VerificationMatch(
@@ -601,20 +606,36 @@ extension ExpressionTranslator {
         }
       }
     }
-    // Inspect calls/throws in the do body for a compiler-known typed error.
+    // Inspect calls/throws in the do body for compiler-known error types.
     let bodyFinder = DoBodyErrorFinder()
     bodyFinder.walk(syntax.body)
+    var bodyErrorTypes: [VerificationType] = []
     for token in bodyFinder.callTokens {
       if let sym = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset),
         let sig = signaturesByID[sym.usr], let errType = sig.errorType {
-        return errType
+        bodyErrorTypes.append(errType)
+      }
+    }
+    for base in bodyFinder.resultGetBases {
+      if let t = try? compilerType(base), case .result(_, let failure) = t {
+        bodyErrorTypes.append(failure)
       }
     }
     for expr in bodyFinder.thrownExprs {
-      if let t = try? compilerType(expr) { return t }
+      if let call = expr.as(FunctionCallExprSyntax.self), isExternErrorInitCall(call) {
+        bodyErrorTypes.append(.anyError)
+      } else if let t = try? compilerType(expr) {
+        bodyErrorTypes.append(t)
+      }
+    }
+    if !bodyErrorTypes.isEmpty {
+      if bodyErrorTypes.contains(.anyError) { return .anyError }
+      let first = bodyErrorTypes[0]
+      if bodyErrorTypes.allSatisfy({ $0 == first }) { return first }
+      return .anyError
     }
     if let currentErrorType { return currentErrorType }
-    throw TranslationError("Cannot determine typed error for do/catch; write 'do throws(MyError)' or bind the caught error")
+    throw TranslationError("Cannot determine error type for do/catch; write 'do throws(MyError)' or bind the caught error")
   }
 
   private func switchStatement(_ syntax: SwitchExprSyntax, resultType: VerificationType,
@@ -1509,10 +1530,15 @@ extension ExpressionTranslator {
     } else { return nil }
     let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
     guard let sig = signaturesByID[binding.usr], let errType = sig.errorType else { return nil }
-    if !isOptional {
-      guard currentErrorType == errType else {
-        throw TranslationError("Thrown error type from '\(sig.sourceName)' does not match enclosing typed throws/do-catch error type")
-      }
+    let targetError: VerificationType
+    if isOptional {
+      targetError = errType
+    } else if currentErrorType == errType {
+      targetError = errType
+    } else if currentErrorType == .anyError {
+      targetError = .anyError
+    } else {
+      throw TranslationError("Thrown error type from '\(sig.sourceName)' does not match enclosing throws/do-catch error type")
     }
     let fnType = try compilerFunctionType(call.calledExpression)
     guard fnType.parameters.count == call.arguments.count else {
@@ -1534,7 +1560,7 @@ extension ExpressionTranslator {
       let optExpr = VerificationExpression.tryOptional(rawRef, resultType: bindResult.type, flatten: flatten)
       return [callStmt, .bind(bindResult.id, bindResult.type, optExpr)]
     }
-    let propExpr = VerificationExpression.tryPropagate(rawRef, successType: sig.resultType, errorType: errType)
+    let propExpr = VerificationExpression.tryPropagate(rawRef, successType: sig.resultType, errorType: targetError)
     if let bindResult {
       return [callStmt, .bind(bindResult.id, bindResult.type, try wrapInOptionalIfNeeded(propExpr, to: bindResult.type))]
     }
@@ -2019,7 +2045,14 @@ private final class ImplicitErrorFinder: SyntaxVisitor {
 private final class DoBodyErrorFinder: SyntaxVisitor {
   var callTokens: [TokenSyntax] = []
   var thrownExprs: [ExprSyntax] = []
+  var resultGetBases: [ExprSyntax] = []
   init() { super.init(viewMode: .sourceAccurate) }
+  override func visit(_ node: TryExprSyntax) -> SyntaxVisitorContinueKind {
+    if node.questionOrExclamationMark?.tokenKind == .postfixQuestionMark {
+      return .skipChildren
+    }
+    return .visitChildren
+  }
   override func visit(_ node: ThrowStmtSyntax) -> SyntaxVisitorContinueKind {
     thrownExprs.append(node.expression)
     return .visitChildren
@@ -2028,6 +2061,9 @@ private final class DoBodyErrorFinder: SyntaxVisitor {
     if let ref = node.calledExpression.as(DeclReferenceExprSyntax.self) {
       callTokens.append(ref.baseName)
     } else if let member = node.calledExpression.as(MemberAccessExprSyntax.self) {
+      if member.declName.baseName.text == "get", node.arguments.isEmpty, let base = member.base {
+        resultGetBases.append(base)
+      }
       callTokens.append(member.declName.baseName)
     }
     return .visitChildren

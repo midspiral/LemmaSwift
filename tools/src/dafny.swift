@@ -53,6 +53,7 @@ struct DafnyContext {
     case .data: "SwiftData"
     case .uuid: "SwiftUUID"
     case .opaque(let id, _): datatype(id)
+    case .anyError: "SwiftAnyError"
     case .text: "SwiftText"
     case .textIndex: "SwiftTextIndex"
     case .character: "SwiftCharacter"
@@ -77,7 +78,7 @@ struct DafnyContext {
     case .uint8: return nested ? nil : "(0 <= \(value) <= 255)"
     case .fixedInt(let kind): return nested ? nil : "(\(kind.minLiteral) <= \(value) <= \(kind.maxLiteral))"
     case .data: return "(|\(value).bytes| <= \(swiftIntMaximum) && 0 <= \(value).startIndex && \(value).startIndex + |\(value).bytes| <= \(swiftIntMaximum))"
-    case .bool, .void, .uuid, .opaque, .parameter, .text, .textIndex, .character, .range, .closedRange: return nil
+    case .bool, .void, .uuid, .opaque, .anyError, .parameter, .text, .textIndex, .character, .range, .closedRange: return nil
     case .optional(let wrapped):
       guard let inner = validity("(\(value)).value", type: wrapped, nested: true, visited: visited) else { return nil }
       return "((\(value)).Some? ==> \(inner))"
@@ -150,7 +151,7 @@ struct DafnyContext {
         if let binding = match.binding { bind(binding.id) }
         bind(match.present); bind(match.absent)
       case .loop(_, _, _, let body): bind(body)
-      case .forRange(let id, _, _, _, _, let body), .forSequence(let id, _, _, _, let body):
+      case .forRange(let id, _, _, _, _, let body), .forSequence(let id, _, _, _, _, let body):
         bind(id); bind(body)
       case .doCatch(let body, let errorParam, let catchBody):
         bind(body); bind(errorParam.id); bind(catchBody)
@@ -272,7 +273,7 @@ private let dafnyKeywords: Set<String> = [
   "SwiftSet", "SwiftMap", "SwiftUInt8", "SwiftUInt16", "SwiftUInt32", "SwiftUInt64",
   "SwiftInt32", "SwiftInt64", "SwiftUInt", "SwiftData", "MakeSwiftData", "SwiftUUID", "SwiftRange", "SwiftClosedRange", "MakeRange", "MakeClosedRange",
   "SeqLastIndexFrom", "SeqLastIndex",
-  "Option", "Some", "None", "SwiftResult", "Ok", "Err", "MapAddUnique",
+  "Option", "Some", "None", "SwiftResult", "Ok", "Err", "SwiftAnyError", "AnyError", "erasedErr", "MapAddUnique",
   "AsUInt8", "AsSwiftUInt16", "AsSwiftUInt32", "AsSwiftUInt64", "AsSwiftInt32", "AsSwiftInt64", "AsSwiftUInt",
   "Pow2", "BitAndNat", "BitOrBounded", "BitXorBounded", "BitShrNat",
   "BitAnd8", "BitOr8", "BitXor8", "BitShl8", "BitShr8",
@@ -502,6 +503,20 @@ extension DafnyContext {
         let bodyExpr = try scope.expression(body, execution: false)
         return "SeqLastIndex(\(seqExpr), (\(paramName): \(scope.type(parameter.type))) => \(bodyExpr))"
       }
+    case .zipMap(let lhs, let rhs, let leftParam, let rightParam, let body, _):
+      var scope = self
+      let a = try scope.expression(lhs, execution: execution)
+      let b = try scope.expression(rhs, execution: execution)
+      let aTmp = scope.fresh("za")
+      let bTmp = scope.fresh("zb")
+      let nTmp = scope.fresh("zn")
+      let idx = scope.fresh("zi")
+      let x = scope.fresh("zx")
+      let y = scope.fresh("zy")
+      scope.substitutions[leftParam.id] = x
+      scope.substitutions[rightParam.id] = y
+      let mapped = try scope.expression(body, execution: false)
+      return "(var \(aTmp) := \(a); var \(bTmp) := \(b); var \(nTmp) := if |\(aTmp)| <= |\(bTmp)| then |\(aTmp)| else |\(bTmp)|; seq(\(nTmp), \(idx) requires 0 <= \(idx) < \(nTmp) => (var \(x) := \(aTmp)[\(idx)]; var \(y) := \(bTmp)[\(idx)]; \(mapped))))"
     case .dictionaryMerge(let lhs, let rhs, let leftParam, let rightParam, let body, _):
       var scope = self
       let a = try scope.expression(lhs, execution: execution)
@@ -553,6 +568,8 @@ extension DafnyContext {
     case "optional.value" where a.count == 1: return "(\(a[0])).value"
     case "result.success" where a.count == 1: return "Ok(\(a[0]))"
     case "result.failure" where a.count == 1: return "Err(\(a[0]))"
+    case "error.erase" where a.count == 1:
+      return execution ? "AnyError" : "(var erasedErr := \(a[0]); AnyError)"
     case "result.isSuccess" where a.count == 1: return "(\(a[0])).Ok?"
     case "result.value" where a.count == 1: return "(\(a[0])).value"
     case "result.error" where a.count == 1: return "(\(a[0])).error"
@@ -801,7 +818,8 @@ private func countUses(_ id: String, in expr: VerificationExpression) -> Int {
     return countUses(id, in: seq) + (lo.map { countUses(id, in: $0) } ?? 0) + (hi.map { countUses(id, in: $0) } ?? 0)
   case .collectionClosure(_, let seq, let param, let body, _):
     return countUses(id, in: seq) + (param.id == id ? 0 : countUses(id, in: body))
-  case .dictionaryMerge(let lhs, let rhs, let lp, let rp, let body, _):
+  case .dictionaryMerge(let lhs, let rhs, let lp, let rp, let body, _),
+    .zipMap(let lhs, let rhs, let lp, let rp, let body, _):
     return countUses(id, in: lhs) + countUses(id, in: rhs)
       + ((lp.id == id || rp.id == id) ? 0 : countUses(id, in: body))
   case .tryPropagate(let inner, _, _), .tryOptional(let inner, _, _):
@@ -833,7 +851,8 @@ private func containsTryPropagate(_ expr: VerificationExpression) -> Bool {
     return containsTryPropagate(seq) || (lo.map(containsTryPropagate) ?? false) || (hi.map(containsTryPropagate) ?? false)
   case .collectionClosure(_, let seq, _, let body, _):
     return containsTryPropagate(seq) || containsTryPropagate(body)
-  case .dictionaryMerge(let lhs, let rhs, _, _, let body, _):
+  case .dictionaryMerge(let lhs, let rhs, _, _, let body, _),
+    .zipMap(let lhs, let rhs, _, _, let body, _):
     return containsTryPropagate(lhs) || containsTryPropagate(rhs) || containsTryPropagate(body)
   }
 }
@@ -845,12 +864,18 @@ private func lowerPureExpression(_ expr: VerificationExpression, context: DafnyC
     return try cont(try context.expression(expr), context)
   }
   switch expr {
-  case .tryPropagate(let inner, let successType, _):
+  case .tryPropagate(let inner, let successType, let targetErrorType):
     return try lowerPureExpression(inner, context: context) { innerStr, ctx in
       var scope = ctx
       let tmp = scope.fresh("tryRes")
       guard let tail = try cont(successType == .void ? "()" : "\(tmp).value", scope) else { return nil }
-      return "(var \(tmp) := \(innerStr); if \(tmp).Err? then Err(\(tmp).error) else \(tail))"
+      let errExpr: String
+      if targetErrorType == .anyError, case .result(_, let srcErr) = inner.type, srcErr != .anyError {
+        errExpr = "AnyError"
+      } else {
+        errExpr = "\(tmp).error"
+      }
+      return "(var \(tmp) := \(innerStr); if \(tmp).Err? then Err(\(errExpr)) else \(tail))"
     }
   case .unary(let op, let operand, let type):
     return try lowerPureExpression(operand, context: context) { opStr, ctx in
@@ -1158,6 +1183,7 @@ private struct DafnySupportNeeds {
   var ranges = false
   var data = false
   var uuid = false
+  var anyError = false
   var characters = false
   var textIndex = false
   var asciiUppercased = false
@@ -1193,6 +1219,7 @@ private struct DafnySupportNeeds {
     switch type {
     case .data: data = true
     case .uuid: uuid = true
+    case .anyError: anyError = true
     case .range(let inner), .closedRange(let inner): ranges = true; visit(type: inner)
     case .character: characters = true
     case .textIndex: textIndex = true
@@ -1259,7 +1286,7 @@ private struct DafnySupportNeeds {
         visit(expr: lo); visit(expr: hi)
         for inv in invs { visit(expr: inv) }
         visit(statements: body)
-      case .forSequence(_, let elemType, let seq, let invs, let body):
+      case .forSequence(_, _, let elemType, let seq, let invs, let body):
         visit(type: elemType); visit(expr: seq)
         for inv in invs { visit(expr: inv) }
         visit(statements: body)
@@ -1329,7 +1356,8 @@ private struct DafnySupportNeeds {
       if op == .lastIndexWhere { seqLastIndex = true }
       if op == .compactMap { seqCompactMap = true }
       visit(expr: seq); visit(type: param.type); visit(expr: body)
-    case .dictionaryMerge(let lhs, let rhs, let lp, let rp, let body, _):
+    case .dictionaryMerge(let lhs, let rhs, let lp, let rp, let body, _),
+    .zipMap(let lhs, let rhs, let lp, let rp, let body, _):
       visit(expr: lhs); visit(expr: rhs); visit(type: lp.type); visit(type: rp.type); visit(expr: body)
     case .tryPropagate(let inner, let s, let e):
       visit(expr: inner); visit(type: s); visit(type: e)
@@ -1461,6 +1489,9 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
   }
   result += "datatype Option<+T> = None | Some(value: T)\n"
   result += "datatype SwiftResult<+T, +E> = Ok(value: T) | Err(error: E)\n"
+  if needs.anyError {
+    result += "datatype SwiftAnyError = AnyError\n"
+  }
   if needs.ranges {
     result += "datatype SwiftRange<+T> = MakeRange(lowerBound: T, upperBound: T)\n"
     result += "datatype SwiftClosedRange<+T> = MakeClosedRange(lowerBound: T, upperBound: T)\n"
