@@ -143,6 +143,145 @@ struct VerificationDatatype {
   let constructors: [VerificationConstructor]
 }
 
+enum BuiltinOp: String, Equatable, Hashable {
+  // Core / control / meta
+  case voidUnit = "void.unit"
+  case specOld = "spec.old"
+  case errorErase = "error.erase"
+  case tupleMake = "tuple.make"
+
+  // Optional
+  case optionalNone = "optional.none"
+  case optionalSome = "optional.some"
+  case optionalIsSome = "optional.isSome"
+  case optionalValue = "optional.value"
+
+  // Result
+  case resultSuccess = "result.success"
+  case resultFailure = "result.failure"
+  case resultIsSuccess = "result.isSuccess"
+  case resultValue = "result.value"
+  case resultError = "result.error"
+
+  // Integers & fixed-width integers
+  case uint8Convert = "uint8.convert"
+  case intConvert = "int.convert"
+  case intIsMultiple = "int.isMultiple"
+  case intRandomInRange = "int.randomInRange"
+  case intRandomInClosedRange = "int.randomInClosedRange"
+  case fixedConvert = "fixed.convert"
+  case fixedBitPattern = "fixed.bitPattern"
+  case fixedExactly = "fixed.exactly"
+  case fixedAddOverflow = "fixed.addOverflow"
+  case fixedSubOverflow = "fixed.subOverflow"
+  case fixedAdvanced = "fixed.advanced"
+
+  // Ranges
+  case rangeMake = "range.make"
+  case closedRangeMake = "closedRange.make"
+  case rangeLowerBound = "range.lowerBound"
+  case rangeUpperBound = "range.upperBound"
+  case rangeContains = "range.contains"
+  case closedRangeContains = "closedRange.contains"
+  case rangeIsEmpty = "range.isEmpty"
+
+  // Foundation.Data
+  case dataEmpty = "data.empty"
+  case dataZeroFilled = "data.zeroFilled"
+  case dataFromBytes = "data.fromBytes"
+  case dataBytes = "data.bytes"
+  case dataCount = "data.count"
+  case dataIsEmpty = "data.isEmpty"
+  case dataStartIndex = "data.startIndex"
+  case dataEndIndex = "data.endIndex"
+  case dataIndex = "data.index"
+  case dataSlice = "data.slice"
+  case dataSliceTo = "data.sliceTo"
+  case dataSliceFrom = "data.sliceFrom"
+  case dataConcat = "data.concat"
+  case dataConcatSeq = "data.concatSeq"
+  case dataAppendByte = "data.appendByte"
+  case dataAppendData = "data.appendData"
+  case dataRemoveFirst = "data.removeFirst"
+  case dataRemoveFirstN = "data.removeFirstN"
+  case dataFirstByte = "data.firstByte"
+  case dataPrefix = "data.prefix"
+  case dataDropFirst = "data.dropFirst"
+  case dataEqual = "data.equal"
+  case dataShiftOptionalIndex = "data.shiftOptionalIndex"
+
+  // Collections, Arrays & Sequences
+  case collectionIsEmpty = "collection.isEmpty"
+  case collectionCount = "collection.count"
+  case arrayConcat = "array.concat"
+  case arrayRepeating = "array.repeating"
+  case arrayFromSlice = "array.fromSlice"
+  case arrayInsertAt = "array.insertAt"
+  case arrayRemoveAt = "array.removeAt"
+  case arrayFirst = "array.first"
+  case arrayLast = "array.last"
+  case arrayContains = "array.contains"
+  case arrayDropFirst = "array.dropFirst"
+  case arrayPrefix = "array.prefix"
+  case arraySuffix = "array.suffix"
+  case seqReversed = "seq.reversed"
+  case seqPerm = "seq.perm"
+
+  // Sets
+  case setLiteral = "set.literal"
+  case setFromSeq = "set.fromSeq"
+  case setContains = "set.contains"
+  case setUnion = "set.union"
+  case setIntersection = "set.intersection"
+  case setSubtracting = "set.subtracting"
+  case setIsSubset = "set.isSubset"
+  case setIsSuperset = "set.isSuperset"
+  case setIsStrictSubset = "set.isStrictSubset"
+  case setIsStrictSuperset = "set.isStrictSuperset"
+  case setIsDisjoint = "set.isDisjoint"
+
+  // Dictionaries
+  case dictionaryDistinctLiteral = "dictionary.distinctLiteral"
+  case dictionaryLiteral = "dictionary.literal"
+  case dictionaryLookup = "dictionary.lookup"
+  case dictionaryUpdateKey = "dictionary.updateKey"
+  case dictionaryRemoveKey = "dictionary.removeKey"
+  case dictionaryKeys = "dictionary.keys"
+  case dictionaryContains = "dictionary.contains"
+
+  // Characters & Text
+  case charLiteral = "char.literal"
+  case textCount = "text.count"
+  case textIsEmpty = "text.isEmpty"
+  case textConcat = "text.concat"
+  case textAppendChar = "text.appendChar"
+  case textFromChar = "text.fromChar"
+  case textDropFirst = "text.dropFirst"
+  case textPrefix = "text.prefix"
+  case textChars = "text.chars"
+  case textUppercased = "text.uppercased"
+  case textFirst = "text.first"
+  case textStartIndex = "text.startIndex"
+  case textEndIndex = "text.endIndex"
+  case textIndexOffset = "text.indexOffset"
+  case textSlicePrefix = "text.slicePrefix"
+  case textSliceSuffix = "text.sliceSuffix"
+  case textSliceRange = "text.sliceRange"
+  case textCharAtIndex = "text.charAtIndex"
+  case textEqual = "text.equal"
+  case textLess = "text.less"
+  case textGreater = "text.greater"
+  case textLessOrEqual = "text.lessOrEqual"
+  case textGreaterOrEqual = "text.greaterOrEqual"
+  case textSequenceContains = "text.sequenceContains"
+  case textHasPrefix = "text.hasPrefix"
+  case textHasSuffix = "text.hasSuffix"
+  case textDescribeInt = "text.describeInt"
+  case textDescribeBool = "text.describeBool"
+  case textParseInt = "text.parseInt"
+  case textParseIntRadix = "text.parseIntRadix"
+}
+
 enum CollectionClosureOp: String {
   case map, compactMap, filter, allSatisfy, containsWhere, firstWhere, firstIndexWhere, lastIndexWhere
 }
@@ -275,7 +414,7 @@ indirect enum VerificationExpression {
     body: VerificationExpression, type: VerificationType)
   case tryPropagate(VerificationExpression, successType: VerificationType, errorType: VerificationType)
   case tryOptional(VerificationExpression, resultType: VerificationType, flatten: Bool)
-  case builtin(String, [VerificationExpression], VerificationType)
+  case builtin(BuiltinOp, [VerificationExpression], VerificationType)
 
   var type: VerificationType {
     switch self {

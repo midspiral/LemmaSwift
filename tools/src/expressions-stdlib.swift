@@ -1,0 +1,1217 @@
+import SwiftSyntax
+
+extension ExpressionTranslator {
+  func integerSwiftName(_ type: VerificationType) -> String? {
+    switch type {
+    case .int: "Int"
+    case .uint8: "UInt8"
+    case .fixedInt(let kind): kind.swiftName
+    default: nil
+    }
+  }
+
+  func integerConversionCall(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else {
+      return nil
+    }
+    // Failable `T(str, radix: r)` radix parsing returning `T?` (asciiNoCR)
+    if call.arguments.count == 2, case .optional(let target) = type,
+      let targetName = integerSwiftName(target) {
+      let args = Array(call.arguments)
+      if args[0].label == nil, args[1].label?.text == "radix" {
+        let token: TokenSyntax
+        if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == targetName {
+          token = ref.baseName
+        } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+          member.declName.baseName.text == targetName,
+          let base = member.base, isStaticTypeQualifier(base) {
+          token = member.declName.baseName
+        } else { return nil }
+        let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+        guard binding.moduleName == "Swift" else { return nil }
+        let inner = try expression(args[0].expression)
+        guard inner.type == .text else { return nil }
+        let radixExpr = try expression(args[1].expression, expected: .int)
+        try TextProfile(validating: textProfile).require("text.parseIntRadix")
+        return .builtin(.textParseIntRadix, [inner, radixExpr], type)
+      }
+    }
+    guard call.arguments.count == 1, let argument = call.arguments.first else {
+      return nil
+    }
+    // Total two's-complement `T(bitPattern: x)` between same-width signed/unsigned integers
+    if argument.label?.text == "bitPattern", let targetName = integerSwiftName(type) {
+      let token: TokenSyntax
+      if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == targetName {
+        token = ref.baseName
+      } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+        member.declName.baseName.text == targetName,
+        let base = member.base, isStaticTypeQualifier(base) {
+        token = member.declName.baseName
+      } else { return nil }
+      let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else { return nil }
+      let inner = try expression(argument.expression)
+      let validPair: Bool
+      switch (type, inner.type) {
+      case (.fixedInt(.uint64), .fixedInt(.int64)), (.fixedInt(.int64), .fixedInt(.uint64)),
+           (.fixedInt(.uint32), .fixedInt(.int32)), (.fixedInt(.int32), .fixedInt(.uint32)),
+           (.fixedInt(.uint), .int), (.int, .fixedInt(.uint)):
+        validPair = true
+      default:
+        validPair = false
+      }
+      guard validPair else {
+        throw TranslationError("\(targetName)(bitPattern:) requires a matching-width opposite-signedness integer argument")
+      }
+      return .builtin(.fixedBitPattern, [inner], type)
+    }
+    // Failable `T(exactly: x)` returning `T?`
+    if argument.label?.text == "exactly", case .optional(let target) = type,
+      let targetName = integerSwiftName(target) {
+      let token: TokenSyntax
+      if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == targetName {
+        token = ref.baseName
+      } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+        member.declName.baseName.text == targetName,
+        let base = member.base, isStaticTypeQualifier(base) {
+        token = member.declName.baseName
+      } else { return nil }
+      let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else { return nil }
+      let inner = try expression(argument.expression)
+      guard inner.type.isIntegerLike else {
+        throw TranslationError("\(targetName)(exactly:) conversion requires a modeled integer argument")
+      }
+      return .builtin(.fixedExactly, [inner], type)
+    }
+    // Failable `T(str)` decimal parsing returning `T?` (asciiNoCR)
+    if argument.label == nil, case .optional(let target) = type,
+      let targetName = integerSwiftName(target) {
+      let token: TokenSyntax
+      if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == targetName {
+        token = ref.baseName
+      } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+        member.declName.baseName.text == targetName,
+        let base = member.base, isStaticTypeQualifier(base) {
+        token = member.declName.baseName
+      } else { return nil }
+      let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else { return nil }
+      let inner = try expression(argument.expression)
+      guard inner.type == .text else { return nil }
+      try TextProfile(validating: textProfile).require("text.parseInt")
+      return .builtin(.textParseInt, [inner], type)
+    }
+    guard argument.label == nil, let targetName = integerSwiftName(type) else { return nil }
+    let token: TokenSyntax
+    if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == targetName {
+      token = ref.baseName
+    } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.text == targetName,
+      let base = member.base, isStaticTypeQualifier(base) {
+      token = member.declName.baseName
+    } else {
+      return nil
+    }
+    let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift" else { return nil }
+    let inner = try expression(argument.expression)
+    guard inner.type.isIntegerLike else {
+      throw TranslationError("\(targetName)(_:) conversion requires a modeled integer argument")
+    }
+    if inner.type == type { return inner }
+    if type == .uint8 { return .builtin(.uint8Convert, [inner], .uint8) }
+    if type == .int { return .builtin(.intConvert, [inner], .int) }
+    return .builtin(.fixedConvert, [inner], type)
+  }
+
+  func externCallArguments(_ call: FunctionCallExprSyntax,
+    specs: [(label: String?, isModeled: Bool, type: VerificationType?)]) throws -> [VerificationExpression] {
+    let callArgs = Array(call.arguments)
+    var argIdx = 0
+    var modeled: [VerificationExpression] = []
+    for spec in specs {
+      if argIdx < callArgs.count {
+        let supplied = callArgs[argIdx]
+        let suppliedLabel = supplied.label?.text
+        if suppliedLabel == spec.label {
+          if spec.isModeled, let expected = spec.type {
+            modeled.append(try expression(supplied.expression, expected: expected))
+          } else {
+            let validator = IgnoredExternArgValidator()
+            validator.walk(supplied.expression)
+            if let reason = validator.violation {
+              throw TranslationError("Ignored extern diagnostic argument cannot contain \(reason)")
+            }
+          }
+          argIdx += 1
+          continue
+        }
+      }
+      if spec.isModeled {
+        throw TranslationError("Extern call is missing required modeled argument '\(spec.label ?? "_")'")
+      }
+    }
+    return modeled
+  }
+
+  func integerRandomCall(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
+    guard type.isIntegerLike, !inSpecification,
+      call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      call.arguments.count == 1, let argument = call.arguments.first, argument.label?.text == "in",
+      let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.text == "random",
+      let base = member.base, isStaticTypeQualifier(base) else { return nil }
+    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift" else { return nil }
+    let rangeExpr = try expression(argument.expression)
+    if case .range(let elem) = rangeExpr.type, elem == type {
+      return .builtin(.intRandomInRange, [rangeExpr], type)
+    }
+    if case .closedRange(let elem) = rangeExpr.type, elem == type {
+      return .builtin(.intRandomInClosedRange, [rangeExpr], type)
+    }
+    return nil
+  }
+
+  func integerMethodCall(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      call.arguments.count == 1, let argument = call.arguments.first,
+      let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      let base = member.base,
+      let opName = member.declName.baseName.identifier?.name,
+      ["addingReportingOverflow", "subtractingReportingOverflow", "advanced", "isMultiple"].contains(opName) else { return nil }
+    let receiver = try memberReceiver(base)
+    guard receiver.type.isIntegerLike else { return nil }
+    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift" else { return nil }
+    if opName == "isMultiple" {
+      guard argument.label?.text == "of", type == .bool else { return nil }
+      let other = try expression(argument.expression, expected: receiver.type)
+      return .builtin(.intIsMultiple, [receiver, other], .bool)
+    }
+    if opName == "advanced" {
+      guard argument.label?.text == "by", type == receiver.type else { return nil }
+      let delta = try expression(argument.expression, expected: .int)
+      return .builtin(.fixedAdvanced, [receiver, delta], type)
+    }
+    guard argument.label == nil, type == .tuple([receiver.type, .bool]) else { return nil }
+    let rhs = try expression(argument.expression, expected: receiver.type)
+    let builtinOp: BuiltinOp = opName == "addingReportingOverflow" ? .fixedAddOverflow : .fixedSubOverflow
+    return .builtin(builtinOp, [receiver, rhs], type)
+  }
+
+  func rangeMethodCall(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
+    guard type == .bool, call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil,
+      let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.identifier?.name == "contains",
+      let base = member.base else { return nil }
+    let receiver = try memberReceiver(base)
+    if case .range(let elem) = receiver.type, elem.isIntegerLike {
+      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else { return nil }
+      let val = try expression(argument.expression, expected: elem)
+      return .builtin(.rangeContains, [receiver, val], .bool)
+    }
+    if case .closedRange(let elem) = receiver.type, elem.isIntegerLike {
+      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else { return nil }
+      let val = try expression(argument.expression, expected: elem)
+      return .builtin(.closedRangeContains, [receiver, val], .bool)
+    }
+    return nil
+  }
+
+  func dataCallExpression(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+    if type == .data {
+      let calleeName = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text
+        ?? (call.calledExpression.as(MemberAccessExprSyntax.self).flatMap { m -> String? in
+          guard let b = m.base, isStaticTypeQualifier(b), b.trimmedDescription == "Foundation" else { return nil }
+          return m.declName.baseName.text
+        })
+      if calleeName == "Data" {
+        if let token = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName
+            ?? call.calledExpression.as(MemberAccessExprSyntax.self)?.declName.baseName,
+          let binding = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset),
+          let ctorSym = ([binding] + binding.secondarySymbols).first(where: { signaturesByID[$0.usr]?.isInitializer == true }),
+          let sig = signaturesByID[ctorSym.usr], !sig.isFailableInit, sig.ownerTypeID == "#ext:Foundation.Data" {
+          guard !inSpecification || pureFunctions.contains(sig.id) else {
+            throw TranslationError("Only verified pure initializers are callable in specifications")
+          }
+          let fnType = try compilerFunctionType(call.calledExpression)
+          guard fnType.parameters.count == call.arguments.count else {
+            throw TranslationError("Initializer call argument count differs from compiler signature")
+          }
+          let args = try zip(call.arguments, fnType.parameters).map { argument, parameter in
+            try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
+              generics: generics, nominals: nominals))
+          }
+          return .call(sig.id, args, .data)
+        }
+        if call.arguments.isEmpty { return .builtin(.dataEmpty, [], .data) }
+        if call.arguments.count == 1, let arg = call.arguments.first {
+          if arg.label?.text == "count" {
+            return .builtin(.dataZeroFilled, [try expression(arg.expression, expected: .int)], .data)
+          }
+          if arg.label == nil {
+            let inner = try expression(arg.expression)
+            if inner.type == .sequence(.uint8) { return .builtin(.dataFromBytes, [inner], .data) }
+            if inner.type == .data { return .builtin(.dataFromBytes, [.builtin(.dataBytes, [inner], .sequence(.uint8))], .data) }
+          }
+        }
+      }
+    }
+    guard let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base else { return nil }
+    let op = member.declName.baseName.text
+    let dataOp: BuiltinOp
+    switch op {
+    case "prefix": dataOp = .dataPrefix
+    case "dropFirst": dataOp = .dataDropFirst
+    default: return nil
+    }
+    guard type == .data else { return nil }
+    let receiver = try memberReceiver(base)
+    guard receiver.type == .data else { return nil }
+    let countExpr: VerificationExpression
+    if op == "dropFirst", call.arguments.isEmpty {
+      countExpr = .integer("1")
+    } else if call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil {
+      countExpr = try expression(arg.expression, expected: .int)
+    } else { return nil }
+    return .builtin(dataOp, [receiver, countExpr], .data)
+  }
+
+  func sequenceContains(_ call: FunctionCallExprSyntax,
+    type: VerificationType) throws -> VerificationExpression? {
+    guard let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      let opName = member.declName.baseName.identifier?.name,
+      let base = member.base,
+      call.arguments.count == 1, let argument = call.arguments.first,
+      call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+    if opName == "firstIndex", type == .optional(.int), argument.label?.text == "of" {
+      let sequence = try memberReceiver(base)
+      guard case .sequence(let element) = sequence.type else { return nil }
+      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else {
+        throw TranslationError("firstIndex(of:) is not the Swift standard-library Array operation")
+      }
+      guard supportsEquality(element, nominals: nominals, equatableGenerics: equatableGenerics) else {
+        throw TranslationError("Array.firstIndex(of:) requires an element type with supported equality")
+      }
+      let target = try expression(argument.expression, expected: element)
+      let paramID = "#firstIndex-elem:\(call.positionAfterSkippingLeadingTrivia.utf8Offset)"
+      let eqBody: VerificationExpression = element == .text
+        ? .builtin(.textEqual, [.variable(paramID, element), target], .bool)
+        : .binary("==", .variable(paramID, element), target, .bool)
+      if element == .text { try TextProfile(validating: textProfile).require("text.equal") }
+      return .collectionClosure(.firstIndexWhere, sequence: sequence,
+        parameter: VerificationParameter(id: paramID, type: element), body: eqBody, type: .optional(.int))
+    }
+    guard type == .bool, opName == "contains", argument.label == nil else { return nil }
+    let sequence = try memberReceiver(base)
+    guard case .sequence(let element) = sequence.type else { return nil }
+    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift" else {
+      throw TranslationError("contains is not the Swift standard-library Array operation")
+    }
+    guard supportsEquality(element, nominals: nominals, equatableGenerics: equatableGenerics) else {
+      throw TranslationError("Array.contains requires an element type with supported equality")
+    }
+    let value = try expression(argument.expression, expected: element)
+    if element == .text {
+      try TextProfile(validating: textProfile).require("text.equal")
+      return .builtin(.textSequenceContains, [sequence, value], .bool)
+    }
+    return .builtin(.arrayContains, [sequence, value], .bool)
+  }
+
+  func arraySliceExpression(_ call: FunctionCallExprSyntax,
+    type: VerificationType) throws -> VerificationExpression? {
+    // [T]() / Array<T>() / Array(repeating:count:) / Array(slice)
+    if case .sequence = type, call.arguments.isEmpty,
+      call.calledExpression.is(ArrayExprSyntax.self)
+      || call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Array"
+      || call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Array" {
+      return .array([], type)
+    }
+    guard case .sequence(let element) = type,
+      call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+    let calleeName = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text
+      ?? call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text
+    guard calleeName == "Array" else { return nil }
+    if call.arguments.count == 2 {
+      let args = Array(call.arguments)
+      if args[0].label?.text == "repeating", args[1].label?.text == "count" {
+        let repeated = try expression(args[0].expression, expected: element)
+        let count = try expression(args[1].expression, expected: .int)
+        return .builtin(.arrayRepeating, [repeated, count], type)
+      }
+      return nil
+    }
+    guard call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil else { return nil }
+    let inner = arg.expression
+    if let sliceCall = inner.as(FunctionCallExprSyntax.self),
+      let member = sliceCall.calledExpression.as(MemberAccessExprSyntax.self),
+      let base = member.base,
+      sliceCall.trailingClosure == nil, sliceCall.additionalTrailingClosures.isEmpty {
+      let op = member.declName.baseName.text
+      let arraySliceOp: BuiltinOp? = switch op {
+      case "dropFirst": .arrayDropFirst
+      case "prefix": .arrayPrefix
+      case "suffix": .arraySuffix
+      default: nil
+      }
+      if let arraySliceOp {
+        let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+        guard binding.moduleName == "Swift" else { return nil }
+        let seq = try memberReceiver(base)
+        guard case .sequence(let seqElem) = seq.type, seqElem == element else { return nil }
+        let countExpr: VerificationExpression
+        if op == "dropFirst", sliceCall.arguments.isEmpty {
+          countExpr = .integer("1")
+        } else if sliceCall.arguments.count == 1, let nArg = sliceCall.arguments.first, nArg.label == nil {
+          countExpr = try expression(nArg.expression, expected: .int)
+        } else { return nil }
+        return .builtin(arraySliceOp, [seq, countExpr], type)
+      }
+    }
+    if let sub = inner.as(SubscriptCallExprSyntax.self),
+      sub.arguments.count == 1, let rangeArg = sub.arguments.first, rangeArg.label == nil,
+      let rangeExpr = rangeArg.expression.as(InfixOperatorExprSyntax.self),
+      let rangeOp = rangeExpr.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
+      rangeOp == "..<" || rangeOp == "..." {
+      let seq = try memberReceiver(sub.calledExpression)
+      guard case .sequence(let seqElem) = seq.type, seqElem == element else { return nil }
+      let lo = try expression(rangeExpr.leftOperand, expected: .int)
+      let hiRaw = try expression(rangeExpr.rightOperand, expected: .int)
+      let hi: VerificationExpression = rangeOp == "..." ? .binary("+", hiRaw, .integer("1"), .int) : hiRaw
+      return .slice(seq, lo, hi, type)
+    }
+    let innerType = try compilerType(inner)
+    if element == .character && innerType == .text {
+      try TextProfile(validating: textProfile).require("text.chars")
+      let strVal = try expression(inner, expected: .text)
+      return .builtin(.textChars, [strVal], type)
+    }
+    if innerType == .arraySlice(element) || innerType == .sequence(element) {
+      let sliceVal = try expression(inner)
+      return .builtin(.arrayFromSlice, [sliceVal], type)
+    }
+    return nil
+  }
+
+  func stringMethodCall(_ call: FunctionCallExprSyntax,
+    type: VerificationType) throws -> VerificationExpression? {
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+    // String(substring) / String(string) / String(character)
+    if type == .text, call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil,
+      let callee = call.calledExpression.as(DeclReferenceExprSyntax.self), callee.baseName.text == "String" {
+      let inner = try expression(arg.expression)
+      if inner.type == .text { return inner }
+      if inner.type == .character {
+        try TextProfile(validating: textProfile).require("text.fromChar")
+        return .builtin(.textFromChar, [inner], .text)
+      }
+      return nil
+    }
+    guard let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      let base = member.base,
+      let op = member.declName.baseName.identifier?.name else { return nil }
+    if op == "uppercased", type == .text, call.arguments.isEmpty {
+      let receiver = try memberReceiver(base)
+      guard receiver.type == .text else { return nil }
+      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" || binding.moduleName == "Foundation" else { return nil }
+      try TextProfile(validating: textProfile).require("text.uppercased")
+      return .builtin(.textUppercased, [receiver], .text)
+    }
+    if op == "index", type == .textIndex, call.arguments.count == 2 {
+      let args = Array(call.arguments)
+      if args[0].label == nil, args[1].label?.text == "offsetBy" {
+        let receiver = try memberReceiver(base)
+        guard receiver.type == .text else { return nil }
+        let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+        guard binding.moduleName == "Swift" else { return nil }
+        try TextProfile(validating: textProfile).require("text.indexOffset")
+        let startIdx = try expression(args[0].expression, expected: .textIndex)
+        let offsetExpr = try expression(args[1].expression, expected: .int)
+        return .builtin(.textIndexOffset, [receiver, startIdx, offsetExpr], .textIndex)
+      }
+    }
+    if op == "dropFirst", type == .text {
+      let receiver = try memberReceiver(base)
+      guard receiver.type == .text else { return nil }
+      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else { return nil }
+      let countExpr: VerificationExpression
+      if call.arguments.isEmpty {
+        countExpr = .integer("1")
+      } else if call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil {
+        countExpr = try expression(arg.expression, expected: .int)
+      } else { return nil }
+      try TextProfile(validating: textProfile).require("text.dropFirst")
+      return .builtin(.textDropFirst, [receiver, countExpr], .text)
+    }
+    if op == "prefix", type == .text, call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil {
+      let receiver = try memberReceiver(base)
+      guard receiver.type == .text else { return nil }
+      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else { return nil }
+      let countExpr = try expression(arg.expression, expected: .int)
+      try TextProfile(validating: textProfile).require("text.prefix")
+      return .builtin(.textPrefix, [receiver, countExpr], .text)
+    }
+    if type == .bool, op == "starts",
+      call.arguments.count == 1, let arg = call.arguments.first, arg.label?.text == "with" {
+      let receiver = try memberReceiver(base)
+      guard receiver.type == .text else { return nil }
+      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else { return nil }
+      let other = try expression(arg.expression, expected: .text)
+      try TextProfile(validating: textProfile).require("text.hasPrefix")
+      return .builtin(.textHasPrefix, [receiver, other], .bool)
+    }
+    let textPredOp: BuiltinOp
+    switch op {
+    case "hasPrefix": textPredOp = .textHasPrefix
+    case "hasSuffix": textPredOp = .textHasSuffix
+    default: return nil
+    }
+    guard type == .bool,
+      call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil else { return nil }
+    let receiver = try memberReceiver(base)
+    guard receiver.type == .text else { return nil }
+    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift" || binding.moduleName == "Foundation" else { return nil }
+    let other = try expression(arg.expression, expected: .text)
+    try TextProfile(validating: textProfile).require(textPredOp)
+    return .builtin(textPredOp, [receiver, other], .bool)
+  }
+
+  func verifiedMemberCall(_ call: FunctionCallExprSyntax,
+    type: VerificationType) throws -> VerificationExpression? {
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      let member = call.calledExpression.as(MemberAccessExprSyntax.self) else { return nil }
+    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard let sig = signaturesByID[binding.usr] else { return nil }
+    guard !sig.isMutating else {
+      throw TranslationError("Mutating method calls must appear as statements or direct bindings")
+    }
+    guard !inSpecification || pureFunctions.contains(sig.id) else {
+      throw TranslationError("Only verified pure methods are callable in specifications")
+    }
+    let args: [VerificationExpression]
+    let signature = try? compilerFunctionType(member)
+    if let externSpecs = sig.externParamSpecs {
+      args = try externCallArguments(call, specs: externSpecs)
+    } else {
+      guard let signature else { throw TranslationError("Missing compiler-specialized call parameter types") }
+      guard signature.parameters.count == call.arguments.count else {
+        throw TranslationError("Call argument count differs from compiler signature")
+      }
+      args = try zip(call.arguments, signature.parameters).map { argument, parameter in
+        try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
+          generics: generics, nominals: nominals))
+      }
+    }
+    let allArgs: [VerificationExpression]
+    if sig.isStatic {
+      if let base = member.base {
+        guard isStaticTypeQualifier(base) else {
+          throw TranslationError("Static method call requires a static type qualifier")
+        }
+      }
+      allArgs = args
+    } else {
+      guard let base = member.base else {
+        throw TranslationError("Instance method call requires a receiver")
+      }
+      let receiver = try memberReceiver(base)
+      allArgs = [receiver] + args
+    }
+    if let calleeErr = sig.errorType {
+      return try wrapThrowingCall(calleeID: sig.id, sourceName: sig.sourceName,
+        arguments: allArgs, successType: type, declaredError: calleeErr, functionType: signature)
+    }
+    return .call(sig.id, allArgs, type)
+  }
+
+  func translateTryExpression(_ tryExpr: TryExprSyntax) throws -> VerificationExpression {
+    if tryExpr.questionOrExclamationMark?.tokenKind == .exclamationMark {
+      throw TranslationError("'try!' is unsupported; use typed 'try', 'try?', or 'do/catch'")
+    }
+    if tryExpr.questionOrExclamationMark?.tokenKind == .postfixQuestionMark {
+      let optType = try compilerType(ExprSyntax(tryExpr))
+      guard case .optional = optType else {
+        throw TranslationError("'try?' expression did not resolve to an Optional type")
+      }
+      var scope = self
+      scope.inTryContext = true
+      scope.inTryOptional = true
+      let inner = try scope.expression(tryExpr.expression)
+      guard case .tryPropagate(let resultExpr, let successType, _) = inner else {
+        throw TranslationError("'try?' currently supports a direct throwing call or Result.get()")
+      }
+      if optType == successType {
+        return .tryOptional(resultExpr, resultType: optType, flatten: true)
+      }
+      guard optType == .optional(successType) else {
+        throw TranslationError("'try?' result type does not match throwing call success type")
+      }
+      return .tryOptional(resultExpr, resultType: optType, flatten: false)
+    }
+    guard currentErrorType != nil else {
+      throw TranslationError("'try' requires an enclosing throwing function or do/catch block")
+    }
+    var scope = self
+    scope.inTryContext = true
+    scope.inTryOptional = false
+    return try scope.expression(tryExpr.expression)
+  }
+
+  func isExternErrorInitCall(_ call: FunctionCallExprSyntax) -> Bool {
+    let callee = call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression ?? call.calledExpression
+    guard let token = callee.as(DeclReferenceExprSyntax.self)?.baseName
+      ?? callee.as(MemberAccessExprSyntax.self)?.declName.baseName,
+      let binding = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset) else {
+      return false
+    }
+    return ([binding] + binding.secondarySymbols).contains {
+      guard let sig = signaturesByID[$0.usr] else { return false }
+      return sig.isInitializer && sig.isExtern && sig.resultType == .anyError
+    }
+  }
+
+  func externErrorInitCall(_ call: FunctionCallExprSyntax) throws -> VerificationExpression? {
+    let callee = call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression ?? call.calledExpression
+    guard let token = callee.as(DeclReferenceExprSyntax.self)?.baseName
+      ?? callee.as(MemberAccessExprSyntax.self)?.declName.baseName else { return nil }
+    guard let binding = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset) else {
+      return nil
+    }
+    guard let ctorSym = ([binding] + binding.secondarySymbols).first(where: {
+      guard let sig = signaturesByID[$0.usr] else { return false }
+      return sig.isInitializer && sig.isExtern && sig.resultType == .anyError
+    }), let sig = signaturesByID[ctorSym.usr], let externSpecs = sig.externParamSpecs else {
+      return nil
+    }
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else {
+      throw TranslationError("Extern error initializer does not accept trailing closures")
+    }
+    guard !inSpecification || pureFunctions.contains(sig.id) else {
+      throw TranslationError("Only verified pure extern error initializers are callable in specifications")
+    }
+    let args = try externCallArguments(call, specs: externSpecs)
+    return .call(sig.id, args, .anyError)
+  }
+
+  func resultGetCall(_ call: FunctionCallExprSyntax,
+    type: VerificationType) throws -> VerificationExpression? {
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      call.arguments.isEmpty,
+      let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.identifier?.name == "get",
+      let base = member.base else { return nil }
+    let receiver = try memberReceiver(base)
+    guard case .result(let successType, let failureType) = receiver.type else { return nil }
+    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift" else {
+      throw TranslationError("get() is not Swift.Result.get()")
+    }
+    guard !inSpecification else {
+      throw TranslationError("Result.get() cannot be called in specifications; use switch on Result")
+    }
+    guard inTryContext else {
+      throw TranslationError("Result.get() requires 'try'")
+    }
+    let targetError: VerificationType
+    if inTryOptional {
+      targetError = failureType
+    } else if currentErrorType == failureType {
+      targetError = failureType
+    } else if currentErrorType == .anyError {
+      targetError = .anyError
+    } else {
+      throw TranslationError("Result.get() error type does not match enclosing throws/do-catch error type")
+    }
+    guard successType == type else {
+      throw TranslationError("Result.get() success type mismatch")
+    }
+    return .tryPropagate(receiver, successType: successType, errorType: targetError)
+  }
+
+  func wrapThrowingCall(calleeID: String, sourceName: String,
+    arguments: [VerificationExpression], successType: VerificationType,
+    declaredError: VerificationType, functionType: FunctionTypeSyntax?) throws -> VerificationExpression {
+    guard !inSpecification else {
+      throw TranslationError("Throwing function '\(sourceName)' cannot be called in specifications")
+    }
+    guard inTryContext else {
+      throw TranslationError("Call to throwing function '\(sourceName)' requires 'try'")
+    }
+    let resolvedError: VerificationType
+    if let specErrorSyntax = functionType?.effectSpecifiers?.throwsClause?.type,
+      let mapped = try? verificationType(specErrorSyntax.trimmedDescription, generics: generics, nominals: nominals) {
+      resolvedError = mapped
+    } else {
+      resolvedError = declaredError
+    }
+    let targetError: VerificationType
+    if inTryOptional {
+      targetError = resolvedError
+    } else if currentErrorType == resolvedError {
+      targetError = resolvedError
+    } else if currentErrorType == .anyError {
+      targetError = .anyError
+    } else {
+      throw TranslationError("Thrown error type from '\(sourceName)' does not match enclosing throws/do-catch error type")
+    }
+    let rawCall = VerificationExpression.call(calleeID, arguments, .result(success: successType, failure: resolvedError))
+    return .tryPropagate(rawCall, successType: successType, errorType: targetError)
+  }
+
+  func setOrDictionaryCall(_ call: FunctionCallExprSyntax,
+    type: VerificationType) throws -> VerificationExpression? {
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+    // [K: V]() / Dictionary<K, V>() / MyDictAlias()
+    if case .dictionary = type, call.arguments.isEmpty {
+      let isEmptyDictCtor: Bool
+      if call.calledExpression.is(DictionaryExprSyntax.self)
+        || call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Dictionary"
+        || call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Dictionary" {
+        isEmptyDictCtor = true
+      } else if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self),
+        let sym = try? session.symbol(at: ref.baseName.positionAfterSkippingLeadingTrivia.utf8Offset),
+        sym.kind.contains("typealias") || sym.moduleName == "Swift" {
+        isEmptyDictCtor = true
+      } else {
+        isEmptyDictCtor = false
+      }
+      if isEmptyDictCtor {
+        return .builtin(.dictionaryLiteral, [], type)
+      }
+    }
+    // Set() / Set(seq) / Set(dict.keys)
+    if case .set(let element) = type {
+      let calleeName = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text
+        ?? call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text
+      if calleeName == "Set" {
+        guard supportsHashability(element, nominals: nominals, equatableGenerics: equatableGenerics) else {
+          throw TranslationError("Set requires a Hashable element type")
+        }
+        if call.arguments.isEmpty { return .builtin(.setLiteral, [], type) }
+        if call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil {
+          if let member = arg.expression.as(MemberAccessExprSyntax.self),
+            member.declName.baseName.text == "keys", let base = member.base {
+            let dict = try memberReceiver(base)
+            if case .dictionary(let k, _) = dict.type, k == element {
+              return .builtin(.dictionaryKeys, [dict], type)
+            }
+          }
+          let seq = try expression(arg.expression, expected: .sequence(element))
+          if case .array(let elems, _) = seq {
+            return .builtin(.setLiteral, elems, type)
+          }
+          return .builtin(.setFromSeq, [seq], type)
+        }
+      }
+    }
+    guard let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base else { return nil }
+    let op = member.declName.baseName.text
+    // dict.keys.contains(k)
+    if op == "contains", type == .bool, call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil,
+      let keysMember = base.as(MemberAccessExprSyntax.self),
+      keysMember.declName.baseName.text == "keys", let dictBase = keysMember.base {
+      let dict = try memberReceiver(dictBase)
+      if case .dictionary(let keyType, _) = dict.type {
+        let key = try expression(arg.expression, expected: keyType)
+        return .builtin(.dictionaryContains, [dict, key], .bool)
+      }
+    }
+    let setRelationOps: [String: (label: String, builtin: BuiltinOp)] = [
+      "isSubset": ("of", .setIsSubset),
+      "isSuperset": ("of", .setIsSuperset),
+      "isStrictSubset": ("of", .setIsStrictSubset),
+      "isStrictSuperset": ("of", .setIsStrictSuperset),
+      "isDisjoint": ("with", .setIsDisjoint),
+    ]
+    if let rel = setRelationOps[op], type == .bool,
+      call.arguments.count == 1, let arg = call.arguments.first, arg.label?.text == rel.label {
+      let receiver = try memberReceiver(base)
+      guard case .set(let element) = receiver.type else { return nil }
+      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else {
+        throw TranslationError("\(op) is not the Swift.Set standard-library operation")
+      }
+      let rhsRaw = try expression(arg.expression)
+      let rhsSet: VerificationExpression
+      if rhsRaw.type == receiver.type {
+        rhsSet = rhsRaw
+      } else if rhsRaw.type == .sequence(element) {
+        if case .array(let elems, _) = rhsRaw {
+          rhsSet = .builtin(.setLiteral, elems, receiver.type)
+        } else {
+          rhsSet = .builtin(.setFromSeq, [rhsRaw], receiver.type)
+        }
+      } else {
+        throw TranslationError("Set.\(op) requires a Set or Array of matching element type")
+      }
+      return .builtin(rel.builtin, [receiver, rhsSet], .bool)
+    }
+    let setCombineOp: BuiltinOp? = switch op {
+    case "union": .setUnion
+    case "intersection": .setIntersection
+    case "subtracting": .setSubtracting
+    default: nil
+    }
+    guard op == "contains" || setCombineOp != nil,
+      call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil else { return nil }
+    let receiver = try memberReceiver(base)
+    guard case .set(let element) = receiver.type else { return nil }
+    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift" else {
+      throw TranslationError("\(op) is not the Swift.Set standard-library operation")
+    }
+    if op == "contains" {
+      return .builtin(.setContains, [receiver, try expression(arg.expression, expected: element)], .bool)
+    }
+    let rhsRaw = try expression(arg.expression)
+    let rhsSet: VerificationExpression
+    if rhsRaw.type == receiver.type {
+      rhsSet = rhsRaw
+    } else if rhsRaw.type == .sequence(element) {
+      if case .array(let elems, _) = rhsRaw {
+        rhsSet = .builtin(.setLiteral, elems, receiver.type)
+      } else {
+        rhsSet = .builtin(.setFromSeq, [rhsRaw], receiver.type)
+      }
+    } else {
+      throw TranslationError("Set.\(op) requires a Set or Array of matching element type")
+    }
+    return .builtin(setCombineOp!, [receiver, rhsSet], receiver.type)
+  }
+
+  // Deterministic Swift.Dictionary.merging(_:uniquingKeysWith:) with a pure total combiner.
+  func dictionaryMergeExpression(_ call: FunctionCallExprSyntax) throws -> VerificationExpression? {
+    guard let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.identifier?.name == "merging",
+      let base = member.base else { return nil }
+    let lhs = try memberReceiver(base)
+    guard case .dictionary(_, let valueType) = lhs.type else { return nil }
+    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift" else {
+      throw TranslationError("merging is not the Swift.Dictionary standard-library operation")
+    }
+    let rhsExpr: ExprSyntax
+    let closure: ClosureExprSyntax
+    let args = Array(call.arguments)
+    if let trailing = call.trailingClosure, call.additionalTrailingClosures.isEmpty,
+      args.count == 1, args[0].label == nil {
+      rhsExpr = args[0].expression
+      closure = trailing
+    } else if call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      args.count == 2, args[0].label == nil, args[1].label?.text == "uniquingKeysWith",
+      let inline = args[1].expression.as(ClosureExprSyntax.self) {
+      rhsExpr = args[0].expression
+      closure = inline
+    } else {
+      throw TranslationError("Dictionary.merging requires one dictionary and one inline combiner closure")
+    }
+    guard closure.statements.count == 1, let item = closure.statements.first,
+      let bodySyntax = item.item.as(ReturnStmtSyntax.self)?.expression
+        ?? item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression else {
+      throw TranslationError("Dictionary.merging requires a single-expression combiner closure")
+    }
+    let rhs = try expression(rhsExpr, expected: lhs.type)
+    let leftID: String
+    let rightID: String
+    var scope = self
+    if let signature = closure.signature {
+      guard signature.capture == nil, signature.attributes.isEmpty, signature.effectSpecifiers == nil else {
+        throw TranslationError("Dictionary.merging closure does not support capture lists or effects")
+      }
+      if let shorthand = signature.parameterClause?.as(ClosureShorthandParameterListSyntax.self),
+        shorthand.count == 2 {
+        let params = Array(shorthand)
+        guard params[0].name.identifier != nil, params[1].name.identifier != nil else {
+          throw TranslationError("Dictionary.merging requires two named parameters")
+        }
+        leftID = try session.symbol(at: params[0].name.positionAfterSkippingLeadingTrivia.utf8Offset).usr
+        rightID = try session.symbol(at: params[1].name.positionAfterSkippingLeadingTrivia.utf8Offset).usr
+        scope.variables[leftID] = valueType
+        scope.variables[rightID] = valueType
+      } else if let clause = signature.parameterClause?.as(ClosureParameterClauseSyntax.self),
+        clause.parameters.count == 2 {
+        let params = Array(clause.parameters)
+        let t0 = params[0].secondName ?? params[0].firstName
+        let t1 = params[1].secondName ?? params[1].firstName
+        guard t0.identifier != nil, t1.identifier != nil else {
+          throw TranslationError("Dictionary.merging requires two named parameters")
+        }
+        leftID = try session.symbol(at: t0.positionAfterSkippingLeadingTrivia.utf8Offset).usr
+        rightID = try session.symbol(at: t1.positionAfterSkippingLeadingTrivia.utf8Offset).usr
+        scope.variables[leftID] = valueType
+        scope.variables[rightID] = valueType
+      } else {
+        throw TranslationError("Dictionary.merging requires two parameters or $0/$1")
+      }
+    } else {
+      let off = closure.positionAfterSkippingLeadingTrivia.utf8Offset
+      leftID = "#merge-lhs:\(off)"
+      rightID = "#merge-rhs:\(off)"
+      scope.shorthandClosureParam = (leftID, valueType)
+      scope.shorthandClosureParam2 = (rightID, valueType)
+    }
+    scope.inSpecification = true
+    let bodyExpr = try scope.expression(bodySyntax, expected: valueType)
+    try requireTotalClosureBody(bodyExpr)
+    return .dictionaryMerge(
+      lhs: lhs, rhs: rhs,
+      leftParam: VerificationParameter(id: leftID, type: valueType),
+      rightParam: VerificationParameter(id: rightID, type: valueType),
+      body: bodyExpr, type: lhs.type
+    )
+  }
+
+  // General compositional lowering for total single-expression collection closures:
+  // map, filter, allSatisfy, contains(where:), first(where:), firstIndex(where:).
+  func zipMapExpression(_ call: FunctionCallExprSyntax) throws -> VerificationExpression? {
+    guard let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.identifier?.name == "map",
+      let zipCall = member.base?.as(FunctionCallExprSyntax.self),
+      let zipRef = zipCall.calledExpression.as(DeclReferenceExprSyntax.self),
+      zipRef.baseName.text == "zip",
+      zipCall.arguments.count == 2,
+      zipCall.trailingClosure == nil, zipCall.additionalTrailingClosures.isEmpty,
+      call.trailingClosure != nil || call.arguments.first?.expression.is(ClosureExprSyntax.self) == true
+    else { return nil }
+    let zipBinding = try session.symbol(at: zipRef.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard zipBinding.moduleName == "Swift" else { return nil }
+    let zipArgs = Array(zipCall.arguments)
+    guard zipArgs[0].label == nil && zipArgs[1].label == nil else { return nil }
+    let rawLhs = try expression(zipArgs[0].expression)
+    let rawRhs = try expression(zipArgs[1].expression)
+    let lhsSeq: VerificationExpression
+    let lhsElem: VerificationType
+    if rawLhs.type == .data {
+      lhsSeq = .builtin(.dataBytes, [rawLhs], .sequence(.uint8))
+      lhsElem = .uint8
+    } else if case .sequence(let e) = rawLhs.type {
+      lhsSeq = rawLhs; lhsElem = e
+    } else { return nil }
+    let rhsSeq: VerificationExpression
+    let rhsElem: VerificationType
+    if rawRhs.type == .data {
+      rhsSeq = .builtin(.dataBytes, [rawRhs], .sequence(.uint8))
+      rhsElem = .uint8
+    } else if case .sequence(let e) = rawRhs.type {
+      rhsSeq = rawRhs; rhsElem = e
+    } else { return nil }
+    let closure: ClosureExprSyntax
+    if let trailing = call.trailingClosure, call.arguments.isEmpty { closure = trailing }
+    else if call.trailingClosure == nil, call.arguments.count == 1,
+      let argument = call.arguments.first, argument.label == nil,
+      let inline = argument.expression.as(ClosureExprSyntax.self) { closure = inline }
+    else { throw TranslationError("zip(...).map requires one inline closure") }
+    guard call.additionalTrailingClosures.isEmpty,
+      closure.statements.count == 1, let item = closure.statements.first,
+      let bodySyntax = item.item.as(ReturnStmtSyntax.self)?.expression
+        ?? item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression else {
+      throw TranslationError("zip(...).map requires a single-expression closure body")
+    }
+    let leftID: String
+    let rightID: String
+    var scope = self
+    if let signature = closure.signature {
+      guard signature.capture == nil, signature.attributes.isEmpty, signature.effectSpecifiers == nil else {
+        throw TranslationError("zip(...).map closure does not support capture lists or effects")
+      }
+      if let shorthand = signature.parameterClause?.as(ClosureShorthandParameterListSyntax.self),
+        shorthand.count == 2 {
+        let params = Array(shorthand)
+        guard params[0].name.identifier != nil, params[1].name.identifier != nil else {
+          throw TranslationError("zip(...).map closure requires two named parameters")
+        }
+        let s0 = try session.symbol(at: params[0].name.positionAfterSkippingLeadingTrivia.utf8Offset)
+        let s1 = try session.symbol(at: params[1].name.positionAfterSkippingLeadingTrivia.utf8Offset)
+        leftID = s0.usr; rightID = s1.usr
+        scope.variables[leftID] = lhsElem; scope.variables[rightID] = rhsElem
+      } else if let clause = signature.parameterClause?.as(ClosureParameterClauseSyntax.self),
+        clause.parameters.count == 2 {
+        let params = Array(clause.parameters)
+        let t0 = params[0].secondName ?? params[0].firstName
+        let t1 = params[1].secondName ?? params[1].firstName
+        guard t0.identifier != nil, t1.identifier != nil else {
+          throw TranslationError("zip(...).map closure requires two named parameters")
+        }
+        let s0 = try session.symbol(at: t0.positionAfterSkippingLeadingTrivia.utf8Offset)
+        let s1 = try session.symbol(at: t1.positionAfterSkippingLeadingTrivia.utf8Offset)
+        leftID = s0.usr; rightID = s1.usr
+        scope.variables[leftID] = lhsElem; scope.variables[rightID] = rhsElem
+      } else {
+        throw TranslationError("zip(...).map requires two parameters or $0/$1")
+      }
+    } else {
+      let off = closure.positionAfterSkippingLeadingTrivia.utf8Offset
+      leftID = "#zip-lhs:\(off)"
+      rightID = "#zip-rhs:\(off)"
+      scope.shorthandClosureParam = (leftID, lhsElem)
+      scope.shorthandClosureParam2 = (rightID, rhsElem)
+    }
+    scope.inSpecification = true
+    let resultType = try compilerType(ExprSyntax(call))
+    guard case .sequence(let mappedElem) = resultType else {
+      throw TranslationError("zip(...).map result must be an Array")
+    }
+    let body = try scope.expression(bodySyntax, expected: mappedElem)
+    try requireTotalClosureBody(body)
+    return .zipMap(
+      lhs: lhsSeq, rhs: rhsSeq,
+      leftParam: VerificationParameter(id: leftID, type: lhsElem),
+      rightParam: VerificationParameter(id: rightID, type: rhsElem),
+      body: body, type: resultType)
+  }
+
+  func collectionClosureExpression(_ call: FunctionCallExprSyntax) throws -> VerificationExpression? {
+    guard let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      let opName = member.declName.baseName.identifier?.name,
+      let base = member.base,
+      call.trailingClosure != nil || call.arguments.first?.expression.is(ClosureExprSyntax.self) == true
+    else { return nil }
+    let op: CollectionClosureOp
+    let expectedLabel: String?
+    switch opName {
+    case "map": op = .map; expectedLabel = nil
+    case "compactMap": op = .compactMap; expectedLabel = nil
+    case "filter": op = .filter; expectedLabel = nil
+    case "allSatisfy": op = .allSatisfy; expectedLabel = nil
+    case "contains": op = .containsWhere; expectedLabel = "where"
+    case "first": op = .firstWhere; expectedLabel = "where"
+    case "firstIndex": op = .firstIndexWhere; expectedLabel = "where"
+    case "lastIndex": op = .lastIndexWhere; expectedLabel = "where"
+    default: return nil
+    }
+    let receiver = try memberReceiver(base)
+    let isDataReceiver = receiver.type == .data
+    let sequence: VerificationExpression
+    let elementType: VerificationType
+    if case .sequence(let elem) = receiver.type {
+      sequence = receiver
+      elementType = elem
+    } else if receiver.type == .text, [.map, .compactMap, .filter, .allSatisfy, .containsWhere].contains(op) {
+      try TextProfile(validating: textProfile).require("text.chars")
+      sequence = .builtin(.textChars, [receiver], .sequence(.character))
+      elementType = .character
+    } else if isDataReceiver, op == .lastIndexWhere || op == .firstIndexWhere || op == .allSatisfy || op == .containsWhere {
+      sequence = .builtin(.dataBytes, [receiver], .sequence(.uint8))
+      elementType = .uint8
+    } else { return nil }
+    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift" || binding.moduleName == "Foundation" else {
+      throw TranslationError(isDataReceiver
+        ? "\(opName) is not a modeled Foundation.Data operation"
+        : "\(opName) is not the Swift standard-library Array operation")
+    }
+    let closure: ClosureExprSyntax
+    if let trailing = call.trailingClosure, call.arguments.isEmpty { closure = trailing }
+    else if call.trailingClosure == nil, call.arguments.count == 1,
+      let argument = call.arguments.first, argument.label?.text == expectedLabel,
+      let inline = argument.expression.as(ClosureExprSyntax.self) { closure = inline }
+    else { throw TranslationError("Array.\(opName) requires one inline closure") }
+    guard call.additionalTrailingClosures.isEmpty,
+      closure.statements.count == 1, let item = closure.statements.first,
+      let bodySyntax = item.item.as(ReturnStmtSyntax.self)?.expression
+        ?? item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression else {
+      throw TranslationError("Array.\(opName) requires a single-expression closure body")
+    }
+    let paramID: String
+    var scope = self
+    if let signature = closure.signature {
+      guard signature.capture == nil, signature.attributes.isEmpty, signature.effectSpecifiers == nil else {
+        throw TranslationError("Array.\(opName) closure does not support capture lists or effects")
+      }
+      if let shorthand = signature.parameterClause?.as(ClosureShorthandParameterListSyntax.self),
+        shorthand.count == 1, let token = shorthand.first?.name, token.identifier != nil {
+        let sym = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+        paramID = sym.usr
+        scope.variables[paramID] = elementType
+      } else if let clause = signature.parameterClause?.as(ClosureParameterClauseSyntax.self),
+        clause.parameters.count == 1, let first = clause.parameters.first {
+        let token = first.secondName ?? first.firstName
+        guard token.identifier != nil else { throw TranslationError("Array.\(opName) requires one named parameter") }
+        let sym = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+        paramID = sym.usr
+        scope.variables[paramID] = elementType
+      } else {
+        throw TranslationError("Array.\(opName) requires one parameter or $0")
+      }
+    } else {
+      paramID = "#closure-elem:\(closure.positionAfterSkippingLeadingTrivia.utf8Offset)"
+      scope.shorthandClosureParam = (paramID, elementType)
+    }
+    scope.inSpecification = true
+    let resultType = try compilerType(ExprSyntax(call))
+    let expectedBodyType: VerificationType
+    switch op {
+    case .allSatisfy, .containsWhere, .filter, .firstWhere, .firstIndexWhere, .lastIndexWhere:
+      expectedBodyType = .bool
+    case .map:
+      guard case .sequence(let mappedElem) = resultType else {
+        throw TranslationError("Array.map result must be an Array")
+      }
+      expectedBodyType = mappedElem
+    case .compactMap:
+      guard case .sequence(let mappedElem) = resultType else {
+        throw TranslationError("compactMap result must be an Array")
+      }
+      expectedBodyType = .optional(mappedElem)
+    }
+    let bodyExpr = try scope.expression(bodySyntax, expected: expectedBodyType)
+    try requireTotalClosureBody(bodyExpr)
+    let param = VerificationParameter(id: paramID, type: elementType)
+    let lowered = VerificationExpression.collectionClosure(op, sequence: sequence, parameter: param, body: bodyExpr, type: resultType)
+    if isDataReceiver && (op == .firstIndexWhere || op == .lastIndexWhere) {
+      return .builtin(.dataShiftOptionalIndex, [receiver, lowered], resultType)
+    }
+    return lowered
+  }
+
+  func removeAllWhereExpression(_ call: FunctionCallExprSyntax, sequence: VerificationExpression,
+    elementType: VerificationType, resultType: VerificationType) throws -> VerificationExpression? {
+    let closure: ClosureExprSyntax
+    if let trailing = call.trailingClosure, call.arguments.isEmpty { closure = trailing }
+    else if call.trailingClosure == nil, call.arguments.count == 1,
+      let argument = call.arguments.first, argument.label?.text == "where",
+      let inline = argument.expression.as(ClosureExprSyntax.self) { closure = inline }
+    else { return nil }
+    guard call.additionalTrailingClosures.isEmpty,
+      closure.statements.count == 1, let item = closure.statements.first,
+      let bodySyntax = item.item.as(ReturnStmtSyntax.self)?.expression
+        ?? item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression else {
+      throw TranslationError("Array.removeAll(where:) requires a single-expression closure body")
+    }
+    let paramID: String
+    var scope = self
+    if let signature = closure.signature {
+      guard signature.capture == nil, signature.attributes.isEmpty, signature.effectSpecifiers == nil else {
+        throw TranslationError("Array.removeAll(where:) closure does not support capture lists or effects")
+      }
+      if let shorthand = signature.parameterClause?.as(ClosureShorthandParameterListSyntax.self),
+        shorthand.count == 1, let token = shorthand.first?.name, token.identifier != nil {
+        let sym = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+        paramID = sym.usr
+        scope.variables[paramID] = elementType
+      } else if let clause = signature.parameterClause?.as(ClosureParameterClauseSyntax.self),
+        clause.parameters.count == 1, let first = clause.parameters.first {
+        let token = first.secondName ?? first.firstName
+        guard token.identifier != nil else { throw TranslationError("Array.removeAll(where:) requires one named parameter") }
+        let sym = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+        paramID = sym.usr
+        scope.variables[paramID] = elementType
+      } else {
+        throw TranslationError("Array.removeAll(where:) requires one parameter or $0")
+      }
+    } else {
+      paramID = "#closure-elem:\(closure.positionAfterSkippingLeadingTrivia.utf8Offset)"
+      scope.shorthandClosureParam = (paramID, elementType)
+    }
+    scope.inSpecification = true
+    let predExpr = try scope.expression(bodySyntax, expected: .bool)
+    try requireTotalClosureBody(predExpr)
+    let param = VerificationParameter(id: paramID, type: elementType)
+    return .collectionClosure(.filter, sequence: sequence, parameter: param,
+      body: .unary("!", predExpr, .bool), type: resultType)
+  }
+
+  private func requireTotalClosureBody(_ expr: VerificationExpression) throws {
+    switch expr {
+    case .variable, .integer, .typedInteger, .text, .boolean: return
+    case .unary(_, let operand, _): try requireTotalClosureBody(operand)
+    case .binary(let op, let lhs, let rhs, _):
+      guard op != "/" && op != "%" else {
+        throw TranslationError("Potentially trapping division/remainder is not supported inside collection closures")
+      }
+      try requireTotalClosureBody(lhs)
+      try requireTotalClosureBody(rhs)
+    case .conditional(let c, let y, let n, _):
+      try requireTotalClosureBody(c); try requireTotalClosureBody(y); try requireTotalClosureBody(n)
+    case .letIn(_, let v, let b):
+      try requireTotalClosureBody(v); try requireTotalClosureBody(b)
+    case .optionalMatch(let m):
+      try requireTotalClosureBody(m.input); try requireTotalClosureBody(m.present); try requireTotalClosureBody(m.absent)
+    case .matched(let m, _):
+      try requireTotalClosureBody(m.input)
+      for c in m.cases { try requireTotalClosureBody(c.body) }
+    case .project(let base, _, _), .count(let base):
+      try requireTotalClosureBody(base)
+    case .construct(_, let args, _, _), .array(let args, _):
+      for a in args { try requireTotalClosureBody(a) }
+    case .call(let id, let args, _):
+      guard pureFunctions.contains(id) else {
+        throw TranslationError("Collection closures may call only //@ pure verified functions")
+      }
+      for a in args { try requireTotalClosureBody(a) }
+    case .builtin(let op, let args, _):
+      guard op != .optionalValue else {
+        throw TranslationError("Force unwrap is not supported inside collection closures")
+      }
+      if op == .textParseIntRadix, args.count == 2 {
+        guard case .integer(let digits) = args[1], let r = Int(digits), (2...36).contains(r) else {
+          throw TranslationError("Integer radix parsing inside collection closures requires a constant radix in 2...36")
+        }
+      }
+      let trappingIndexOps: Set<BuiltinOp> = [.textIndexOffset, .textSlicePrefix, .textSliceSuffix, .textSliceRange, .textCharAtIndex]
+      guard !trappingIndexOps.contains(op) else {
+        throw TranslationError("Potentially trapping String.Index operations are not supported inside collection closures")
+      }
+      for a in args { try requireTotalClosureBody(a) }
+    case .collectionClosure(_, let seq, _, let body, _):
+      try requireTotalClosureBody(seq); try requireTotalClosureBody(body)
+    case .dictionaryMerge(let lhs, let rhs, _, _, let body, _),
+      .zipMap(let lhs, let rhs, _, _, let body, _):
+      try requireTotalClosureBody(lhs); try requireTotalClosureBody(rhs); try requireTotalClosureBody(body)
+    case .quantified(_, _, let body):
+      try requireTotalClosureBody(body)
+    case .index, .slice:
+      throw TranslationError("Potentially trapping indexing/slicing is not supported inside collection closures")
+    case .tryPropagate, .tryOptional:
+      throw TranslationError("Throwing expressions are not supported inside collection closures")
+    }
+  }
+
+}
+
+private final class IgnoredExternArgValidator: SyntaxVisitor {
+  var violation: String?
+  init() { super.init(viewMode: .sourceAccurate) }
+
+  override func visit(_ node: SubscriptCallExprSyntax) -> SyntaxVisitorContinueKind {
+    violation = violation ?? "subscripting (potentially trapping)"; return .skipChildren
+  }
+  override func visit(_ node: ForceUnwrapExprSyntax) -> SyntaxVisitorContinueKind {
+    violation = violation ?? "force-unwrap (potentially trapping)"; return .skipChildren
+  }
+  override func visit(_ node: TryExprSyntax) -> SyntaxVisitorContinueKind {
+    violation = violation ?? "'try' expressions"; return .skipChildren
+  }
+  override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+    violation = violation ?? "function calls (potentially trapping or mutating)"; return .skipChildren
+  }
+  override func visit(_ node: ClosureExprSyntax) -> SyntaxVisitorContinueKind {
+    violation = violation ?? "closures"; return .skipChildren
+  }
+  override func visit(_ node: AssignmentExprSyntax) -> SyntaxVisitorContinueKind {
+    violation = violation ?? "assignments"; return .skipChildren
+  }
+  override func visit(_ node: InfixOperatorExprSyntax) -> SyntaxVisitorContinueKind {
+    if let op = node.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
+       ["/", "%", "+", "-", "*", "<<", ">>", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="].contains(op) {
+      violation = violation ?? "potentially trapping or mutating operator '\(op)'"
+      return .skipChildren
+    }
+    return .visitChildren
+  }
+}

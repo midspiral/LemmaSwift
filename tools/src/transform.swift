@@ -402,123 +402,100 @@ struct DafnyLowering {
     case .builtin(let operation, let values, let type):
       var arguments: [String] = []
       for value in values { arguments.append(try expression(value)) }
-      if operation == "int.randomInRange", arguments.count == 1 {
+      if operation == .intRandomInRange, arguments.count == 1 {
         let r = arguments[0]
         write("assert (\(r)).lowerBound < (\(r)).upperBound;")
         let result = temporary()
         write("var \(result): \(context.type(type)) :| (\(r)).lowerBound <= \(result) < (\(r)).upperBound;")
         return result
       }
-      if operation == "int.randomInClosedRange", arguments.count == 1 {
+      if operation == .intRandomInClosedRange, arguments.count == 1 {
         let r = arguments[0]
         write("assert (\(r)).lowerBound <= (\(r)).upperBound;")
         let result = temporary()
         write("var \(result): \(context.type(type)) :| (\(r)).lowerBound <= \(result) <= (\(r)).upperBound;")
         return result
       }
-      if operation == "text.appendChar", arguments.count == 2 {
+      switch operation {
+      case .textAppendChar where arguments.count == 2:
         write("assert |\(arguments[0])| < \(swiftIntMaximum);")
-      }
-      if operation == "array.concat", context.checked, arguments.count == 2 {
+      case .arrayConcat where context.checked && arguments.count == 2:
         write("assert |\(arguments[0])| + |\(arguments[1])| <= \(swiftIntMaximum);")
-      }
-      if operation == "array.repeating", arguments.count == 2 {
+      case .arrayRepeating where arguments.count == 2:
         write("assert \(arguments[1]) >= 0;")
         if context.checked { write("assert \(arguments[1]) <= \(swiftIntMaximum);") }
-      }
-      if operation == "array.insertAt", arguments.count == 3 {
+      case .arrayInsertAt where arguments.count == 3:
         write("assert 0 <= \(arguments[2]) <= |\(arguments[0])|;")
         if context.checked { write("assert |\(arguments[0])| < \(swiftIntMaximum);") }
-      }
-      if operation == "array.removeAt", arguments.count == 2 {
+      case .arrayRemoveAt where arguments.count == 2:
         write("assert 0 <= \(arguments[1]) < |\(arguments[0])|;")
-      }
-      if operation == "set.union", context.checked, arguments.count == 2 {
+      case .setUnion where context.checked && arguments.count == 2:
         write("assert |\(arguments[0]) + \(arguments[1])| <= \(swiftIntMaximum);")
-      }
-      if operation == "dictionary.updateKey", context.checked, arguments.count == 3 {
+      case .dictionaryUpdateKey where context.checked && arguments.count == 3:
         write("assert |\(arguments[0])[\(arguments[1]) := \(arguments[2])]| <= \(swiftIntMaximum);")
-      }
-      if ["array.dropFirst", "array.prefix", "array.suffix", "text.dropFirst", "text.prefix"].contains(operation), arguments.count == 2 {
-        write("assert \(arguments[1]) >= 0;")
-      }
-      if operation == "range.make" || operation == "closedRange.make", arguments.count == 2 {
-        write("assert \(arguments[0]) <= \(arguments[1]);")
-      }
-      if operation == "fixed.convert", arguments.count == 1 {
+      case .arrayDropFirst, .arrayPrefix, .arraySuffix, .textDropFirst, .textPrefix:
+        if arguments.count == 2 { write("assert \(arguments[1]) >= 0;") }
+      case .rangeMake, .closedRangeMake:
+        if arguments.count == 2 { write("assert \(arguments[0]) <= \(arguments[1]);") }
+      case .fixedConvert where arguments.count == 1:
         if let bounds = type.fixedBounds {
           write("assert \(bounds.min) <= \(arguments[0]) <= \(bounds.max);")
         } else if type == .int && context.checked {
           write("assert \(swiftIntMinimum) <= \(arguments[0]) <= \(swiftIntMaximum);")
         }
-      }
-      if operation == "fixed.advanced", arguments.count == 2 {
+      case .fixedAdvanced where arguments.count == 2:
         if let bounds = type.fixedBounds {
           write("assert \(bounds.min) <= (\(arguments[0]) as int) + (\(arguments[1]) as int) <= \(bounds.max);")
         } else if type == .int && context.checked {
           write("assert \(swiftIntMinimum) <= (\(arguments[0]) as int) + (\(arguments[1]) as int) <= \(swiftIntMaximum);")
         }
-      }
-      if operation == "data.zeroFilled", arguments.count == 1 {
+      case .dataZeroFilled where arguments.count == 1:
         write("assert \(arguments[0]) >= 0;")
         if context.checked { write("assert \(arguments[0]) <= \(swiftIntMaximum);") }
-      }
-      if operation == "data.index", arguments.count == 2 {
+      case .dataIndex where arguments.count == 2:
         write("assert (\(arguments[0])).startIndex <= \(arguments[1]) < (\(arguments[0])).startIndex + |(\(arguments[0])).bytes|;")
-      }
-      if operation == "data.slice", arguments.count == 3 {
+      case .dataSlice where arguments.count == 3:
         write("assert (\(arguments[0])).startIndex <= \(arguments[1]) && \(arguments[1]) <= \(arguments[2]) && \(arguments[2]) <= (\(arguments[0])).startIndex + |(\(arguments[0])).bytes|;")
-      }
-      if operation == "data.sliceTo", arguments.count == 2 {
-        write("assert (\(arguments[0])).startIndex <= \(arguments[1]) && \(arguments[1]) <= (\(arguments[0])).startIndex + |(\(arguments[0])).bytes|;")
-      }
-      if operation == "data.sliceFrom", arguments.count == 2 {
-        write("assert (\(arguments[0])).startIndex <= \(arguments[1]) && \(arguments[1]) <= (\(arguments[0])).startIndex + |(\(arguments[0])).bytes|;")
-      }
-      if operation == "data.concat", context.checked, arguments.count == 2 {
+      case .dataSliceTo, .dataSliceFrom:
+        if arguments.count == 2 {
+          write("assert (\(arguments[0])).startIndex <= \(arguments[1]) && \(arguments[1]) <= (\(arguments[0])).startIndex + |(\(arguments[0])).bytes|;")
+        }
+      case .dataConcat where context.checked && arguments.count == 2:
         write("assert |(\(arguments[0])).bytes| + |(\(arguments[1])).bytes| <= \(swiftIntMaximum);")
-      }
-      if operation == "data.concatSeq", context.checked, arguments.count == 2 {
+      case .dataConcatSeq where context.checked && arguments.count == 2:
         write("assert |(\(arguments[0])).bytes| + |\(arguments[1])| <= \(swiftIntMaximum);")
-      }
-      if operation == "data.appendByte", context.checked, arguments.count == 2 {
+      case .dataAppendByte where context.checked && arguments.count == 2:
         write("assert |(\(arguments[0])).bytes| < \(swiftIntMaximum);")
         write("assert (\(arguments[0])).startIndex + |(\(arguments[0])).bytes| + 1 <= \(swiftIntMaximum);")
-      }
-      if operation == "data.appendData", context.checked, arguments.count == 2 {
+      case .dataAppendData where context.checked && arguments.count == 2:
         write("assert |(\(arguments[0])).bytes| + |(\(arguments[1])).bytes| <= \(swiftIntMaximum);")
         write("assert (\(arguments[0])).startIndex + |(\(arguments[0])).bytes| + |(\(arguments[1])).bytes| <= \(swiftIntMaximum);")
-      }
-      if operation == "data.removeFirst" || operation == "data.firstByte", arguments.count == 1 {
-        write("assert |(\(arguments[0])).bytes| > 0;")
-      }
-      if operation == "data.removeFirstN", arguments.count == 2 {
+      case .dataRemoveFirst, .dataFirstByte:
+        if arguments.count == 1 { write("assert |(\(arguments[0])).bytes| > 0;") }
+      case .dataRemoveFirstN where arguments.count == 2:
         write("assert 0 <= \(arguments[1]) <= |(\(arguments[0])).bytes|;")
-      }
-      if operation == "data.prefix" || operation == "data.dropFirst", arguments.count == 2 {
-        write("assert \(arguments[1]) >= 0;")
-      }
-      if operation == "text.concat", arguments.count == 2 {
+      case .dataPrefix, .dataDropFirst:
+        if arguments.count == 2 { write("assert \(arguments[1]) >= 0;") }
+      case .textConcat where arguments.count == 2:
         write("assert |\(arguments[0])| + |\(arguments[1])| <= \(swiftIntMaximum);")
-      }
-      if operation == "text.parseIntRadix", arguments.count == 2 {
+      case .textParseIntRadix where arguments.count == 2:
         write("assert 2 <= \(arguments[1]) <= 36;")
-      }
-      if operation == "text.indexOffset", arguments.count == 3 {
+      case .textIndexOffset where arguments.count == 3:
         write("assert (\(arguments[1])).source == \(arguments[0]);")
         write("assert 0 <= (\(arguments[1])).offset + \(arguments[2]) <= |\(arguments[0])|;")
-      }
-      if operation == "text.slicePrefix" || operation == "text.sliceSuffix", arguments.count == 2 {
-        write("assert (\(arguments[1])).source == \(arguments[0]);")
-        write("assert 0 <= (\(arguments[1])).offset <= |\(arguments[0])|;")
-      }
-      if operation == "text.sliceRange", arguments.count == 3 {
+      case .textSlicePrefix, .textSliceSuffix:
+        if arguments.count == 2 {
+          write("assert (\(arguments[1])).source == \(arguments[0]);")
+          write("assert 0 <= (\(arguments[1])).offset <= |\(arguments[0])|;")
+        }
+      case .textSliceRange where arguments.count == 3:
         write("assert (\(arguments[1])).source == \(arguments[0]) && (\(arguments[2])).source == \(arguments[0]);")
         write("assert 0 <= (\(arguments[1])).offset <= (\(arguments[2])).offset <= |\(arguments[0])|;")
-      }
-      if operation == "text.charAtIndex", arguments.count == 2 {
+      case .textCharAtIndex where arguments.count == 2:
         write("assert (\(arguments[1])).source == \(arguments[0]);")
         write("assert 0 <= (\(arguments[1])).offset < |\(arguments[0])|;")
+      default:
+        break
       }
       let result = temporary()
       let term = try context.builtin(operation, arguments: arguments, type: type, execution: true)

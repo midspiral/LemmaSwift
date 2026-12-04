@@ -40,6 +40,10 @@ enum TextProfile: String, CaseIterable {
     }
   }
 
+  func require(_ operation: BuiltinOp) throws {
+    try require(operation.rawValue)
+  }
+
   func require(_ operation: String) throws {
     let supported: Set<String>
     switch self {
@@ -97,52 +101,63 @@ func dafnyTextLiteral(_ value: String, profile: String = "asciiNoCR") -> String 
   return escaped
 }
 
-func dafnyTextOperation(_ operation: String, _ arguments: [String], profile: String) throws -> String? {
-  guard operation.hasPrefix("text."), operation != "text.parseInt", operation != "text.parseIntRadix" else { return nil }
+func dafnyTextOperation(_ operation: BuiltinOp, _ arguments: [String], profile: String) throws -> String? {
+  switch operation {
+  case .textCount, .textIsEmpty, .textConcat, .textAppendChar, .textFromChar,
+       .textDropFirst, .textPrefix, .textChars, .textUppercased, .textFirst,
+       .textStartIndex, .textEndIndex, .textIndexOffset, .textSlicePrefix,
+       .textSliceSuffix, .textSliceRange, .textCharAtIndex, .textEqual,
+       .textLess, .textGreater, .textLessOrEqual, .textGreaterOrEqual,
+       .textSequenceContains, .textHasPrefix, .textHasSuffix,
+       .textDescribeInt, .textDescribeBool:
+    break
+  default:
+    return nil
+  }
   let model = try TextProfile(validating: profile)
   try model.require(operation)
-  let ternary: Set<String> = ["text.indexOffset", "text.sliceRange"]
-  let binary: Set<String> = [
-    "text.concat", "text.equal", "text.less", "text.greater", "text.lessOrEqual", "text.greaterOrEqual",
-    "text.sequenceContains", "text.hasPrefix", "text.hasSuffix",
-    "text.appendChar", "text.dropFirst", "text.prefix",
-    "text.slicePrefix", "text.sliceSuffix", "text.charAtIndex",
+  let ternary: Set<BuiltinOp> = [.textIndexOffset, .textSliceRange]
+  let binary: Set<BuiltinOp> = [
+    .textConcat, .textEqual, .textLess, .textGreater, .textLessOrEqual, .textGreaterOrEqual,
+    .textSequenceContains, .textHasPrefix, .textHasSuffix,
+    .textAppendChar, .textDropFirst, .textPrefix,
+    .textSlicePrefix, .textSliceSuffix, .textCharAtIndex,
   ]
   let expectedArity = ternary.contains(operation) ? 3 : (binary.contains(operation) ? 2 : 1)
   guard arguments.count == expectedArity, let value = arguments.first else {
-    throw TranslationError("invalid text operation arity: \(operation)")
+    throw TranslationError("invalid text operation arity: \(operation.rawValue)")
   }
   let other = arguments.last!
   switch operation {
-  case "text.count": return "|\(value)|"
-  case "text.isEmpty":
+  case .textCount: return "|\(value)|"
+  case .textIsEmpty:
     return model == .opaque ? "(\(value) == OpaqueText(\"\"))" : "(|\(value)| == 0)"
-  case "text.concat": return "ConcatString(\(value), \(other))"
-  case "text.appendChar": return "ConcatString(\(value), [\(other)])"
-  case "text.fromChar": return "[\(value)]"
-  case "text.dropFirst": return "DropFirst(\(value), \(other))"
-  case "text.prefix": return "PrefixSeq(\(value), \(other))"
-  case "text.chars": return "StringChars(\(value))"
-  case "text.uppercased": return "AsciiUppercased(\(value))"
-  case "text.first": return "(if |\(value)| == 0 then None else Some(\(value)[0] as SwiftCharacter))"
-  case "text.startIndex": return "SwiftTextIndex(\(value), 0)"
-  case "text.endIndex": return "SwiftTextIndex(\(value), |\(value)|)"
-  case "text.indexOffset": return "SwiftTextIndex(\(arguments[0]), (\(arguments[1])).offset + \(arguments[2]))"
-  case "text.slicePrefix": return "(\(arguments[0]))[..(\(arguments[1])).offset]"
-  case "text.sliceSuffix": return "(\(arguments[0]))[(\(arguments[1])).offset..]"
-  case "text.sliceRange": return "(\(arguments[0]))[(\(arguments[1])).offset..(\(arguments[2])).offset]"
-  case "text.charAtIndex": return "((\(arguments[0]))[(\(arguments[1])).offset] as SwiftCharacter)"
-  case "text.equal": return "(\(value) == \(other))"
-  case "text.less": return "AsciiLexLess(\(value), \(other))"
-  case "text.greater": return "AsciiLexLess(\(other), \(value))"
-  case "text.lessOrEqual": return "(!AsciiLexLess(\(other), \(value)))"
-  case "text.greaterOrEqual": return "(!AsciiLexLess(\(value), \(other)))"
-  case "text.sequenceContains": return "TextSequenceContains(\(value), \(other))"
-  case "text.hasPrefix": return "(|\(other)| <= |\(value)| && \(value)[..|\(other)|] == \(other))"
-  case "text.hasSuffix": return "(|\(other)| <= |\(value)| && \(value)[|\(value)| - |\(other)|..] == \(other))"
-  case "text.describeInt": return "IntToString(\(value))"
-  case "text.describeBool": return "BoolToString(\(value))"
-  default: throw TranslationError("unimplemented text operation: \(operation)")
+  case .textConcat: return "ConcatString(\(value), \(other))"
+  case .textAppendChar: return "ConcatString(\(value), [\(other)])"
+  case .textFromChar: return "[\(value)]"
+  case .textDropFirst: return "DropFirst(\(value), \(other))"
+  case .textPrefix: return "PrefixSeq(\(value), \(other))"
+  case .textChars: return "StringChars(\(value))"
+  case .textUppercased: return "AsciiUppercased(\(value))"
+  case .textFirst: return "(if |\(value)| == 0 then None else Some(\(value)[0] as SwiftCharacter))"
+  case .textStartIndex: return "SwiftTextIndex(\(value), 0)"
+  case .textEndIndex: return "SwiftTextIndex(\(value), |\(value)|)"
+  case .textIndexOffset: return "SwiftTextIndex(\(arguments[0]), (\(arguments[1])).offset + \(arguments[2]))"
+  case .textSlicePrefix: return "(\(arguments[0]))[..(\(arguments[1])).offset]"
+  case .textSliceSuffix: return "(\(arguments[0]))[(\(arguments[1])).offset..]"
+  case .textSliceRange: return "(\(arguments[0]))[(\(arguments[1])).offset..(\(arguments[2])).offset]"
+  case .textCharAtIndex: return "((\(arguments[0]))[(\(arguments[1])).offset] as SwiftCharacter)"
+  case .textEqual: return "(\(value) == \(other))"
+  case .textLess: return "AsciiLexLess(\(value), \(other))"
+  case .textGreater: return "AsciiLexLess(\(other), \(value))"
+  case .textLessOrEqual: return "(!AsciiLexLess(\(other), \(value)))"
+  case .textGreaterOrEqual: return "(!AsciiLexLess(\(value), \(other)))"
+  case .textSequenceContains: return "TextSequenceContains(\(value), \(other))"
+  case .textHasPrefix: return "(|\(other)| <= |\(value)| && \(value)[..|\(other)|] == \(other))"
+  case .textHasSuffix: return "(|\(other)| <= |\(value)| && \(value)[|\(value)| - |\(other)|..] == \(other))"
+  case .textDescribeInt: return "IntToString(\(value))"
+  case .textDescribeBool: return "BoolToString(\(value))"
+  default: throw TranslationError("unimplemented text operation: \(operation.rawValue)")
   }
 }
 
