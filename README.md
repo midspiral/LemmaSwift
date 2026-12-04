@@ -53,32 +53,47 @@ reported by `swift build --package-path tools --show-bin-path` to your `PATH`.
 ## What is supported?
 
 - Selected free functions, `struct`/`enum` instance, `static`, and `mutating`
-  methods, verified computed properties (`//@ verify` on getters), and
-  `//@ extern` trusted boundaries.
-- `Int`, `UInt8` (checked unsigned byte `0...255`, decimal/hex/binary literals,
-  `UInt8(_:)` / `Int(_:)` conversions), `Bool`, `String` (`opaque` canonical
-  Unicode or `asciiNoCR`), arrays (`[T]`), `Set<T>`, `Dictionary<K, V>`, tuples,
-  optionals (`T?`), `Result<T, E>`, local stored `struct`s, and `enum`s
-  (fieldless, associated-value, raw-value `Int`/`String`, generic, and recursive
-  `indirect` value types).
-- Swift 6 typed `throws(E)` (`throw`, `try`, `try?`, and `do`/`catch` with enum
-  case matching and automatic rethrow), lowered to `SwiftResult<T, E>` with
-  untyped `throws`/`rethrows`/`try!` rejected fail-closed.
-- Unconstrained and `Equatable`/`Hashable`-constrained generics, synthesized
-  structural `==`/`!=`, and empty conditional conformance extensions
-  (`extension Box: Codable where T: Codable {}`).
-- Arithmetic, short-circuit logic, `if`/`if let`/`switch` expressions, `while`
-  and `for` loops, definite-init locals, tuple destructuring `let (a, b) = ...`,
-  local value-path mutation, and pure inline collection closures (`map`,
-  `filter`, `allSatisfy`, `contains(where:)`, `first(where:)`,
-  `firstIndex(where:)`, and `Dictionary.merging(_:uniquingKeysWith:)`).
-- Preconditions, postconditions, assertions, invariants, termination measures,
-  ghost variables, quantifiers (`forall`/`exists`), `perm`, `//@ pure`
-  functions/methods callable from contracts, and standalone `proofFiles`.
+  methods, `init`/`init?` initializers (including stored defaults and
+  `self.init` delegation), `extension Foundation.Data` members/initializers,
+  stateless `class` `static func`s, verified computed properties (`//@ verify`),
+  and audited `//@ extern` functions, properties, constants, error initializers,
+  and opaque types (`//@ extern opaque(...)`).
+- `Int`, checked fixed-width integers (`UInt8`, `UInt16`, `UInt32`, `UInt64`,
+  `Int32`, `Int64`, `UInt` with `.min`/`.max`, checked conversions,
+  `bitPattern:`, overflow-reporting ops, pure-arithmetic bitwise/shift ops
+  `& | ^ << >>`, and zero-axiom `T.random(in:)`), `Bool`, `Foundation.Data`
+  (preserving slice `startIndex`), `Foundation.UUID`, `Range`/`ClosedRange`,
+  `String` (`opaque` canonical Unicode or `asciiNoCR` with `Character`,
+  `String.Index`, lexicographic `<`/`<=`/`>`/`>=`, and radix parsing), arrays
+  (`[T]` + fail-closed `ArraySlice`), `Set<T>`, `Dictionary<K, V>`, tuples
+  (positional and labeled), optionals (`T?`), `Result<T, E>`, local stored
+  `struct`s, and `enum`s (fieldless, associated-value, raw-value, generic, and
+  recursive `indirect` value types).
+- Swift 6 typed `throws(E)` and untyped `throws` (`any Error`, via zero-axiom
+  `SwiftAnyError`), including `mutating throws`, `throw`, `try`, `try?`, and
+  `do`/`catch` (`rethrows` and `try!` rejected fail-closed).
+- Unconstrained and `Equatable`/`Hashable`-constrained generics (including
+  `where` clauses and constrained extensions), synthesized structural `==`/`!=`,
+  custom `<`/`-`/`+` operators & derived `Comparable` / `Swift.min`/`max`, and
+  empty conditional conformance extensions.
+- Arithmetic, short-circuit logic, `if`/`if let`/`if case`/`switch` (including
+  tuple patterns, `fallthrough`, and tail `break`), `while` and `for` loops
+  (with `\index`), Swift `assert`/`precondition`/`fatalError`, definite-init
+  locals, tuple destructuring, local value-path mutation, non-capturing local
+  `func` helpers, and pure inline collection closures (`map`, `compactMap`,
+  `filter`, `reduce`, `allSatisfy`, `contains(where:)`, `first(where:)`,
+  `firstIndex(where:)`, `lastIndex(where:)`, `zip(a, b).map`, and
+  `Dictionary.merging(_:uniquingKeysWith:)`).
+- Preconditions, postconditions, `\old(...)` in `mutating` methods, assertions,
+  invariants, termination measures, ghost variables, quantifiers
+  (`forall`/`exists`), `perm`, `//@ pure` functions/methods callable from
+  contracts, standalone `proofFiles`, and fail-closed `stubModules` for
+  brownfield Xcode workspaces.
 
 See the [verified subset](Docs/SUBSET.md) for exact limits and explicit
-refusals, and [proof patterns](Docs/PROOF_PATTERNS.md) for practical
-verification recipes.
+refusals, [brownfield iOS design decisions](Docs/DESIGN_BROWNFIELD_IOS.md) for
+how real production Swift files are verified in-place, and
+[proof patterns](Docs/PROOF_PATTERNS.md) for practical verification recipes.
 
 ### What a proof means
 
@@ -158,6 +173,7 @@ and collections; use the fixture above for a first proof.
 - [Verified subset](Docs/SUBSET.md): current source-to-proof support.
 - [Proof patterns](Docs/PROOF_PATTERNS.md): practical Dafny proof & `swiftChecked` recipes.
 - [Opaque Unicode text](Docs/DESIGN_OPAQUE.md): canonical-NFC text profile design.
+- [Brownfield iOS design](Docs/DESIGN_BROWNFIELD_IOS.md): `Data`, fixed-width ints, bitwise, `stubModules`, opaque types, and untyped `throws` ([stub modules](Docs/DESIGN_STUB_MODULES.md), [opaque types](Docs/DESIGN_OPAQUE_TYPES.md), [throws](Docs/DESIGN_THROWS.md)).
 - [Annotations](Docs/ANNOTATIONS.md): contract syntax and placement.
 - [Semantic translation](Docs/SEMANTIC_TRANSLATION.md): how Swift operations become Dafny obligations.
 - [Codebase map](Docs/CODEBASE_MAP.md): source files and translation flow.

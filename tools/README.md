@@ -14,13 +14,14 @@ or modularity gate.
 | src/extract.swift | Select declarations and reject unsupported source syntax |
 | src/spec.swift | Rewrite specification-only notation into Swift expressions |
 | src/sourcekit.swift | Invoke the toolchain, query SourceKit, and preserve compiler evidence |
-| src/resolve.swift | Translate a file or module; bind compiler-checked contracts to source |
+| src/resolve.swift, src/resolve-specs.swift | Translate a file or module, enforce `stubModules` isolation, and synthesize/bind compiler-checked contracts |
 | src/types.swift | Map compiler types into supported verification types |
 | src/nominals.swift | Inspect compiler-identified nominal declarations and constructors |
-| src/expressions.swift, src/statements.swift | Translate supported Swift expressions and bodies |
-| src/ir.swift | Verification expressions, statements, types, and functions |
+| src/expressions.swift, src/expressions-stdlib.swift | Translate core, stdlib/Foundation, closure, and `try`/`Result` expressions |
+| src/statements.swift, src/statements-switch.swift | Translate statements, loops, mutations, `do`/`catch`, and exhaustive/tuple switches |
+| src/ir.swift | Verification types, typed `BuiltinOp` opcodes, expressions, statements, and functions |
 | src/transform.swift | Lower executable bodies and proof obligations |
-| src/dafny.swift | Emit Dafny declarations, support operations, and run the verifier |
+| src/dafny.swift, src/dafny-support.swift | Emit Dafny declarations, pure bodies, on-demand support library, and run the verifier |
 | src/text.swift | Text profiles (`asciiNoCR`, `opaque`) and Dafny text-model emission |
 | src/config.swift, src/workspace.swift | Project configuration, proof merging, freshness, and file writes |
 
@@ -205,8 +206,9 @@ body. Contracts, assertions, assumptions, and invariants can use an exhaustive
 switch as their complete expression.
 
 This is not full pattern matching: custom `static func ==`, empty enums,
-defaulted payloads, nested/expression patterns, `where`, `fallthrough`, and
-switch-targeted `break` remain rejected. See
+defaulted payloads, nested non-tuple patterns, `where`, `@unknown default` in
+verified bodies, conditional `fallthrough` (or `fallthrough` into binding
+cases), and non-tail or labeled switch `break` remain rejected. See
 [Enums and pattern matching](../Docs/SUBSET.md#enums-and-pattern-matching)
 for the precise boundary. `fixtures/enums.swift` and `test-enums.sh` cover
 Swift execution, Dafny proofs, and rejection cases.
@@ -224,15 +226,25 @@ failures), while `gen` can still emit the unverified program.
 
 The complete Value-Semantics Core boundary is documented in
 [SUBSET.md](../Docs/SUBSET.md). The connected frontend supports free functions,
-value-type instance/`static`/`mutating` methods, verified computed properties,
-`//@ extern` trusted boundaries, unconstrained and `Equatable`/`Hashable`-constrained
-generics, `Int`, checked `UInt8`, `Bool`, `String` (`asciiNoCR` and `opaque`),
-tuples, `Optional`, `Result<T, E>`, Swift 6 typed `throws(E)` (`throw`/`try`/
-`try?`/`do-catch`), `Array` (with pure inline collection closures), `Set`,
-`Dictionary`, structs and enums, arithmetic including division/remainder,
-conditional/`switch` expressions, local value mutation, `while` and `for` loops,
-ghost variables (`//@ ghost`), and the specification dialect. Reference-type
-semantics (`class`/`actor`) and untyped `throws` remain out of scope.
+value-type instance/`static`/`mutating` methods, `init`/`init?` initializers,
+`extension Foundation.Data` members, stateless `class` `static func`s, verified
+computed properties, `//@ extern` functions/properties/constants/error inits,
+audited opaque types (`//@ extern opaque(...)`), unconstrained and
+`Equatable`/`Hashable`-constrained generics (including `where` clauses and
+constrained extensions), `Int`, checked fixed-width integers (`UInt8`–`UInt64`,
+`Int32`/`Int64`/`UInt`) with pure-arithmetic bitwise/shift ops, `Bool`,
+`Foundation.Data` (preserving slice `startIndex`), `Foundation.UUID`,
+`Range`/`ClosedRange`, `String` (`asciiNoCR` with `Character`/`String.Index`/
+radix parsing and `opaque`), tuples (positional and labeled), `Optional`,
+`Result<T, E>`, Swift 6 typed `throws(E)` and untyped `throws` (`any Error`),
+`Array` (with pure inline collection closures, `compactMap`, `reduce`, and
+`zip.map`), `Set`, `Dictionary`, structs and enums (including raw-value and
+recursive `indirect` types), conditional/`switch` expressions (including tuple
+patterns, `fallthrough`, and tail `break`), local value mutation, `while` and
+`for` loops (with `\index`), Swift `assert`/`precondition`/`fatalError`, ghost
+variables (`//@ ghost`), `\old(...)`, and the specification dialect. Mutable
+reference-type state (`class` instance fields / `actor`), `rethrows`, and
+`try!` remain out of scope.
 
 Configured workspaces collect complete modules, support standalone `proofFiles`,
 and preserve authored proof additions. Resolve regeneration conflicts while
@@ -244,6 +256,7 @@ Tell LemmaSwift what to verify and what Swift needs to compile it:
 
 - `sources`: files containing the `//@ verify` functions you want to verify.
 - `compilationSources`: all Swift files needed to compile those files, including support code.
+- `stubModules`: optional `["ModuleName:relative/path/Stub.swift"]` entries for unreached third-party imports, compiled into isolated `.swiftmodule`s with fail-closed guardrails (see [DESIGN_STUB_MODULES.md](../Docs/DESIGN_STUB_MODULES.md)).
 - `compilerArguments`: build settings such as the SDK, target, and library search paths.
 - `dependencies`: additional headers or generated files to track for freshness.
 

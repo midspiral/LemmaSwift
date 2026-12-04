@@ -162,8 +162,7 @@ switch `break` are rejected.
 | Bindings & mutation | `let`/`var` (including definite-init uninitialized locals, `let _ = ...`, and tuple destructuring `let (a, b) = ...`), reassignment, compound assignment (`+=`, `-=`, `*=`), local struct/array path updates. |
 | Control flow | `if`/`else if`/`else`, `guard`, `if case`/`guard case`, `switch` (including tuple patterns, unconditional `fallthrough`, and unlabeled tail `break`), `while`, `for i in lo..<hi`, `for i in lo...hi`, `for x in xs` (including `Data`, `String`, and `.reversed()`), unlabelled `break`/`continue`, `return` / implicit return. |
 
-`repeat`, labelled loop control, `defer`, `try!`, throwing initializers, bitwise/shift
-operators on `Int`, and escaping or mutating closures are rejected.
+`repeat`, labelled loop control, `defer`, `try!`, throwing initializers, and escaping or mutating closures are rejected.
 
 ### Pure inline collection closures
 

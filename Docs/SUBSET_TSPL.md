@@ -25,35 +25,35 @@ outside the verified boundary.
 
 | # | TSPL Chapter | Current | Target Direction | Needs Review (`?`) |
 |---|---|---|---|---|
-| 1 | The Basics | Partial | Core value types & optionals | Fixed-width ints? Tuple destructuring/labels? `Double`? `precondition`? |
-| 2 | Basic Operators | Partial | Standard value/logic/range ops | `/=`, `%=`, unary `+`? One-sided ranges? Tuple `<`/`>`? |
-| 3 | Strings and Characters | Partial | `String` (`asciiNoCR` & `opaque`) | Extra text profiles (`utf8Bytes`/`unicodeNFC`/`grapheme`)? Interpolation? `Character`? |
-| 4 | Collection Types | Partial | `Array`, `Set`, `Dictionary` | Extra `Array`/`Set`/`Dictionary` APIs? `reduce`? |
-| 5 | Control Flow | Partial | Structured value control flow | `Int`/`String`/range `switch`? `where`? `if case`/`guard case`? `repeat`? `defer`? |
-| 6 | Functions | Partial | Value functions & recursion | `inout`? Default parameter values? Nested functions? |
-| 7 | Closures | Partial | Curated pure stdlib combinators | `reduce`/`compactMap`/`sorted(by:)`? Potentially trapping predicates? Non-escaping HOFs? |
-| 8 | Enumerations | Partial | Algebraic sums, recursive, raw enums | `rawValue` / `init?(rawValue:)`? `CaseIterable`? |
-| 9 | Structures and Classes | Partial | `struct` only (`class` out of scope) | Confirm `class` stays permanently out of scope? |
-| 10 | Properties | Partial | Stored & verified computed getters | `static let` constants? Stored defaults? Computed `set`? Key paths? |
-| 11 | Methods | Partial | Instance, `static`, `mutating` on value types | `self = ...` reassignment in `mutating func`? `callAsFunction`? |
-| 12 | Subscripts | Partial | Built-in `Array`/`Dictionary` only | Read-only user-defined `subscript` on structs/enums? |
+| 1 | The Basics | Supported | Core value types, fixed-width ints & optionals | `Double`/`Float`? |
+| 2 | Basic Operators | Supported | Standard value, checked, range & bitwise ops | Unary `+`? Tuple `<`/`>`? |
+| 3 | Strings and Characters | Partial | `String` (`asciiNoCR` + `Character`/`String.Index`/radix & `opaque`) | Extra text profiles? Interpolation? |
+| 4 | Collection Types | Supported | `Array`/`ArraySlice`, `Set`, `Dictionary`, `Foundation.Data` | Extra mutating collection APIs? |
+| 5 | Control Flow | Partial | Structured control flow, tuple `switch`, `if case`, `fallthrough`, `for \index` | `Int`/`String`/range `switch`? `where`? `repeat`? `defer`? |
+| 6 | Functions | Partial | Value functions, default params, local non-capturing `func`, recursion | `inout`? |
+| 7 | Closures | Partial | Pure stdlib combinators (`map`, `compactMap`, `filter`, `reduce`, `zip.map`, `merging`, …) | `sorted(by:)`? Non-escaping HOFs? |
+| 8 | Enumerations | Supported | Algebraic sums, recursive, raw-value `.rawValue`/`init?(rawValue:)` | `CaseIterable`? |
+| 9 | Structures and Classes | Partial | `struct` + stateless `class` `static func` & nested value types | Mutable `class` stays out of scope |
+| 10 | Properties | Partial | Stored, defaults, `static let`, verified/extern computed getters | Computed `set`? Key paths? |
+| 11 | Methods | Supported | Instance, `static`, `mutating` (`\old(...)`, `self = ...`) | `callAsFunction`? |
+| 12 | Subscripts | Partial | Built-in `Array`/`Dictionary`/`Data`/`String.Index` | Read-only user-defined `subscript`? |
 | 13 | Inheritance | Out of scope | Out of scope (class-only) | — |
-| 14 | Initialization | Partial | Memberwise & direct-assignment inits | Verified custom `init` / failable `init?`? Stored defaults? |
+| 14 | Initialization | Supported | Memberwise & verified `init`/`init?` (`self.init`, defaults, branching) | Throwing `init`? |
 | 15 | Deinitialization | Out of scope | Out of scope (class/noncopyable-only) | — |
 | 16 | Optional Chaining | Partial | Chained fields, `.count`, subscripts | Optional-chained verified method / computed-property calls? |
-| 17 | Error Handling | Partial | `Result<T, E>` & typed `throws(E)` | Untyped `throws` stays out of scope; `mutating` + `throws`? |
+| 17 | Error Handling | Supported | `Result<T, E>`, typed `throws(E)`, untyped `throws` (`any Error`), `mutating throws` | `rethrows` / `try!` stay out of scope |
 | 18 | Concurrency | Out of scope | Out of scope (benign attrs tolerated) | — |
 | 19 | Macros | Out of scope | Out of scope | Ever verify post-expansion macro output? |
 | 20 | Type Casting | Out of scope | Out of scope (`is`/`as?`/`Any`) | — |
-| 21 | Nested Types | Supported | Nested `struct`/`enum` in nominals | — |
-| 22 | Extensions | Partial | Local value-type extensions | Extensions on stdlib types (`Array`/`Int`)? Conditional extensions? |
-| 23 | Protocols | Partial | Synthesized `Equatable`/`Hashable` | `Comparable`? Custom `Equatable`? Static-dispatch user protocols? |
-| 24 | Generics | Partial | Value generics + `Equatable`/`Hashable` | `where` clauses? `Comparable`? Conditional conformances? |
-| 25 | Opaque and Boxed Protocol Types | Out of scope | Out of scope | Desugar `some Equatable` parameter sugar to `<T: Equatable>`? |
+| 21 | Nested Types | Supported | Nested `struct`/`enum` in nominals, `class`, and `extension Data` | — |
+| 22 | Extensions | Supported | Local value types, `extension Data`, constrained extensions (`where T == Void` / `Equatable` / `Hashable`) | Additional stdlib extensions? |
+| 23 | Protocols | Partial | Synthesized `Equatable`/`Hashable`, derived `Comparable` (`<`, `min`/`max`), audited opaque conformances | Custom `Equatable`? Static-dispatch user protocols? |
+| 24 | Generics | Partial | Value generics, `Equatable`/`Hashable`, `where` clauses, constrained extensions | `T: Comparable` generic constraint? |
+| 25 | Opaque and Boxed Protocol Types | Partial | Audited `//@ extern opaque(...)` types & `any Error` | `some Equatable` parameter sugar? |
 | 26 | Automatic Reference Counting | Out of scope | Out of scope (class-only) | — |
-| 27 | Memory Safety | Out of scope | Handled via value semantics + `swiftc` | Confirm `~Copyable` / ownership modifiers stay out of scope? |
+| 27 | Memory Safety | Out of scope | Handled via value semantics + `swiftc` | Confirm `~Copyable` stays out of scope |
 | 28 | Access Control | Supported | Checked by `swiftc` (`open` excluded) | `private(set)` on stored struct properties? |
-| 29 | Advanced Operators | Not yet | `?` (bitwise / wrapping ops) | Bitwise (`&`, `|`, `^`, `~`, `<<`, `>>`) / wrapping (`&+`, `&-`, `&*`)? |
+| 29 | Advanced Operators | Supported | Pure-arithmetic bitwise/shift (`& \| ^ << >>`), custom `<`/`-`/`+`/`^` | Wrapping ops (`&+`, `&-`, `&*`)? |
 
 ---
 
@@ -177,11 +177,8 @@ outside the verified boundary.
   - `?` Support optional-chained calls to verified methods and computed properties (`a?.isUrgent`, `a?.score()`)?
 
 ### 17. Error Handling
-- **Supported**: `Result<T, E>` (`.success`, `.failure`, `==`/`!=`, exhaustive `switch`) and Swift 6 typed `throws(E)` on free functions and non-mutating methods (`throw`, `try`, `try?`, and `do`/`catch` with catch-all, `catch let e`, implicit `error`, and enum case patterns with automatic rethrow; `\result` in `//@ ensures` has type `Result<T, E>`).
-- **Not supported**: Untyped `throws` (`any Error`), `rethrows`, `try!`, `mutating` + `throws`, `catch ... where ...` clauses.
-- **Decisions (`?`)**:
-  - `?` Support `mutating` + typed `throws(E)` (returning updated `self` alongside `SwiftResult`)?
-  - `?` Keep untyped `throws` (`any Error`) permanently out of scope?
+- **Supported**: `Result<T, E>` (`.success`, `.failure`, `==`/`!=`, `get()`, exhaustive `switch`), Swift 6 typed `throws(E)`, and untyped `throws` (`any Error`, via zero-axiom `SwiftAnyError`) on free functions, non-mutating methods, and `mutating` methods (`throw`, `try`, typed→untyped widening, `try?`, catch-all `do`/`catch`, typed enum-case `catch` with automatic rethrow, and audited `//@ extern` `Error` initializers). `\result` in `//@ ensures` has type `Result<T, E>` or `Result<T, any Swift.Error>`.
+- **Not supported**: `rethrows`, `try!`, throwing initializers, downcast/pattern catches on untyped `do`, `catch ... where ...` clauses.
 
 ### 18. Concurrency
 - **Out of scope**: `async`/`await`, `Task`, `TaskGroup`, `actor`, `AsyncSequence`, actor isolation.
@@ -243,10 +240,8 @@ outside the verified boundary.
   - `?` Allow **`private(set)`** (and `internal(set)` / `fileprivate(set)`) on stored `struct` properties? (Very common in Swift value models that expose read-only state modified via `mutating` methods.)
 
 ### 29. Advanced Operators
-- **Not yet supported**: Bitwise operators (`&`, `|`, `^`, `~`, `<<`, `>>`), wrapping overflow operators (`&+`, `&-`, `&*`), custom/overloaded operators.
-- **Decisions (`?`)**:
-  - `?` Support **bitwise & shift operators** and/or **wrapping arithmetic** (`&+`, `&-`, `&*`) via Dafny bitvectors (`bv64`), or keep out of scope until a systems/crypto/encoding consumer demands them?
-  - `?` Confirm custom operators remain permanently out of scope?
+- **Supported**: Pure-arithmetic checked bitwise and shift operators (`&`, `|`, `^`, `<<`, `>>`, and compound assignments) on `Int` and fixed-width integers (with Swift shift-width bounds checks), plus verified custom `<`, `-`, `+`, and throwing `^` binary operators.
+- **Not supported**: Bitwise `~`, wrapping overflow operators (`&+`, `&-`, `&*`), custom `==`/`!=`.
 
 ---
 

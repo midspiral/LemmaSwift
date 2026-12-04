@@ -97,14 +97,19 @@ range obligation. The precondition makes that obligation provable. In
 | --- | --- |
 | `Bool` | `bool` |
 | `Int` | `SwiftInt` in checked mode; `int` in mathematical mode |
-| `UInt8` | `SwiftUInt8` (`0 <= value <= 255`) with checked byte arithmetic and `UInt8(_:)` / `Int(_:)` conversions |
-| `String` | `SwiftText` (`asciiNoCR` ASCII sequence or `opaque` canonical NFC scalar sequence) |
-| `[T]` / `Array<T>` | `SwiftArray<T>` in checked mode; `seq<T>` in mathematical mode |
+| `UInt8` & fixed-width integers (`UInt16`, `UInt32`, `UInt64`, `Int32`, `Int64`, `UInt`) | Checked subset types (`SwiftUInt8`, `SwiftUInt16`, …) with exact bit-width bounds, checked arithmetic, pure-arithmetic bitwise/shift helpers, `T(_:)`/`T(exactly:)`/`T(bitPattern:)`, overflow-reporting ops, and zero-axiom `T.random(in:)` |
+| `Foundation.Data` | `SwiftData(bytes: seq<SwiftUInt8>, startIndex: int)` preserving Foundation slice `startIndex` soundness |
+| `Foundation.UUID` | Built-in on-demand `type SwiftUUID(==, !new)` (zero audit findings) |
+| `//@ extern opaque(...)` | Audited `type {:axiom} Name(!new)` or `type {:axiom} Name(==, !new)` with `swiftc` conformance probes |
+| `Range<T>` / `ClosedRange<T>` | `SwiftRange<T>` / `SwiftClosedRange<T>` with bounds validity |
+| `String` & `Character` | `SwiftText` (`asciiNoCR` ASCII sequence + `SwiftCharacter`/`SwiftTextIndex`, or `opaque` canonical NFC scalar sequence) |
+| `[T]` / `Array<T>` & `ArraySlice<T>` | `SwiftArray<T>` in checked mode (`seq<T>` in mathematical mode); fail-closed `ArraySlice` |
 | `Set<T>` | Finite `set<T>` for modeled `Hashable` element types |
 | `Dictionary<K, V>` | Finite `map<K, V>` for modeled `Hashable` keys and modeled values |
-| Tuples `(A, B, ...)` | Dafny tuples with positional projection (`.0`, `.1`, ...) |
+| Tuples `(A, B, ...)` | Dafny tuples with positional (`.0`, `.1`) and labeled projection |
 | `T?` | `Option<+T> = None \| Some(value: T)` |
 | `Result<T, E>` | `SwiftResult<+T, +E> = Ok(value: T) \| Err(error: E)` |
+| `any Error` / `Error` | On-demand zero-axiom `datatype SwiftAnyError = AnyError` (non-`Equatable`, non-`Hashable`) |
 | Supported stored `struct` (non-generic or generic) | Value datatype with one constructor and one field per stored property |
 | Supported `enum` (non-generic or generic) | Value datatype with one constructor per case and fields for that case's payload |
 | Type parameter `T` | Dafny `T` (unconstrained) or `T(==)` (`T: Equatable` / `T: Hashable`) |
@@ -139,11 +144,15 @@ Explicit `!` and compiler-authorized implicit unwraps require proof that the
 payload exists; they do not add a non-nil assumption.
 
 Swift 6 typed throwing declarations (`throws(E)`) lower to `SwiftResult<T, E>`
-values (`Ok(v)` on normal return, `Err(e)` on `throw`). `try` propagates `Err`,
-`try?` converts `Ok(v)` / `Err(_)` to `Some(v)` / `None`, and `do`/`catch`
-matches error values (including catch-all, `catch let e`, implicit `error`, and
-enum case patterns with automatic rethrow when non-exhaustive). Untyped
-`throws`, `rethrows`, `try!`, and `mutating` + `throws` are rejected fail-closed.
+values (`Ok(v)` on normal return, `Err(e)` on `throw`), and untyped `throws`
+lowers to `SwiftResult<T, SwiftAnyError>` using an on-demand zero-axiom
+`datatype SwiftAnyError = AnyError` (including `mutating throws`, which returns
+`(self, res)` preserving `self` updates on both `Ok` and `Err`). `try`
+propagates `Err` (including typed→untyped widening), `try?` converts `Ok(v)` /
+`Err(_)` to `Some(v)` / `None`, and `do`/`catch` matches error values (catch-all,
+`catch let e`, implicit `error`, and enum case patterns on typed `do` with
+automatic rethrow; downcast/pattern catches on untyped `do` are rejected
+fail-closed). `rethrows`, `try!`, and throwing initializers are rejected.
 
 Synthesized `Equatable` (`==` / `!=`) and `Hashable` conformances on structs and
 enums are admitted after checking that every stored field/payload uses a modeled
@@ -172,8 +181,9 @@ Two text profiles are supported in `lemmaswift.toml`:
   that depend on grapheme/UTF-8 structure (`.count`, `+`, `.hasPrefix`,
   `.hasSuffix`) are rejected fail-closed.
 
-Other text profiles (`utf8Bytes`, `unicodeNFC`, `grapheme`), `Character`, and
-string interpolation are not part of this source subset.
+Other text profiles (`utf8Bytes`, `unicodeNFC`, `grapheme`) and string
+interpolation are not part of this source subset (`Character` and `String.Index`
+are supported under `asciiNoCR` and rejected under `opaque`).
 
 ## Contracts, purity, termination, and trust
 

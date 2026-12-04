@@ -48,11 +48,15 @@ safety; set `integerModel = "swiftChecked"` to check those obligations. Modules 
 `textProfile = "asciiNoCR"` (ASCII without `\r`, with `.count`, `+`, `.hasPrefix`, `.hasSuffix`)
 and `textProfile = "opaque"` (arbitrary Unicode with canonical NFC equality and zero caller premise).
 
-The Value-Semantics Core supports `Int`, checked `UInt8`, `Bool`, `String`, `Optional`,
-`Result<T, E>`, Swift 6 typed `throws(E)`, tuples, `Array`, `Set`, `Dictionary`, pure inline
-collection closures, `for`/`while` loops, and generic or recursive `struct`/`enum` value types
-with methods, verified computed properties, and synthesized `Equatable` / `Hashable`. See the
-[verified Swift subset](/subset/) for the exact boundary.
+The Value-Semantics Core supports `Int`, checked fixed-width integers (`UInt8`–`UInt64`,
+`Int32`, `Int64`, `UInt`) with bitwise/shift ops, `Bool`, `Foundation.Data` (preserving slice
+`startIndex`), `Foundation.UUID`, `Range`/`ClosedRange`, `String` (`asciiNoCR` and `opaque`),
+`Optional`, `Result<T, E>`, Swift 6 typed `throws(E)` and untyped `throws` (`any Error`),
+tuples, `Array`, `Set`, `Dictionary`, pure inline collection closures (`map`, `compactMap`,
+`filter`, `reduce`, `zip.map`, …), `for`/`while` loops, and generic or recursive `struct`/`enum`
+value types with initializers, methods, verified computed properties, audited `//@ extern` /
+`//@ extern opaque` boundaries, `stubModules` isolation, and synthesized `Equatable` / `Hashable`.
+See the [verified Swift subset](/subset/) for the exact boundary.
 
 ## Where to start
 

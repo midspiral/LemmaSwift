@@ -10,9 +10,10 @@ contracts and function bodies.
 | directive | argument | meaning |
 |---|---|---|
 | `//@ contract` | prose | what the declaration is for. Documentation; never proved. |
-| `//@ verify` | — | prove this declaration (function, method, or computed property). Without it, contracts are documentation. |
+| `//@ verify` | — | prove this declaration (function, method, `init`/`init?`, or computed property). Without it, contracts are documentation. |
 | `//@ pure` | — | keep the declaration logically callable. An imperative implementation becomes a Dafny `function by method`. |
-| `//@ extern` | — | emit a trusted `function {:axiom}` or `method {:axiom}` with its contracts and skip body translation (visible to `dafny audit`). |
+| `//@ extern` | — | emit a trusted `function {:axiom}` or `method {:axiom}` with its contracts (for functions, properties, stored `static let`, or `Error` `init`s) and skip body translation (visible to `dafny audit`). |
+| `//@ extern opaque` | `opaque` / `opaque(equatable)` / `opaque(hashable)` | declare an audited uninterpreted Dafny value type (`type {:axiom}`) with `swiftc`-verified conformance probes and zero structural leakage (visible to `dafny audit`). |
 | `//@ requires` | expression | a precondition callers must establish. |
 | `//@ ensures` | expression | a postcondition this declaration promises. `\result` names the return value. |
 | `//@ decreases` | integer expression | a measure that strictly decreases on every recursive call. |
@@ -91,6 +92,8 @@ Contract expressions are not Swift. They read close to it, with these difference
   executable integer model
 - `==>` implies, `<==>` iff — both right-associative
 - `\result` is the return value, and exists only in `ensures`
+- `\old(expr)` evaluates `expr` against the pre-state `self` in `ensures` clauses and body proofs of `mutating` methods
+- `\index` refers to the zero-based iteration count inside `for x in seq` loop `//@ invariant` and `//@ assert` clauses
 - `forall(i, body)` / `exists(i, body)` quantify over `int` by default
 - `forall(i: nat, body)` / `exists(i: int, body)` use an explicit shared binder type
 - `===` and `!==` are the shared equality spellings; `==` and `!=` are accepted aliases and
@@ -115,15 +118,17 @@ Contract expressions are not Swift. They read close to it, with these difference
   grouped patterns like `case .a, .b:`) and binds associated values without exposing a payload
   outside the case that owns it; each arm contains one expression and uses the supported
   statement-switch patterns
-- for Swift 6 typed-throwing functions (`func f(...) throws(E) -> T`), `\result` in `//@ ensures`
-  has type `Result<T, E>` (so postconditions can match `switch \result { case .success(let v): ...; case .failure(let e): ... }`
-  or compare `\result == .success(...)` / `.failure(...)` when `T` and `E` are `Equatable`)
+- for Swift 6 typed-throwing functions (`func f(...) throws(E) -> T`) and untyped throwing functions
+  (`func f(...) throws -> T`), `\result` in `//@ ensures` has type `Result<T, E>` or
+  `Result<T, any Swift.Error>` (so postconditions can match
+  `switch \result { case .success(let v): ...; case .failure(let e): ... }` or compare
+  `\result == .success(...)` / `.failure(...)` when `T` and `E` are `Equatable`)
 - `condition ? thenValue : elseValue` selects one of two values; it binds tighter than `==>` and
   looser than `||`, and a trailing conditional folds to the right
 - comparisons do not chain
 
-Parser recognition alone does not make an operation verifiable: fixed-width integers other than
-`UInt8`, bitwise operators, and shifts are outside the current subset.
+Parser recognition alone does not make an operation verifiable: consult [SUBSET.md](SUBSET.md) for
+the exact supported types, operators, and refusal boundaries.
 
 For example, this postcondition states both the selected case and the value of its payload:
 

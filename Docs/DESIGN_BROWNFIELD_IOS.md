@@ -54,3 +54,19 @@ Every feature follows three acceptability invariants:
 - Benign Swift display/ordering conformances (`CustomStringConvertible`, `CustomDebugStringConvertible`, `Comparable`) and `@objc` raw-value integer enums are accepted without poisoning structural `Equatable` synthesis.
 - Stored `static let` constants backed by unmodeled SDK macros (e.g., `kCCBlockSizeAES128`) may be annotated `//@ extern` (even inside nested `private` namespaces), staying explicitly visible to `dafny audit`; standard C SI time macros (`NSEC_PER_USEC`, `NSEC_PER_MSEC`, `NSEC_PER_SEC`, `USEC_PER_SEC`) are recognized by exact ClangImporter USR (`c:@macro@...`).
 - Verified function declarations may carry default parameter values (the body is verified universally over all argument values, while verified call sites still pass all arguments explicitly).
+
+## 10. `stubModules` & Fail-Closed Compilation Isolation
+- Production Xcode files frequently `import` third-party or sibling modules (e.g., `LibSignalClient`, `GRDB`) only for unverified declarations in the same file. Per-module `stubModules = ["ModuleName:relative/path/Stub.swift"]` compiles minimal Swift stub modules into a temporary `-I` directory and hashes stub sources in `proof-manifest.json` for freshness.
+- **Fail-closed guardrails** ([DESIGN_STUB_MODULES.md](DESIGN_STUB_MODULES.md)): verified signatures, bodies, specifications, and modeled nominals may never reference symbols or types from a stub module (Rule 1), and stub modules may never extend modeled stdlib/Foundation types (Rule 3).
+
+## 11. Built-In `Foundation.UUID` & Audited Opaque Types (`LS-B16`)
+- `Foundation.UUID` is modeled on demand as `type SwiftUUID(==, !new)` with **zero `dafny audit` findings**, supporting value passing, struct/enum storage, `==`/`!=`, and `Set`/`Dictionary` keys.
+- External domain types that verified code manipulates only abstractly (e.g., `Aci`, `IdentityKey`, `CGFloat`) may be annotated `//@ extern opaque`, `opaque(equatable)`, or `opaque(hashable)` ([DESIGN_OPAQUE_TYPES.md](DESIGN_OPAQUE_TYPES.md)). `LemmaSwift` synthesizes `swiftc` protocol-conformance probes, enforces zero structural leakage (no field reads, memberwise init, or `mutating` methods), and emits `type {:axiom} T(!new)` / `T(==, !new)` so every opaque assumption stays visible to `dafny audit`.
+
+## 12. Constrained Extensions, Pattern Matching & Text/Collection Ergonomics (`LS-B18`, `LS-B20`)
+- Constrained extensions (`where T == Void`, `where T: Equatable`/`Hashable`), specialized generic `typealias`es, tuple-pattern `switch (a, b)`, `if case`/`guard case`, unlabeled tail `break` in switch arms, `Set` relational predicates & `formUnion` (via zero-axiom `SeqToSet`), optional dictionary subscript removal (`d[k] = optV`), large distinct literal dictionaries via opaque balanced `MapFromSeq`, `FixedWidthInteger(bitPattern:)`, `compactMap`, `reduce`, `zip(a, b).map`, and non-capturing non-recursive local `func` helpers.
+- Under `asciiNoCR`: sound `String.Index` (`SwiftTextIndex(source, offset)`), `Substring` slicing, `uppercased()`, `first`, lexicographic `<`/`<=`/`>`/`>=` (`AsciiLexLess` with zero-axiom strict total order lemma), and zero-axiom radix parsing `T(_:radix:)` (`2...36`).
+
+## 13. Untyped `throws` (`any Error`) & `for-in` `\index`
+- Untyped `throws` ([DESIGN_THROWS.md](DESIGN_THROWS.md)) lowers via an on-demand, zero-axiom `datatype SwiftAnyError = AnyError` (non-`Equatable`, non-`Hashable`), supporting typed→untyped widening on `try`, catch-all `do`/`catch` (rejecting downcast/pattern catches on untyped `do` fail-closed), throwing custom operators (`^`), and `//@ extern` non-failable `Error`-type initializers (verified by a `swiftc` `Error`-conformance probe and audited by `dafny audit`).
+- Inside `for x in seq` sequence loops, `\index` exposes the zero-based iteration count in `//@ invariant` and `//@ assert` clauses.

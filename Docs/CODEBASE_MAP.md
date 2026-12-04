@@ -21,13 +21,17 @@ file-count limits.
 | [spec.swift](../tools/src/spec.swift) | Official Swift parsing/operator folding and the small proof-dialect rewrite into compiler-checkable Swift. |
 | [annotations.swift](../tools/src/annotations.swift) | Attach `//@` annotations using SwiftSyntax positions and diagnose misplaced/unconsumed annotations. |
 | [extract.swift](../tools/src/extract.swift) | Select declarations and check source syntax against the verification boundary. |
-| [resolve.swift](../tools/src/resolve.swift) | Coordinate module sessions, source-backed declaration/signature facts, contract helpers, and translation into verification IR. |
+| [resolve.swift](../tools/src/resolve.swift) | Coordinate module sessions, source-backed declaration/signature facts, initializer lowering, `stubModules` isolation, and module translation into verification IR. |
+| [resolve-specs.swift](../tools/src/resolve-specs.swift) | Synthesize compiler-checked specification helpers (`SpecificationSource`, `ProofContext`, `NestedTypeScopeTable`) and map compiler bindings back to source. |
 | [nominals.swift](../tools/src/nominals.swift) | Catalog compiler-bound local structs/enums, members, cases, and extensions; validate structural shape and selected initializer behavior. |
 | [types.swift](../tools/src/types.swift) | Convert compiler-reported types into verification types. `NominalModels` checks the structs/enums used by selected functions and builds their Dafny datatype descriptions: one constructor per struct or enum case, with stored fields or associated values. |
-| [expressions.swift](../tools/src/expressions.swift) | Translate supported, compiler-typed expressions into IR. |
-| [statements.swift](../tools/src/statements.swift) | Translate statements, local state, control flow, mutations, and attached proof obligations. |
-| [ir.swift](../tools/src/ir.swift) | Verification types, declarations, expressions, statements, and diagnostics. |
-| [dafny.swift](../tools/src/dafny.swift) | Emit Dafny declarations, expressions, contracts, and common model support. |
+| [expressions.swift](../tools/src/expressions.swift) | Translate core compiler-typed Swift expressions (references, calls, member access, subscripts, literals, nominals, operators, quantifiers) into IR. |
+| [expressions-stdlib.swift](../tools/src/expressions-stdlib.swift) | Translate standard-library, Foundation (`Data`, `UUID`, `String`, `Range`), collection-closure, `try`/`Result`, and `//@ extern` argument expressions into IR. |
+| [statements.swift](../tools/src/statements.swift) | Translate statements, local state, loops, `do`/`catch`, conditionals, mutations, local functions, and `reduce` desugaring. |
+| [statements-switch.swift](../tools/src/statements-switch.swift) | Translate exhaustive `switch` statements/expressions, tuple-pattern switches, and `if case`/`guard case` pattern matching. |
+| [ir.swift](../tools/src/ir.swift) | Verification types, typed `BuiltinOp` opcodes, declarations, expressions, statements, and source-located diagnostics. |
+| [dafny.swift](../tools/src/dafny.swift) | Emit Dafny declarations, expressions, contracts, pure logical bodies, and invoke Dafny verification. |
+| [dafny-support.swift](../tools/src/dafny-support.swift) | Collect module support needs (`DafnySupportNeeds`) and emit on-demand `__LemmaSwiftSupport.dfy` models. |
 | [transform.swift](../tools/src/transform.swift) | Lower executable bodies and maintain the distinction between execution and logical expressions. |
 | [text.swift](../tools/src/text.swift) | String-profile admission (`asciiNoCR` and `opaque`) and the corresponding Dafny text-model support. |
 

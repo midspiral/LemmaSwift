@@ -87,8 +87,9 @@ integerModel = "mathematical"
 textProfile = "asciiNoCR"
 ```
 
-Paths in configuration are relative to the configuration file. Module names, source roots, and
-proof roots must be unique. A proof root must not be inside any configured source root. The parser
+Paths in configuration are relative to the configuration file. Module names and proof roots must be
+unique; multiple modules may share a `sourceRoot` when their explicit `sources` sets are pairwise
+disjoint. A proof root must not overlap any configured `sources` or `compilationSources`. The parser
 supports this limited TOML surface: `version`, module tables, quoted strings, and one-line arrays.
 Unknown and duplicate keys are errors.
 
@@ -100,6 +101,7 @@ Unknown and duplicate keys are errors.
 | `proofFiles` | Optional array of relative `.dfy` files inside `proofRoot` for standalone authored lemmas/theorems included in `dfyconfig.toml`, `check`, and `freshness`. |
 | `sources` | Optional nonempty array of files or subdirectories within `sourceRoot` whose annotations are selected. Defaults to all Swift sources under the root. |
 | `compilationSources` | Optional source selection providing compiler context; must include every verification source. Defaults to `sources`, or the whole root when both are absent. |
+| `stubModules` | Optional array of `"ModuleName:relative/path/Stub.swift"` entries for unreached third-party imports, compiled into isolated `.swiftmodule`s with fail-closed isolation guardrails and hashed in `proof-manifest.json`. |
 | `compilerArguments` | Optional array of supported Swift compiler arguments for the module's real build context. |
 | `dependencies` | Optional array of additional compilation-input files or directories to hash for freshness. |
 
