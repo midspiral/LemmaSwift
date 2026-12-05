@@ -12,6 +12,7 @@ contracts and function bodies.
 | `//@ contract` | prose | what the declaration is for. Documentation; never proved. |
 | `//@ verify` | — | prove this declaration (function, method, `init`/`init?`, or computed property). Without it, contracts are documentation. |
 | `//@ pure` | — | keep the declaration logically callable. An imperative implementation becomes a Dafny `function by method`. |
+| `//@ opaque` | — | requires `//@ pure` (incompatible with `//@ extern`). Emits `function {:opaque}` with `ensures` directly on the function and `reveal <name>();` inside `by method`, hiding the body from callers unless explicitly revealed in Dafny proofs (zero `dafny audit` findings). |
 | `//@ extern` | — | emit a trusted `function {:axiom}` or `method {:axiom}` with its contracts (for functions, properties, stored `static let`, or `Error` `init`s) and skip body translation (visible to `dafny audit`). |
 | `//@ extern opaque` | `opaque` / `opaque(equatable)` / `opaque(hashable)` | declare an audited uninterpreted Dafny value type (`type {:axiom}`) with `swiftc`-verified conformance probes and zero structural leakage (visible to `dafny audit`). |
 | `//@ requires` | expression | a precondition callers must establish. |
@@ -114,8 +115,9 @@ Contract expressions are not Swift. They read close to it, with these difference
   methods, verified computed properties, struct/enum constructors, and pure inline collection
   combinators (`map`, `filter`, `allSatisfy`, `contains(where:)`, `first(where:)`,
   `firstIndex(where:)`); both labeled and unlabeled Swift arguments are supported
-- an exhaustive `switch` can be the complete specification expression. It tests cases (including
-  grouped patterns like `case .a, .b:`) and binds associated values without exposing a payload
+- an exhaustive `switch` can be the complete specification expression. It tests enum/Optional/Result
+  cases (including grouped patterns like `case .a, .b:` and associated-value bindings) or scalar
+  literal cases (integers, `Bool`, `Character`, `String`, plus `default`) without exposing a payload
   outside the case that owns it; each arm contains one expression and uses the supported
   statement-switch patterns
 - for Swift 6 typed-throwing functions (`func f(...) throws(E) -> T`) and untyped throwing functions
@@ -147,8 +149,8 @@ func value(_ input: Lookup) -> Int {
 
 The switch is the whole proof expression because Swift permits switch expressions only directly
 as a return, throw, or assignment source. Use multiple contract clauses when another independent
-fact is needed. `where`, nested/literal patterns, and non-exhaustive matches remain outside
-the specification subset.
+fact is needed. `where`, range/non-literal scalar patterns, nested non-tuple patterns, and
+non-exhaustive matches remain outside the specification subset.
 
 Use separate `//@ requires`, `//@ ensures`, or `//@ invariant` lines when you
 want separate proof clauses. A conjunction written in one expression stays in

@@ -110,8 +110,9 @@ Computed properties without `//@ verify`, property wrappers/observers, `lazy`
 storage, custom `static func ==`, extensions constrained on unsupported protocols
 or non-type-parameter requirements, and
 reference-valued fields are rejected. Empty conditional conformance extensions
-(such as `extension Box: Codable where T: Codable {}`) are permitted when their
-inherited protocols are standard synthesized/marker conformances.
+(such as `extension Box: Codable where T: Codable {}`) and standard synthesized/marker
+conformances (`Equatable`, `Hashable`, `Codable`, `Sendable`, `Identifiable`, etc.)
+are permitted without disabling structural `Equatable` modeling.
 Nominal boundary checks are scoped per modeled nominal type; benign Swift
 attributes (`@frozen`, `@usableFromInline`, `@inlinable`, `@discardableResult`,
 `@Sendable`, `@available`, `@MainActor`) are permitted.
@@ -127,10 +128,12 @@ recursive enums, generic enums, and `Int`/`String` raw-value enums.
   and construct via `E(rawValue:)` (lowered with zero axioms).
 - Compare enum values with synthesized `Equatable` (`==`/`!=`).
 - Exhaustive `switch` statements and `switch` expressions in Swift bodies and
-  specifications, including tuple-pattern switches (`switch (a, b)`), grouped
-  case patterns (`case .a, .b:`), payload bindings (`let`/`var`), wildcards (`_`),
-  `default`, unconditional `fallthrough` into non-binding cases, and unlabeled
-  tail `break` at the end of a switch arm (`default: break`).
+  specifications, including tuple-pattern switches (`switch (a, b)`), literal
+  switches over integers, `Bool`, `Character`, and `String` (with multi-case
+  literal arms and `default`), grouped enum case patterns (`case .a, .b:`),
+  payload bindings (`let`/`var`), wildcards (`_`), `default`, unconditional
+  `fallthrough` into non-binding cases, and unlabeled tail `break` at the end
+  of a switch arm (`default: break`).
 - `if case` and `guard case` pattern matching conditions.
 - Recursive value types (`indirect enum` / array-recursive structs) become
   ordinary inductive Dafny datatypes; Dafny checks structural termination and
@@ -159,8 +162,8 @@ switch `break` are rejected.
 | Tuples | `(a, b, ...)` construction and `.0`, `.1`, ... projection. |
 | `Optional` operations | `nil`, `.none`, `.some(v)`, `Optional(v)`, implicit wrapping, `if let`/`guard let`/`while let`, `!`, `?.`/`?[]`, `??`, optional `switch`. |
 | `Result`, typed `throws(E)` & untyped `throws` | `.success(v)`, `.failure(e)`, `Result.get()`, exhaustive `switch` on `Result`, `throw e` (evaluating modeled errors or audited `//@ extern` error initializers), `try expr` (including typed→untyped widening), `try? expr` (with optional flattening), `do { ... } catch ...` (catch-all, `catch let e`, implicit `error`; enum case patterns with automatic rethrow on typed `do`; downcast/pattern catches on untyped `do` rejected fail-closed). |
-| Bindings & mutation | `let`/`var` (including definite-init uninitialized locals, `let _ = ...`, and tuple destructuring `let (a, b) = ...`), reassignment, compound assignment (`+=`, `-=`, `*=`), local struct/array path updates. |
-| Control flow | `if`/`else if`/`else`, `guard`, `if case`/`guard case`, `switch` (including tuple patterns, unconditional `fallthrough`, and unlabeled tail `break`), `while`, `for i in lo..<hi`, `for i in lo...hi`, `for x in xs` (including `Data`, `String`, and `.reversed()`), unlabelled `break`/`continue`, `return` / implicit return. |
+| Bindings & mutation | `let`/`var` (including definite-init uninitialized locals, `let _ = ...`, and tuple destructuring `let (a, b) = ...`), reassignment (including mutating method calls, `try`/`try?` mutating calls, and collection mutations on the RHS), compound assignment (`+=`, `-=`, `*=`), local struct/array path updates. |
+| Control flow | `if`/`else if`/`else`, `guard`, `if case`/`guard case`, `switch` (enums, `Optional`, `Result`, tuples, and literal switches over integers/`Bool`/`Character`/`String`, including unconditional `fallthrough` and unlabeled tail `break`), `while`, `for i in lo..<hi`, `for i in lo...hi`, `for x in xs` (including `Data`, `String`, and `.reversed()`), unlabelled `break`/`continue`, `return` / implicit return. |
 
 `repeat`, labelled loop control, `defer`, `try!`, throwing initializers, and escaping or mutating closures are rejected.
 
@@ -220,7 +223,7 @@ String interpolation is rejected under both profiles (`Character` is rejected un
 
 Supported directives:
 
-- Declaration directives: `//@ verify`, `//@ pure`, `//@ extern`,
+- Declaration directives: `//@ verify`, `//@ pure`, `//@ opaque` (on `//@ pure`), `//@ extern`,
   `//@ requires`, `//@ ensures`, `//@ decreases`, `//@ type`, `//@ contract`.
 - Loop directives (before `while` / `for` or at loop body prefix):
   `//@ invariant`, `//@ decreases`.
@@ -238,7 +241,7 @@ Specification expressions support:
   combinators (`map`/`filter`/`allSatisfy`/`contains`/`first`/`firstIndex`);
 - exhaustive `switch` expressions.
 
-Configured workspaces (`lemmaswift.toml`) support:
+Configured workspaces (`lemmaswift.toml`, supporting both single-line and multi-line TOML arrays with `#` comments and trailing commas) support:
 
 - `proofFiles = ["Relative/Proof.dfy", ...]` to include standalone authored
   Dafny proof files in `dfyconfig.toml`, `lemmaswift check`, and `freshness`.
@@ -257,7 +260,10 @@ Configured workspaces (`lemmaswift.toml`) support:
   (`//@ pure` postconditions are emitted on companion `lemma <name>_ensures`
   rather than on `function <name>` so postconditions that require induction or
   case splits can be proved in `.dfy`; callers can invoke `<name>_ensures` or
-  add `ensures` in `.dfy` when needed.)
+  add `ensures` in `.dfy` when needed. When paired with `//@ opaque`, LemmaSwift
+  instead emits `function {:opaque}` with `ensures` directly on the function and
+  `reveal <name>();` inside `by method`, keeping the body hidden from callers
+  until explicitly revealed in Dafny proofs with zero `dafny audit` findings.)
 - Source-located frontend diagnostics (`file:line:column`) and Dafny failure
   mapping back to `proofRoot` and enclosing Swift declarations.
 
