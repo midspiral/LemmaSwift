@@ -824,6 +824,31 @@ private func intBoundsOrInt64(_ type: VerificationType) -> (String, String, Stri
   return (swiftIntMinimum, swiftIntMaximum, "18446744073709551616")
 }
 
+private func typeContainsData(_ type: VerificationType, datatypes: [VerificationDatatype], visited: Set<String> = []) -> Bool {
+  switch type {
+  case .data: return true
+  case .sequence(let e), .arraySlice(let e), .optional(let e), .set(let e),
+    .range(let e), .closedRange(let e):
+    return typeContainsData(e, datatypes: datatypes, visited: visited)
+  case .dictionary(let k, let v):
+    return typeContainsData(k, datatypes: datatypes, visited: visited)
+      || typeContainsData(v, datatypes: datatypes, visited: visited)
+  case .result(let s, let f):
+    return typeContainsData(s, datatypes: datatypes, visited: visited)
+      || typeContainsData(f, datatypes: datatypes, visited: visited)
+  case .tuple(let es):
+    return es.contains { typeContainsData($0, datatypes: datatypes, visited: visited) }
+  case .nominal(let id, let args):
+    if args.contains(where: { typeContainsData($0, datatypes: datatypes, visited: visited) }) { return true }
+    guard !visited.contains(id), let shape = datatypes.first(where: { $0.id == id }) else { return false }
+    let next = visited.union([id])
+    return shape.constructors.contains { c in
+      c.fields.contains { typeContainsData($0.type, datatypes: datatypes, visited: next) }
+    }
+  default: return false
+  }
+}
+
 private func isAtomicLogicalExpression(_ expr: VerificationExpression) -> Bool {
   switch expr {
   case .variable, .integer, .typedInteger, .text, .boolean: return true
@@ -1332,6 +1357,7 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
     if function.isPure { contractContext.result = application }
     var postconditions: [String] = []
     if function.isMutating, let receiverID = function.receiverID, let selfType = function.parameters.first?.type,
+      typeContainsData(selfType, datatypes: options.datatypes),
       let domain = contractContext.validity(context.variable(receiverID), type: selfType) {
       postconditions.append("  ensures \(domain)")
     }
