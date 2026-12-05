@@ -143,22 +143,37 @@ func parseStubModuleSpec(_ entry: String, ownerModule: String) throws -> (name: 
 }
 
 
-// Supported TOML surface: version and [[modules]], quoted values, one-line arrays.
+// Supported TOML surface: version and [[modules]], quoted values, single- and multi-line arrays.
 // JSONDecoder supplies quoted-string escaping; unsupported TOML syntax fails closed.
 func parseWorkspaceConfiguration(_ source: String) throws -> [ModuleConfiguration] {
   var tables: [[String: String]] = []
   var version: Int?
+  var pendingArray: (key: String, buffer: String, startLine: Int)?
   let allowed = Set(["name", "sourceRoot", "proofRoot", "integerModel", "textProfile", "sources",
     "compilationSources", "stubModules", "compilerArguments", "dependencies", "proofFiles"])
   for (index, original) in source.components(separatedBy: .newlines).enumerated() {
     let line = configurationLine(original).trimmingCharacters(in: .whitespaces)
     if line.isEmpty { continue }
+    if var pending = pendingArray {
+      pending.buffer += " " + line
+      let balance = unquotedBracketBalance(pending.buffer)
+      if balance < 0 {
+        throw TranslationError("Invalid array syntax for configuration key '\(pending.key)' on line \(index + 1)")
+      }
+      if balance == 0 {
+        tables[tables.count - 1][pending.key] = stripTrailingArrayComma(pending.buffer)
+        pendingArray = nil
+      } else {
+        pendingArray = pending
+      }
+      continue
+    }
     if line == "[[modules]]" { tables.append([:]); continue }
     guard let equals = line.firstIndex(of: "=") else {
       throw TranslationError("Invalid configuration line \(index + 1)")
     }
-    let key = line[..<equals].trimmingCharacters(in: .whitespaces)
-    let value = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
+    let key = String(line[..<equals].trimmingCharacters(in: .whitespaces))
+    let value = String(line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces))
     if tables.isEmpty {
       guard key == "version", version == nil, let parsed = Int(value) else {
         throw TranslationError("Unknown or duplicate top-level configuration key '\(key)'")
@@ -168,8 +183,22 @@ func parseWorkspaceConfiguration(_ source: String) throws -> [ModuleConfiguratio
       guard allowed.contains(key), tables[tables.count - 1][key] == nil else {
         throw TranslationError("Unknown or duplicate module configuration key '\(key)'")
       }
-      tables[tables.count - 1][key] = value
+      if value.hasPrefix("[") {
+        let balance = unquotedBracketBalance(value)
+        if balance < 0 {
+          throw TranslationError("Invalid array syntax for configuration key '\(key)' on line \(index + 1)")
+        } else if balance > 0 {
+          pendingArray = (key: key, buffer: value, startLine: index + 1)
+        } else {
+          tables[tables.count - 1][key] = stripTrailingArrayComma(value)
+        }
+      } else {
+        tables[tables.count - 1][key] = value
+      }
     }
+  }
+  if let pending = pendingArray {
+    throw TranslationError("Unterminated array for configuration key '\(pending.key)' starting on line \(pending.startLine)")
   }
   guard version == 1, !tables.isEmpty else {
     throw TranslationError("Configuration requires version = 1 and at least one [[modules]] table")
@@ -238,4 +267,33 @@ private func configurationLine(_ line: String) -> String {
     else if line[index] == "#" && !quoted { return String(line[..<index]) }
   }
   return line
+}
+
+private func unquotedBracketBalance(_ text: String) -> Int {
+  var quoted = false
+  var escaped = false
+  var depth = 0
+  for ch in text {
+    if escaped { escaped = false }
+    else if ch == "\\" && quoted { escaped = true }
+    else if ch == "\"" { quoted.toggle() }
+    else if !quoted {
+      if ch == "[" { depth += 1 }
+      else if ch == "]" {
+        depth -= 1
+        if depth < 0 { return depth }
+      }
+    }
+  }
+  return depth
+}
+
+private func stripTrailingArrayComma(_ text: String) -> String {
+  let trimmed = text.trimmingCharacters(in: .whitespaces)
+  guard trimmed.hasSuffix("]") else { return trimmed }
+  var inner = trimmed.dropLast().trimmingCharacters(in: .whitespaces)
+  if inner.hasSuffix(",") {
+    inner = inner.dropLast().trimmingCharacters(in: .whitespaces)
+  }
+  return String(inner) + "]"
 }

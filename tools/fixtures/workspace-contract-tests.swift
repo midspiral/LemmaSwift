@@ -189,6 +189,32 @@ func translateModule(sources: [TranslationInput], moduleName: String,
       """
     try write("wildcard-root-overlap.toml", wildcardRootOverlap)
     try fails { _ = try WorkspaceConfiguration(url: root.appendingPathComponent("wildcard-root-overlap.toml")) }
+    // Multi-line TOML arrays with comments and trailing commas.
+    let multilineArrays = """
+      version = 1
+      [[modules]]
+      name = "MultiLine"
+      sourceRoot = "Sources"
+      proofRoot = "Proofs/MultiLine"
+      sources = [
+        "Selected/First.swift", # primary file
+        "Selected/Second.swift",
+      ]
+      """
+    try write("multiline.toml", multilineArrays)
+    let parsedMultiline = try WorkspaceConfiguration(url: root.appendingPathComponent("multiline.toml"))
+    try expect(parsedMultiline.modules[0].sources == ["Selected/First.swift", "Selected/Second.swift"])
+    let unterminatedArray = """
+      version = 1
+      [[modules]]
+      name = "Broken"
+      sourceRoot = "Sources"
+      proofRoot = "Proofs/Broken"
+      sources = [
+        "Selected/First.swift"
+      """
+    try write("unterminated.toml", unterminatedArray)
+    try fails { _ = try WorkspaceConfiguration(url: root.appendingPathComponent("unterminated.toml")) }
     print("Workspace contract tests passed: selection, defaults, fresh rendering, merge, freshness, atomic planning, concurrent edit guards.")
   }
 }
