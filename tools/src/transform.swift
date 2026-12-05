@@ -317,11 +317,13 @@ struct DafnyLowering {
       let lowered = try expression(value)
       let bound = temporary()
       let previous = context.substitutions[param.id]
+      let previousLocalType = localTypes[param.id]
       localTypes[param.id] = param.type
       context.substitutions[param.id] = bound
       write("var \(bound): \(context.type(param.type)) := \(lowered);")
       let result = try expression(body)
       context.substitutions[param.id] = previous
+      localTypes[param.id] = previousLocalType
       return result
     case .optionalMatch(let match):
       let result = temporary()
@@ -462,8 +464,10 @@ struct DafnyLowering {
         }
       case .dataConcat where context.checked && arguments.count == 2:
         write("assert |(\(arguments[0])).bytes| + |(\(arguments[1])).bytes| <= \(swiftIntMaximum);")
+        write("assert (\(arguments[0])).startIndex + |(\(arguments[0])).bytes| + |(\(arguments[1])).bytes| <= \(swiftIntMaximum);")
       case .dataConcatSeq where context.checked && arguments.count == 2:
         write("assert |(\(arguments[0])).bytes| + |\(arguments[1])| <= \(swiftIntMaximum);")
+        write("assert (\(arguments[0])).startIndex + |(\(arguments[0])).bytes| + |\(arguments[1])| <= \(swiftIntMaximum);")
       case .dataAppendByte where context.checked && arguments.count == 2:
         write("assert |(\(arguments[0])).bytes| < \(swiftIntMaximum);")
         write("assert (\(arguments[0])).startIndex + |(\(arguments[0])).bytes| + 1 <= \(swiftIntMaximum);")

@@ -265,7 +265,7 @@ private let dafnyKeywords: Set<String> = [
   "exists", "export", "extends", "false", "forall", "for", "fresh", "function", "ghost",
   "if", "import", "in", "include", "int", "invariant", "is", "iterator", "label", "lemma",
   "map", "match", "method", "modifies", "module", "multiset", "nat", "new", "newtype", "null",
-  "object", "old", "opaque", "predicate", "print", "reads", "real", "refines", "requires",
+  "object", "old", "opaque", "opened", "predicate", "print", "reads", "real", "refines", "requires",
   "return", "returns", "reveal", "seq", "set", "static", "string", "then", "this", "to",
   "trait", "true", "twostate", "type", "unchanged", "var", "while", "witness", "yield",
   "SwiftInt", "SwiftArray", "InInt64", "AsInt64", "JSTruncDiv", "JSRem", "AddInt64",
@@ -645,15 +645,15 @@ extension DafnyContext {
       return "MakeSwiftData((\(a[0])).bytes[.. (\(a[1])) - (\(a[0])).startIndex], (\(a[0])).startIndex)"
     case .dataSliceFrom where a.count == 2:
       return "MakeSwiftData((\(a[0])).bytes[(\(a[1])) - (\(a[0])).startIndex ..], \(a[1]))"
-    case .dataConcat where a.count == 2: return "MakeSwiftData((\(a[0])).bytes + (\(a[1])).bytes, 0)"
-    case .dataConcatSeq where a.count == 2: return "MakeSwiftData((\(a[0])).bytes + (\(a[1])), 0)"
+    case .dataConcat where a.count == 2: return "MakeSwiftData((\(a[0])).bytes + (\(a[1])).bytes, (\(a[0])).startIndex)"
+    case .dataConcatSeq where a.count == 2: return "MakeSwiftData((\(a[0])).bytes + (\(a[1])), (\(a[0])).startIndex)"
     case .dataAppendByte where a.count == 2: return "MakeSwiftData((\(a[0])).bytes + [\(a[1])], (\(a[0])).startIndex)"
     case .dataAppendData where a.count == 2: return "MakeSwiftData((\(a[0])).bytes + (\(a[1])).bytes, (\(a[0])).startIndex)"
-    case .dataRemoveFirst where a.count == 1: return "MakeSwiftData((\(a[0])).bytes[1..], (\(a[0])).startIndex)"
-    case .dataRemoveFirstN where a.count == 2: return "MakeSwiftData((\(a[0])).bytes[\(a[1])..], (\(a[0])).startIndex)"
+    case .dataRemoveFirst where a.count == 1: return "MakeSwiftData((\(a[0])).bytes[1..], (\(a[0])).startIndex + 1)"
+    case .dataRemoveFirstN where a.count == 2: return "MakeSwiftData((\(a[0])).bytes[\(a[1])..], (\(a[0])).startIndex + (\(a[1])))"
     case .dataFirstByte where a.count == 1: return "(\(a[0])).bytes[0]"
     case .dataPrefix where a.count == 2: return "MakeSwiftData(PrefixSeq((\(a[0])).bytes, \(a[1])), (\(a[0])).startIndex)"
-    case .dataDropFirst where a.count == 2: return "MakeSwiftData(DropFirst((\(a[0])).bytes, \(a[1])), (\(a[0])).startIndex + MinInt(\(a[1]), |(\(a[0])).bytes|))"
+    case .dataDropFirst where a.count == 2: return "MakeSwiftData(DropFirst((\(a[0])).bytes, \(a[1])), (\(a[0])).startIndex + (if \(a[1]) <= |(\(a[0])).bytes| then \(a[1]) else |(\(a[0])).bytes|))"
     case .dataEqual where a.count == 2: return "((\(a[0])).bytes == (\(a[1])).bytes)"
     case .dataShiftOptionalIndex where a.count == 2:
       return "(if (\(a[1])).Some? then Some((\(a[0])).startIndex + (\(a[1])).value) else None)"

@@ -6,17 +6,17 @@ enum FrameError: Error, Equatable {
 
 extension Data {
   //@ verify
-  //@ requires self.count < 1000
+  //@ requires self.startIndex <= 1_000_000_000 && self.count < 1000
   //@ ensures \result.count == self.count + 2
-  //@ ensures \result.startIndex == 0
-  //@ ensures \result[..<self.count] == self
-  //@ ensures \result[self.count] == 0x80 && \result[self.count + 1] == 0x00
+  //@ ensures \result.startIndex == self.startIndex
+  //@ ensures \result[..<(self.startIndex + self.count)] == self
+  //@ ensures \result[self.startIndex + self.count] == 0x80 && \result[self.startIndex + self.count + 1] == 0x00
   func appendDelimAndZero() -> Data {
     return self + [0x80] + Data(count: 1)
   }
 
   //@ verify
-  //@ requires self.count < 1000
+  //@ requires self.startIndex <= 1_000_000_000 && self.count < 1000
   //@ ensures \result == self
   func stripTrailingZerosAfterDelim() -> Data {
     let padded = self.appendDelimAndZero()
@@ -27,8 +27,8 @@ extension Data {
   }
 
   //@ verify
-  //@ ensures \old(self).isEmpty ==> (\result == .failure(.empty) && self == \old(self))
-  //@ ensures !\old(self).isEmpty ==> (\result == .success(\old(self)[\old(self).startIndex]) && self.count == \old(self).count - 1)
+  //@ ensures \old(self).isEmpty ==> (\result == .failure(.empty) && self == \old(self) && self.startIndex == \old(self).startIndex)
+  //@ ensures !\old(self).isEmpty ==> (\result == .success(\old(self)[\old(self).startIndex]) && self.count == \old(self).count - 1 && self.startIndex == \old(self).startIndex + 1)
   mutating func popFirstByte() throws(FrameError) -> UInt8 {
     if self.isEmpty {
       throw .empty
@@ -73,8 +73,35 @@ func wrapOptionalData(_ input: Data?) throws(Data.SliceError) -> DataEnvelope {
 }
 
 //@ verify
-//@ requires env.payload.count < 1000
+//@ requires env.payload.startIndex <= 1_000_000_000 && env.payload.count < 1000
 //@ ensures \result.count == env.payload.count + 2
 func padEnvelope(_ env: DataEnvelope) -> Data {
   return env.payload.appendDelimAndZero()
+}
+
+//@ verify
+//@ requires d.count >= 2
+//@ ensures \result.count == d.count - 2
+//@ ensures \result.startIndex == d.startIndex + 2
+func dropFirstSliceOffset(_ d: Data) -> Data {
+  return d.dropFirst(2)
+}
+
+//@ verify
+//@ requires d.count >= 1 && d.count <= 16
+//@ ensures \result.count == d.count
+func rangeSliceBeforeLoop(_ d: Data) -> Data {
+  let range: Range<Int> = d.startIndex..<(d.startIndex + d.count)
+  let opened = d[range]
+  var out = Data()
+  var i = 0
+  while i < opened.count {
+    //@ invariant 0 <= i && i <= opened.count
+    //@ invariant out.startIndex == 0
+    //@ invariant out.count == i
+    //@ decreases opened.count - i
+    out.append(opened[opened.startIndex + i])
+    i += 1
+  }
+  return out
 }
