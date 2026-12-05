@@ -50,4 +50,77 @@ for kind in forall exists; do
   done
 done
 expect_failure "postcondition" check "$tools_dir/fixtures/quantifier-false.swift"
+
+cat <<'EOF' >"$fixture_dir/opaque-valid.swift"
+//@ verify
+//@ pure
+//@ opaque
+//@ requires x >= 0 && x <= 1000
+//@ ensures \result >= 0 && \result <= x
+func opaqueHalf(_ x: Int) -> Int {
+  x / 2
+}
+
+//@ verify
+//@ requires n >= 0 && n <= 1000
+//@ ensures \result >= 0 && \result <= n
+func callerUsesEnsures(_ n: Int) -> Int {
+  opaqueHalf(n)
+}
+EOF
+"${cli[@]}" check "$fixture_dir/opaque-valid.swift" --output "$fixture_dir/opaque-valid.dfy"
+grep -Fq "function {:opaque} opaqueHalf(" "$fixture_dir/opaque-valid.dfy"
+grep -Fq "reveal opaqueHalf();" "$fixture_dir/opaque-valid.dfy"
+dafny audit "$fixture_dir/opaque-valid.dfy" | grep -Fq "0 findings"
+
+cat <<'EOF' >"$fixture_dir/opaque-hidden-body.swift"
+//@ verify
+//@ pure
+//@ opaque
+//@ requires x >= 0 && x <= 1000
+//@ ensures \result >= 0 && \result <= x
+func opaqueHalf(_ x: Int) -> Int {
+  x / 2
+}
+
+//@ verify
+//@ ensures \result == 5
+func callerCannotUnfold() -> Int {
+  opaqueHalf(10)
+}
+EOF
+expect_failure "postcondition" check "$fixture_dir/opaque-hidden-body.swift"
+
+cat <<'EOF' >"$fixture_dir/opaque-without-pure.swift"
+//@ verify
+//@ opaque
+func f(_ x: Int) -> Int { x }
+EOF
+expect_failure "//@ opaque requires //@ pure" extract "$fixture_dir/opaque-without-pure.swift"
+
+cat <<'EOF' >"$fixture_dir/opaque-with-extern.swift"
+//@ extern
+//@ pure
+//@ opaque
+func f(_ x: Int) -> Int { x }
+EOF
+expect_failure "//@ opaque cannot be combined with //@ extern" extract "$fixture_dir/opaque-with-extern.swift"
+
+cat <<'EOF' >"$fixture_dir/opaque-with-arg.swift"
+//@ verify
+//@ pure
+//@ opaque extra
+func f(_ x: Int) -> Int { x }
+EOF
+expect_failure "//@ opaque does not accept arguments" extract "$fixture_dir/opaque-with-arg.swift"
+
+cat <<'EOF' >"$fixture_dir/opaque-duplicate.swift"
+//@ verify
+//@ pure
+//@ opaque
+//@ opaque
+func f(_ x: Int) -> Int { x }
+EOF
+expect_failure "duplicate //@ opaque" extract "$fixture_dir/opaque-duplicate.swift"
+
 echo "Annotation placement and specification dialect fixtures passed."

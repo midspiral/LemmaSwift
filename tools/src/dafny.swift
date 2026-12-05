@@ -1245,7 +1245,7 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
       continue
     }
     if function.isPure {
-      lines.append("function \(signature): \(outputType)")
+      lines.append("function\(function.isOpaque ? " {:opaque}" : "") \(signature): \(outputType)")
     } else if function.isMutating, let receiverID = function.receiverID, let selfType = function.parameters.first?.type {
       let selfOut = context.variable(receiverID)
       if effectiveResultType == .void {
@@ -1292,12 +1292,18 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
     let usesSlot = function.isPure && (derived == nil || options.logicalBodies[function.id] != nil)
     if function.isPure {
       let body = usesSlot ? "\(context.names.name(.pure(function.id)))\(ghostGenerics)(\(function.parameters.map { context.variable($0.id) }.joined(separator: ", ")))" : derived!
+      if function.isOpaque {
+        lines += postconditions
+      }
       lines += ["{", "  \(body)", "}", "by method {"]
     } else {
       lines += postconditions + ["{"]
     }
     var lowering = DafnyLowering(context: context, directReturns: function.isPure, wrappingOk: function.errorType != nil)
     lowering.localTypes = Dictionary(uniqueKeysWithValues: function.parameters.map { ($0.id, $0.type) })
+    if function.isPure && function.isOpaque {
+      lowering.write("reveal \(name)();")
+    }
     if function.isMutating, let receiverID = function.receiverID, let mutatingInSelf {
       lowering.write("\(context.variable(receiverID)) := \(mutatingInSelf);")
     }
@@ -1316,7 +1322,7 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
       lines += ["", "function \(context.names.name(.pure(function.id)))\(generics)(\(parameterList)): \(outputType)"] + requirements
       if let body = options.logicalBodies[function.id] { lines += ["{", body, "}"] }
     }
-    if function.isPure && !postconditions.isEmpty {
+    if function.isPure && !function.isOpaque && !postconditions.isEmpty {
       lines += ["", "lemma \(context.names.name(.ensures(function.id)))\(ghostGenerics)(\(parameterList))"] + requirements + postconditions + ["{", "}"]
     }
     declarations.append(lines.joined(separator: "\n"))

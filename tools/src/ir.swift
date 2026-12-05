@@ -361,6 +361,7 @@ struct VerificationFunction {
   let ensures: [VerificationExpression]
   let body: [VerificationStatement]
   var isPure = false
+  var isOpaque = false
   var isExtern = false
   var isNever = false
   var isMutating = false

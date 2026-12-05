@@ -281,6 +281,7 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
         requires: requires, ensures: ensures,
         body: loweredBody)
       result.isPure = translator.pureFunctions.contains(function.id)
+      result.isOpaque = function.contracts.contains { $0.kind == "opaque" }
       result.isExtern = isExtern
       result.isNever = function.isNever
       result.isMutating = function.isMutating

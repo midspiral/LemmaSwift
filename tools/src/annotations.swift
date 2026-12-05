@@ -93,7 +93,7 @@ final class SourceAnnotations {
   }
 
   static func validate(_ annotations: [SourceAnnotation]) throws {
-    for marker in ["verify", "pure", "extern", "decreases"] {
+    for marker in ["verify", "pure", "opaque", "extern", "decreases"] {
       guard annotations.filter({ $0.kind == marker }).count <= 1 else {
         throw TranslationError("duplicate //@ \(marker) directive")
       }
@@ -106,6 +106,14 @@ final class SourceAnnotations {
     }
     if annotations.contains(where: { $0.kind == "verify" }), annotations.contains(where: { $0.kind == "extern" }) {
       throw TranslationError("a declaration cannot be both verified and external")
+    }
+    if annotations.contains(where: { $0.kind == "opaque" }) {
+      guard annotations.contains(where: { $0.kind == "pure" }) else {
+        throw TranslationError("//@ opaque requires //@ pure")
+      }
+      guard !annotations.contains(where: { $0.kind == "extern" }) else {
+        throw TranslationError("//@ opaque cannot be combined with //@ extern")
+      }
     }
   }
 
@@ -121,7 +129,7 @@ final class SourceAnnotations {
       let words = comment.dropFirst(3).split(maxSplits: 1, whereSeparator: \.isWhitespace)
       let kind = words.first.map(String.init) ?? ""
       let text = words.dropFirst().first.map(String.init)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      let markers: Set<String> = ["verify", "pure", "extern"]
+      let markers: Set<String> = ["verify", "pure", "opaque", "extern"]
       let clauses: Set<String> = ["contract", "requires", "ensures", "decreases", "type", "invariant", "assert", "assume", "ghost"]
       guard markers.contains(kind) || clauses.contains(kind) else {
         throw TranslationError("unsupported specification directive: //@ \(kind)", span: span)
@@ -151,7 +159,7 @@ final class AnnotationScanner: SyntaxVisitor {
   let annotations: SourceAnnotations
   let file: String
   var error: Error?
-  let declarationKinds: Set<String> = ["contract", "verify", "pure", "extern", "requires", "ensures", "decreases", "type"]
+  let declarationKinds: Set<String> = ["contract", "verify", "pure", "opaque", "extern", "requires", "ensures", "decreases", "type"]
 
   init(annotations: SourceAnnotations, file: String = "<input>") {
     self.annotations = annotations

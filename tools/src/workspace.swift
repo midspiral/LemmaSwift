@@ -194,7 +194,11 @@ enum ProofMerge {
     let trimmed = line.trimmingCharacters(in: .whitespaces)
     let prefixes = ["function ", "lemma ", "method ", "predicate ", "least predicate ", "ghost predicate "]
     guard let prefix = prefixes.first(where: { trimmed.hasPrefix($0) }) else { return nil }
-    let remainder = trimmed.dropFirst(prefix.count)
+    var remainder = trimmed.dropFirst(prefix.count)
+    while remainder.hasPrefix("{:") {
+      guard let close = remainder.firstIndex(of: "}") else { return nil }
+      remainder = remainder[remainder.index(after: close)...].drop(while: \.isWhitespace)
+    }
     let name = remainder.prefix { $0.isLetter || $0.isNumber || $0 == "_" }
     guard !name.isEmpty else { return nil }
     return prefix + String(name)
