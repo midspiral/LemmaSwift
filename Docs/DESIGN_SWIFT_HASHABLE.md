@@ -40,7 +40,7 @@ Swift treats two `UserKey` values with the same `id` and different `label`s as e
 | `Bool`, `Int`, fixed-width ints (`UInt8`..`UInt64`, `Int32`/`Int64`, `UInt`) | Yes | Yes | Native `bool` / `int` |
 | `String` (`opaque` or `asciiNoCR`) | Yes | Yes | Canonical NFC `OpaqueText` or `asciiNoCR` `string` |
 | `Character` (`asciiNoCR` only) | Yes | Yes | `SwiftCharacter` |
-| `Foundation.Data` | Yes (compares `.bytes`, ignoring `startIndex`) | No (rejected for `Set`/`Dict` keys unless modeled) | `SwiftData` |
+| `Foundation.Data` | Direct `==` compares `.bytes` (ignoring `startIndex`); `Result<Data, E> == .failure(e)` allowed; composite `Optional<Data>` / `struct` `==` rejected | Direct `Set<Data>` / `Dictionary<Data, V>` keys normalized to `startIndex == 0`; nested `Data` in composite keys rejected | `SwiftData` |
 | `Foundation.UUID` | Yes | Yes | Built-in zero-axiom `type SwiftUUID(==, !new)` |
 | `//@ extern opaque` | No | No | `type {:axiom} T(!new)` |
 | `//@ extern opaque(equatable)` | Yes (`swiftc` probe verified) | No | `type {:axiom} T(==, !new)` |

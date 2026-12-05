@@ -178,6 +178,7 @@ and collections; use the fixture above for a first proof.
 - [Semantic translation](Docs/SEMANTIC_TRANSLATION.md): how Swift operations become Dafny obligations.
 - [Codebase map](Docs/CODEBASE_MAP.md): source files and translation flow.
 - [Diagnostics](Docs/DIAGNOSTICS.md): interpreting failures.
+- [Known soundness issues](Docs/ISSUES.md): audited soundness bugs, trust boundaries, and resolved fixes.
 
 `tools/src/` contains the flat Swift implementation; `tools/fixtures/` contains
 focused regression cases. `./tools/check.sh` builds and runs the current test
