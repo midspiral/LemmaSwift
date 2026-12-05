@@ -87,17 +87,21 @@ struct DafnyLowering {
         write("\(sequence) := \(sequence)[..\(position)] + \(sequence)[\(position) + 1..];")
       case .branch(let condition, let yes, let no):
         let lowered = try expression(condition)
+        let savedTypes = localTypes
         write("if \(lowered) {")
         indentation += 1
         try statements(yes)
         indentation -= 1
+        localTypes = savedTypes
         write("} else {")
         indentation += 1
         try statements(no)
         indentation -= 1
+        localTypes = savedTypes
         write("}")
       case .matched(let match):
         let lowered = try expression(match.input)
+        let savedTypes = localTypes
         write("match \(lowered) {")
         indentation += 1
         for arm in match.cases {
@@ -112,6 +116,7 @@ struct DafnyLowering {
           }
           try statements(arm.body)
           indentation -= 1
+          localTypes = savedTypes
           write("}")
         }
         indentation -= 1

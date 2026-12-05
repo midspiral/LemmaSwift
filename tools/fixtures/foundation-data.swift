@@ -105,3 +105,30 @@ func rangeSliceBeforeLoop(_ d: Data) -> Data {
   }
   return out
 }
+
+//@ verify
+//@ requires n >= 0 && n <= 16
+//@ ensures \result == n
+func siblingBranchLocalLoops(_ flag: Bool, _ n: Int) -> Int {
+  var total = 0
+  if flag {
+    var end = 0
+    while end < n {
+      //@ invariant 0 <= end && end <= n
+      //@ invariant total == end
+      //@ decreases n - end
+      total += 1
+      end += 1
+    }
+  } else {
+    var end = 0
+    while end < n {
+      //@ invariant 0 <= end && end <= n
+      //@ invariant total == end
+      //@ decreases n - end
+      total += 1
+      end += 1
+    }
+  }
+  return total
+}
