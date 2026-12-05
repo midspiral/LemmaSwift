@@ -180,3 +180,45 @@ struct IdentifiableItem: Identifiable, Equatable {
 func identifiableItemsEqual(_ a: IdentifiableItem, _ b: IdentifiableItem) -> Bool {
   a == b
 }
+
+struct StepCounter {
+  var value: Int
+  var lastDelta: Int
+
+  //@ verify
+  //@ requires delta >= 0 && delta <= 100
+  //@ requires self.value >= 0 && self.value <= 1000
+  //@ ensures self.value == \old(self.value) + delta
+  //@ ensures \result == self.value
+  mutating func bump(by delta: Int) -> Int {
+    value = value + delta
+    return value
+  }
+
+  //@ verify
+  //@ requires self.value >= 0 && self.value <= 100
+  //@ ensures self.value == \old(self.value) + 3
+  //@ ensures self.lastDelta == \old(self.value) + 3
+  //@ ensures \result == \old(self.value) + 1
+  mutating func reassignFromSelfMutating() -> Int {
+    var first = 0
+    first = bump(by: 1)
+    lastDelta = bump(by: 2)
+    return first
+  }
+}
+
+//@ verify
+//@ requires start >= 0 && start <= 100
+//@ ensures \result == start + 5
+func reassignMutatingMethodResult(_ start: Int) -> Int {
+  var counter = StepCounter(value: start, lastDelta: 0)
+  var latest: Int? = nil
+  latest = counter.bump(by: 5)
+  var slots = [0, 0]
+  slots[0] = counter.bump(by: 0)
+  if let v = latest, v == slots[0] {
+    return v
+  }
+  return 0
+}

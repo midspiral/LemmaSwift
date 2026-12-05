@@ -287,7 +287,7 @@ extension ExpressionTranslator {
           } else if let match = syntax.as(SwitchExprSyntax.self) {
             output += try switchStatement(match, resultType: resultType, implicitReturn: implicitReturn && items.count == 1)
           } else if let assignment = syntax.as(InfixOperatorExprSyntax.self), assignment.operator.is(AssignmentExprSyntax.self) {
-            output.append(try assignmentStatement(assignment))
+            output += try assignmentStatement(assignment)
           } else if let compound = syntax.as(InfixOperatorExprSyntax.self),
             let op = compound.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
             ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="].contains(op) {
@@ -821,26 +821,50 @@ extension ExpressionTranslator {
     throw TranslationError("Unsupported mutation target: \(syntax.trimmedDescription)")
   }
 
-  private func assignmentStatement(_ assignment: InfixOperatorExprSyntax) throws -> VerificationStatement {
+  private func mutatingAssignmentRHS(_ rhs: ExprSyntax, expected: VerificationType,
+    offset: Int) throws -> (prelude: [VerificationStatement], value: VerificationExpression)? {
+    let tmpID = "#assign_rhs:\(offset)"
+    let tmpParam = VerificationParameter(id: tmpID, type: expected)
+    if let tryMut = try tryMutatingMethodCall(rhs, bindResult: tmpParam) {
+      return (tryMut, .variable(tmpID, expected))
+    }
+    if let call = rhs.as(FunctionCallExprSyntax.self),
+      let rawType = try? compilerType(rhs), rawType != .void,
+      let mutatingStmt = try mutatingMethodStatement(call, bindResult: VerificationParameter(id: tmpID, type: rawType)) {
+      let value = try wrapInOptionalIfNeeded(.variable(tmpID, rawType), to: expected)
+      return ([mutatingStmt], value)
+    }
+    if let (prelude, rawResult) = try unwrapCollectionMutation(rhs) {
+      let value = try wrapInOptionalIfNeeded(rawResult, to: expected)
+      return (prelude, value)
+    }
+    return nil
+  }
+
+  private func assignmentStatement(_ assignment: InfixOperatorExprSyntax) throws -> [VerificationStatement] {
+    let off = assignment.positionAfterSkippingLeadingTrivia.utf8Offset
     if let subscriptCall = assignment.leftOperand.as(SubscriptCallExprSyntax.self),
       subscriptCall.arguments.count == 1, let argument = subscriptCall.arguments.first, argument.label == nil {
       if subscriptCall.calledExpression.is(DeclReferenceExprSyntax.self),
         let (id, type) = try? local(subscriptCall.calledExpression) {
         if case .sequence(let element) = type {
           let index = try expression(argument.expression, expected: .int)
+          if let (prelude, value) = try mutatingAssignmentRHS(assignment.rightOperand, expected: element, offset: off) {
+            let idxID = "#assign_idx:\(off)"
+            return [.bind(idxID, .int, index)] + prelude + [.update(id, .variable(idxID, .int), value)]
+          }
           let value = try expression(assignment.rightOperand, expected: element)
-          return .update(id, index, value)
+          return [.update(id, index, value)]
         }
         if case .dictionary(let keyType, let valType) = type {
           let key = try expression(argument.expression, expected: keyType)
           if assignment.rightOperand.is(NilLiteralExprSyntax.self) {
-            return .dictionaryRemove(id, key)
+            return [.dictionaryRemove(id, key)]
           }
           let rhsRaw = try expression(assignment.rightOperand)
           if rhsRaw.type == .optional(valType) {
-            let offset = assignment.positionAfterSkippingLeadingTrivia.utf8Offset
-            let keyParam = VerificationParameter(id: "dict_key#\(offset)", type: keyType)
-            let valParam = VerificationParameter(id: "dict_val#\(offset)", type: valType)
+            let keyParam = VerificationParameter(id: "dict_key#\(off)", type: keyType)
+            let valParam = VerificationParameter(id: "dict_val#\(off)", type: valType)
             let curDict = VerificationExpression.variable(id, type)
             let updated = VerificationExpression.letIn(keyParam, key,
               .optionalMatch(VerificationOptionalMatch(
@@ -848,10 +872,10 @@ extension ExpressionTranslator {
                 binding: valParam,
                 present: .builtin(.dictionaryUpdateKey, [curDict, .variable(keyParam.id, keyType), .variable(valParam.id, valType)], type),
                 absent: .builtin(.dictionaryRemoveKey, [curDict, .variable(keyParam.id, keyType)], type))))
-            return .assign(id, updated)
+            return [.assign(id, updated)]
           }
           let value = try expression(assignment.rightOperand, expected: valType)
-          return .dictionaryUpdate(id, key, value)
+          return [.dictionaryUpdate(id, key, value)]
         }
       }
       if let (rootID, steps, baseType) = try? mutablePath(subscriptCall.calledExpression),
@@ -860,30 +884,46 @@ extension ExpressionTranslator {
         let key = try expression(argument.expression, expected: keyType)
         if assignment.rightOperand.is(NilLiteralExprSyntax.self) {
           let updated = VerificationExpression.builtin(.dictionaryRemoveKey, [curDict, key], baseType)
-          return steps.isEmpty ? .dictionaryRemove(rootID, key) : .pathUpdate(rootID, steps, updated)
+          return [steps.isEmpty ? .dictionaryRemove(rootID, key) : .pathUpdate(rootID, steps, updated)]
         }
         let rhsRaw = try expression(assignment.rightOperand)
         if rhsRaw.type == .optional(valType) {
-          let offset = assignment.positionAfterSkippingLeadingTrivia.utf8Offset
-          let keyParam = VerificationParameter(id: "dict_key#\(offset)", type: keyType)
-          let valParam = VerificationParameter(id: "dict_val#\(offset)", type: valType)
+          let keyParam = VerificationParameter(id: "dict_key#\(off)", type: keyType)
+          let valParam = VerificationParameter(id: "dict_val#\(off)", type: valType)
           let updated = VerificationExpression.letIn(keyParam, key,
             .optionalMatch(VerificationOptionalMatch(
               input: rhsRaw,
               binding: valParam,
               present: .builtin(.dictionaryUpdateKey, [curDict, .variable(keyParam.id, keyType), .variable(valParam.id, valType)], baseType),
               absent: .builtin(.dictionaryRemoveKey, [curDict, .variable(keyParam.id, keyType)], baseType))))
-          return steps.isEmpty ? .assign(rootID, updated) : .pathUpdate(rootID, steps, updated)
+          return [steps.isEmpty ? .assign(rootID, updated) : .pathUpdate(rootID, steps, updated)]
         }
         let value = try expression(assignment.rightOperand, expected: valType)
         let updated = VerificationExpression.builtin(.dictionaryUpdateKey, [curDict, key, value], baseType)
-        return steps.isEmpty ? .dictionaryUpdate(rootID, key, value) : .pathUpdate(rootID, steps, updated)
+        return [steps.isEmpty ? .dictionaryUpdate(rootID, key, value) : .pathUpdate(rootID, steps, updated)]
       }
     }
     let (rootID, steps, targetType) = try mutablePath(assignment.leftOperand)
+    func store(_ value: VerificationExpression, using resolvedSteps: [VerificationPathStep]) -> VerificationStatement {
+      resolvedSteps.isEmpty ? .assign(rootID, value) : .pathUpdate(rootID, resolvedSteps, value)
+    }
+    if let (prelude, value) = try mutatingAssignmentRHS(assignment.rightOperand, expected: targetType, offset: off) {
+      var indexBinds: [VerificationStatement] = []
+      var resolvedSteps: [VerificationPathStep] = []
+      for (idx, step) in steps.enumerated() {
+        switch step {
+        case .field:
+          resolvedSteps.append(step)
+        case .index(let idxExpr, let elemType):
+          let idxID = "#assign_idx:\(off)_\(idx)"
+          indexBinds.append(.bind(idxID, .int, idxExpr))
+          resolvedSteps.append(.index(.variable(idxID, .int), elemType))
+        }
+      }
+      return indexBinds + prelude + [store(value, using: resolvedSteps)]
+    }
     let value = try expression(assignment.rightOperand, expected: targetType)
-    if steps.isEmpty { return .assign(rootID, value) }
-    return .pathUpdate(rootID, steps, value)
+    return [store(value, using: steps)]
   }
 
   private func compoundAssignmentStatement(_ assignment: InfixOperatorExprSyntax, op: String) throws -> VerificationStatement {
