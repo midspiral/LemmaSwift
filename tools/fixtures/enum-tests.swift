@@ -139,9 +139,18 @@ import Foundation
         //@ verify
         func f(_ e: E, _ flag: Bool) -> Int { switch e { case .a: if flag { fallthrough } else { return 1 }; case .b: return 0 } }
         """),
-      ("integer switch", "Only switches over modeled enums", """
+      ("struct switch", "Only switches over modeled enums", """
+        struct Box: Equatable { let x: Int }
         //@ verify
-        func f(_ n: Int) -> Int { switch n { case 0: return 1; default: return 0 } }
+        func f(_ b: Box) -> Int { switch b { case Box(x: 0): return 1; default: return 0 } }
+        """),
+      ("scalar switch range pattern", "only literal case patterns", """
+        //@ verify
+        func f(_ n: Int) -> Int { switch n { case 0...9: return 1; default: return 0 } }
+        """),
+      ("scalar switch non-literal pattern", "only literal case patterns", """
+        //@ verify
+        func f(_ n: Int, _ target: Int) -> Int { switch n { case target: return 1; default: return 0 } }
         """),
       ("custom initializer", "Enum construction requires a bound case", """
         enum E { case a, b; init() { self = .b } }
@@ -195,10 +204,11 @@ import Foundation
         //@ ensures switch e { case .value(let n) where n > 0: true; default: false }
         func f(_ e: E) -> Bool { true }
         """#),
-      ("contract integer switch", "Only switches over modeled enums", #"""
+      ("contract struct switch", "Only switches over modeled enums", #"""
+        struct Box: Equatable { let x: Int }
         //@ verify
-        //@ ensures switch n { case 0: \result; default: !\result }
-        func f(_ n: Int) -> Bool { n == 0 }
+        //@ ensures switch b { case Box(x: 0): \result; default: !\result }
+        func f(_ b: Box) -> Bool { b.x == 0 }
         """#),
     ]
     for test in refusals {
@@ -313,6 +323,91 @@ import Foundation
     precondition(artifacts == reversed && artifacts["Domain.dfy"] == nil && artifacts["Action.dfy"] == nil)
     let proof = try verifyDafny(artifacts.keys.sorted().map { artifacts[$0]! }.joined(separator: "\n"))
     precondition(proof.contains("0 errors"))
-    print("Enum tests passed: Swift execution, \(refusals.count) refusal/proof-failure cases, \(invalidSwift.count) single-file and module Swift rejections, and cross-file recursive proofs.")
+
+    // Scalar literal switch statements and expressions (Int, UInt8, Bool, Character, String).
+    let scalarSwitchSource = #"""
+      //@ verify
+      //@ pure
+      //@ ensures switch n { case -1: \result == 10; case 0, 1: \result == 20; default: \result == 30 }
+      func classifyInt(_ n: Int) -> Int {
+        switch n {
+        case -1:
+          return 10
+        case 0, 1:
+          return 20
+        default:
+          return 30
+        }
+      }
+
+      //@ verify
+      //@ pure
+      //@ ensures \result == (b == 0 ? 1 : (b == 255 ? 2 : 0))
+      func classifyByte(_ b: UInt8) -> Int {
+        let code: Int = switch b {
+        case 0: 1
+        case 255: 2
+        default: 0
+        }
+        return code
+      }
+
+      //@ verify
+      //@ pure
+      //@ ensures \result == (flag ? 1 : 0)
+      func classifyBool(_ flag: Bool) -> Int {
+        switch flag {
+        case true: return 1
+        case false: return 0
+        }
+      }
+
+      //@ verify
+      //@ pure
+      //@ ensures \result == (ch == "0" ? 0 : (ch == "1" ? 1 : nil))
+      func parseBit(_ ch: Character) -> Int? {
+        switch ch {
+        case "0": return 0
+        case "1": return 1
+        default: return nil
+        }
+      }
+
+      //@ verify
+      //@ pure
+      //@ ensures \result == (cmd == "go" || cmd == "run")
+      func isStartCommand(_ cmd: String) -> Bool {
+        switch cmd {
+        case "go", "run":
+          return true
+        default:
+          return false
+        }
+      }
+      """#
+    let scalarArtifacts = try translateModule(
+      sources: [TranslationInput(path: "ScalarSwitch.swift", source: scalarSwitchSource)],
+      moduleName: "ScalarSwitch", integerModel: "swiftChecked", textProfile: "asciiNoCR")
+    let scalarProof = try verifyDafny(scalarArtifacts.keys.sorted().map { scalarArtifacts[$0]! }.joined(separator: "\n"))
+    precondition(scalarProof.contains("0 errors"))
+
+    let opaqueStringSwitch = #"""
+      //@ verify
+      //@ pure
+      //@ ensures \result == (cmd == "go" || cmd == "run")
+      func isStartCommand(_ cmd: String) -> Bool {
+        switch cmd {
+        case "go", "run": return true
+        default: return false
+        }
+      }
+      """#
+    let opaqueArtifacts = try translateModule(
+      sources: [TranslationInput(path: "OpaqueStringSwitch.swift", source: opaqueStringSwitch)],
+      moduleName: "OpaqueStringSwitch", integerModel: "swiftChecked", textProfile: "opaque")
+    let opaqueProof = try verifyDafny(opaqueArtifacts.keys.sorted().map { opaqueArtifacts[$0]! }.joined(separator: "\n"))
+    precondition(opaqueProof.contains("0 errors"))
+
+    print("Enum tests passed: Swift execution, \(refusals.count) refusal/proof-failure cases, \(invalidSwift.count) single-file and module Swift rejections, cross-file recursive proofs, and scalar literal switches.")
   }
 }

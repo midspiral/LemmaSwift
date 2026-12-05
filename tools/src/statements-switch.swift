@@ -34,6 +34,9 @@ extension ExpressionTranslator {
     if let tupleResult = try tupleSwitchStatement(syntax, rawArms: rawArms, lowerArm: lowerArm) {
       return tupleResult
     }
+    if let scalarResult = try scalarSwitchStatement(syntax, rawArms: rawArms, lowerArm: lowerArm) {
+      return scalarResult
+    }
     var armIdx = 0
     let match = try switchMatch(syntax) { branch, arm in
       while armIdx < rawArms.count && rawArms[armIdx].id != arm.id { armIdx += 1 }
@@ -52,6 +55,9 @@ extension ExpressionTranslator {
     resultType: VerificationType) throws -> VerificationExpression {
     if let tupleExpr = try tupleSwitchExpression(syntax, resultType: resultType) {
       return tupleExpr
+    }
+    if let scalarExpr = try scalarSwitchExpression(syntax, resultType: resultType) {
+      return scalarExpr
     }
     let match = try switchMatch(syntax) { branch, arm in
       guard arm.statements.count == 1, let item = arm.statements.first,
@@ -403,6 +409,227 @@ extension ExpressionTranslator {
     return try build(slot: 0, chosen: [], ctx: self)
   }
 
+  private struct ScalarSwitchArmSpec {
+    let armIndex: Int
+    let arm: SwitchCaseSyntax
+    let isCatchAll: Bool
+    let literals: [VerificationExpression]
+  }
+
+  private func isScalarSwitchType(_ type: VerificationType) -> Bool {
+    type.isIntegerLike || type == .character || type == .bool || type == .text
+  }
+
+  private func scalarSwitchLiteral(_ expr: ExprSyntax,
+    type: VerificationType) throws -> VerificationExpression {
+    if type.isIntegerLike {
+      if let lit = expr.as(IntegerLiteralExprSyntax.self) {
+        guard let digits = parseIntegerLiteralDigits(lit.literal.text) else {
+          throw TranslationError("Only decimal, hex, or binary integer literals are supported")
+        }
+        return type == .int ? .integer(digits) : .typedInteger(digits, type)
+      }
+      if let prefix = expr.as(PrefixOperatorExprSyntax.self),
+        prefix.operator.text == "-",
+        (type == .int || type.fixedBounds?.isSigned == true),
+        let lit = prefix.expression.as(IntegerLiteralExprSyntax.self) {
+        guard let digits = parseIntegerLiteralDigits(lit.literal.text) else {
+          throw TranslationError("Only decimal, hex, or binary signed integer literals are supported")
+        }
+        return .unary("-", type == .int ? .integer(digits) : .typedInteger(digits, type), type)
+      }
+      throw TranslationError("Scalar switch supports only literal case patterns without where clauses (and default)")
+    }
+    if type == .character {
+      guard let lit = expr.as(StringLiteralExprSyntax.self),
+        lit.segments.allSatisfy({ $0.is(StringSegmentSyntax.self) }) else {
+        throw TranslationError("Scalar switch supports only literal case patterns without where clauses (and default)")
+      }
+      try TextProfile(validating: textProfile).require("text.chars")
+      let decoded = try decodeTextLiteral(lit, profile: textProfile)
+      guard decoded.unicodeScalars.count == 1 else {
+        throw TranslationError("Character literal must be a single ASCII character")
+      }
+      return .builtin(.charLiteral, [.text(decoded)], .character)
+    }
+    if type == .text {
+      guard let lit = expr.as(StringLiteralExprSyntax.self),
+        lit.segments.allSatisfy({ $0.is(StringSegmentSyntax.self) }) else {
+        throw TranslationError("Scalar switch supports only literal case patterns without where clauses (and default)")
+      }
+      return .text(try decodeTextLiteral(lit, profile: textProfile))
+    }
+    if type == .bool {
+      guard let lit = expr.as(BooleanLiteralExprSyntax.self) else {
+        throw TranslationError("Scalar switch supports only literal case patterns without where clauses (and default)")
+      }
+      return .boolean(lit.literal.text == "true")
+    }
+    throw TranslationError("Scalar switch supports only literal case patterns without where clauses (and default)")
+  }
+
+  private func scalarSwitchEqual(_ lhs: VerificationExpression,
+    _ rhs: VerificationExpression) throws -> VerificationExpression {
+    if lhs.type == .text {
+      try TextProfile(validating: textProfile).require("text.equal")
+      return .builtin(.textEqual, [lhs, rhs], .bool)
+    }
+    return .binary("==", lhs, rhs, .bool)
+  }
+
+  private func scalarSwitchCondition(subject: VerificationExpression,
+    literals: [VerificationExpression]) throws -> VerificationExpression {
+    guard let first = literals.first else {
+      throw TranslationError("Scalar switch case requires at least one literal pattern")
+    }
+    var cond = try scalarSwitchEqual(subject, first)
+    for lit in literals.dropFirst() {
+      let next = try scalarSwitchEqual(subject, lit)
+      cond = .binary("||", cond, next, .bool)
+    }
+    return cond
+  }
+
+  private func parseScalarSwitchArms(_ syntax: SwitchExprSyntax,
+    subjectType: VerificationType) throws -> [ScalarSwitchArmSpec] {
+    var specs: [ScalarSwitchArmSpec] = []
+    var sawCatchAll = false
+    var armIdx = 0
+    for item in syntax.cases {
+      guard let arm = item.as(SwitchCaseSyntax.self), arm.attribute == nil, !sawCatchAll else {
+        throw TranslationError("Conditional/attributed switch cases and cases after default are unsupported")
+      }
+      let currentIdx = armIdx
+      armIdx += 1
+      if arm.label.is(SwitchDefaultLabelSyntax.self) {
+        sawCatchAll = true
+        specs.append(ScalarSwitchArmSpec(armIndex: currentIdx, arm: arm, isCatchAll: true, literals: []))
+        continue
+      }
+      guard let label = arm.label.as(SwitchCaseLabelSyntax.self), !label.caseItems.isEmpty else {
+        throw TranslationError("Unsupported switch case label")
+      }
+      var literals: [VerificationExpression] = []
+      var armIsCatchAll = false
+      for caseItem in label.caseItems {
+        guard caseItem.whereClause == nil else {
+          throw TranslationError("Switch case where clauses are unsupported")
+        }
+        let pattern = caseItem.pattern.as(ValueBindingPatternSyntax.self)?.pattern ?? caseItem.pattern
+        if pattern.is(WildcardPatternSyntax.self) {
+          armIsCatchAll = true
+          continue
+        }
+        guard let exprPat = pattern.as(ExpressionPatternSyntax.self) else {
+          throw TranslationError("Scalar switch supports only literal case patterns without where clauses (and default)")
+        }
+        if exprPat.expression.is(DiscardAssignmentExprSyntax.self) {
+          armIsCatchAll = true
+          continue
+        }
+        literals.append(try scalarSwitchLiteral(exprPat.expression, type: subjectType))
+      }
+      if armIsCatchAll {
+        sawCatchAll = true
+        specs.append(ScalarSwitchArmSpec(armIndex: currentIdx, arm: arm, isCatchAll: true, literals: []))
+      } else {
+        specs.append(ScalarSwitchArmSpec(armIndex: currentIdx, arm: arm, isCatchAll: false, literals: literals))
+      }
+    }
+    guard !specs.isEmpty else {
+      throw TranslationError("Scalar switch must include a default case")
+    }
+    if !sawCatchAll {
+      if subjectType == .bool {
+        var sawTrue = false
+        var sawFalse = false
+        for spec in specs {
+          for lit in spec.literals {
+            if case .boolean(true) = lit { sawTrue = true }
+            if case .boolean(false) = lit { sawFalse = true }
+          }
+        }
+        guard sawTrue && sawFalse else {
+          throw TranslationError("Scalar switch must include a default case")
+        }
+      } else {
+        throw TranslationError("Scalar switch must include a default case")
+      }
+    }
+    return specs
+  }
+
+  private func scalarSwitchStatement(_ syntax: SwitchExprSyntax, rawArms: [SwitchCaseSyntax],
+    lowerArm: (inout ExpressionTranslator, Int) throws -> [VerificationStatement]) throws -> [VerificationStatement]? {
+    let subjectExpr = try expression(syntax.subject)
+    guard isScalarSwitchType(subjectExpr.type) else { return nil }
+    let specs = try parseScalarSwitchArms(syntax, subjectType: subjectExpr.type)
+    let off = syntax.positionAfterSkippingLeadingTrivia.utf8Offset
+    var prelude: [VerificationStatement] = []
+    let subjectRef: VerificationExpression
+    if case .variable = subjectExpr {
+      subjectRef = subjectExpr
+    } else {
+      let tmpID = "#ssw_\(off)"
+      prelude.append(.bind(tmpID, subjectExpr.type, subjectExpr))
+      subjectRef = .variable(tmpID, subjectExpr.type)
+    }
+    var loweredBodies: [[VerificationStatement]] = []
+    for spec in specs {
+      var branch = self
+      branch.breakTargetsSwitch = true
+      loweredBodies.append(try lowerArm(&branch, spec.armIndex))
+    }
+    var current = loweredBodies[specs.count - 1]
+    if specs.count >= 2 {
+      for idx in stride(from: specs.count - 2, through: 0, by: -1) {
+        let cond = try scalarSwitchCondition(subject: subjectRef, literals: specs[idx].literals)
+        current = [.branch(cond, loweredBodies[idx], current)]
+      }
+    }
+    return prelude + current
+  }
+
+  private func scalarSwitchExpression(_ syntax: SwitchExprSyntax,
+    resultType: VerificationType) throws -> VerificationExpression? {
+    let subjectExpr = try expression(syntax.subject)
+    guard isScalarSwitchType(subjectExpr.type) else { return nil }
+    let specs = try parseScalarSwitchArms(syntax, subjectType: subjectExpr.type)
+    let off = syntax.positionAfterSkippingLeadingTrivia.utf8Offset
+    let needsLet: Bool
+    let subjectRef: VerificationExpression
+    let letParam: VerificationParameter?
+    if case .variable = subjectExpr {
+      needsLet = false
+      subjectRef = subjectExpr
+      letParam = nil
+    } else {
+      needsLet = true
+      let param = VerificationParameter(id: "#ssw_\(off)", type: subjectExpr.type)
+      letParam = param
+      subjectRef = .variable(param.id, subjectExpr.type)
+    }
+    var loweredExprs: [VerificationExpression] = []
+    for spec in specs {
+      guard spec.arm.statements.count == 1, let item = spec.arm.statements.first,
+        let value = item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression else {
+        throw TranslationError("A specification switch arm must contain exactly one expression")
+      }
+      loweredExprs.append(try expression(value, expected: resultType))
+    }
+    var current = loweredExprs[specs.count - 1]
+    if specs.count >= 2 {
+      for idx in stride(from: specs.count - 2, through: 0, by: -1) {
+        let cond = try scalarSwitchCondition(subject: subjectRef, literals: specs[idx].literals)
+        current = .conditional(cond, loweredExprs[idx], current, resultType)
+      }
+    }
+    if needsLet, let letParam {
+      return .letIn(letParam, subjectExpr, current)
+    }
+    return current
+  }
+
   private func switchMatch<Body>(_ syntax: SwitchExprSyntax,
     translate: (inout ExpressionTranslator, SwitchCaseSyntax) throws -> Body) throws -> VerificationMatch<Body> {
     let subject = try expression(syntax.subject)
@@ -480,7 +707,7 @@ extension ExpressionTranslator {
     if case .nominal(let typeID, let typeArgs) = type, nominals.catalog.types[typeID]?.kind == .enumeration {
       return try nominals.substitutedConstructors(for: typeID, arguments: typeArgs)
     }
-    throw TranslationError("Only switches over modeled enums, Optional, and Result are supported")
+    throw TranslationError("Only switches over modeled enums, Optional, Result, integers, Bool, Character, and String are supported")
   }
 
   private func switchPattern(_ arm: SwitchCaseSyntax, type: VerificationType,

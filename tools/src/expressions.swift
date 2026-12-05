@@ -906,7 +906,7 @@ struct ExpressionTranslator {
     return .builtin(.optionalSome, [try expression(argument.expression, expected: wrapped)], type)
   }
 
-  private func parseIntegerLiteralDigits(_ raw: String) -> String? {
+  func parseIntegerLiteralDigits(_ raw: String) -> String? {
     let text = raw.replacingOccurrences(of: "_", with: "")
     if text.hasPrefix("0x") || text.hasPrefix("0X") {
       return UInt64(text.dropFirst(2), radix: 16).map(String.init)
