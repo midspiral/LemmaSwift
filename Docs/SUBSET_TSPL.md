@@ -78,7 +78,7 @@ outside the verified boundary.
 
 ### 3. Strings and Characters
 - **Supported**: `textProfile = "asciiNoCR"` (non-interpolated ASCII literals without `\r`, `==`, `!=`, `.count`, `.isEmpty`, `+`, `.hasPrefix`, `.hasSuffix`, `[String].contains`) and `textProfile = "opaque"` (arbitrary Unicode non-interpolated literals with canonical NFC equality, `==`, `!=`, `.isEmpty`, `Set<String>`, `Dictionary<String, V>`, `[String].contains`, zero caller premise).
-- **Not supported**: `Character`, `Unicode.Scalar`, string interpolation (`"\(x)"`), substring/index manipulation, `+=` on `String`, non-ASCII length/concatenation text profiles (`utf8Bytes`, `unicodeNFC`, `grapheme` — see [DESIGN_SWIFT_STRINGS.md](../DESIGN_SWIFT_STRINGS.md)).
+- **Not supported**: `Unicode.Scalar`, string interpolation (`"\(x)"`), `+=` on `String`, non-ASCII length/concatenation text profiles (`utf8Bytes`, `unicodeNFC`, `grapheme` — see [DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md)).
 - **Decisions (`?`)**:
   - `?` **Unicode text profiles**: Keep `asciiNoCR` as the sole profile long-term (simpler, smaller toolchain, zero bundled Unicode tables), or bring back `utf8Bytes` / `unicodeNFC` / `grapheme` when a consumer requires it?
   - `?` **String interpolation** for `Int`/`Bool`/`String` (`text.swift` already has `describeInt`/`describeBool` Dafny hooks)?
@@ -118,7 +118,7 @@ outside the verified boundary.
 - **Supported**: Single-expression pure inline closures (named param or `$0`) passed to `Array` `map`, `filter`, `allSatisfy`, `contains(where:)`, `first(where:)`, `firstIndex(where:)`.
 - **Not supported**: General/escaping closures, mutating captures, capture lists, multi-statement closures, potentially trapping closure bodies (division, indexing, force-unwrap), `@autoclosure`, higher-order parameters on user-defined functions.
 - **Decisions (`?`)**:
-  - `?` Expand the curated stdlib list (`reduce`, `compactMap`, `flatMap`, `min`/`max`, `sorted(by:)`) per [ARRAY_PREDICATES_ROADMAP.md](ARRAY_PREDICATES_ROADMAP.md)?
+  - `?` Expand the curated stdlib list (`flatMap`, `sorted(by:)`) beyond the pure inline closures in [DESIGN_SWIFT_HASHABLE.md](DESIGN_SWIFT_HASHABLE.md#4-pure-inline-collection-closures-and-for-in-index)?
   - `?` Support potentially trapping predicates (requires reached-prefix safety obligations for short-circuit queries)?
   - `?` Keep general first-class/escaping closures permanently out of scope?
 
@@ -209,7 +209,7 @@ outside the verified boundary.
 - **Decisions (`?`)**:
   - `?` **`Comparable`** (`<`, `<=`, `>`, `>=` on constrained generics `T: Comparable` — needed for verified sorting/binary search/trees)?
   - `?` **Custom `Equatable`** (requiring proof of reflexivity/symmetry/transitivity, or keep synthesized-only)?
-  - `?` **Static-dispatch user protocols** (explicit dictionary/witness passing per [DESIGN_SWIFT_GENERICS.md](../DESIGN_SWIFT_GENERICS.md)), or stay focused on concrete types + stdlib value protocols?
+  - `?` **Static-dispatch user protocols** (explicit dictionary/witness passing per [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md) and [DESIGN_PROTOCOLS.md](DESIGN_PROTOCOLS.md)), or stay focused on concrete types + stdlib value protocols?
 
 ### 24. Generics
 - **Supported**: Generic free functions, generic `struct`s and `enum`s, unconstrained `T`, `T: Equatable`, `T: Hashable` (lowered to Dafny `T(==)`).

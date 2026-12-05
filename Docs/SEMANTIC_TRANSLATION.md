@@ -173,7 +173,7 @@ Two text profiles are supported in `lemmaswift.toml`:
   `!=`, `.count`, `.isEmpty`, `+`, `.hasPrefix`, `.hasSuffix`, and collection
   membership. The ASCII/no-CR domain travels as a proof premise, not runtime
   validation.
-- `textProfile = "opaque"` (see [DESIGN_OPAQUE.md](DESIGN_OPAQUE.md)): models
+- `textProfile = "opaque"` (see [DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md#3-the-opaque-text-profile-canonical-unicode-strings)): models
   arbitrary valid Swift Unicode `String` values by their canonical NFC scalar
   sequence with zero caller premise and zero axioms. Admits any non-interpolated
   Unicode literal (NFC-normalized at translation time), `==`, `!=`, `.isEmpty`,

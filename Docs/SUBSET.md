@@ -202,7 +202,7 @@ refers to the zero-based iteration count in `//@ invariant` and `//@ assert` cla
 
 Two text profiles are supported in `lemmaswift.toml`:
 
-- `textProfile = "opaque"` (see [DESIGN_OPAQUE.md](DESIGN_OPAQUE.md)): models any
+- `textProfile = "opaque"` (see [DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md#3-the-opaque-text-profile-canonical-unicode-strings)): models any
   valid Swift Unicode `String` (including smart quotes, accents, CJK, Arabic,
   emoji, and `\r\n`) by its canonical NFC scalar sequence with **zero caller
   premise**, zero Unicode tables, and zero Dafny axioms. Admits `==`, `!=`,

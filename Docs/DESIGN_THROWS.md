@@ -1,8 +1,9 @@
-# Design: Error Handling — Typed `throws(E)` Recap & Untyped `throws` Proposal
+# Design: Error Handling — Typed `throws(E)` and Untyped `throws`
 
-> **Status**:
-> - **Part I — Typed `throws(E)` & `Result<T, E>`**: **Implemented** (verified across 3 `Signal-iOS` modules).
-> - **Part II — Untyped `throws` (`any Error`)**: **Implemented** (approved and verified in [test-untyped-throws.sh](../tools/test-untyped-throws.sh), 14/14 positive & fail-closed tests, and validated in-place on `Signal-iOS` modules `SignalAttachmentLimits` and `SignalSVR2Crypto`).
+> **Status:** Implemented (both Part I typed `throws(E)` / `Result<T, E>` and Part II untyped `throws` / `any Error`)  
+> **Reference:** [SUBSET.md §Declarations and calls](SUBSET.md#declarations-and-calls)  
+> **Implementation:** [`tools/src/ir.swift`](../tools/src/ir.swift), [`tools/src/expressions-stdlib.swift`](../tools/src/expressions-stdlib.swift), [`tools/src/statements.swift`](../tools/src/statements.swift), [`tools/src/dafny.swift`](../tools/src/dafny.swift), [`tools/src/dafny-support.swift`](../tools/src/dafny-support.swift)  
+> **Tests:** [`tools/test-untyped-throws.sh`](../tools/test-untyped-throws.sh), [`tools/fixtures/throws-result.swift`](../tools/fixtures/throws-result.swift), [`tools/fixtures/untyped-throws.swift`](../tools/fixtures/untyped-throws.swift)
 
 ---
 
@@ -22,11 +23,11 @@ datatype SwiftResult<+T, +E> = Ok(value: T) | Err(error: E)
   - `throw e`, `try call(...)`, `try result.get()`, `try? expr` (with Swift's optional flattening), and `do`/`catch` (catch-all + enum-case patterns with automatic rethrow of uncovered cases).
 - **Specifications** ([resolve.swift](../tools/src/resolve.swift)): `SpecificationSource` types `\result` as `Swift.Result<T, E>` (or `Swift.Result<Swift.Void, E>`), natively checked by `swiftc` via `switch \result { case .success(let v): ... case .failure(let e): ... }`.
 - **Validated in `Signal-iOS`**: `Data.removeFirstVarint() throws(VarintDecodingError)`, `BackupNonce.MetadataHeader.from(prefixBytes:) throws(ParsingError)`, and `CombinedFingerprints.checkAgainst(...) throws(MatchError)` (all verified with 0 errors).
-- **Current limits**: rejects untyped `throws`, `rethrows`, `try!`, throwing `init`, throwing closures, `do` without `catch`, and calling throwing functions inside specifications.
+- **Remaining limits (both parts):** rejects `rethrows`, `try!`, throwing `init`, throwing closures, `do` without `catch`, and calling throwing functions inside specifications.
 
 ---
 
-## Part II — Proposal: Untyped `throws` (`any Error`)
+## Part II — Untyped `throws` (`any Error`)
 
 ### 1. Motivation
 

@@ -1,6 +1,9 @@
 # Design: Opaque `Equatable`/`Hashable` Types (`LS-B16`)
 
-> **Status: Implemented** (approved design implemented in `tools/src/` with positive, audit, and fail-closed negative test coverage in `tools/test-opaque-types.sh`).
+> **Status:** Implemented  
+> **Reference:** [SUBSET.md §Declarations and calls](SUBSET.md#declarations-and-calls)  
+> **Implementation:** [`tools/src/extract.swift`](../tools/src/extract.swift), [`tools/src/types.swift`](../tools/src/types.swift), [`tools/src/resolve.swift`](../tools/src/resolve.swift), [`tools/src/dafny.swift`](../tools/src/dafny.swift)  
+> **Tests:** [`tools/test-opaque-types.sh`](../tools/test-opaque-types.sh)
 
 ## 1. Motivation
 

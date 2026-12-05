@@ -1,6 +1,9 @@
 # Design: `stubModules` and Compilation-Boundary Isolation (`D1`)
 
-> **Status: Implemented** (`a2dff8b` on `brownfield-ios`; verified with positive, negative, and freshness tests in `tools/test-compiler-context.sh` and `tools/test-workspace.sh`, and validated on 4 `LibSignalClient`-importing production files in `Signal-iOS`).
+> **Status:** Implemented  
+> **Reference:** [SUBSET.md §Contracts, ghost state, and workspaces](SUBSET.md#contracts-ghost-state-and-workspaces)  
+> **Implementation:** [`tools/src/config.swift`](../tools/src/config.swift), [`tools/src/sourcekit.swift`](../tools/src/sourcekit.swift), [`tools/src/workspace.swift`](../tools/src/workspace.swift), [`tools/src/resolve.swift`](../tools/src/resolve.swift)  
+> **Tests:** [`tools/test-compiler-context.sh`](../tools/test-compiler-context.sh), [`tools/test-workspace.sh`](../tools/test-workspace.sh)
 
 ## 1. Motivation
 

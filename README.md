@@ -108,7 +108,7 @@ safety obligations for inputs satisfying the preconditions and model domains.
 `//@ assume` adds a trusted premise; it is not proved. `gen` alone is not a proof.
 
 Two frontend text profiles are supported:
-- `textProfile = "opaque"` ([design doc](Docs/DESIGN_OPAQUE.md)): models any
+- `textProfile = "opaque"` ([design doc](Docs/DESIGN_SWIFT_STRINGS.md#3-the-opaque-text-profile-canonical-unicode-strings)): models any
   valid Swift Unicode `String` by its canonical NFC scalar sequence with zero
   caller premise and zero axioms (admits `==`, `!=`, `.isEmpty`, `Set`/`Dictionary`/array
   membership; rejects `.count`, `+`, `.hasPrefix`, `.hasSuffix`).
@@ -168,12 +168,12 @@ and collections; use the fixture above for a first proof.
 
 ## Documentation and development
 
+- [Documentation index](Docs/README.md): full catalog of reference docs, implemented design docs, proposals, and historical archives.
 - [Showcase repository (`lemmaswift-showcase`)](https://github.com/midspiral/lemmaswift-showcase): 12 end-to-end verified Swift 6 + Dafny 4.11 case studies (CRDTs, AVL Ropes, Raft, Double-Entry Ledger + Order Book, Bytecode Compiler, Binary Wire Codec, DPLL SAT, Brzozowski Regex, Red-Black Trees) with 0 `dafny audit` findings and macOS SwiftUI apps.
 - [Tools guide](tools/README.md): implementation, compilation context, and tests.
 - [Verified subset](Docs/SUBSET.md): current source-to-proof support.
 - [Proof patterns](Docs/PROOF_PATTERNS.md): practical Dafny proof & `swiftChecked` recipes.
-- [Opaque Unicode text](Docs/DESIGN_OPAQUE.md): canonical-NFC text profile design.
-- [Brownfield iOS design](Docs/DESIGN_BROWNFIELD_IOS.md): `Data`, fixed-width ints, bitwise, `stubModules`, opaque types, and untyped `throws` ([stub modules](Docs/DESIGN_STUB_MODULES.md), [opaque types](Docs/DESIGN_OPAQUE_TYPES.md), [throws](Docs/DESIGN_THROWS.md)).
+- [Design docs](Docs/README.md#design-docs): [architecture](Docs/DESIGN_ARCHITECTURE.md), [workspaces & proofs](Docs/DESIGN_WORKSPACE_AND_PROOFS.md), [value semantics](Docs/DESIGN_VALUE_SEMANTICS.md), [checked integers & data](Docs/DESIGN_SWIFT_CHECKED.md), [strings](Docs/DESIGN_SWIFT_STRINGS.md), [hashable & collections](Docs/DESIGN_SWIFT_HASHABLE.md), [generics](Docs/DESIGN_SWIFT_GENERICS.md), [throws](Docs/DESIGN_THROWS.md), [opaque types](Docs/DESIGN_OPAQUE_TYPES.md), [stub modules](Docs/DESIGN_STUB_MODULES.md), [brownfield iOS](Docs/DESIGN_BROWNFIELD_IOS.md), and [protocols proposal](Docs/DESIGN_PROTOCOLS.md).
 - [Annotations](Docs/ANNOTATIONS.md): contract syntax and placement.
 - [Semantic translation](Docs/SEMANTIC_TRANSLATION.md): how Swift operations become Dafny obligations.
 - [Codebase map](Docs/CODEBASE_MAP.md): source files and translation flow.
