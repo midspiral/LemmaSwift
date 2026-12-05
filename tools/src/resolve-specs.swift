@@ -752,14 +752,16 @@ struct ProofContext {
         translator.variables[receiverID] = selfType
       }
     }
+    var originalClonedOffsets: Set<Int> = []
     if let rawFn = function.raw {
       let sourceStart = rawFn.syntax.positionAfterSkippingLeadingTrivia.utf8Offset
       let locals = LocalSyntaxCollector(function: rawFn.syntax, includeBody: helper.marker != nil)
       for identifier in locals.identifiers where identifier.identifier != nil {
         let sourceOffset = identifier.positionAfterSkippingLeadingTrivia.utf8Offset
+        let clonedOffset = helper.start + helper.edited.translatedOffset(sourceOffset - sourceStart)
+        originalClonedOffsets.insert(clonedOffset)
         let binding = try original.session.symbol(at: sourceOffset)
         guard let type = original.variables[binding.usr] else { continue }
-        let clonedOffset = helper.start + helper.edited.translatedOffset(sourceOffset - sourceStart)
         let cloned = try original.session.symbol(at: clonedOffset)
         translator.variables[cloned.usr] = type
         translator.aliases[cloned.usr] = binding.usr
@@ -769,9 +771,10 @@ struct ProofContext {
       let locals = LocalSyntaxCollector(initializer: rawInit.syntax, includeBody: helper.marker != nil)
       for identifier in locals.identifiers where identifier.identifier != nil {
         let sourceOffset = identifier.positionAfterSkippingLeadingTrivia.utf8Offset
+        let clonedOffset = helper.start + helper.edited.translatedOffset(sourceOffset - sourceStart)
+        originalClonedOffsets.insert(clonedOffset)
         let binding = try original.session.symbol(at: sourceOffset)
         guard let type = original.variables[binding.usr] else { continue }
-        let clonedOffset = helper.start + helper.edited.translatedOffset(sourceOffset - sourceStart)
         let cloned = try original.session.symbol(at: clonedOffset)
         translator.variables[cloned.usr] = type
         translator.aliases[cloned.usr] = binding.usr
@@ -782,10 +785,12 @@ struct ProofContext {
       let ghostDeclNames = Set(helper.precedingGhosts.filter(\.isDecl).map(\.name))
       let collector = LocalSyntaxCollector(function: declaration, includeBody: true)
       for token in collector.identifiers {
-        guard let ident = token.identifier?.name, ghostDeclNames.contains(ident) else { continue }
+        let tokenOffset = token.positionAfterSkippingLeadingTrivia.utf8Offset
+        guard !originalClonedOffsets.contains(tokenOffset),
+          let ident = token.identifier?.name, ghostDeclNames.contains(ident) else { continue }
         let ghostID = "ghost#\(owner)#\(ident)"
         guard let type = original.variables[ghostID] else { continue }
-        let cloned = try original.session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+        let cloned = try original.session.symbol(at: tokenOffset)
         translator.variables[cloned.usr] = type
         translator.aliases[cloned.usr] = ghostID
       }
@@ -841,14 +846,16 @@ struct ProofContext {
           translator.variables[receiverID] = selfType
         }
       }
+      var originalClonedOffsets: Set<Int> = []
       if let rawFn = function.raw {
         let sourceStart = rawFn.syntax.positionAfterSkippingLeadingTrivia.utf8Offset
         let locals = LocalSyntaxCollector(function: rawFn.syntax, includeBody: true)
         for identifier in locals.identifiers where identifier.identifier != nil {
           let sourceOffset = identifier.positionAfterSkippingLeadingTrivia.utf8Offset
+          let clonedOffset = helper.start + helper.edited.translatedOffset(sourceOffset - sourceStart)
+          originalClonedOffsets.insert(clonedOffset)
           let binding = try original.session.symbol(at: sourceOffset)
           guard let type = original.variables[binding.usr] else { continue }
-          let clonedOffset = helper.start + helper.edited.translatedOffset(sourceOffset - sourceStart)
           let cloned = try original.session.symbol(at: clonedOffset)
           translator.variables[cloned.usr] = type
           translator.aliases[cloned.usr] = binding.usr
@@ -858,9 +865,10 @@ struct ProofContext {
         let locals = LocalSyntaxCollector(initializer: rawInit.syntax, includeBody: true)
         for identifier in locals.identifiers where identifier.identifier != nil {
           let sourceOffset = identifier.positionAfterSkippingLeadingTrivia.utf8Offset
+          let clonedOffset = helper.start + helper.edited.translatedOffset(sourceOffset - sourceStart)
+          originalClonedOffsets.insert(clonedOffset)
           let binding = try original.session.symbol(at: sourceOffset)
           guard let type = original.variables[binding.usr] else { continue }
-          let clonedOffset = helper.start + helper.edited.translatedOffset(sourceOffset - sourceStart)
           let cloned = try original.session.symbol(at: clonedOffset)
           translator.variables[cloned.usr] = type
           translator.aliases[cloned.usr] = binding.usr
@@ -870,10 +878,12 @@ struct ProofContext {
         let ghostDeclNames = Set(helper.precedingGhosts.filter(\.isDecl).map(\.name))
         let collector = LocalSyntaxCollector(function: declaration, includeBody: true)
         for token in collector.identifiers {
-          guard let ident = token.identifier?.name, ghostDeclNames.contains(ident) else { continue }
+          let tokenOffset = token.positionAfterSkippingLeadingTrivia.utf8Offset
+          guard !originalClonedOffsets.contains(tokenOffset),
+            let ident = token.identifier?.name, ghostDeclNames.contains(ident) else { continue }
           let ghostID = "ghost#\(owner)#\(ident)"
           guard let type = original.variables[ghostID] else { continue }
-          let cloned = try original.session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+          let cloned = try original.session.symbol(at: tokenOffset)
           translator.variables[cloned.usr] = type
           translator.aliases[cloned.usr] = ghostID
         }

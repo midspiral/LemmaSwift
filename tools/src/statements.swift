@@ -16,19 +16,20 @@ extension ExpressionTranslator {
   }
 
   mutating func statements(_ items: some Collection<CodeBlockItemSyntax>, resultType: VerificationType,
-    implicitReturn: Bool = false) throws -> [VerificationStatement] {
+    implicitReturn: Bool = false, trailingBlock: CodeBlockSyntax? = nil) throws -> [VerificationStatement] {
     var output: [VerificationStatement] = []
     for (index, item) in items.enumerated() {
       output += try statementAnnotations(item)
       if let guarded = item.item.as(GuardStmtSyntax.self) {
         let rest = try locating(guarded, file: displayPath) { () throws -> [VerificationStatement] in
           var branch = self
-          let failure = try branch.statements(guarded.body.statements, resultType: resultType)
+          let failure = try branch.blockStatements(guarded.body, resultType: resultType)
           // Put the continuation in the successful branch so optional bindings
           // keep their scope. Swift has already checked that the else arm exits.
           return try conditions(Array(guarded.conditions), failure: failure) { context in
             var continuation = context
-            return try continuation.statements(items.dropFirst(index + 1), resultType: resultType)
+            return try continuation.statements(items.dropFirst(index + 1), resultType: resultType,
+              implicitReturn: implicitReturn, trailingBlock: trailingBlock)
           }
         }
         output += rest
@@ -125,6 +126,9 @@ extension ExpressionTranslator {
             } else if let initializer = binding.initializer {
               let value = try expression(initializer.value, expected: type)
               variables[symbol.usr] = type
+              if type == .textIndex, let owner = textIndexOwner(initializer.value) {
+                substringIndexOwners[symbol.usr] = owner
+              }
               if binding.typeAnnotation?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true {
                 implicitUnwraps.insert(symbol.usr)
               }
@@ -332,23 +336,29 @@ extension ExpressionTranslator {
         }
       }
     }
+    if let trailingBlock {
+      output += try trailingAnnotations(trailingBlock)
+    }
+    return output
+  }
+
+  mutating func trailingAnnotations(_ block: CodeBlockSyntax) throws -> [VerificationStatement] {
+    guard let proofs else { return [] }
+    var output: [VerificationStatement] = []
+    for annotation in proofs.source.annotations.trailing(block) {
+      if annotation.kind == "ghost" {
+        output.append(try proofs.ghost(annotation, translator: &self))
+      } else {
+        let value = try proofs.value(annotation, translator: self)
+        output.append(annotation.kind == "assert" ? .asserted(value) : .assumed(value))
+      }
+    }
     return output
   }
 
   mutating func blockStatements(_ block: CodeBlockSyntax, resultType: VerificationType,
     implicitReturn: Bool = false) throws -> [VerificationStatement] {
-    var output = try statements(block.statements, resultType: resultType, implicitReturn: implicitReturn)
-    if let proofs {
-      for annotation in proofs.source.annotations.trailing(block) {
-        if annotation.kind == "ghost" {
-          output.append(try proofs.ghost(annotation, translator: &self))
-        } else {
-          let value = try proofs.value(annotation, translator: self)
-          output.append(annotation.kind == "assert" ? .asserted(value) : .assumed(value))
-        }
-      }
-    }
-    return output
+    return try statements(block.statements, resultType: resultType, implicitReturn: implicitReturn, trailingBlock: block)
   }
 
   private func whileStatement(_ syntax: WhileStmtSyntax, resultType: VerificationType) throws -> VerificationStatement {
@@ -460,7 +470,6 @@ extension ExpressionTranslator {
     let caughtErrorType = try inferDoCatchErrorType(syntax)
     var doContext = self
     doContext.currentErrorType = caughtErrorType
-    doContext.breakTargetsSwitch = false
     let doBody = try doContext.blockStatements(syntax.body, resultType: resultType)
     let errorParamID = "#catch-err:\(syntax.positionAfterSkippingLeadingTrivia.utf8Offset)"
     let errorParam = VerificationParameter(id: errorParamID, type: caughtErrorType)
@@ -743,7 +752,7 @@ extension ExpressionTranslator {
       present: try success(branch), absent: failure))]
   }
 
-  private func optionalInput(_ syntax: OptionalBindingConditionSyntax,
+  func optionalInput(_ syntax: OptionalBindingConditionSyntax,
     binding: CompilerSymbol) throws -> VerificationExpression {
     if let initializer = syntax.initializer { return try expression(initializer.value) }
     // Shorthand `if let x` has two identities at the same token. SourceKit's
@@ -841,7 +850,7 @@ extension ExpressionTranslator {
     return nil
   }
 
-  private func assignmentStatement(_ assignment: InfixOperatorExprSyntax) throws -> [VerificationStatement] {
+  private mutating func assignmentStatement(_ assignment: InfixOperatorExprSyntax) throws -> [VerificationStatement] {
     let off = assignment.positionAfterSkippingLeadingTrivia.utf8Offset
     if let subscriptCall = assignment.leftOperand.as(SubscriptCallExprSyntax.self),
       subscriptCall.arguments.count == 1, let argument = subscriptCall.arguments.first, argument.label == nil {
@@ -923,6 +932,16 @@ extension ExpressionTranslator {
       return indexBinds + prelude + [store(value, using: resolvedSteps)]
     }
     let value = try expression(assignment.rightOperand, expected: targetType)
+    if steps.isEmpty {
+      varGenerations[rootID, default: 0] += 1
+      if targetType == .textIndex {
+        if let owner = textIndexOwner(assignment.rightOperand) {
+          substringIndexOwners[rootID] = owner
+        } else {
+          substringIndexOwners.removeValue(forKey: rootID)
+        }
+      }
+    }
     return [store(value, using: steps)]
   }
 
@@ -1037,9 +1056,11 @@ extension ExpressionTranslator {
     let rawRef = VerificationExpression.variable(rawResID, rawResType)
     if isOptional {
       guard let bindResult else { return [callStmt] }
-      let flatten = bindResult.type == sig.resultType
-      let optExpr = VerificationExpression.tryOptional(rawRef, resultType: bindResult.type, flatten: flatten)
-      return [callStmt, .bind(bindResult.id, bindResult.type, optExpr)]
+      let sigIsOpt: Bool
+      if case .optional = sig.resultType { sigIsOpt = true } else { sigIsOpt = false }
+      let tryOptType: VerificationType = sigIsOpt ? sig.resultType : .optional(sig.resultType)
+      let optExpr = VerificationExpression.tryOptional(rawRef, resultType: tryOptType, flatten: sigIsOpt)
+      return [callStmt, .bind(bindResult.id, bindResult.type, try wrapInOptionalIfNeeded(optExpr, to: bindResult.type))]
     }
     let propExpr = VerificationExpression.tryPropagate(rawRef, successType: sig.resultType, errorType: targetError)
     if let bindResult {
@@ -1150,8 +1171,13 @@ extension ExpressionTranslator {
       guard binding.moduleName == "Swift",
         call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
         call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil else { return nil }
+      var prelude: [VerificationStatement] = []
+      if !steps.isEmpty {
+        prelude.append(.discard(try expression(base)))
+      }
       let cap = try expression(argument.expression, expected: .int)
-      return ([.discard(cap)], .builtin(.voidUnit, [], .void))
+      prelude.append(.discard(cap))
+      return (prelude, .builtin(.voidUnit, [], .void))
     }
     let curExpr = try expression(base)
 
@@ -1403,6 +1429,12 @@ extension ExpressionTranslator {
     inner.implicitUnwraps = []
     inner.shorthandClosureParam = nil
     inner.shorthandClosureParam2 = nil
+    inner.implicitCatchError = nil
+    inner.currentErrorType = nil
+    inner.activeForIndexID = nil
+    inner.dataInitTarget = nil
+    inner.initFieldLocals = [:]
+    inner.breakTargetsSwitch = false
     inner.activeLocalFunctions.insert(def.id)
     for (idx, (argument, param)) in zip(call.arguments, def.params).enumerated() {
       let argVal = try expression(argument.expression, expected: param.type)
@@ -1413,7 +1445,7 @@ extension ExpressionTranslator {
     }
     let label = "localfn_\(off)"
     inner.iifeTarget = (targetID, label)
-    let bodyStmts = try inner.statements(def.syntax.body!.statements, resultType: targetType, implicitReturn: true)
+    let bodyStmts = try inner.blockStatements(def.syntax.body!, resultType: targetType, implicitReturn: true)
     stmts.append(.labeledBlock(label: label, body: bodyStmts))
     return stmts
   }

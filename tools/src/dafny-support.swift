@@ -421,6 +421,12 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
           var mag := ParseAsciiDigits(s);
           if mag.Some? then Some(mag.value as int) else None
       }
+      function ParseAsciiUnsigned(s: string): Option<nat>
+      {
+        if |s| == 0 then None
+        else if s[0] == '+' then ParseAsciiDigits(s[1..])
+        else ParseAsciiDigits(s)
+      }
       """ + "\n"
   }
   if needs.parseAsciiRadix {
@@ -466,6 +472,13 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
         else
           var mag := ParseAsciiRadixDigits(s, radix);
           if mag.Some? then Some(mag.value as int) else None
+      }
+      function ParseAsciiRadixUnsigned(s: string, radix: int): Option<nat>
+        requires 2 <= radix <= 36
+      {
+        if |s| == 0 then None
+        else if s[0] == '+' then ParseAsciiRadixDigits(s[1..], radix)
+        else ParseAsciiRadixDigits(s, radix)
       }
       """ + "\n"
   }
@@ -645,7 +658,8 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
         { BitXorBounded(a, b, 9223372036854775808) }
         function BitShlInt(a: int, s: int): int
           requires 0 <= a <= \(swiftIntMaximum) && 0 <= s < 63
-          ensures 0 <= BitShlInt(a, s)
+          requires a * Pow2(s) <= \(swiftIntMaximum)
+          ensures 0 <= BitShlInt(a, s) <= \(swiftIntMaximum)
           ensures BitShlInt(a, s) == a * Pow2(s)
         { a * Pow2(s) }
         function BitShrInt(a: int, s: int): int

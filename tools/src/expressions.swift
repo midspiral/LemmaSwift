@@ -33,6 +33,9 @@ struct ExpressionTranslator {
   var indexHelperUSR: String? = nil
   var activeForIndexID: String? = nil
   var allowOld = false
+  var initialParameterIDs: Set<String> = []
+  var substringIndexOwners: [String: (varID: String, gen: Int)] = [:]
+  var varGenerations: [String: Int] = [:]
   var specLengthUSRs: Set<String> = []
   var ghostNames: [String: String] = [:]
   var currentErrorType: VerificationType? = nil
@@ -193,7 +196,7 @@ struct ExpressionTranslator {
         return .array(values, type)
       }
       if case .set(let element) = type {
-        guard supportsHashability(element, nominals: nominals, equatableGenerics: equatableGenerics) else {
+        guard element == .data || supportsHashability(element, nominals: nominals, equatableGenerics: equatableGenerics) else {
           throw TranslationError("Set requires a Hashable element type")
         }
         let values = try array.elements.map { try expression($0.expression, expected: element) }
@@ -250,15 +253,16 @@ struct ExpressionTranslator {
         if name.baseName.text == "startIndex", type == .int { return .builtin(.dataStartIndex, [selfExpr], .int) }
         if name.baseName.text == "endIndex", type == .int { return .builtin(.dataEndIndex, [selfExpr], .int) }
       }
-      if case .nominal(let ownerID, _) = selfParam.type, name.baseName.text == "rawValue",
-        let rawExpr = try enumRawValueAccess(receiver: selfExpr, typeID: ownerID, expectedType: type) {
-        return rawExpr
-      }
       if let sig = signaturesByID[binding.usr], sig.isComputedProperty, sig.ownerTypeID == selfParam.ownerTypeID {
         guard !inSpecification || pureFunctions.contains(sig.id) else {
           throw TranslationError("Only verified pure properties are callable in specifications")
         }
         return .call(sig.id, sig.isStatic ? [] : [selfExpr], type)
+      }
+      if case .nominal(let ownerID, _) = selfParam.type, name.baseName.text == "rawValue",
+        nominals.catalog.members[binding.usr] == nil,
+        let rawExpr = try enumRawValueAccess(receiver: selfExpr, typeID: ownerID, expectedType: type) {
+        return rawExpr
       }
     }
     if let sig = signaturesByID[binding.usr], sig.isComputedProperty, sig.isStatic {
@@ -336,6 +340,7 @@ struct ExpressionTranslator {
         throw TranslationError("\\old(...) requires one unlabeled argument")
       }
       let inner = try expression(arg.expression)
+      try validateOldOperand(inner, allowed: initialParameterIDs)
       return .builtin(.specOld, [inner], inner.type)
     }
     if binding.moduleName == "Swift", (callee.baseName.text == "min" || callee.baseName.text == "max"),
@@ -361,7 +366,7 @@ struct ExpressionTranslator {
         }
         cmp = callee.baseName.text == "min"
           ? .call(ltSig.id, [yVar, xVar], .bool)
-          : .call(ltSig.id, [xVar, yVar], .bool)
+          : .unary("!", .call(ltSig.id, [yVar, xVar], .bool), .bool)
       } else {
         throw TranslationError("Swift.\(callee.baseName.text) requires a modeled integer or verified Comparable type")
       }
@@ -396,6 +401,9 @@ struct ExpressionTranslator {
       allArgs = [selfExpr] + arguments
     } else {
       allArgs = arguments
+    }
+    if let sig = signaturesByID[binding.usr] {
+      try checkGenericEquatableBounds(sig: sig, allArgs: allArgs)
     }
     if let sig = signaturesByID[binding.usr], let calleeErr = sig.errorType {
       return try wrapThrowingCall(calleeID: binding.usr, sourceName: sig.sourceName,
@@ -445,7 +453,10 @@ struct ExpressionTranslator {
       let propName = member.declName.baseName.text
       if propName == "lowerBound", type == elem { return .builtin(.rangeLowerBound, [value], elem) }
       if propName == "upperBound", type == elem { return .builtin(.rangeUpperBound, [value], elem) }
-      if propName == "isEmpty", type == .bool { return .boolean(false) }
+      if propName == "isEmpty", type == .bool {
+        let crID = "#cr_empty:\(member.positionAfterSkippingLeadingTrivia.utf8Offset)"
+        return .letIn(VerificationParameter(id: crID, type: value.type), value, .boolean(false))
+      }
     }
     if case .tuple(let elementTypes) = value.type,
       let index = try tupleSlotIndex(of: member.declName.baseName.text, on: base, count: elementTypes.count) {
@@ -465,6 +476,7 @@ struct ExpressionTranslator {
         return .call(sig.id, [value], type)
       }
       if member.declName.baseName.text == "rawValue",
+        nominals.catalog.members[binding.usr] == nil,
         let rawExpr = try enumRawValueAccess(receiver: value, typeID: typeID, expectedType: type) {
         return rawExpr
       }
@@ -591,7 +603,7 @@ struct ExpressionTranslator {
     argument: LabeledExprSyntax, type: VerificationType) throws -> VerificationExpression {
     let base = try memberReceiver(subscriptCall.calledExpression)
     if case .dictionary(let keyType, let valType) = base.type {
-      guard supportsHashability(keyType, nominals: nominals, equatableGenerics: equatableGenerics) else {
+      guard keyType == .data || supportsHashability(keyType, nominals: nominals, equatableGenerics: equatableGenerics) else {
         throw TranslationError("Dictionary lookup requires a Hashable key type")
       }
       let key = try expression(argument.expression, expected: keyType)
@@ -606,23 +618,28 @@ struct ExpressionTranslator {
         if let rangeExpr = argument.expression.as(InfixOperatorExprSyntax.self),
           let rangeOp = rangeExpr.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
           rangeOp == "..<" {
+          try validateTextIndexUse(receiver: subscriptCall.calledExpression, indexExpr: rangeExpr.leftOperand, operation: "String.Index slicing")
+          try validateTextIndexUse(receiver: subscriptCall.calledExpression, indexExpr: rangeExpr.rightOperand, operation: "String.Index slicing")
           try TextProfile(validating: textProfile).require(.textSliceRange)
           let lo = try expression(rangeExpr.leftOperand, expected: .textIndex)
           let hi = try expression(rangeExpr.rightOperand, expected: .textIndex)
           return .builtin(.textSliceRange, [base, lo, hi], .text)
         }
         if let prefix = argument.expression.as(PrefixOperatorExprSyntax.self), prefix.operator.text == "..<" {
+          try validateTextIndexUse(receiver: subscriptCall.calledExpression, indexExpr: prefix.expression, operation: "String.Index slicing")
           try TextProfile(validating: textProfile).require(.textSlicePrefix)
           let hi = try expression(prefix.expression, expected: .textIndex)
           return .builtin(.textSlicePrefix, [base, hi], .text)
         }
         if let postfix = argument.expression.as(PostfixOperatorExprSyntax.self), postfix.operator.text == "..." {
+          try validateTextIndexUse(receiver: subscriptCall.calledExpression, indexExpr: postfix.expression, operation: "String.Index slicing")
           try TextProfile(validating: textProfile).require(.textSliceSuffix)
           let lo = try expression(postfix.expression, expected: .textIndex)
           return .builtin(.textSliceSuffix, [base, lo], .text)
         }
       }
       if type == .character {
+        try validateTextIndexUse(receiver: subscriptCall.calledExpression, indexExpr: argument.expression, operation: "String.Index subscripting")
         try TextProfile(validating: textProfile).require(.textCharAtIndex)
         let idx = try expression(argument.expression, expected: .textIndex)
         return .builtin(.textCharAtIndex, [base, idx], .character)
@@ -635,8 +652,16 @@ struct ExpressionTranslator {
           rangeOp == "..<" || rangeOp == "..." {
           let lo = try expression(rangeExpr.leftOperand, expected: .int)
           let hiRaw = try expression(rangeExpr.rightOperand, expected: .int)
-          let hi: VerificationExpression = rangeOp == "..." ? .binary("+", hiRaw, .integer("1"), .int) : hiRaw
-          return .builtin(.dataSlice, [base, lo, hi], .data)
+          if rangeOp == "..." {
+            let rID = "#data-crange:\(argument.expression.positionAfterSkippingLeadingTrivia.utf8Offset)"
+            let rParam = VerificationParameter(id: rID, type: .closedRange(.int))
+            let rVar = VerificationExpression.variable(rID, .closedRange(.int))
+            let cr = VerificationExpression.builtin(.closedRangeMake, [lo, hiRaw], .closedRange(.int))
+            let loBound = VerificationExpression.builtin(.rangeLowerBound, [rVar], .int)
+            let hiBound = VerificationExpression.binary("+", .builtin(.rangeUpperBound, [rVar], .int), .integer("1"), .int)
+            return .letIn(rParam, cr, .builtin(.dataSlice, [base, loBound, hiBound], .data))
+          }
+          return .builtin(.dataSlice, [base, lo, hiRaw], .data)
         }
         if let postfix = argument.expression.as(PostfixOperatorExprSyntax.self), postfix.operator.text == "..." {
           let lo = try expression(postfix.expression, expected: .int)
@@ -672,8 +697,16 @@ struct ExpressionTranslator {
         rangeOp == "..<" || rangeOp == "..." {
         let lo = try expression(rangeExpr.leftOperand, expected: .int)
         let hiRaw = try expression(rangeExpr.rightOperand, expected: .int)
-        let hi: VerificationExpression = rangeOp == "..." ? .binary("+", hiRaw, .integer("1"), .int) : hiRaw
-        return .slice(base, lo, hi, type)
+        if rangeOp == "..." {
+          let rID = "#arr-crange:\(argument.expression.positionAfterSkippingLeadingTrivia.utf8Offset)"
+          let rParam = VerificationParameter(id: rID, type: .closedRange(.int))
+          let rVar = VerificationExpression.variable(rID, .closedRange(.int))
+          let cr = VerificationExpression.builtin(.closedRangeMake, [lo, hiRaw], .closedRange(.int))
+          let loBound = VerificationExpression.builtin(.rangeLowerBound, [rVar], .int)
+          let hiBound = VerificationExpression.binary("+", .builtin(.rangeUpperBound, [rVar], .int), .integer("1"), .int)
+          return .letIn(rParam, cr, .slice(base, loBound, hiBound, type))
+        }
+        return .slice(base, lo, hiRaw, type)
       }
       if let postfix = argument.expression.as(PostfixOperatorExprSyntax.self), postfix.operator.text == "..." {
         let lo = try expression(postfix.expression, expected: .int)
@@ -697,7 +730,7 @@ struct ExpressionTranslator {
 
   private func translateDictionaryLiteral(_ dict: DictionaryExprSyntax,
     keyType: VerificationType, valType: VerificationType, type: VerificationType) throws -> VerificationExpression {
-    guard supportsHashability(keyType, nominals: nominals, equatableGenerics: equatableGenerics) else {
+    guard keyType == .data || supportsHashability(keyType, nominals: nominals, equatableGenerics: equatableGenerics) else {
       throw TranslationError("Dictionary requires a Hashable key type")
     }
     var pairs: [VerificationExpression] = []
@@ -712,8 +745,12 @@ struct ExpressionTranslator {
         let keyTag: String?
         switch k {
         case .text(let s): keyTag = "s:\(s)"
-        case .integer(let n): keyTag = "i:\(n)"
-        case .typedInteger(let n, _): keyTag = "t:\(n)"
+        case .integer(let n):
+          let stripped = String(n.drop(while: { $0 == "0" }))
+          keyTag = "i:\(stripped.isEmpty ? "0" : stripped)"
+        case .typedInteger(let n, _):
+          let stripped = String(n.drop(while: { $0 == "0" }))
+          keyTag = "t:\(stripped.isEmpty ? "0" : stripped)"
         case .boolean(let b): keyTag = "b:\(b)"
         default: keyTag = nil
         }
@@ -790,31 +827,9 @@ struct ExpressionTranslator {
       }
       let symbol = try session.symbol(at: pattern.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
       let wrapped = try verificationType(symbol.type, generics: generics, nominals: nominals)
-      let input: VerificationExpression
-      if let initializer = binding.initializer {
-        input = try expression(initializer.value, expected: .optional(wrapped))
-      } else {
-        guard let sourceName = pattern.identifier.identifier?.name,
-          let existing = variables.first(where: { (aliases[$0.key] ?? $0.key) == sourceName || $0.key == symbol.usr }) else {
-          // Shorthand `if let x`: resolve the outer variable referenced at the pattern token.
-          let outer = try expression(ExprSyntax(DeclReferenceExprSyntax(baseName: pattern.identifier)))
-          guard case .optional(let inner) = outer.type, inner == wrapped else {
-            throw TranslationError("Shorthand if-let expression requires an Optional variable")
-          }
-          var scope = self
-          scope.variables[symbol.usr] = wrapped
-          let present = try scope.ifExpressionConditions(rest, thenSyntax: thenSyntax, elseExpr: elseExpr, resultType: resultType)
-          return .optionalMatch(VerificationOptionalMatch(
-            input: outer,
-            binding: VerificationParameter(id: symbol.usr, type: wrapped),
-            present: present,
-            absent: elseExpr
-          ))
-        }
-        guard case .optional(let inner) = existing.value, inner == wrapped else {
-          throw TranslationError("Shorthand if-let expression requires an Optional variable")
-        }
-        input = .variable(aliases[existing.key] ?? existing.key, existing.value)
+      let input = try optionalInput(binding, binding: symbol)
+      guard input.type == .optional(wrapped) else {
+        throw TranslationError("Shorthand if-let expression requires an Optional variable")
       }
       var scope = self
       scope.variables[symbol.usr] = wrapped
@@ -1221,7 +1236,18 @@ struct ExpressionTranslator {
 
   private func failableInitCall(_ call: FunctionCallExprSyntax, typeID: String,
     typeArguments: [VerificationType]) throws -> VerificationExpression? {
-    if typeArguments.isEmpty, call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+    let callee = call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression ?? call.calledExpression
+    let token = callee.as(DeclReferenceExprSyntax.self)?.baseName
+      ?? callee.as(MemberAccessExprSyntax.self)?.declName.baseName
+    guard let token, call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+    let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+    let isInitCallee = binding.usr == typeID
+      || binding.kind.hasSuffix(".constructor")
+      || binding.secondarySymbols.contains(where: { $0.kind.hasSuffix(".constructor") })
+    let hasCustomInit = ([binding] + binding.secondarySymbols).contains(where: {
+      $0.kind.hasSuffix(".constructor") && !$0.isSynthesized
+    })
+    if isInitCallee, !hasCustomInit, typeArguments.isEmpty,
       call.arguments.count == 1, let arg = call.arguments.first, arg.label?.text == "rawValue",
       let (rawType, pairs) = try enumRawValues(for: typeID) {
       let enumType = VerificationType.nominal(typeID, [])
@@ -1245,11 +1271,6 @@ struct ExpressionTranslator {
         present: chain,
         absent: .builtin(.optionalNone, [], optEnumType)))
     }
-    let callee = call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression ?? call.calledExpression
-    let token = callee.as(DeclReferenceExprSyntax.self)?.baseName
-      ?? callee.as(MemberAccessExprSyntax.self)?.declName.baseName
-    guard let token, call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
-    let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
     guard let ctorSym = ([binding] + binding.secondarySymbols).first(where: { signaturesByID[$0.usr]?.isInitializer == true }),
       let sig = signaturesByID[ctorSym.usr], sig.isFailableInit, sig.ownerTypeID == typeID else { return nil }
     guard !inSpecification || pureFunctions.contains(sig.id) else {
@@ -1331,6 +1352,10 @@ struct ExpressionTranslator {
       rhs = try wrapInOptionalIfNeeded(rhs, to: verificationType(parameters[1].type.trimmedDescription, generics: generics, nominals: nominals))
     }
     if lhs.type == .data, rhs.type == .data, type == .bool {
+      let opBinding = try session.symbol(at: op.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard opBinding.moduleName == "Foundation" || opBinding.moduleName == "Swift" else {
+        throw TranslationError("Equality on Foundation.Data must use Foundation/Swift equality")
+      }
       let equal = VerificationExpression.builtin(.dataEqual, [lhs, rhs], .bool)
       return spelling == "==" ? equal : .unary("!", equal, .bool)
     }
@@ -1340,8 +1365,27 @@ struct ExpressionTranslator {
       let equal = VerificationExpression.builtin(.textEqual, [lhs, rhs], .bool)
       return spelling == "==" ? equal : .unary("!", equal, .bool)
     }
+    if lhs.type == .textIndex, rhs.type == .textIndex, type == .bool {
+      let lOwner = textIndexOwner(syntax.leftOperand)
+      let rOwner = textIndexOwner(syntax.rightOperand)
+      if lOwner != nil || rOwner != nil {
+        guard let lo = lOwner, let ro = rOwner, lo.gen >= 0, lo == ro else {
+          throw TranslationError("Comparing String.Index across distinct Substring/String values is unsupported")
+        }
+      }
+    }
+    let resultFailureOnlyEq: Bool
+    if case .result(_, let failure) = lhs.type, rhs.type == lhs.type,
+      ({ if case .builtin(.resultFailure, _, _) = lhs { return true }
+         if case .builtin(.resultFailure, _, _) = rhs { return true }
+         return false }()),
+      supportsEquality(failure, nominals: nominals, equatableGenerics: equatableGenerics) {
+      resultFailureOnlyEq = true
+    } else {
+      resultFailureOnlyEq = false
+    }
     guard lhs.type == rhs.type,
-      supportsEquality(lhs.type, nominals: nominals, equatableGenerics: equatableGenerics),
+      (resultFailureOnlyEq || supportsEquality(lhs.type, nominals: nominals, equatableGenerics: equatableGenerics)),
       type == .bool else {
       if lhs.type == rhs.type, case .nominal(let typeID, _) = lhs.type,
         let shape = try? nominals.catalog.shape(for: typeID),
@@ -1352,7 +1396,7 @@ struct ExpressionTranslator {
     }
     let opBinding = try session.symbol(at: op.positionAfterSkippingLeadingTrivia.utf8Offset)
     if case .nominal = lhs.type {
-      guard opBinding.moduleName == "Swift" || opBinding.isSynthesized || nominals.catalog.members[opBinding.usr] == nil else {
+      guard opBinding.moduleName == "Swift" || opBinding.isSynthesized else {
         throw TranslationError("Custom equality operator is not supported; use compiler-synthesized Equatable")
       }
     } else if lhs.type == .uuid {
@@ -1368,9 +1412,14 @@ struct ExpressionTranslator {
   }
 
   private func verifiedLessThanSignature(for typeID: String) -> FunctionSignature? {
-    let matches = signaturesByID.values.filter {
-      $0.ownerTypeID == typeID && $0.isStatic && $0.sourceName == "op_lt"
-        && $0.parameters.count == 2 && $0.resultType == .bool
+    let matches = signaturesByID.values.filter { sig in
+      guard sig.ownerTypeID == typeID, sig.isStatic, sig.sourceName == "op_lt",
+        sig.parameters.count == 2, sig.resultType == .bool, sig.errorType == nil else { return false }
+      if case .nominal(let lhsID, _) = sig.parameters[0].type,
+         case .nominal(let rhsID, _) = sig.parameters[1].type {
+        return lhsID == typeID && rhsID == typeID
+      }
+      return false
     }
     return matches.count == 1 ? matches.first : nil
   }
@@ -1546,5 +1595,145 @@ extension ExpressionTranslator {
     let body = try scope.expression(expression)
     guard body.type == .bool else { throw TranslationError("Quantifier body must be Bool") }
     return .quantified(kind, [VerificationParameter(id: symbol.usr, type: domain)], body)
+  }
+  func isSubstringExpr(_ expr: ExprSyntax) -> Bool {
+    let start = expr.positionAfterSkippingLeadingTrivia.utf8Offset
+    let length = expr.trimmedLength.utf8Length
+    let raw = session.type(at: start, length: length)
+      ?? (expr.as(DeclReferenceExprSyntax.self).flatMap { try? session.symbol(at: $0.baseName.positionAfterSkippingLeadingTrivia.utf8Offset).type })
+    guard let raw else { return false }
+    return raw != "Swift.String" && raw != "String"
+  }
+
+  func substringVarOwner(_ expr: ExprSyntax) -> (varID: String, gen: Int)? {
+    guard let ref = expr.as(DeclReferenceExprSyntax.self),
+      let sym = try? session.symbol(at: ref.baseName.positionAfterSkippingLeadingTrivia.utf8Offset) else {
+      return nil
+    }
+    return (sym.usr, varGenerations[sym.usr] ?? 0)
+  }
+
+  func textIndexOwner(_ expr: ExprSyntax) -> (varID: String, gen: Int)? {
+    if let ref = expr.as(DeclReferenceExprSyntax.self),
+      let sym = try? session.symbol(at: ref.baseName.positionAfterSkippingLeadingTrivia.utf8Offset) {
+      return substringIndexOwners[sym.usr]
+    }
+    if let member = expr.as(MemberAccessExprSyntax.self),
+      let base = member.base,
+      ["startIndex", "endIndex"].contains(member.declName.baseName.text) {
+      if isSubstringExpr(base) {
+        return substringVarOwner(base) ?? ("#anon_sub:\(base.positionAfterSkippingLeadingTrivia.utf8Offset)", -1)
+      }
+      return nil
+    }
+    if let call = expr.as(FunctionCallExprSyntax.self),
+      let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      let base = member.base,
+      member.declName.baseName.text == "index" {
+      if isSubstringExpr(base) {
+        return substringVarOwner(base) ?? ("#anon_sub:\(base.positionAfterSkippingLeadingTrivia.utf8Offset)", -1)
+      }
+      return nil
+    }
+    return nil
+  }
+
+  func validateTextIndexUse(receiver: ExprSyntax, indexExpr: ExprSyntax, operation: String) throws {
+    let recIsSub = isSubstringExpr(receiver)
+    let idxOwner = textIndexOwner(indexExpr)
+    if recIsSub {
+      guard let recOwner = substringVarOwner(receiver), let idxOwner, idxOwner.gen >= 0, idxOwner == recOwner else {
+        throw TranslationError("\(operation) on Substring requires a String.Index derived from the same unmodified Substring variable")
+      }
+    } else if idxOwner != nil {
+      throw TranslationError("\(operation) cannot apply a Substring's String.Index to a String")
+    }
+  }
+
+  func checkGenericEquatableBounds(sig: FunctionSignature, allArgs: [VerificationExpression]) throws {
+    guard !sig.equatableGenerics.isEmpty else { return }
+    var bindings: [String: VerificationType] = [:]
+    func unify(_ formal: VerificationType, _ actual: VerificationType) {
+      switch (formal, actual) {
+      case (.parameter(let name), _):
+        if bindings[name] == nil { bindings[name] = actual }
+      case (.sequence(let a), .sequence(let b)),
+        (.arraySlice(let a), .arraySlice(let b)),
+        (.optional(let a), .optional(let b)),
+        (.set(let a), .set(let b)),
+        (.range(let a), .range(let b)),
+        (.closedRange(let a), .closedRange(let b)):
+        unify(a, b)
+      case (.dictionary(let ak, let av), .dictionary(let bk, let bv)):
+        unify(ak, bk); unify(av, bv)
+      case (.result(let asuc, let afail), .result(let bsuc, let bfail)):
+        unify(asuc, bsuc); unify(afail, bfail)
+      case (.tuple(let xs), .tuple(let ys)) where xs.count == ys.count:
+        for (x, y) in zip(xs, ys) { unify(x, y) }
+      case (.nominal(let id1, let xs), .nominal(let id2, let ys)) where id1 == id2 && xs.count == ys.count:
+        for (x, y) in zip(xs, ys) { unify(x, y) }
+      default:
+        break
+      }
+    }
+    for (param, arg) in zip(sig.parameters, allArgs) {
+      unify(param.type, arg.type)
+    }
+    for gp in sig.equatableGenerics.sorted() {
+      if let concrete = bindings[gp],
+        !supportsEquality(concrete, nominals: nominals, equatableGenerics: equatableGenerics) {
+        throw TranslationError("Generic type argument for Equatable/Hashable parameter '\(gp)' does not support modeled structural equality")
+      }
+    }
+  }
+}
+
+private func validateOldOperand(_ expr: VerificationExpression, allowed: Set<String>, bound: Set<String> = []) throws {
+  switch expr {
+  case .variable(let id, _):
+    guard bound.contains(id) || allowed.contains(id) else {
+      throw TranslationError("\\old(...) may only reference self and function parameters, not local or ghost variables")
+    }
+  case .integer, .typedInteger, .text, .boolean:
+    break
+  case .unary(_, let op, _), .count(let op), .project(let op, _, _),
+    .tryPropagate(let op, _, _), .tryOptional(let op, _, _):
+    try validateOldOperand(op, allowed: allowed, bound: bound)
+  case .binary(_, let l, let r, _), .index(let l, let r, _):
+    try validateOldOperand(l, allowed: allowed, bound: bound)
+    try validateOldOperand(r, allowed: allowed, bound: bound)
+  case .call(_, let args, _), .array(let args, _), .construct(_, let args, _, _), .builtin(_, let args, _):
+    for arg in args { try validateOldOperand(arg, allowed: allowed, bound: bound) }
+  case .conditional(let c, let y, let n, _):
+    try validateOldOperand(c, allowed: allowed, bound: bound)
+    try validateOldOperand(y, allowed: allowed, bound: bound)
+    try validateOldOperand(n, allowed: allowed, bound: bound)
+  case .letIn(let param, let value, let body):
+    try validateOldOperand(value, allowed: allowed, bound: bound)
+    try validateOldOperand(body, allowed: allowed, bound: bound.union([param.id]))
+  case .optionalMatch(let m):
+    try validateOldOperand(m.input, allowed: allowed, bound: bound)
+    try validateOldOperand(m.present, allowed: allowed, bound: bound.union(m.binding.map { [$0.id] } ?? []))
+    try validateOldOperand(m.absent, allowed: allowed, bound: bound)
+  case .matched(let m, _):
+    try validateOldOperand(m.input, allowed: allowed, bound: bound)
+    for arm in m.cases {
+      let armBound = bound.union(arm.bindings.compactMap { $0?.id })
+      try validateOldOperand(arm.body, allowed: allowed, bound: armBound)
+    }
+  case .quantified(_, let params, let body):
+    try validateOldOperand(body, allowed: allowed, bound: bound.union(params.map(\.id)))
+  case .slice(let seq, let lo, let hi, _):
+    try validateOldOperand(seq, allowed: allowed, bound: bound)
+    if let lo { try validateOldOperand(lo, allowed: allowed, bound: bound) }
+    if let hi { try validateOldOperand(hi, allowed: allowed, bound: bound) }
+  case .collectionClosure(_, let seq, let param, let body, _):
+    try validateOldOperand(seq, allowed: allowed, bound: bound)
+    try validateOldOperand(body, allowed: allowed, bound: bound.union([param.id]))
+  case .dictionaryMerge(let lhs, let rhs, let p1, let p2, let body, _),
+    .zipMap(let lhs, let rhs, let p1, let p2, let body, _):
+    try validateOldOperand(lhs, allowed: allowed, bound: bound)
+    try validateOldOperand(rhs, allowed: allowed, bound: bound)
+    try validateOldOperand(body, allowed: allowed, bound: bound.union([p1.id, p2.id]))
   }
 }

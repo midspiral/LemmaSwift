@@ -109,9 +109,7 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
   }
   if let dict = syntax.as(DictionaryTypeSyntax.self) {
     let keyType = try mapType(dict.key, generics: generics, nominals: nominals, visitedAliases: visitedAliases, aliasModule: aliasModule)
-    if containsNonHashableOpaque(keyType, nominals: nominals) {
-      throw TranslationError("Opaque type used as Dictionary key must be declared //@ extern opaque(hashable)")
-    }
+    try validateHashableKeyType(keyType, context: "Dictionary key", generics: generics, nominals: nominals)
     return .dictionary(
       key: keyType,
       value: try mapType(dict.value, generics: generics, nominals: nominals, visitedAliases: visitedAliases, aliasModule: aliasModule))
@@ -156,9 +154,7 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
     if name == "Array" { return .sequence(value) }
     if name == "ArraySlice" { return .arraySlice(value) }
     if name == "Set" {
-      if containsNonHashableOpaque(value, nominals: nominals) {
-        throw TranslationError("Opaque type used in Set must be declared //@ extern opaque(hashable)")
-      }
+      try validateHashableKeyType(value, context: "Set element", generics: generics, nominals: nominals)
       return .set(value)
     }
     if name == "Range" { return .range(value) }
@@ -171,9 +167,7 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
       throw TranslationError("Dictionary requires key and value type arguments")
     }
     let keyType = try mapType(k, generics: generics, nominals: nominals)
-    if containsNonHashableOpaque(keyType, nominals: nominals) {
-      throw TranslationError("Opaque type used as Dictionary key must be declared //@ extern opaque(hashable)")
-    }
+    try validateHashableKeyType(keyType, context: "Dictionary key", generics: generics, nominals: nominals)
     return .dictionary(
       key: keyType,
       value: try mapType(v, generics: generics, nominals: nominals))
@@ -290,8 +284,15 @@ final class NominalModels {
   // No placeholder datatype is returned or cached; Dafny checks inhabitation.
   func reference(_ typeID: String, arguments: [VerificationType] = []) throws -> VerificationType {
     if !building.contains(typeID) { _ = try model(typeID) }
-    if let decl = catalog.types[typeID], decl.genericParameters.count != arguments.count {
-      throw TranslationError("Generic argument count mismatch for \(decl.name)")
+    if let decl = catalog.types[typeID] {
+      if decl.genericParameters.count != arguments.count {
+        throw TranslationError("Generic argument count mismatch for \(decl.name)")
+      }
+      for (gp, arg) in zip(decl.genericParameters, arguments) where decl.equatableGenerics.contains(gp) {
+        if !arg.containsTypeParameter && !supportsEquality(arg, nominals: self) {
+          throw TranslationError("Generic argument for Equatable/Hashable parameter '\(gp)' of \(decl.name) does not support modeled structural equality")
+        }
+      }
     }
     return .nominal(typeID, arguments)
   }
@@ -387,10 +388,12 @@ final class NominalModels {
 
   func supportsStructuralEquality(_ typeID: String, arguments: [VerificationType] = [],
     equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
-    if visiting.contains(typeID) { return true }
+    let visitKey = arguments.isEmpty ? typeID : "\(typeID)<\(arguments)>"
+    if visiting.contains(visitKey) { return true }
+    if building.contains(typeID) { return (try? catalog.shape(for: typeID))?.equalityReason == nil }
     guard let shape = try? catalog.shape(for: typeID), shape.equalityReason == nil,
       let constructors = try? substitutedConstructors(for: typeID, arguments: arguments) else { return false }
-    let nextVisiting = visiting.union([typeID])
+    let nextVisiting = visiting.union([visitKey])
     return constructors.allSatisfy { constructor in
       constructor.fields.allSatisfy {
         supportsEquality($0.type, nominals: self, equatableGenerics: equatableGenerics, visiting: nextVisiting)
@@ -400,10 +403,12 @@ final class NominalModels {
 
   func supportsStructuralHashability(_ typeID: String, arguments: [VerificationType] = [],
     equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
-    if visiting.contains(typeID) { return true }
+    let visitKey = arguments.isEmpty ? typeID : "\(typeID)<\(arguments)>"
+    if visiting.contains(visitKey) { return true }
+    if building.contains(typeID) { return (try? catalog.shape(for: typeID))?.hashabilityReason == nil }
     guard let shape = try? catalog.shape(for: typeID), shape.hashabilityReason == nil,
       let constructors = try? substitutedConstructors(for: typeID, arguments: arguments) else { return false }
-    let nextVisiting = visiting.union([typeID])
+    let nextVisiting = visiting.union([visitKey])
     return constructors.allSatisfy { constructor in
       constructor.fields.allSatisfy {
         supportsHashability($0.type, nominals: self, equatableGenerics: equatableGenerics, visiting: nextVisiting)
@@ -423,14 +428,16 @@ final class NominalModels {
 func supportsEquality(_ type: VerificationType, nominals: NominalModels? = nil,
   equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
   switch type {
-  case .int, .natural, .bool, .uint8, .fixedInt, .data, .uuid, .text, .textIndex, .character: true
-  case .void, .anyError: false
+  case .int, .natural, .bool, .uint8, .fixedInt, .uuid, .text, .textIndex, .character: true
+  case .void, .anyError, .data: false
   case .opaque(_, let capability): capability.supportsEquatable
-  case .sequence(let element), .arraySlice(let element), .optional(let element), .set(let element),
+  case .sequence(let element), .arraySlice(let element), .optional(let element),
     .range(let element), .closedRange(let element):
     supportsEquality(element, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
+  case .set(let element):
+    element == .data || supportsEquality(element, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
   case .dictionary(let key, let value):
-    supportsEquality(key, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
+    (key == .data || supportsEquality(key, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting))
       && supportsEquality(value, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
   case .result(let success, let failure):
     supportsEquality(success, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
@@ -447,8 +454,8 @@ func supportsEquality(_ type: VerificationType, nominals: NominalModels? = nil,
 func supportsHashability(_ type: VerificationType, nominals: NominalModels? = nil,
   equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
   switch type {
-  case .int, .natural, .bool, .uint8, .fixedInt, .data, .uuid, .text, .textIndex, .character: true
-  case .void, .anyError: false
+  case .int, .natural, .bool, .uint8, .fixedInt, .uuid, .text, .textIndex, .character: true
+  case .void, .anyError, .data: false
   case .opaque(_, let capability): capability.supportsHashable
   case .parameter(let name): equatableGenerics.contains(name)
   case .sequence(let element), .arraySlice(let element), .optional(let element), .set(let element),
@@ -489,5 +496,34 @@ private func containsNonHashableOpaque(_ type: VerificationType, nominals: Nomin
       c.fields.contains { containsNonHashableOpaque($0.type, nominals: nominals, visiting: next) }
     }
   default: return false
+  }
+}
+
+private func validateHashableKeyType(_ type: VerificationType, context: String,
+  generics: Set<String>, nominals: NominalModels) throws {
+  if containsNonHashableOpaque(type, nominals: nominals) {
+    let target = context == "Set element" ? "in Set" : "as Dictionary key"
+    throw TranslationError("Opaque type used \(target) must be declared //@ extern opaque(hashable)")
+  }
+  if type != .data && !supportsHashability(type, nominals: nominals, equatableGenerics: generics) {
+    throw TranslationError("\(context) type does not support modeled structural Hashable")
+  }
+}
+
+extension VerificationType {
+  var containsTypeParameter: Bool {
+    switch self {
+    case .parameter: return true
+    case .sequence(let e), .arraySlice(let e), .optional(let e), .set(let e),
+      .range(let e), .closedRange(let e):
+      return e.containsTypeParameter
+    case .dictionary(let k, let v):
+      return k.containsTypeParameter || v.containsTypeParameter
+    case .result(let s, let f):
+      return s.containsTypeParameter || f.containsTypeParameter
+    case .tuple(let es), .nominal(_, let es):
+      return es.contains(where: \.containsTypeParameter)
+    default: return false
+    }
   }
 }

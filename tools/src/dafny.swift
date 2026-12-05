@@ -72,7 +72,14 @@ struct DafnyContext {
   }
 
   func validity(_ value: String, type: VerificationType, nested: Bool = false, visited: Set<String> = []) -> String? {
-    guard checked else { return nil }
+    if !checked {
+      switch type {
+      case .set(.data), .dictionary(key: .data, _):
+        return "(forall dk: SwiftData {:nowarn} :: dk in \(value) ==> dk.startIndex == 0)"
+      default:
+        return nil
+      }
+    }
     switch type {
     case .int, .natural: return nested ? nil : "(\(swiftIntMinimum) <= \(value) <= \(swiftIntMaximum))"
     case .uint8: return nested ? nil : "(0 <= \(value) <= 255)"
@@ -109,7 +116,16 @@ struct DafnyContext {
         return validity("(\(value)).\(fieldName)", type: fieldType, nested: true, visited: nextVisited)
       }
       return clauses.isEmpty ? nil : "(\(clauses.joined(separator: " && ")))"
-    case .set, .dictionary: return "(|\(value)| <= \(swiftIntMaximum))"
+    case .set(let element):
+      if element == .data {
+        return "((|\(value)| <= \(swiftIntMaximum)) && (forall dk: SwiftData {:nowarn} :: dk in \(value) ==> dk.startIndex == 0))"
+      }
+      return "(|\(value)| <= \(swiftIntMaximum))"
+    case .dictionary(let key, _):
+      if key == .data {
+        return "((|\(value)| <= \(swiftIntMaximum)) && (forall dk: SwiftData {:nowarn} :: dk in \(value) ==> dk.startIndex == 0))"
+      }
+      return "(|\(value)| <= \(swiftIntMaximum))"
     case .sequence(let element), .arraySlice(let element):
       let length = "(|\(value)| <= \(swiftIntMaximum))"
       var scope = self
@@ -288,7 +304,7 @@ private let dafnyKeywords: Set<String> = [
   "GraphemeCount", "HasPrefix", "HasSuffix", "ClustersOfPrefix", "ClustersOfSuffix", "MinInt",
   "PrefixClusters", "DropFirstClusters", "DropLastClusters", "FirstCluster", "LastCluster",
   "ContainsIn", "ContainsInIff", "ContainsCluster", "TextSequenceContains",
-  "DropFirst", "PrefixSeq", "SuffixSeq", "ReverseSeq", "SeqToSet", "ParseAsciiDigits", "ParseAsciiSigned",
+  "DropFirst", "PrefixSeq", "SuffixSeq", "ReverseSeq", "SeqToSet", "ParseAsciiDigits", "ParseAsciiSigned", "ParseAsciiUnsigned", "ParseAsciiRadixUnsigned",
   "AsciiDigitValue", "ParseAsciiRadixDigits", "ParseAsciiRadixSigned", "AsciiUpperChar", "AsciiUppercased", "AsciiLexLess", "AsciiLexLessStrictTotalOrder",
   "SwiftTextIndex", "SeqMap", "SeqCompactMap", "MapFromSeq", "SeqFilter", "SeqFirst", "SeqFirstIndex", "Perm", "OpaqueText",
 ]
@@ -542,8 +558,8 @@ extension DafnyContext {
         oldCtx.substitutions[oldSub.id] = oldSub.name
         return try oldCtx.expression(arguments[0], execution: execution)
       }
-      return try builtin(operation, arguments: arguments.map { try self.expression($0, execution: execution) }, type: type,
-        execution: execution)
+      return try builtin(operation, arguments: arguments.map { try self.expression($0, execution: execution) },
+        argumentTypes: arguments.map(\.type), type: type, execution: execution)
     case .tryPropagate:
       throw TranslationError("try propagation requires statement-level lowering")
     case .tryOptional(let inner, _, let flatten):
@@ -557,8 +573,12 @@ extension DafnyContext {
 }
 
 extension DafnyContext {
-  func builtin(_ operation: BuiltinOp, arguments a: [String], type: VerificationType,
+  func builtin(_ operation: BuiltinOp, arguments a: [String], argumentTypes: [VerificationType] = [], type: VerificationType,
     execution: Bool = false) throws -> String {
+    func normKey(_ expr: String, _ idx: Int, forcedData: Bool = false) -> String {
+      let isData = forcedData || (idx < argumentTypes.count && argumentTypes[idx] == .data)
+      return isData ? "MakeSwiftData((\(expr)).bytes, 0)" : expr
+    }
     if let text = try dafnyTextOperation(operation, a, profile: options.textProfile) { return text }
     switch operation {
     case .voidUnit where a.isEmpty: return "()"
@@ -657,9 +677,16 @@ extension DafnyContext {
     case .dataEqual where a.count == 2: return "((\(a[0])).bytes == (\(a[1])).bytes)"
     case .dataShiftOptionalIndex where a.count == 2:
       return "(if (\(a[1])).Some? then Some((\(a[0])).startIndex + (\(a[1])).value) else None)"
-    case .setLiteral: return "{\(a.joined(separator: ", "))}"
-    case .setFromSeq where a.count == 1: return "SeqToSet(\(a[0]))"
-    case .setContains where a.count == 2: return "(\(a[1]) in \(a[0]))"
+    case .setLiteral:
+      let isDataSet = (type == .set(.data))
+      let items = a.enumerated().map { normKey($1, $0, forcedData: isDataSet) }
+      return "{\(items.joined(separator: ", "))}"
+    case .setFromSeq where a.count == 1:
+      if type == .set(.data) {
+        return "SeqToSet(seq(|\(a[0])|, di requires 0 <= di < |\(a[0])| => MakeSwiftData(((\(a[0]))[di]).bytes, 0)))"
+      }
+      return "SeqToSet(\(a[0]))"
+    case .setContains where a.count == 2: return "(\(normKey(a[1], 1)) in \(a[0]))"
     case .setUnion where a.count == 2: return "(\(a[0]) + \(a[1]))"
     case .setIntersection where a.count == 2: return "(\(a[0]) * \(a[1]))"
     case .setSubtracting where a.count == 2: return "(\(a[0]) - \(a[1]))"
@@ -673,11 +700,12 @@ extension DafnyContext {
       guard case .dictionary(let keyType, let valType) = type else {
         throw TranslationError("dictionary literal requires Dictionary type")
       }
+      let isDataKey = (keyType == .data)
       if a.count <= 16 {
-        let entries = stride(from: 0, to: a.count, by: 2).map { "\(a[$0]) := \(a[$0 + 1])" }
+        let entries = stride(from: 0, to: a.count, by: 2).map { "\(normKey(a[$0], $0, forcedData: isDataKey)) := \(a[$0 + 1])" }
         return "map[\(entries.joined(separator: ", "))]"
       }
-      let pairs = stride(from: 0, to: a.count, by: 2).map { "(\(a[$0]), \(a[$0 + 1]))" }
+      let pairs = stride(from: 0, to: a.count, by: 2).map { "(\(normKey(a[$0], $0, forcedData: isDataKey)), \(a[$0 + 1]))" }
       var chunks: [String] = []
       for start in stride(from: 0, to: pairs.count, by: 8) {
         let end = min(start + 8, pairs.count)
@@ -691,20 +719,26 @@ extension DafnyContext {
       return "MapFromSeq<\(self.type(keyType)), \(self.type(valType))>(\(concatBalanced(chunks[...])))"
     case .dictionaryLiteral:
       guard a.count % 2 == 0 else { throw TranslationError("dictionary literal requires key/value pairs") }
+      let isDataKey: Bool
+      if case .dictionary(let keyType, _) = type { isDataKey = (keyType == .data) } else { isDataKey = false }
       var map = "map[]"
       for index in stride(from: 0, to: a.count, by: 2) {
-        map = execution ? "MapAddUnique(\(map), \(a[index]), \(a[index + 1]))"
-          : "\(map)[\(a[index]) := \(a[index + 1])]"
+        let k = normKey(a[index], index, forcedData: isDataKey)
+        map = execution ? "MapAddUnique(\(map), \(k), \(a[index + 1]))"
+          : "\(map)[\(k) := \(a[index + 1])]"
       }
       return map
     case .dictionaryLookup where a.count == 2:
-      return "(if \(a[1]) in \(a[0]) then Some(\(a[0])[\(a[1])]) else None)"
+      let k = normKey(a[1], 1)
+      return "(if \(k) in \(a[0]) then Some(\(a[0])[\(k)]) else None)"
     case .dictionaryUpdateKey where a.count == 3:
-      return "(\(a[0])[\(a[1]) := \(a[2])])"
+      let k = normKey(a[1], 1)
+      return "(\(a[0])[\(k) := \(a[2])])"
     case .dictionaryRemoveKey where a.count == 2:
-      return "(\(a[0]) - {\(a[1])})"
+      let k = normKey(a[1], 1)
+      return "(\(a[0]) - {\(k)})"
     case .dictionaryKeys where a.count == 1: return "(\(a[0])).Keys"
-    case .dictionaryContains where a.count == 2: return "(\(a[1]) in \(a[0]))"
+    case .dictionaryContains where a.count == 2: return "(\(normKey(a[1], 1)) in \(a[0]))"
     case .collectionIsEmpty where a.count == 1: return "(|\(a[0])| == 0)"
     case .collectionCount where a.count == 1:
       return execution && checked ? "AsInt64(|\(a[0])|)" : "|\(a[0])|"
@@ -730,9 +764,12 @@ extension DafnyContext {
         if !checked { return "ParseAsciiSigned(\(a[0]))" }
         return "(var parsedVal := ParseAsciiSigned(\(a[0])); if parsedVal.Some? && \(swiftIntMinimum) <= parsedVal.value <= \(swiftIntMaximum) then Some(AsInt64(parsedVal.value)) else None)"
       } else if target == .uint8 {
-        return "(var parsedVal := ParseAsciiSigned(\(a[0])); if parsedVal.Some? && 0 <= parsedVal.value <= 255 then Some(AsUInt8(parsedVal.value)) else None)"
+        return "(var parsedVal := ParseAsciiUnsigned(\(a[0])); if parsedVal.Some? && parsedVal.value <= 255 then Some(AsUInt8(parsedVal.value)) else None)"
       } else if case .fixedInt(let kind) = target {
-        return "(var parsedVal := ParseAsciiSigned(\(a[0])); if parsedVal.Some? && \(kind.minLiteral) <= parsedVal.value <= \(kind.maxLiteral) then Some(\(kind.asHelperName)(parsedVal.value)) else None)"
+        if kind.isSigned {
+          return "(var parsedVal := ParseAsciiSigned(\(a[0])); if parsedVal.Some? && \(kind.minLiteral) <= parsedVal.value <= \(kind.maxLiteral) then Some(\(kind.asHelperName)(parsedVal.value)) else None)"
+        }
+        return "(var parsedVal := ParseAsciiUnsigned(\(a[0])); if parsedVal.Some? && parsedVal.value <= \(kind.maxLiteral) then Some(\(kind.asHelperName)(parsedVal.value)) else None)"
       }
       throw TranslationError("Unsupported text.parseInt target type")
     case .textParseIntRadix where a.count == 2:
@@ -743,9 +780,12 @@ extension DafnyContext {
         if !checked { return "ParseAsciiRadixSigned(\(a[0]), \(a[1]))" }
         return "(var parsedVal := ParseAsciiRadixSigned(\(a[0]), \(a[1])); if parsedVal.Some? && \(swiftIntMinimum) <= parsedVal.value <= \(swiftIntMaximum) then Some(AsInt64(parsedVal.value)) else None)"
       } else if target == .uint8 {
-        return "(var parsedVal := ParseAsciiRadixSigned(\(a[0]), \(a[1])); if parsedVal.Some? && 0 <= parsedVal.value <= 255 then Some(AsUInt8(parsedVal.value)) else None)"
+        return "(var parsedVal := ParseAsciiRadixUnsigned(\(a[0]), \(a[1])); if parsedVal.Some? && parsedVal.value <= 255 then Some(AsUInt8(parsedVal.value)) else None)"
       } else if case .fixedInt(let kind) = target {
-        return "(var parsedVal := ParseAsciiRadixSigned(\(a[0]), \(a[1])); if parsedVal.Some? && \(kind.minLiteral) <= parsedVal.value <= \(kind.maxLiteral) then Some(\(kind.asHelperName)(parsedVal.value)) else None)"
+        if kind.isSigned {
+          return "(var parsedVal := ParseAsciiRadixSigned(\(a[0]), \(a[1])); if parsedVal.Some? && \(kind.minLiteral) <= parsedVal.value <= \(kind.maxLiteral) then Some(\(kind.asHelperName)(parsedVal.value)) else None)"
+        }
+        return "(var parsedVal := ParseAsciiRadixUnsigned(\(a[0]), \(a[1])); if parsedVal.Some? && parsedVal.value <= \(kind.maxLiteral) then Some(\(kind.asHelperName)(parsedVal.value)) else None)"
       }
       throw TranslationError("Unsupported text.parseIntRadix target type")
     case .arrayPrefix where a.count == 2: return "PrefixSeq(\(a[0]), \(a[1]))"
@@ -827,7 +867,7 @@ private func countUses(_ id: String, in expr: VerificationExpression) -> Int {
   }
 }
 
-private func containsTryPropagate(_ expr: VerificationExpression) -> Bool {
+func containsTryPropagate(_ expr: VerificationExpression) -> Bool {
   switch expr {
   case .tryPropagate: return true
   case .variable, .integer, .typedInteger, .text, .boolean: return false
@@ -946,7 +986,7 @@ private func lowerPureExpression(_ expr: VerificationExpression, context: DafnyC
     }
   case .builtin(let op, let args, let type):
     return try lowerPureExpressions(args, context: context) { loweredArgs, ctx in
-      try cont(try ctx.builtin(op, arguments: loweredArgs, type: type, execution: false), ctx)
+      try cont(try ctx.builtin(op, arguments: loweredArgs, argumentTypes: args.map(\.type), type: type, execution: false), ctx)
     }
   case .project(let base, let id, let type):
     return try lowerPureExpression(base, context: context) { baseStr, ctx in
@@ -1105,13 +1145,21 @@ func derivedLogicalBody(_ body: [VerificationStatement], context: DafnyContext,
       try bindValue(id, rhs: "(\(ctx.variable(id)) + [\(rhs)])", inScope: ctx)
     }
   case .setInsert(let id, let value):
-    return try bindValue(id, rhs: "(\(scope.variable(id)) + {\(try scope.expression(value))})", inScope: scope)
+    let v = try scope.expression(value)
+    let nv = value.type == .data ? "MakeSwiftData((\(v)).bytes, 0)" : v
+    return try bindValue(id, rhs: "(\(scope.variable(id)) + {\(nv)})", inScope: scope)
   case .setRemove(let id, let value):
-    return try bindValue(id, rhs: "(\(scope.variable(id)) - {\(try scope.expression(value))})", inScope: scope)
+    let v = try scope.expression(value)
+    let nv = value.type == .data ? "MakeSwiftData((\(v)).bytes, 0)" : v
+    return try bindValue(id, rhs: "(\(scope.variable(id)) - {\(nv)})", inScope: scope)
   case .dictionaryUpdate(let id, let key, let value):
-    return try bindValue(id, rhs: "\(scope.variable(id))[\(try scope.expression(key)) := \(try scope.expression(value))]", inScope: scope)
+    let k = try scope.expression(key)
+    let nk = key.type == .data ? "MakeSwiftData((\(k)).bytes, 0)" : k
+    return try bindValue(id, rhs: "\(scope.variable(id))[\(nk) := \(try scope.expression(value))]", inScope: scope)
   case .dictionaryRemove(let id, let key):
-    return try bindValue(id, rhs: "(\(scope.variable(id)) - {\(try scope.expression(key))})", inScope: scope)
+    let k = try scope.expression(key)
+    let nk = key.type == .data ? "MakeSwiftData((\(k)).bytes, 0)" : k
+    return try bindValue(id, rhs: "(\(scope.variable(id)) - {\(nk)})", inScope: scope)
   case .branch(let condition, let yes, let no):
     return try lowerPureExpression(condition, context: scope) { condStr, ctx in
       guard let positive = try derivedLogicalBody(yes + rest, context: ctx, wrappingOk: wrappingOk, voidDefaultOk: voidDefaultOk),
@@ -1283,6 +1331,10 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
     }
     if function.isPure { contractContext.result = application }
     var postconditions: [String] = []
+    if function.isMutating, let receiverID = function.receiverID, let selfType = function.parameters.first?.type,
+      let domain = contractContext.validity(context.variable(receiverID), type: selfType) {
+      postconditions.append("  ensures \(domain)")
+    }
     if effectiveResultType != .void, let domain = contractContext.validity(contractContext.result, type: effectiveResultType) {
       postconditions.append("  ensures \(domain)")
     }
@@ -1343,7 +1395,7 @@ func verifyDafny(_ source: String) throws -> String {
   let process = Process()
   let binary = ProcessInfo.processInfo.environment["LEMMASWIFT_DAFNY"]
   process.executableURL = URL(fileURLWithPath: binary ?? "/usr/bin/env")
-  process.arguments = (binary == nil ? ["dafny"] : []) + ["verify", "--verification-time-limit", "30", input.path]
+  process.arguments = (binary == nil ? ["dafny"] : []) + ["verify", "--allow-warnings=false", "--verification-time-limit", "30", input.path]
   process.currentDirectoryURL = directory
   let output = Pipe()
   process.standardOutput = output

@@ -153,6 +153,9 @@ extension ExpressionTranslator {
         throw TranslationError("Extern call is missing required modeled argument '\(spec.label ?? "_")'")
       }
     }
+    guard argIdx == callArgs.count else {
+      throw TranslationError("Extern call has unmatched arguments")
+    }
     return modeled
   }
 
@@ -387,8 +390,16 @@ extension ExpressionTranslator {
       guard case .sequence(let seqElem) = seq.type, seqElem == element else { return nil }
       let lo = try expression(rangeExpr.leftOperand, expected: .int)
       let hiRaw = try expression(rangeExpr.rightOperand, expected: .int)
-      let hi: VerificationExpression = rangeOp == "..." ? .binary("+", hiRaw, .integer("1"), .int) : hiRaw
-      return .slice(seq, lo, hi, type)
+      if rangeOp == "..." {
+        let rID = "#arr-init-crange:\(rangeArg.expression.positionAfterSkippingLeadingTrivia.utf8Offset)"
+        let rParam = VerificationParameter(id: rID, type: .closedRange(.int))
+        let rVar = VerificationExpression.variable(rID, .closedRange(.int))
+        let cr = VerificationExpression.builtin(.closedRangeMake, [lo, hiRaw], .closedRange(.int))
+        let loBound = VerificationExpression.builtin(.rangeLowerBound, [rVar], .int)
+        let hiBound = VerificationExpression.binary("+", .builtin(.rangeUpperBound, [rVar], .int), .integer("1"), .int)
+        return .letIn(rParam, cr, .slice(seq, loBound, hiBound, type))
+      }
+      return .slice(seq, lo, hiRaw, type)
     }
     let innerType = try compilerType(inner)
     if element == .character && innerType == .text {
@@ -433,6 +444,7 @@ extension ExpressionTranslator {
       if args[0].label == nil, args[1].label?.text == "offsetBy" {
         let receiver = try memberReceiver(base)
         guard receiver.type == .text else { return nil }
+        try validateTextIndexUse(receiver: base, indexExpr: args[0].expression, operation: "index(_:offsetBy:)")
         let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
         guard binding.moduleName == "Swift" else { return nil }
         try TextProfile(validating: textProfile).require("text.indexOffset")
@@ -532,6 +544,7 @@ extension ExpressionTranslator {
       let receiver = try memberReceiver(base)
       allArgs = [receiver] + args
     }
+    try checkGenericEquatableBounds(sig: sig, allArgs: allArgs)
     if let calleeErr = sig.errorType {
       return try wrapThrowingCall(calleeID: sig.id, sourceName: sig.sourceName,
         arguments: allArgs, successType: type, declaredError: calleeErr, functionType: signature)
@@ -554,6 +567,9 @@ extension ExpressionTranslator {
       let inner = try scope.expression(tryExpr.expression)
       guard case .tryPropagate(let resultExpr, let successType, _) = inner else {
         throw TranslationError("'try?' currently supports a direct throwing call or Result.get()")
+      }
+      if containsTryPropagate(resultExpr) {
+        throw TranslationError("Nested throwing subexpressions inside 'try?' are unsupported")
       }
       if optType == successType {
         return .tryOptional(resultExpr, resultType: optType, flatten: true)
@@ -699,7 +715,7 @@ extension ExpressionTranslator {
       let calleeName = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text
         ?? call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text
       if calleeName == "Set" {
-        guard supportsHashability(element, nominals: nominals, equatableGenerics: equatableGenerics) else {
+        guard element == .data || supportsHashability(element, nominals: nominals, equatableGenerics: equatableGenerics) else {
           throw TranslationError("Set requires a Hashable element type")
         }
         if call.arguments.isEmpty { return .builtin(.setLiteral, [], type) }
@@ -1163,9 +1179,14 @@ extension ExpressionTranslator {
           throw TranslationError("Integer radix parsing inside collection closures requires a constant radix in 2...36")
         }
       }
-      let trappingIndexOps: Set<BuiltinOp> = [.textIndexOffset, .textSlicePrefix, .textSliceSuffix, .textSliceRange, .textCharAtIndex]
+      let trappingIndexOps: Set<BuiltinOp> = [
+        .textIndexOffset, .textSlicePrefix, .textSliceSuffix, .textSliceRange, .textCharAtIndex,
+        .rangeMake, .closedRangeMake,
+        .dataIndex, .dataSlice, .dataSliceFrom, .dataSliceTo, .dataZeroFilled,
+        .arrayRepeating,
+      ]
       guard !trappingIndexOps.contains(op) else {
-        throw TranslationError("Potentially trapping String.Index operations are not supported inside collection closures")
+        throw TranslationError("Potentially trapping operation '\(op.rawValue)' is not supported inside collection closures")
       }
       for a in args { try requireTotalClosureBody(a) }
     case .collectionClosure(_, let seq, _, let body, _):
@@ -1206,9 +1227,25 @@ private final class IgnoredExternArgValidator: SyntaxVisitor {
   override func visit(_ node: AssignmentExprSyntax) -> SyntaxVisitorContinueKind {
     violation = violation ?? "assignments"; return .skipChildren
   }
+  override func visit(_ node: InOutExprSyntax) -> SyntaxVisitorContinueKind {
+    violation = violation ?? "inout arguments"; return .skipChildren
+  }
+  override func visit(_ node: AsExprSyntax) -> SyntaxVisitorContinueKind {
+    violation = violation ?? "type casts"; return .skipChildren
+  }
+  override func visit(_ node: DictionaryExprSyntax) -> SyntaxVisitorContinueKind {
+    violation = violation ?? "dictionary literals (potentially trapping on duplicate keys)"; return .skipChildren
+  }
+  override func visit(_ node: PrefixOperatorExprSyntax) -> SyntaxVisitorContinueKind {
+    if node.operator.text != "!" {
+      violation = violation ?? "prefix operator '\(node.operator.text)'"
+      return .skipChildren
+    }
+    return .visitChildren
+  }
   override func visit(_ node: InfixOperatorExprSyntax) -> SyntaxVisitorContinueKind {
     if let op = node.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
-       ["/", "%", "+", "-", "*", "<<", ">>", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="].contains(op) {
+       ["/", "%", "+", "-", "*", "<<", ">>", "..<", "...", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="].contains(op) {
       violation = violation ?? "potentially trapping or mutating operator '\(op)'"
       return .skipChildren
     }

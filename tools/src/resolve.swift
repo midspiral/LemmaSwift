@@ -252,6 +252,7 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
         return sig.id
       })
       translator.refinements = try functionRefinements(function, session: session, nominals: nominals)
+      translator.initialParameterIDs = Set(function.parameters.map(\.id))
       translator.allowOld = false
       let requires = try proof.declaration("requires", translator: translator)
       let decreases = try proof.declaration("decreases", translator: translator)
@@ -265,15 +266,14 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
         loweredBody = try lowerInitializerBody(rawInit, ownerTypeID: ownerTypeID, receiverID: receiverID,
           selfType: selfParam.type, isFailable: function.isFailableInit, translator: &translator)
       } else {
-        let bodyStatements: CodeBlockItemListSyntax
         if let rawFn = function.raw {
           guard let body = rawFn.syntax.body else { throw TranslationError("A verified function needs a body") }
-          bodyStatements = body.statements
+          loweredBody = try translator.blockStatements(body, resultType: function.resultType,
+            implicitReturn: function.resultType != .void)
         } else {
-          bodyStatements = function.rawProperty!.getter
+          loweredBody = try translator.statements(function.rawProperty!.getter, resultType: function.resultType,
+            implicitReturn: function.resultType != .void)
         }
-        loweredBody = try translator.statements(bodyStatements, resultType: function.resultType,
-          implicitReturn: function.resultType != .void)
       }
       var result = VerificationFunction(
         id: function.id, sourceName: function.sourceName, generics: function.generics,
@@ -391,8 +391,16 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
     equatableGenerics.formUnion(extConstraints.equatable.filter { extSameType[$0] == nil })
   }
   let effectiveOwnerID = ownerTypeID ?? externalOwner?.id
+  if isInsideExtension(syntax) && effectiveOwnerID == nil {
+    throw TranslationError("Extensions on unmodeled types, classes, or protocols are unsupported")
+  }
   let scope = Set(generics)
+  let isExtern = raw.contracts.contains { $0.kind == "extern" }
+  let isPure = raw.contracts.contains { $0.kind == "pure" }
   if isMutating {
+    if isExtern {
+      throw TranslationError("mutating //@ extern methods are unsupported")
+    }
     if let externalOwner, case .opaque = externalOwner.type {
       throw TranslationError("mutating methods are not supported on opaque types")
     }
@@ -403,7 +411,7 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
       throw TranslationError("mutating requires a modeled struct, enum, or Foundation.Data owner")
     }
   }
-  if isMutating && raw.contracts.contains(where: { $0.kind == "pure" }) {
+  if isMutating && isPure {
     throw TranslationError("a mutating method cannot be annotated //@ pure")
   }
   return try nominals.withSameTypeSubst(extSameType) {
@@ -420,12 +428,14 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
     receiverID = id
     parameters.append(VerificationParameter(id: id, type: externalOwner.type))
   }
-  let isExtern = raw.contracts.contains { $0.kind == "extern" }
   var externSpecs: [(label: String?, isModeled: Bool, type: VerificationType?)]? = isExtern ? [] : nil
   for parameter in syntax.signature.parameterClause.parameters {
     let name = parameter.secondName ?? parameter.firstName
     let labelText = parameter.firstName.text == "_" ? nil : parameter.firstName.text
     if isExtern {
+      if isInOutParameter(parameter) {
+        throw TranslationError("inout parameters are not supported on //@ extern declarations")
+      }
       let hasSpecialDefault = parameter.defaultValue != nil
       let hasAttr = !parameter.attributes.isEmpty || parameter.type.is(AttributedTypeSyntax.self)
       if hasSpecialDefault || hasAttr || name.identifier == nil {
@@ -446,9 +456,15 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
         type: try verificationType(binding.type, generics: scope, nominals: nominals)))
     }
   }
+  if isExtern && isPure && externSpecs?.contains(where: { !$0.isModeled }) == true {
+    throw TranslationError("//@ extern //@ pure functions cannot omit unmodeled or defaulted parameters")
+  }
   let hasThrows = syntax.signature.effectSpecifiers?.throwsClause != nil
   let isNeverExtern = isExtern && !hasThrows
     && ["Never", "Swift.Never"].contains(syntax.signature.returnClause?.type.trimmedDescription ?? "")
+  if isNeverExtern && isPure {
+    throw TranslationError("//@ extern //@ pure functions cannot return Never")
+  }
   let resultType: VerificationType
   let errorType: VerificationType?
   if isNeverExtern {
@@ -542,6 +558,9 @@ func propertySignature(_ raw: RawComputedProperty, owner: Int, specifications: S
     externalOwner = nil
   }
   let effectiveOwnerID = ownerTypeID ?? externalOwner?.id
+  if isInsideExtension(raw.decl) && effectiveOwnerID == nil {
+    throw TranslationError("Extensions on unmodeled types, classes, or protocols are unsupported")
+  }
   let rawOwnerGenerics = ownerTypeID.flatMap { nominals.catalog.types[$0]?.genericParameters } ?? []
   let extConstraints = try enclosingExtensionConstraints(raw.decl, ownerGenerics: rawOwnerGenerics,
     session: session, nominals: nominals)
@@ -600,6 +619,9 @@ func initializerSignature(_ raw: RawInitializer, owner: Int, specifications: Spe
     var parameters: [VerificationParameter] = []
     var externSpecs: [(label: String?, isModeled: Bool, type: VerificationType?)] = []
     for parameter in syntax.signature.parameterClause.parameters {
+      if isInOutParameter(parameter) {
+        throw TranslationError("inout parameters are not supported on //@ extern declarations")
+      }
       let name = parameter.secondName ?? parameter.firstName
       let labelText = parameter.firstName.text == "_" ? nil : parameter.firstName.text
       let hasSpecialDefault = parameter.defaultValue != nil
@@ -679,7 +701,7 @@ private func lowerDataInitializerBody(_ body: CodeBlockSyntax, receiverID: Strin
   translator.selfParam = (receiverID, "#ext:Foundation.Data", .data)
   translator.variables[receiverID] = .data
   var output: [VerificationStatement] = [.declare(receiverID, .data)]
-  output += try translator.statements(body.statements, resultType: returnType, implicitReturn: false)
+  output += try translator.blockStatements(body, resultType: returnType, implicitReturn: false)
   let finalResult: VerificationExpression = isFailable
     ? .builtin(.optionalSome, [.variable(receiverID, .data)], .optional(.data))
     : .variable(receiverID, .data)
@@ -700,7 +722,7 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
   if shape.declaration.kind == .enumeration {
     let initReturnType: VerificationType = isFailable ? .optional(selfType) : selfType
     var enumOut: [VerificationStatement] = [.declare(receiverID, selfType)]
-    enumOut += try translator.statements(body.statements, resultType: initReturnType, implicitReturn: false)
+    enumOut += try translator.blockStatements(body, resultType: initReturnType, implicitReturn: false)
     let finalResult: VerificationExpression = isFailable
       ? .builtin(.optionalSome, [.variable(receiverID, selfType)], .optional(selfType))
       : .variable(receiverID, selfType)
@@ -750,6 +772,7 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
     member.declName.baseName.text == "init",
     let baseRef = member.base?.as(DeclReferenceExprSyntax.self), baseRef.baseName.text == "self" {
     let initToken = member.declName.baseName
+    output += try translator.statementAnnotations(items[consumed])
     let offset = initToken.positionAfterSkippingLeadingTrivia.utf8Offset
     let binding = try translator.session.symbol(at: offset)
     if let sig = translator.signaturesByID[binding.usr], sig.isInitializer {
@@ -773,7 +796,11 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
           absent: [.returned(.builtin(.optionalNone, [], .optional(selfType)))])))
         // Return early for simple delegating failable init if no more statements.
         if consumed + 1 == items.count {
-          return Array(output.dropLast(2)) + [.returned(optExpr)]
+          let trailing = try translator.trailingAnnotations(body)
+          if trailing.isEmpty {
+            return Array(output.dropLast(2)) + [.returned(optExpr)]
+          }
+          return output + trailing + [.returned(.builtin(.optionalSome, [.variable(receiverID, selfType)], .optional(selfType)))]
         }
         throw TranslationError("Statements after delegating failable self.init are unsupported")
       }
@@ -817,6 +844,7 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
       guard let token = fieldToken,
         let sym = try? translator.session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset),
         let field = fieldsByID[sym.usr], assigned[field.id] == nil else { break }
+      output += try translator.statementAnnotations(item)
       let rhs = try translator.expression(assignment.rightOperand, expected: field.type)
       let tmpID = "#init_f:\(token.positionAfterSkippingLeadingTrivia.utf8Offset)"
       output.append(.bind(tmpID, field.type, rhs))
@@ -872,7 +900,7 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
       }
       translator.initFieldLocals = fieldLocals
       let resultType: VerificationType = isFailable ? .optional(selfType) : selfType
-      output += try translator.statements(remaining, resultType: resultType, implicitReturn: false)
+      output += try translator.statements(remaining, resultType: resultType, implicitReturn: false, trailingBlock: body)
       translator.initFieldLocals = [:]
       let built = VerificationExpression.construct(
         constructor.id,
@@ -892,7 +920,9 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
   let resultType: VerificationType = isFailable ? .optional(selfType) : selfType
   let remaining = items.dropFirst(consumed)
   if !remaining.isEmpty {
-    output += try translator.statements(remaining, resultType: resultType, implicitReturn: false)
+    output += try translator.statements(remaining, resultType: resultType, implicitReturn: false, trailingBlock: body)
+  } else {
+    output += try translator.trailingAnnotations(body)
   }
   let finalSelf: VerificationExpression = isFailable
     ? .builtin(.optionalSome, [.variable(receiverID, selfType)], resultType)
@@ -914,13 +944,38 @@ struct StubModuleInput {
   let source: String
 }
 
+private func isInsideExtension(_ node: some SyntaxProtocol) -> Bool {
+  var current = node.parent
+  while let parent = current {
+    if parent.is(ExtensionDeclSyntax.self) { return true }
+    if parent.is(StructDeclSyntax.self) || parent.is(EnumDeclSyntax.self)
+      || parent.is(ClassDeclSyntax.self) || parent.is(ActorDeclSyntax.self)
+      || parent.is(ProtocolDeclSyntax.self) {
+      return false
+    }
+    current = parent.parent
+  }
+  return false
+}
+
+private func isInOutParameter(_ parameter: FunctionParameterSyntax) -> Bool {
+  guard let attributed = parameter.type.as(AttributedTypeSyntax.self) else { return false }
+  return attributed.specifiers.contains { $0.trimmedDescription == "inout" }
+}
+
 private let forbiddenStubExtensionTypes: Set<String> = [
   "Int", "Int8", "Int16", "Int32", "Int64",
   "UInt", "UInt8", "UInt16", "UInt32", "UInt64",
   "Bool", "String", "Substring", "Character", "UnicodeScalar",
   "Array", "ArraySlice", "Set", "Dictionary", "Optional", "Result",
   "Data", "UUID", "Range", "ClosedRange",
-  "Sequence", "Collection", "Equatable", "Hashable", "Comparable", "Error",
+  "Sequence", "Collection", "MutableCollection", "BidirectionalCollection",
+  "RandomAccessCollection", "RangeReplaceableCollection",
+  "BinaryInteger", "FixedWidthInteger", "SignedInteger", "UnsignedInteger",
+  "Numeric", "AdditiveArithmetic",
+  "Equatable", "Hashable", "Comparable", "Error",
+  "CustomStringConvertible", "CustomDebugStringConvertible",
+  "Codable", "Encodable", "Decodable",
 ]
 
 private func validateStubModuleExtensions(_ stub: StubModuleInput) throws {
@@ -932,7 +987,13 @@ private func validateStubModuleExtensions(_ stub: StubModuleInput) throws {
       if violation != nil { return .skipChildren }
       let raw = node.extendedType.trimmedDescription
       let baseName: String
-      if let ident = node.extendedType.as(IdentifierTypeSyntax.self) {
+      if node.extendedType.is(ArrayTypeSyntax.self) {
+        baseName = "Array"
+      } else if node.extendedType.is(DictionaryTypeSyntax.self) {
+        baseName = "Dictionary"
+      } else if node.extendedType.is(OptionalTypeSyntax.self) {
+        baseName = "Optional"
+      } else if let ident = node.extendedType.as(IdentifierTypeSyntax.self) {
         baseName = ident.name.text
       } else if let member = node.extendedType.as(MemberTypeSyntax.self),
         ["Swift", "Foundation"].contains(member.baseType.trimmedDescription) {
@@ -964,7 +1025,7 @@ private func maskAllowedOpaqueSpellings(_ spelling: String, allowedOpaqueSpellin
       let beforeOK = range.lowerBound == masked.startIndex
         || !isIdent(masked[masked.index(before: range.lowerBound)])
       let afterOK = range.upperBound == masked.endIndex
-        || !isIdent(masked[range.upperBound])
+        || (!isIdent(masked[range.upperBound]) && masked[range.upperBound] != ".")
       if beforeOK && afterOK {
         masked.replaceSubrange(range, with: "__OPAQUE__")
         search = masked.index(range.lowerBound, offsetBy: "__OPAQUE__".count)
@@ -1005,10 +1066,15 @@ private func enforceStubModuleIsolation(
   let allowedOpaqueUSRs = Set(nominals.opaqueTypesByID.keys)
   let allOpaqueSpellings = nominals.allOpaqueCanonicalSpellings
   let equatableOpaqueSpellings = nominals.equatableOpaqueCanonicalSpellings
-  func isAllowedStubSymbol(_ sym: CompilerSymbol) -> Bool {
+  func isAllowedStubSymbol(_ sym: CompilerSymbol, token: TokenSyntax) -> Bool {
     if allowedOpaqueUSRs.contains(sym.usr) { return true }
-    if (sym.name == "==" || sym.name == "!="),
-      typeMentionsStubModule(sym.type, stubModules: stubModules, allowedOpaqueSpellings: equatableOpaqueSpellings) == nil {
+    if sym.name == "==" || sym.name == "!=" {
+      let off = token.positionAfterSkippingLeadingTrivia.utf8Offset
+      let len = token.trimmedLength.utf8Length
+      guard let fqType = session.type(at: off, length: len),
+        typeMentionsStubModule(fqType, stubModules: stubModules, allowedOpaqueSpellings: equatableOpaqueSpellings) == nil else {
+        return false
+      }
       return true
     }
     return false
@@ -1041,7 +1107,7 @@ private func enforceStubModuleIsolation(
     for token in collector.tokens {
       let off = token.positionAfterSkippingLeadingTrivia.utf8Offset
       if let sym = try? session.symbol(at: off) {
-        if let mod = sym.moduleName, stubModules.contains(mod), !isAllowedStubSymbol(sym) {
+        if let mod = sym.moduleName, stubModules.contains(mod), !isAllowedStubSymbol(sym, token: token) {
           throw TranslationError(
             "Verified declaration references symbol '\(sym.name)' from stub module '\(mod)'; stubModules may only satisfy unverified sibling code",
             span: inOriginal ? sourceSpan(of: token, file: file) : nil)
