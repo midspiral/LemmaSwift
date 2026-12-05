@@ -1343,6 +1343,11 @@ struct ExpressionTranslator {
     guard lhs.type == rhs.type,
       supportsEquality(lhs.type, nominals: nominals, equatableGenerics: equatableGenerics),
       type == .bool else {
+      if lhs.type == rhs.type, case .nominal(let typeID, _) = lhs.type,
+        let shape = try? nominals.catalog.shape(for: typeID),
+        let reason = shape.equalityReason {
+        throw TranslationError("No verification model for operator '\(spelling)': \(reason)")
+      }
       throw TranslationError("No verification model for operator '\(spelling)'")
     }
     let opBinding = try session.symbol(at: op.positionAfterSkippingLeadingTrivia.utf8Offset)

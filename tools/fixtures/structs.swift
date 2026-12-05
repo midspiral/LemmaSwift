@@ -169,3 +169,14 @@ extension Namespace {
     }
   }
 }
+
+struct IdentifiableItem: Identifiable, Equatable {
+  let id: Int
+  let count: Int
+}
+
+//@ verify
+//@ ensures \result == (a.id == b.id && a.count == b.count)
+func identifiableItemsEqual(_ a: IdentifiableItem, _ b: IdentifiableItem) -> Bool {
+  a == b
+}

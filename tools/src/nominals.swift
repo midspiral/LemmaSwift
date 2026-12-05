@@ -467,7 +467,7 @@ func nominalShape(_ declaration: NominalDeclaration, catalog: NominalCatalog) th
       guard let token else { throw TranslationError("Unsupported nominal conformance composition") }
       let symbol = try ownerSession.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
       inherited.insert(symbol.usr)
-      if symbol.moduleName == "Swift", ["Equatable", "Hashable", "Comparable", "Sendable", "Codable", "Encodable", "Decodable", "CaseIterable", "Error", "CustomStringConvertible", "CustomDebugStringConvertible"].contains(symbol.name) {
+      if symbol.moduleName == "Swift", ["Equatable", "Hashable", "Comparable", "Sendable", "Codable", "Encodable", "Decodable", "CaseIterable", "Error", "Identifiable", "CustomStringConvertible", "CustomDebugStringConvertible"].contains(symbol.name) {
         markers.insert(symbol.name)
       } else if declaration.kind == .enumeration, !symbol.kind.hasSuffix(".protocol") {
         guard rawType == nil else { throw TranslationError("Multiple enum raw types") }

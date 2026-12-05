@@ -84,11 +84,17 @@ import Foundation
         //@ verify
         func identity(_ node: Node) -> Node { node }
         """),
-      ("custom equality", "No verification model for operator '=='", """
+      ("custom equality", "No verification model for operator '==': a declared equality or hash witness", """
         struct Record: Equatable {
           let value: Int
           static func == (a: Record, b: Record) -> Bool { true }
         }
+        //@ verify
+        func equal(_ a: Record, _ b: Record) -> Bool { a == b }
+        """),
+      ("non-whitelisted protocol equality reason", "conformance 'Marker' can supply a nonstructural equality or hash witness", """
+        protocol Marker {}
+        struct Record: Equatable, Marker { let value: Int }
         //@ verify
         func equal(_ a: Record, _ b: Record) -> Bool { a == b }
         """),
