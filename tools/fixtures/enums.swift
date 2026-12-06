@@ -264,7 +264,7 @@ func qualifiedCase(_ time: Int) -> Int {
 
 typealias TopLevelScopedAction = EventScope.Action
 
-class StatelessAliasRunner {
+final class StatelessAliasRunner {
   typealias ScopedAction = EventScope.Action
 
   //@ verify

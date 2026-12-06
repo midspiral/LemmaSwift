@@ -40,6 +40,10 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
     return .tuple(try tuple.elements.map { try mapType($0.type, generics: generics, nominals: nominals, visitedAliases: visitedAliases, aliasModule: aliasModule) })
   }
   let trimmed = syntax.trimmedDescription
+  if nominals.catalog.ambiguousTypeAliases.contains(trimmed)
+    || (aliasModule.map { nominals.catalog.ambiguousTypeAliases.contains("\($0).\(trimmed)") } ?? false) {
+    throw TranslationError("Ambiguous typealias '\(trimmed)' is defined differently across files")
+  }
   if !visitedAliases.contains(trimmed), let entry = nominals.catalog.typeAliases[trimmed] {
     let parsed = Parser.parse(source: "typealias __LemmaType = \(entry.target)")
     if !parsed.hasError, parsed.statements.count == 1,

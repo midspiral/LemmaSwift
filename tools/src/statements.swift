@@ -276,7 +276,7 @@ extension ExpressionTranslator {
                 if val.type == .sequence(.uint8) {
                   output.append(.assign(dataInit.receiverID, .builtin(.dataFromBytes, [val], .data)))
                 } else if val.type == .data {
-                  output.append(.assign(dataInit.receiverID, val))
+                  output.append(.assign(dataInit.receiverID, .builtin(.dataFromBytes, [.builtin(.dataBytes, [val], .sequence(.uint8))], .data)))
                 } else {
                   throw TranslationError("Unsupported self.init argument for Foundation.Data initializer")
                 }
@@ -295,7 +295,7 @@ extension ExpressionTranslator {
           } else if let compound = syntax.as(InfixOperatorExprSyntax.self),
             let op = compound.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
             ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="].contains(op) {
-            output.append(try compoundAssignmentStatement(compound, op: String(op.dropLast())))
+            output += try compoundAssignmentStatement(compound, op: String(op.dropLast()))
           } else if implicitReturn && items.count == 1 {
             let value = try expression(syntax, expected: resultType)
             if let iife = iifeTarget {
@@ -945,12 +945,48 @@ extension ExpressionTranslator {
     return [store(value, using: steps)]
   }
 
-  private func compoundAssignmentStatement(_ assignment: InfixOperatorExprSyntax, op: String) throws -> VerificationStatement {
+  private func compoundAssignmentStatement(_ assignment: InfixOperatorExprSyntax, op: String) throws -> [VerificationStatement] {
     let (rootID, steps, targetType) = try mutablePath(assignment.leftOperand)
     guard targetType.isIntegerLike else {
       throw TranslationError("Compound assignment '\(op)=' is supported only on integer types")
     }
-    let current = try expression(assignment.leftOperand, expected: targetType)
+    let off = assignment.positionAfterSkippingLeadingTrivia.utf8Offset
+    var indexBinds: [VerificationStatement] = []
+    var resolvedSteps: [VerificationPathStep] = []
+    for (idx, step) in steps.enumerated() {
+      switch step {
+      case .field:
+        resolvedSteps.append(step)
+      case .index(let idxExpr, let elemType):
+        if case .variable = idxExpr {
+          resolvedSteps.append(step)
+        } else if case .integer = idxExpr {
+          resolvedSteps.append(step)
+        } else {
+          let idxID = "#cmp_idx:\(off)_\(idx)"
+          indexBinds.append(.bind(idxID, .int, idxExpr))
+          resolvedSteps.append(.index(.variable(idxID, .int), elemType))
+        }
+      }
+    }
+    let current: VerificationExpression
+    if indexBinds.isEmpty {
+      current = try expression(assignment.leftOperand, expected: targetType)
+    } else {
+      guard let rootType = variables[rootID] else {
+        throw TranslationError("Compound assignment root variable lacks a tracked type")
+      }
+      var projected: VerificationExpression = .variable(rootID, rootType)
+      for step in resolvedSteps {
+        switch step {
+        case .field(let fieldID, let fieldType):
+          projected = .project(projected, fieldID, fieldType)
+        case .index(let idxVar, let elemType):
+          projected = .index(projected, idxVar, elemType)
+        }
+      }
+      current = projected
+    }
     let delta: VerificationExpression
     if op == "<<" || op == ">>" {
       delta = try expression(assignment.rightOperand)
@@ -961,8 +997,8 @@ extension ExpressionTranslator {
       delta = try expression(assignment.rightOperand, expected: targetType)
     }
     let combined = VerificationExpression.binary(op, current, delta, targetType)
-    if steps.isEmpty { return .assign(rootID, combined) }
-    return .pathUpdate(rootID, steps, combined)
+    if resolvedSteps.isEmpty { return [.assign(rootID, combined)] }
+    return indexBinds + [.pathUpdate(rootID, resolvedSteps, combined)]
   }
 
   private func externVoidOrNeverStatement(_ call: FunctionCallExprSyntax) throws -> VerificationStatement? {

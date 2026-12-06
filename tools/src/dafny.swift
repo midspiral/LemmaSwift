@@ -379,6 +379,11 @@ extension DafnyContext {
           return "\(operation == "/" ? "DivideUInt8" : "RemainderUInt8")(\(left), \(right))"
         }
         if execution, let bounds = type.fixedBounds {
+          if operation == "%" && bounds.isSigned {
+            var scope = self
+            let guardVar = scope.fresh("remGuard")
+            return "(var \(guardVar) := \(bounds.asHelper)(JSTruncDiv(\(left), \(right))); \(bounds.asHelper)(JSRem(\(left), \(right))))"
+          }
           let fn = operation == "/" ? "JSTruncDiv" : "JSRem"
           return "\(bounds.asHelper)(\(fn)(\(left), \(right)))"
         }
@@ -473,7 +478,14 @@ extension DafnyContext {
       switch op {
       case .allSatisfy:
         if case .boolean(let constant) = body {
-          return constant ? "true" : "(|\(seqExpr)| == 0)"
+          if constant {
+            if execution {
+              let guardVar = scope.fresh("seqGuard")
+              return "(var \(guardVar) := \(seqExpr); true)"
+            }
+            return "true"
+          }
+          return "(|\(seqExpr)| == 0)"
         }
         let idx = scope.fresh("i")
         scope.substitutions[parameter.id] = "(\(seqExpr))[\(idx)]"
@@ -481,7 +493,14 @@ extension DafnyContext {
         return "(forall \(idx): int {:nowarn} :: 0 <= \(idx) < |\(seqExpr)| ==> \(bodyExpr))"
       case .containsWhere:
         if case .boolean(let constant) = body {
-          return constant ? "(|\(seqExpr)| > 0)" : "false"
+          if !constant {
+            if execution {
+              let guardVar = scope.fresh("seqGuard")
+              return "(var \(guardVar) := \(seqExpr); false)"
+            }
+            return "false"
+          }
+          return "(|\(seqExpr)| > 0)"
         }
         let idx = scope.fresh("i")
         scope.substitutions[parameter.id] = "(\(seqExpr))[\(idx)]"
@@ -574,7 +593,7 @@ extension DafnyContext {
 
 extension DafnyContext {
   func builtin(_ operation: BuiltinOp, arguments a: [String], argumentTypes: [VerificationType] = [], type: VerificationType,
-    execution: Bool = false) throws -> String {
+    execution: Bool = false, evaluatedArgs: Bool = false) throws -> String {
     func normKey(_ expr: String, _ idx: Int, forcedData: Bool = false) -> String {
       let isData = forcedData || (idx < argumentTypes.count && argumentTypes[idx] == .data)
       return isData ? "MakeSwiftData((\(expr)).bytes, 0)" : expr
@@ -589,7 +608,7 @@ extension DafnyContext {
     case .resultSuccess where a.count == 1: return "Ok(\(a[0]))"
     case .resultFailure where a.count == 1: return "Err(\(a[0]))"
     case .errorErase where a.count == 1:
-      return execution ? "AnyError" : "(var erasedErr := \(a[0]); AnyError)"
+      return evaluatedArgs ? "AnyError" : "(var erasedErr := \(a[0]); AnyError)"
     case .resultIsSuccess where a.count == 1: return "(\(a[0])).Ok?"
     case .resultValue where a.count == 1: return "(\(a[0])).value"
     case .resultError where a.count == 1: return "(\(a[0])).error"

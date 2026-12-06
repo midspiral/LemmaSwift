@@ -151,6 +151,7 @@ final class NominalCatalog {
   private var canonicalIdentities: [String: Set<String>] = [:]
   private var ownerCanonicalNames: [String: String] = [:]
   private(set) var typeAliases: [String: (target: String, module: String)] = [:]
+  private(set) var ambiguousTypeAliases: Set<String> = []
   private var cachedShapes: [String: NominalShape] = [:]
 
   init(sessions: [CompilerSession]) throws {
@@ -301,6 +302,18 @@ final class NominalCatalog {
     return base
   }
 
+  private func recordTypeAlias(_ canonical: String, target: String, module: String) {
+    if ambiguousTypeAliases.contains(canonical) { return }
+    if let existing = typeAliases[canonical] {
+      if existing.target != target || existing.module != module {
+        typeAliases.removeValue(forKey: canonical)
+        ambiguousTypeAliases.insert(canonical)
+      }
+      return
+    }
+    typeAliases[canonical] = (target, module)
+  }
+
   private func registerTypeAlias(_ alias: TypeAliasDeclSyntax, parent: String?, session: CompilerSession,
     externalParentModule: String?) {
     guard let symbol = try? session.symbol(at: alias.name.positionAfterSkippingLeadingTrivia.utf8Offset),
@@ -316,7 +329,7 @@ final class NominalCatalog {
     }
     if let targetQualified = qualifyTypeSyntax(alias.initializer.value, session: session, fallbackModule: ownerModule),
        targetQualified != aliasCanonical {
-      typeAliases[aliasCanonical] = (targetQualified, ownerModule)
+      recordTypeAlias(aliasCanonical, target: targetQualified, module: ownerModule)
       return
     }
     if let resolvedBase = Self.metatypeBaseSpelling(symbol.type, stripGenerics: false) {
@@ -325,7 +338,7 @@ final class NominalCatalog {
         && !resolvedBase.hasPrefix("[")
       let qualified = needsModule ? (ownerModule + "." + resolvedBase) : resolvedBase
       if qualified != aliasCanonical && resolvedBase != alias.name.text {
-        typeAliases[aliasCanonical] = (qualified, ownerModule)
+        recordTypeAlias(aliasCanonical, target: qualified, module: ownerModule)
         return
       }
     }

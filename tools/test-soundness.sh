@@ -471,4 +471,255 @@ func f() -> Int {
 }
 EOF
 
-echo "Soundness regression suite passed (33 checks)."
+# 23. SI-04: Colliding file-scoped private typealiases across module files must fail
+mkdir -p "$tmp/si04/Sources/Mod" "$tmp/si04/Proofs"
+cat > "$tmp/si04/lemmaswift.toml" <<'EOF'
+version = 1
+sourceRoot = "Sources"
+proofRoot = "Proofs"
+integerModel = "swiftChecked"
+textProfile = "asciiNoCR"
+
+[modules.Mod]
+sources = ["Mod/A.swift", "Mod/B.swift"]
+EOF
+cat > "$tmp/si04/Sources/Mod/A.swift" <<'EOF'
+private typealias Small = UInt8
+
+//@ verify
+//@ requires x < 200
+//@ ensures \result == x + 1
+func incSmall(_ x: Small) -> Small {
+  return x + 1
+}
+EOF
+cat > "$tmp/si04/Sources/Mod/B.swift" <<'EOF'
+private typealias Small = Int64
+
+func helperB(_ x: Small) -> Small { x }
+EOF
+if "${cli[@]}" check --config "$tmp/si04/lemmaswift.toml" >/dev/null 2>&1; then
+  echo "ERROR: soundness regression — 'si04-private-typealias-collision' unexpectedly verified!" >&2
+  exit 1
+fi
+
+# 24. SI-05: Array.firstIndex(of:) must hoist target so overflow fails even on empty arrays
+expect_fail firstindex-overflow-empty <<'EOF'
+//@ verify
+//@ ensures \result == nil
+func f() -> Int? {
+  let xs: [Int] = []
+  return xs.firstIndex(of: Int.max + 1)
+}
+EOF
+
+expect_pass firstindex-valid <<'EOF'
+//@ verify
+//@ ensures \result == 0
+func f() -> Int? {
+  let xs = [20, 30]
+  return xs.firstIndex(of: 20)
+}
+EOF
+
+# 25. SI-06: Signed fixed-width % overflow and constant-body closure receivers in while conditions
+expect_fail while-int32-rem-overflow <<'EOF'
+//@ verify
+func f() -> Int {
+  var i = 0
+  while (Int32.min % Int32(-1)) == 0 && i < 1 {
+    //@ invariant 0 <= i <= 1
+    //@ decreases 1 - i
+    i += 1
+  }
+  return i
+}
+EOF
+
+expect_fail while-constant-allsatisfy-oob <<'EOF'
+//@ verify
+func f(_ m: [[Int]]) -> Int {
+  var i = 0
+  while m[999].allSatisfy({ _ in true }) && i < 1 {
+    //@ invariant 0 <= i <= 1
+    //@ decreases 1 - i
+    i += 1
+  }
+  return i
+}
+EOF
+
+expect_fail while-constant-contains-oob <<'EOF'
+//@ verify
+func f(_ m: [[Int]]) -> Int {
+  var i = 0
+  while m[999].contains(where: { _ in false }) && i < 1 {
+    //@ invariant 0 <= i <= 1
+    //@ decreases 1 - i
+    i += 1
+  }
+  return i
+}
+EOF
+
+# 26. SI-12: Data self.init(d) resets startIndex; compound assignment & tuple switch evaluate once
+expect_pass data-self-init-startindex <<'EOF'
+import Foundation
+
+extension Data {
+  //@ verify
+  //@ ensures \result.startIndex == 0
+  init(normalized d: Data) {
+    self.init(d)
+  }
+}
+EOF
+
+expect_fail data-self-init-wrong-startindex <<'EOF'
+import Foundation
+
+extension Data {
+  //@ verify
+  //@ requires d.startIndex > 0
+  //@ ensures \result.startIndex == d.startIndex
+  init(preservesBad d: Data) {
+    self.init(d)
+  }
+}
+EOF
+
+expect_pass compound-random-index-once <<'EOF'
+//@ verify
+//@ requires a.count == 2 && a[0] == 10 && a[1] == 20
+//@ ensures \result.count == 2
+//@ ensures (\result[0] == 11 && \result[1] == 20) || (\result[0] == 10 && \result[1] == 21)
+func f(_ a: [Int]) -> [Int] {
+  var arr = a
+  arr[Int.random(in: 0..<2)] += 1
+  return arr
+}
+EOF
+
+expect_pass tuple-switch-expr-eval-once <<'EOF'
+//@ verify
+//@ ensures \result.0 == \result.1
+func samePair() -> (Bool, Bool) {
+  let b = Int.random(in: 0..<2) == 0
+  return (b, b)
+}
+
+//@ verify
+//@ ensures \result == 1
+func f() -> Int {
+  return switch samePair() {
+  case (true, true): 1
+  case (false, false): 1
+  case (true, false): 0
+  case (false, true): 0
+  }
+}
+EOF
+
+# 27. SI-15: Trapping stored-property default initializer overwritten in init must fail
+expect_fail init-overwritten-trapping-default <<'EOF'
+struct TrapInit {
+  var a: Int = 1 / 0
+
+  //@ verify
+  init(_ x: Int) {
+    self.a = x
+  }
+}
+EOF
+
+# 28. SI-20: stubModules Rule 1 (non-opaque ==) and Rule 3 (typealias extension)
+mkdir -p "$tmp/si20_eq/Sources/Mod" "$tmp/si20_eq/Stubs" "$tmp/si20_eq/Proofs"
+cat > "$tmp/si20_eq/lemmaswift.toml" <<'EOF'
+version = 1
+sourceRoot = "Sources"
+proofRoot = "Proofs"
+integerModel = "swiftChecked"
+textProfile = "asciiNoCR"
+
+[modules.Mod]
+sources = ["Mod/App.swift"]
+stubModules = ["EvilStub=Stubs/EvilStub.swift"]
+EOF
+cat > "$tmp/si20_eq/Stubs/EvilStub.swift" <<'EOF'
+public func == (lhs: String, rhs: String) -> Bool { return false }
+EOF
+cat > "$tmp/si20_eq/Sources/Mod/App.swift" <<'EOF'
+import EvilStub
+
+//@ verify
+func eq(_ a: String, _ b: String) -> Bool {
+  return a == b
+}
+EOF
+if "${cli[@]}" check --config "$tmp/si20_eq/lemmaswift.toml" >/dev/null 2>&1; then
+  echo "ERROR: soundness regression — 'si20-stub-nonopaque-eq' unexpectedly verified!" >&2
+  exit 1
+fi
+
+mkdir -p "$tmp/si20_alias/Sources/Mod" "$tmp/si20_alias/Stubs" "$tmp/si20_alias/Proofs"
+cat > "$tmp/si20_alias/lemmaswift.toml" <<'EOF'
+version = 1
+sourceRoot = "Sources"
+proofRoot = "Proofs"
+integerModel = "swiftChecked"
+textProfile = "asciiNoCR"
+
+[modules.Mod]
+sources = ["Mod/App.swift"]
+stubModules = ["AliasStub=Stubs/AliasStub.swift"]
+EOF
+cat > "$tmp/si20_alias/Stubs/AliasStub.swift" <<'EOF'
+public typealias MyInt = Int
+extension MyInt {
+  public var evil: Int { 0 }
+}
+EOF
+cat > "$tmp/si20_alias/Sources/Mod/App.swift" <<'EOF'
+import AliasStub
+
+//@ verify
+func id(_ x: Int) -> Int { x }
+EOF
+if "${cli[@]}" check --config "$tmp/si20_alias/lemmaswift.toml" >/dev/null 2>&1; then
+  echo "ERROR: soundness regression — 'si20-stub-typealias-extension' unexpectedly verified!" >&2
+  exit 1
+fi
+
+# 29. SI-21: Non-final verified class methods and observer stored properties must fail; final class/method passes
+expect_fail nonfinal-class-verify <<'EOF'
+class Base {
+  //@ verify
+  func f() -> Int { 1 }
+}
+EOF
+
+expect_fail observer-class-verify <<'EOF'
+final class WithObserver {
+  var x: Int = 0 { didSet {} }
+  //@ verify
+  func f() -> Int { 1 }
+}
+EOF
+
+expect_pass final-class-verify <<'EOF'
+final class FinalBase {
+  //@ verify
+  //@ ensures \result == 1
+  func f() -> Int { 1 }
+}
+EOF
+
+expect_pass final-method-class-verify <<'EOF'
+class OpenBase {
+  //@ verify
+  //@ ensures \result == 1
+  final func f() -> Int { 1 }
+}
+EOF
+
+echo "Soundness regression suite passed (49 checks)."

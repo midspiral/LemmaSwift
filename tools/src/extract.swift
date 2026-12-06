@@ -17,7 +17,7 @@ private func validateDeclaration(_ function: FunctionDeclSyntax, selected: Bool,
   guard isIdentifierName || isSupportedOperator else {
     throw TranslationError("custom operator functions are unsupported")
   }
-  let access = ["private", "fileprivate", "internal", "public", "package", "static", "mutating", "nonisolated"]
+  let access = ["private", "fileprivate", "internal", "public", "package", "static", "mutating", "nonisolated", "final"]
   let allowedAttrs: Set<String> = ["discardableResult", "inlinable", "usableFromInline", "available", "Sendable", "MainActor"]
   let attrsOK = function.attributes.allSatisfy { element in
     guard let attr = element.as(AttributeSyntax.self) else { return false }
@@ -29,7 +29,7 @@ private func validateDeclaration(_ function: FunctionDeclSyntax, selected: Bool,
     throw TranslationError("function attributes and non-access modifiers are unsupported")
   }
   let isStatic = function.modifiers.contains { $0.name.text == "static" }
-  try validateFunctionOwner(function, allowStaticClass: isStatic || isStatelessClassMethod(function))
+  try validateFunctionOwner(function, allowStaticClass: isStatic || isStatelessClassMethod(function, isExtern: isExtern))
   let fnGenericNames = Set((function.genericParameterClause?.parameters ?? []).compactMap { try? swiftIdentifier($0.name) })
   guard (isExtern || function.body != nil),
     whereClauseSupportsOnlyEquatable(function.genericWhereClause, generics: fnGenericNames) else {
@@ -245,7 +245,15 @@ func extractModule(source: String, file: String = "<input>") throws -> RawModule
     initializers: initializers, opaqueTypes: opaqueTypes)
 }
 
-private func isStatelessClassMethod(_ function: FunctionDeclSyntax) -> Bool {
+private func isComputedOnlyProperty(_ accessorBlock: AccessorBlockSyntax) -> Bool {
+  if accessorBlock.accessors.is(CodeBlockItemListSyntax.self) { return true }
+  if let list = accessorBlock.accessors.as(AccessorDeclListSyntax.self) {
+    return !list.contains { ["willSet", "didSet"].contains($0.accessorSpecifier.text) }
+  }
+  return false
+}
+
+private func isStatelessClassMethod(_ function: FunctionDeclSyntax, isExtern: Bool = false) -> Bool {
   var parent = function.parent
   var enclosingClass: ClassDeclSyntax? = nil
   while let current = parent {
@@ -261,10 +269,18 @@ private func isStatelessClassMethod(_ function: FunctionDeclSyntax) -> Bool {
     parent = current.parent
   }
   guard let cls = enclosingClass, cls.genericParameterClause == nil else { return false }
+  if !isExtern {
+    let classIsFinal = cls.modifiers.contains { $0.name.text == "final" }
+    let methodIsFinalOrPrivate = function.modifiers.contains { $0.name.text == "final" || $0.name.text == "private" }
+    guard classIsFinal || methodIsFinalOrPrivate else { return false }
+  }
   for member in cls.memberBlock.members {
     if let prop = member.decl.as(VariableDeclSyntax.self),
       !prop.modifiers.contains(where: { $0.name.text == "static" || $0.name.text == "class" }),
-      prop.bindings.contains(where: { $0.accessorBlock == nil }) {
+      prop.bindings.contains(where: { binding in
+        guard let block = binding.accessorBlock else { return true }
+        return !isComputedOnlyProperty(block)
+      }) {
       return false
     }
   }

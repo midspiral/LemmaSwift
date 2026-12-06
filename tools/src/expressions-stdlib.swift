@@ -305,13 +305,19 @@ extension ExpressionTranslator {
         throw TranslationError("Array.firstIndex(of:) requires an element type with supported equality")
       }
       let target = try expression(argument.expression, expected: element)
-      let paramID = "#firstIndex-elem:\(call.positionAfterSkippingLeadingTrivia.utf8Offset)"
+      let offset = call.positionAfterSkippingLeadingTrivia.utf8Offset
+      let seqID = "#firstIndex-seq:\(offset)"
+      let targetID = "#firstIndex-target:\(offset)"
+      let paramID = "#firstIndex-elem:\(offset)"
       let eqBody: VerificationExpression = element == .text
-        ? .builtin(.textEqual, [.variable(paramID, element), target], .bool)
-        : .binary("==", .variable(paramID, element), target, .bool)
+        ? .builtin(.textEqual, [.variable(paramID, element), .variable(targetID, element)], .bool)
+        : .binary("==", .variable(paramID, element), .variable(targetID, element), .bool)
       if element == .text { try TextProfile(validating: textProfile).require("text.equal") }
-      return .collectionClosure(.firstIndexWhere, sequence: sequence,
+      let lookup = VerificationExpression.collectionClosure(.firstIndexWhere,
+        sequence: .variable(seqID, sequence.type),
         parameter: VerificationParameter(id: paramID, type: element), body: eqBody, type: .optional(.int))
+      return .letIn(VerificationParameter(id: seqID, type: sequence.type), sequence,
+        .letIn(VerificationParameter(id: targetID, type: element), target, lookup))
     }
     guard type == .bool, opName == "contains", argument.label == nil else { return nil }
     let sequence = try memberReceiver(base)

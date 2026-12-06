@@ -8,7 +8,7 @@ extension RecordOwner {
   }
 }
 
-class StatelessTransitionManager {
+final class StatelessTransitionManager {
   enum Decision: Equatable {
     case allow
     case deny

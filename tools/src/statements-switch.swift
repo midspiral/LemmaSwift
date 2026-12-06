@@ -342,12 +342,22 @@ extension ExpressionTranslator {
   private func tupleSwitchExpression(_ syntax: SwitchExprSyntax,
     resultType: VerificationType) throws -> VerificationExpression? {
     var elemExprs: [VerificationExpression] = []
+    var letBindings: [(VerificationParameter, VerificationExpression)] = []
     if let tupleLit = syntax.subject.as(TupleExprSyntax.self), tupleLit.elements.count >= 2 {
       guard tupleLit.elements.count <= 4 else {
         throw TranslationError("Tuple switches support up to 4 elements")
       }
-      for elem in tupleLit.elements {
-        elemExprs.append(try expression(elem.expression))
+      for (idx, elem) in tupleLit.elements.enumerated() {
+        let translated = try expression(elem.expression)
+        if case .variable = translated {
+          elemExprs.append(translated)
+        } else {
+          let param = VerificationParameter(
+            id: "#tsw_elem:\(elem.expression.positionAfterSkippingLeadingTrivia.utf8Offset)_\(idx)",
+            type: translated.type)
+          letBindings.append((param, translated))
+          elemExprs.append(.variable(param.id, param.type))
+        }
       }
     } else {
       let subjectExpr = try expression(syntax.subject)
@@ -355,8 +365,18 @@ extension ExpressionTranslator {
       guard elementTypes.count >= 2 && elementTypes.count <= 4 else {
         throw TranslationError("Tuple switches support 2 to 4 elements")
       }
+      let baseExpr: VerificationExpression
+      if case .variable = subjectExpr {
+        baseExpr = subjectExpr
+      } else {
+        let param = VerificationParameter(
+          id: "#tsw_expr:\(syntax.subject.positionAfterSkippingLeadingTrivia.utf8Offset)",
+          type: subjectExpr.type)
+        letBindings.append((param, subjectExpr))
+        baseExpr = .variable(param.id, param.type)
+      }
       for (idx, elemType) in elementTypes.enumerated() {
-        elemExprs.append(.project(subjectExpr, "tuple#\(idx)", elemType))
+        elemExprs.append(.project(baseExpr, "tuple#\(idx)", elemType))
       }
     }
     let elementTypes = elemExprs.map(\.type)
@@ -406,7 +426,11 @@ extension ExpressionTranslator {
       return .matched(VerificationMatch(input: elemExpr, cases: matchCases), resultType)
     }
 
-    return try build(slot: 0, chosen: [], ctx: self)
+    var result = try build(slot: 0, chosen: [], ctx: self)
+    for (param, value) in letBindings.reversed() {
+      result = .letIn(param, value, result)
+    }
+    return result
   }
 
   private struct ScalarSwitchArmSpec {

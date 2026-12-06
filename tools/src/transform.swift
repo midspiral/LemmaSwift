@@ -552,7 +552,8 @@ struct DafnyLowering {
         break
       }
       let result = temporary()
-      let term = try context.builtin(operation, arguments: arguments, argumentTypes: values.map(\.type), type: type, execution: true)
+      let term = try context.builtin(operation, arguments: arguments, argumentTypes: values.map(\.type), type: type,
+        execution: true, evaluatedArgs: true)
       write("var \(result): \(context.type(type)) := \(term);")
       return result
     case .tryPropagate(let inner, let successType, let targetErrorType):
