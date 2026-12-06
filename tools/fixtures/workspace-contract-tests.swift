@@ -101,6 +101,14 @@ func translateModule(sources: [TranslationInput], moduleName: String,
     let withProofFiles = try parseWorkspaceConfiguration(configText + "\nproofFiles = [\"ExtraProofs.dfy\"]\ntextProfile = \"opaque\"\n")
     precondition(withProofFiles[0].proofFiles == ["ExtraProofs.dfy"] && withProofFiles[0].textProfile == "opaque")
     try fails { _ = try ProofMerge.merge(generated: slot, proof: "/*\n" + slot + "*/\n", replacing: slot) }
+    let methodSlot = "method f() returns (res0: int)\n  ensures res0 == 1\n{\n  res0 := 1;\n  return;\n}\n"
+    try fails { _ = try ProofMerge.merge(generated: methodSlot, proof: "method f() returns (res0: int)\n  requires false\n  ensures res0 == 1\n{\n  res0 := 1;\n  return;\n}\n", replacing: methodSlot) }
+    try fails { _ = try ProofMerge.merge(generated: methodSlot, proof: "method f() returns (res0: int)\n  ensures res0 == 1\n{\n  if false {\n  res0 := 1;\n  return;\n  }\n}\n", replacing: methodSlot) }
+    try fails { _ = try ProofMerge.merge(generated: methodSlot, proof: "method f() returns (res0: int)\n  ensures res0 == 1\n{\n  assume {:axiom} false;\n  res0 := 1;\n  return;\n}\n", replacing: methodSlot) }
+    try fails { _ = try ProofMerge.merge(generated: methodSlot, proof: "method f() returns (res0: int)\n  ensures res0 == 1\n{\n  res0 := 2;\n  res0 := 1;\n  return;\n}\n", replacing: methodSlot) }
+    try fails { _ = try ProofMerge.merge(generated: methodSlot, proof: "include \"evil.dfy\"\n" + methodSlot, replacing: methodSlot) }
+    try fails { try ProofMerge.validateStandaloneProofFile("lemma {:verify false} Bad() ensures false {}", path: "Bad.dfy") }
+    try fails { try ProofMerge.validateStandaloneProofFile("type Empty = x: int | false witness *", path: "Bad.dfy") }
     try fails { _ = try parseWorkspaceConfiguration(configText + "\nunknown = \"x\"\n") }
     try fails { _ = try parseWorkspaceConfiguration(configText + "\nname = \"Duplicate\"\n") }
     try fails { _ = try parseWorkspaceConfiguration(configText.replacingOccurrences(of: "[\"Selected\"]", with: "[\"../escape\"]")) }

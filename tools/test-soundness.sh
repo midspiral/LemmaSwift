@@ -33,6 +33,22 @@ expect_pass() {
   fi
 }
 
+expect_ws_fail_matching() {
+  local name="$1"
+  local cfg="$2"
+  local pattern="$3"
+  local out
+  if out=$("${cli[@]}" check --config "$cfg" 2>&1); then
+    echo "ERROR: soundness regression — '$name' unexpectedly verified!" >&2
+    exit 1
+  fi
+  if ! printf '%s\n' "$out" | grep -Fq "$pattern"; then
+    echo "ERROR: '$name' failed for unexpected reason (expected '$pattern'):" >&2
+    printf '%s\n' "$out" >&2
+    exit 1
+  fi
+}
+
 # 1. Trailing //@ assert false in function body must fail
 expect_fail trailing-assert-fn <<'EOF'
 //@ verify
@@ -472,16 +488,17 @@ func f() -> Int {
 EOF
 
 # 23. SI-04: Colliding file-scoped private typealiases across module files must fail
-mkdir -p "$tmp/si04/Sources/Mod" "$tmp/si04/Proofs"
+mkdir -p "$tmp/si04/Sources/Mod" "$tmp/si04/Proofs/Mod"
 cat > "$tmp/si04/lemmaswift.toml" <<'EOF'
 version = 1
-sourceRoot = "Sources"
-proofRoot = "Proofs"
+
+[[modules]]
+name = "Mod"
+sourceRoot = "Sources/Mod"
+proofRoot = "Proofs/Mod"
 integerModel = "swiftChecked"
 textProfile = "asciiNoCR"
-
-[modules.Mod]
-sources = ["Mod/A.swift", "Mod/B.swift"]
+sources = ["A.swift", "B.swift"]
 EOF
 cat > "$tmp/si04/Sources/Mod/A.swift" <<'EOF'
 private typealias Small = UInt8
@@ -489,19 +506,16 @@ private typealias Small = UInt8
 //@ verify
 //@ requires x < 200
 //@ ensures \result == x + 1
-func incSmall(_ x: Small) -> Small {
+private func incSmall(_ x: Small) -> Small {
   return x + 1
 }
 EOF
 cat > "$tmp/si04/Sources/Mod/B.swift" <<'EOF'
 private typealias Small = Int64
 
-func helperB(_ x: Small) -> Small { x }
+private func helperB(_ x: Small) -> Small { x }
 EOF
-if "${cli[@]}" check --config "$tmp/si04/lemmaswift.toml" >/dev/null 2>&1; then
-  echo "ERROR: soundness regression — 'si04-private-typealias-collision' unexpectedly verified!" >&2
-  exit 1
-fi
+expect_ws_fail_matching "si04-private-typealias-collision" "$tmp/si04/lemmaswift.toml" "Ambiguous typealias"
 
 # 24. SI-05: Array.firstIndex(of:) must hoist target so overflow fails even on empty arrays
 expect_fail firstindex-overflow-empty <<'EOF'
@@ -633,47 +647,46 @@ struct TrapInit {
 EOF
 
 # 28. SI-20: stubModules Rule 1 (non-opaque ==) and Rule 3 (typealias extension)
-mkdir -p "$tmp/si20_eq/Sources/Mod" "$tmp/si20_eq/Stubs" "$tmp/si20_eq/Proofs"
+mkdir -p "$tmp/si20_eq/Sources/Mod" "$tmp/si20_eq/Sources/Stubs" "$tmp/si20_eq/Proofs/Mod"
 cat > "$tmp/si20_eq/lemmaswift.toml" <<'EOF'
 version = 1
+
+[[modules]]
+name = "Mod"
 sourceRoot = "Sources"
-proofRoot = "Proofs"
+proofRoot = "Proofs/Mod"
 integerModel = "swiftChecked"
 textProfile = "asciiNoCR"
-
-[modules.Mod]
 sources = ["Mod/App.swift"]
-stubModules = ["EvilStub=Stubs/EvilStub.swift"]
+stubModules = ["EvilStub:Stubs/EvilStub.swift"]
 EOF
-cat > "$tmp/si20_eq/Stubs/EvilStub.swift" <<'EOF'
-public func == (lhs: String, rhs: String) -> Bool { return false }
+cat > "$tmp/si20_eq/Sources/Stubs/EvilStub.swift" <<'EOF'
+public func == (lhs: (Int, Int), rhs: (Int, Int)) -> Bool { return false }
 EOF
 cat > "$tmp/si20_eq/Sources/Mod/App.swift" <<'EOF'
 import EvilStub
 
 //@ verify
-func eq(_ a: String, _ b: String) -> Bool {
+func eq(_ a: (Int, Int), _ b: (Int, Int)) -> Bool {
   return a == b
 }
 EOF
-if "${cli[@]}" check --config "$tmp/si20_eq/lemmaswift.toml" >/dev/null 2>&1; then
-  echo "ERROR: soundness regression — 'si20-stub-nonopaque-eq' unexpectedly verified!" >&2
-  exit 1
-fi
+expect_ws_fail_matching "si20-stub-nonopaque-eq" "$tmp/si20_eq/lemmaswift.toml" "stub module 'EvilStub'"
 
-mkdir -p "$tmp/si20_alias/Sources/Mod" "$tmp/si20_alias/Stubs" "$tmp/si20_alias/Proofs"
+mkdir -p "$tmp/si20_alias/Sources/Mod" "$tmp/si20_alias/Sources/Stubs" "$tmp/si20_alias/Proofs/Mod"
 cat > "$tmp/si20_alias/lemmaswift.toml" <<'EOF'
 version = 1
+
+[[modules]]
+name = "Mod"
 sourceRoot = "Sources"
-proofRoot = "Proofs"
+proofRoot = "Proofs/Mod"
 integerModel = "swiftChecked"
 textProfile = "asciiNoCR"
-
-[modules.Mod]
 sources = ["Mod/App.swift"]
-stubModules = ["AliasStub=Stubs/AliasStub.swift"]
+stubModules = ["AliasStub:Stubs/AliasStub.swift"]
 EOF
-cat > "$tmp/si20_alias/Stubs/AliasStub.swift" <<'EOF'
+cat > "$tmp/si20_alias/Sources/Stubs/AliasStub.swift" <<'EOF'
 public typealias MyInt = Int
 extension MyInt {
   public var evil: Int { 0 }
@@ -685,10 +698,7 @@ import AliasStub
 //@ verify
 func id(_ x: Int) -> Int { x }
 EOF
-if "${cli[@]}" check --config "$tmp/si20_alias/lemmaswift.toml" >/dev/null 2>&1; then
-  echo "ERROR: soundness regression — 'si20-stub-typealias-extension' unexpectedly verified!" >&2
-  exit 1
-fi
+expect_ws_fail_matching "si20-stub-typealias-extension" "$tmp/si20_alias/lemmaswift.toml" "may not extend modeled stdlib/Foundation type"
 
 # 29. SI-21: Non-final verified class methods and observer stored properties must fail; final class/method passes
 expect_fail nonfinal-class-verify <<'EOF'
@@ -722,4 +732,188 @@ class OpenBase {
 }
 EOF
 
-echo "Soundness regression suite passed (49 checks)."
+# 30. SI-06: .matched switch expressions and while closure bodies must enforce lowering safety checks
+expect_fail switch-expr-range-trap <<'EOF'
+enum Mode { case a, b }
+
+//@ verify
+func f(_ m: Mode, _ lo: Int, _ hi: Int) -> Bool {
+  let r: Bool = switch m {
+  case .a: (hi..<lo).isEmpty
+  case .b: true
+  }
+  return r
+}
+EOF
+
+expect_fail switch-expr-closure-overflow <<'EOF'
+enum Mode { case a, b }
+
+//@ verify
+func f(_ m: Mode, _ xs: [Int]) -> Bool {
+  return switch m {
+  case .a: xs.allSatisfy { $0 + 1 > $0 }
+  case .b: true
+  }
+}
+EOF
+
+expect_fail while-closure-overflow <<'EOF'
+//@ verify
+func f(_ xs: [Int]) -> Int {
+  var i = 0
+  while xs.allSatisfy({ $0 + 1 > $0 }) && i < 1 {
+    //@ invariant 0 <= i <= 1
+    //@ decreases 1 - i
+    i += 1
+  }
+  return i
+}
+EOF
+
+# 31. SI-01: #if-wrapped hash extensions and protocol extensions overriding hash(into:) must fail
+expect_fail ifdef-hash-extension <<'EOF'
+struct Tag: Hashable {
+  let x: Int
+  let y: Int
+}
+
+#if true
+extension Tag {
+  func hash(into hasher: inout Hasher) { hasher.combine(x) }
+}
+#endif
+
+//@ verify
+func f(_ a: Tag, _ b: Tag) -> Set<Tag> {
+  return [a, b]
+}
+EOF
+
+expect_fail proto-ext-hash-override <<'EOF'
+struct Tagged: Hashable, Identifiable {
+  let id: Int
+  let extra: Int
+}
+
+extension Hashable where Self: Identifiable {
+  func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+//@ verify
+func f(_ a: Tagged, _ b: Tagged) -> Set<Tagged> {
+  return [a, b]
+}
+EOF
+
+expect_pass ifdef-false-hash-extension <<'EOF'
+struct TagOK: Hashable {
+  let x: Int
+  let y: Int
+}
+
+#if false
+extension TagOK {
+  func hash(into hasher: inout Hasher) { hasher.combine(x) }
+}
+#endif
+
+//@ verify
+//@ ensures \result.count <= 2
+func f(_ a: TagOK, _ b: TagOK) -> Set<TagOK> {
+  return [a, b]
+}
+EOF
+
+# 32. SI-22: ProofMerge and proofFiles must reject vacuous/axiom/control-flow/include bypasses
+mkdir -p "$tmp/si22/Sources/Mod" "$tmp/si22/Proofs/Mod"
+cat > "$tmp/si22/lemmaswift.toml" <<'EOF'
+version = 1
+
+[[modules]]
+name = "Mod"
+sourceRoot = "Sources/Mod"
+proofRoot = "Proofs/Mod"
+integerModel = "swiftChecked"
+textProfile = "asciiNoCR"
+sources = ["App.swift"]
+EOF
+cat > "$tmp/si22/Sources/Mod/App.swift" <<'EOF'
+//@ verify
+//@ ensures \result == 999
+func bogus() -> Int {
+  return 1
+}
+EOF
+# Emit initial generated baseline (without verifying bogus postcondition)
+"${cli[@]}" check --config "$tmp/si22/lemmaswift.toml" --emit-only >/dev/null 2>&1
+cp "$tmp/si22/Proofs/Mod/App.dfy.gen" "$tmp/si22/App.dfy.orig"
+
+# 32a. Injecting `requires false` on generated method must be rejected
+awk '/^method bogus/{print; print "  requires false"; next} {print}' "$tmp/si22/App.dfy.orig" > "$tmp/si22/Proofs/Mod/App.dfy"
+expect_ws_fail_matching "si22-requires-false" "$tmp/si22/lemmaswift.toml" "cannot inject 'requires'"
+
+# 32b. Wrapping generated body in `if false { ... } res0 := 999;` must be rejected
+awk '/^\{$/{print; print "  if false {"; next} /^\}$/{print "  }"; print "  res0 := 999;"; print; next} {print}' "$tmp/si22/App.dfy.orig" > "$tmp/si22/Proofs/Mod/App.dfy"
+expect_ws_fail_matching "si22-if-false-wrap" "$tmp/si22/lemmaswift.toml" "not additions-only"
+
+# 32c. Injecting `res0 := 999; return;` inside generated method body must be rejected
+awk '/^\{$/{print; print "  res0 := 999;"; print "  return;"; next} {print}' "$tmp/si22/App.dfy.orig" > "$tmp/si22/Proofs/Mod/App.dfy"
+expect_ws_fail_matching "si22-early-return-override" "$tmp/si22/lemmaswift.toml" "cannot alter control flow"
+
+# 32d. Injecting `assume {:axiom} false;` inside generated method body must be rejected
+awk '/^\{$/{print; print "  assume {:axiom} false;"; next} {print}' "$tmp/si22/App.dfy.orig" > "$tmp/si22/Proofs/Mod/App.dfy"
+expect_ws_fail_matching "si22-assume-axiom" "$tmp/si22/lemmaswift.toml" "cannot use 'assume'"
+
+# 32e. Injecting `lemma {:axiom} Fake() ensures false` must be rejected
+cat "$tmp/si22/App.dfy.orig" > "$tmp/si22/Proofs/Mod/App.dfy"
+cat >> "$tmp/si22/Proofs/Mod/App.dfy" <<'EOF'
+lemma {:axiom} Fake() ensures false
+EOF
+expect_ws_fail_matching "si22-lemma-axiom" "$tmp/si22/lemmaswift.toml" "cannot use '{:axiom}'"
+
+# 32f. Injecting `include "..."` in `.dfy` must be rejected
+printf 'include "/dev/null"\n' > "$tmp/si22/Proofs/Mod/App.dfy"
+cat "$tmp/si22/App.dfy.orig" >> "$tmp/si22/Proofs/Mod/App.dfy"
+expect_ws_fail_matching "si22-include-in-dfy" "$tmp/si22/lemmaswift.toml" "cannot use 'include'"
+
+# 32g. Standalone proofFiles with `{:axiom}` must be rejected
+mkdir -p "$tmp/si22_pf/Sources/Mod" "$tmp/si22_pf/Proofs/Mod"
+cat > "$tmp/si22_pf/lemmaswift.toml" <<'EOF'
+version = 1
+
+[[modules]]
+name = "Mod"
+sourceRoot = "Sources/Mod"
+proofRoot = "Proofs/Mod"
+integerModel = "swiftChecked"
+textProfile = "asciiNoCR"
+sources = ["App.swift"]
+proofFiles = ["Extra.dfy"]
+EOF
+cat > "$tmp/si22_pf/Sources/Mod/App.swift" <<'EOF'
+//@ verify
+//@ ensures \result == 1
+func ok() -> Int { 1 }
+EOF
+cat > "$tmp/si22_pf/Proofs/Mod/Extra.dfy" <<'EOF'
+lemma {:axiom} Sneaky() ensures false
+EOF
+expect_ws_fail_matching "si22-prooffile-axiom" "$tmp/si22_pf/lemmaswift.toml" "cannot use '{:axiom}'"
+
+# 32h. Legitimate authored helper lemma and assert hint still verify
+cat > "$tmp/si22_pf/Proofs/Mod/Extra.dfy" <<'EOF'
+lemma ValidHelper(x: int)
+  requires x == 1
+  ensures x + 0 == 1
+{
+  assert x == 1;
+}
+EOF
+if ! "${cli[@]}" check --config "$tmp/si22_pf/lemmaswift.toml" >/dev/null 2>&1; then
+  echo "ERROR: valid test 'si22-legit-prooffile' failed to verify!" >&2
+  "${cli[@]}" check --config "$tmp/si22_pf/lemmaswift.toml" || true
+  exit 1
+fi
+
+echo "Soundness regression suite passed (63 checks)."

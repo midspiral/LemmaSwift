@@ -152,7 +152,39 @@ final class NominalCatalog {
   private var ownerCanonicalNames: [String: String] = [:]
   private(set) var typeAliases: [String: (target: String, module: String)] = [:]
   private(set) var ambiguousTypeAliases: Set<String> = []
+  private(set) var protocolEqualityOrHashOverrides: Set<String> = []
   private var cachedShapes: [String: NominalShape] = [:]
+
+  private static func topLevelExtensions(in statements: CodeBlockItemListSyntax) -> [ExtensionDeclSyntax] {
+    var result: [ExtensionDeclSyntax] = []
+    for item in statements {
+      if let ext = item.item.as(ExtensionDeclSyntax.self) {
+        result.append(ext)
+      } else if let ifConfig = item.item.as(IfConfigDeclSyntax.self) {
+        for clause in ifConfig.clauses {
+          if let stmts = clause.elements?.as(CodeBlockItemListSyntax.self) {
+            result += topLevelExtensions(in: stmts)
+          }
+        }
+      }
+    }
+    return result
+  }
+
+  private static func definesEqualityOrHashWitness(_ ext: ExtensionDeclSyntax) -> Bool {
+    for member in ext.memberBlock.members {
+      if let fn = member.decl.as(FunctionDeclSyntax.self),
+        fn.name.text == "==" || fn.name.text == "!=" || fn.name.identifier?.name == "hash" {
+        return true
+      }
+      if let prop = member.decl.as(VariableDeclSyntax.self), prop.bindings.contains(where: {
+        $0.pattern.as(IdentifierPatternSyntax.self)?.identifier.identifier?.name == "hashValue"
+      }) {
+        return true
+      }
+    }
+    return false
+  }
 
   init(sessions: [CompilerSession]) throws {
     let files = try sessions.map { ($0, try parseSwiftSyntax($0.sourceText)) }
@@ -164,9 +196,17 @@ final class NominalCatalog {
       }
     }
     for (session, file) in files {
-      for item in file.statements {
-        guard let ext = item.item.as(ExtensionDeclSyntax.self) else { continue }
-        guard let target = try? typeIdentity(ext.extendedType, session: session) else {
+      for ext in Self.topLevelExtensions(in: file.statements) {
+        guard let token = nominalReferenceToken(ext.extendedType),
+          let extSymbol = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset),
+          [".struct", ".enum", ".protocol", ".class", ".actor"].contains(where: extSymbol.kind.hasSuffix) else {
+          continue
+        }
+        let target = extSymbol.usr
+        if extSymbol.kind.hasSuffix(".protocol") {
+          if Self.definesEqualityOrHashWitness(ext) {
+            protocolEqualityOrHashOverrides.insert(target)
+          }
           continue
         }
         extensions[target, default: []].append((ext, session))
@@ -480,7 +520,9 @@ func nominalShape(_ declaration: NominalDeclaration, catalog: NominalCatalog) th
       guard let token else { throw TranslationError("Unsupported nominal conformance composition") }
       let symbol = try ownerSession.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
       inherited.insert(symbol.usr)
-      if symbol.moduleName == "Swift", ["Equatable", "Hashable", "Comparable", "Sendable", "Codable", "Encodable", "Decodable", "CaseIterable", "Error", "Identifiable", "CustomStringConvertible", "CustomDebugStringConvertible"].contains(symbol.name) {
+      if catalog.protocolEqualityOrHashOverrides.contains(symbol.usr) {
+        witnessReason = "protocol extension on '\(symbol.name)' supplies a nonstructural equality or hash witness"
+      } else if symbol.moduleName == "Swift", ["Equatable", "Hashable", "Comparable", "Sendable", "Codable", "Encodable", "Decodable", "CaseIterable", "Error", "Identifiable", "CustomStringConvertible", "CustomDebugStringConvertible"].contains(symbol.name) {
         markers.insert(symbol.name)
       } else if declaration.kind == .enumeration, !symbol.kind.hasSuffix(".protocol") {
         guard rawType == nil else { throw TranslationError("Multiple enum raw types") }

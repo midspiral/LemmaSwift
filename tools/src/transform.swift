@@ -371,8 +371,42 @@ struct DafnyLowering {
       let result = temporary()
       write("var \(result): \(context.type(type)) := \(base)[\(lo ?? "")..\(hi ?? "")];")
       return result
-    case .quantified, .matched:
+    case .quantified:
       return try context.expression(value, execution: true)
+    case .matched(let match, let resultType):
+      if !needsMatchedStatementLowering(value) {
+        return try context.expression(value, execution: true)
+      }
+      let result: String? = resultType == .void ? nil : temporary()
+      if let result {
+        write("var \(result): \(context.type(resultType));")
+      }
+      let lowered = try expression(match.input)
+      let savedTypes = localTypes
+      let savedUninit = uninitializedLocals
+      write("match \(lowered) {")
+      indentation += 1
+      for arm in match.cases {
+        let values = arm.bindings.map { _ in temporary() }
+        write("case \(context.constructor(arm.constructorID))(\(values.joined(separator: ", "))) => {")
+        indentation += 1
+        for (binding, val) in zip(arm.bindings, values) {
+          if let binding {
+            context.names.allocate(.declaration(binding.id), preferred: context.options.names[binding.id] ?? "tmp")
+            localTypes[binding.id] = binding.type
+            write("var \(context.variable(binding.id)): \(context.type(binding.type)) := \(val);")
+          }
+        }
+        let armVal = try expression(arm.body)
+        if let result { write("\(result) := \(armVal);") }
+        indentation -= 1
+        localTypes = savedTypes
+        uninitializedLocals = savedUninit
+        write("}")
+      }
+      indentation -= 1
+      write("}")
+      return result ?? "()"
     case .construct(let id, let values, let type, let fieldOrder):
       var arguments: [String] = []
       for value in values { arguments.append(try expression(value)) }
@@ -863,6 +897,46 @@ extension DafnyLowering {
     return checks.isEmpty ? nil : checks.joined(separator: " && ")
   }
 
+  private func needsMatchedStatementLowering(_ expr: VerificationExpression) -> Bool {
+    if requiresLoweringSafetyChecks(expr) { return true }
+    switch expr {
+    case .variable, .integer, .typedInteger, .text, .boolean: return false
+    case .call, .tryPropagate: return true
+    case .unary(_, let op, _), .count(let op), .project(let op, _, _), .tryOptional(let op, _, _):
+      return needsMatchedStatementLowering(op)
+    case .binary(_, let l, let r, _), .index(let l, let r, _):
+      return needsMatchedStatementLowering(l) || needsMatchedStatementLowering(r)
+    case .array(let args, _), .construct(_, let args, _, _):
+      return args.contains(where: needsMatchedStatementLowering)
+    case .builtin(let op, let args, _):
+      let extraOps: Set<BuiltinOp> = [
+        .intRandomInRange, .intRandomInClosedRange,
+        .dataConcat, .dataConcatSeq, .dataAppendByte, .dataAppendData, .dataZeroFilled,
+      ]
+      if extraOps.contains(op) { return true }
+      return args.contains(where: needsMatchedStatementLowering)
+    case .conditional(let c, let y, let n, _):
+      return needsMatchedStatementLowering(c) || needsMatchedStatementLowering(y) || needsMatchedStatementLowering(n)
+    case .letIn(_, let v, let b):
+      return needsMatchedStatementLowering(v) || needsMatchedStatementLowering(b)
+    case .optionalMatch(let m):
+      return needsMatchedStatementLowering(m.input) || needsMatchedStatementLowering(m.present) || needsMatchedStatementLowering(m.absent)
+    case .matched(let m, _):
+      return needsMatchedStatementLowering(m.input) || m.cases.contains { needsMatchedStatementLowering($0.body) }
+    case .quantified(_, _, let body):
+      return needsMatchedStatementLowering(body)
+    case .slice(let s, let lo, let hi, _):
+      return needsMatchedStatementLowering(s)
+        || (lo.map(needsMatchedStatementLowering) ?? false)
+        || (hi.map(needsMatchedStatementLowering) ?? false)
+    case .collectionClosure(_, let s, _, let b, _):
+      return needsMatchedStatementLowering(s) || needsMatchedStatementLowering(b)
+    case .dictionaryMerge(let a, let b, _, _, let body, _),
+      .zipMap(let a, let b, _, _, let body, _):
+      return needsMatchedStatementLowering(a) || needsMatchedStatementLowering(b) || needsMatchedStatementLowering(body)
+    }
+  }
+
   private func requiresLoweringSafetyChecks(_ expr: VerificationExpression) -> Bool {
     switch expr {
     case .variable, .integer, .typedInteger, .text, .boolean: return false
@@ -897,11 +971,18 @@ extension DafnyLowering {
       return requiresLoweringSafetyChecks(s)
         || (lo.map(requiresLoweringSafetyChecks) ?? false)
         || (hi.map(requiresLoweringSafetyChecks) ?? false)
-    case .collectionClosure(_, let s, _, let b, _):
-      return requiresLoweringSafetyChecks(s) || requiresLoweringSafetyChecks(b)
-    case .dictionaryMerge(let a, let b, _, _, let body, _),
-      .zipMap(let a, let b, _, _, let body, _):
-      return requiresLoweringSafetyChecks(a) || requiresLoweringSafetyChecks(b) || requiresLoweringSafetyChecks(body)
+    case .collectionClosure(_, let s, let p, let b, _):
+      var checkScope = context
+      checkScope.substitutions[p.id] = checkScope.fresh("cx")
+      let hasBodySafety = ((try? closureBodySafetyPredicate(b, in: checkScope)) ?? nil) != nil
+      return requiresLoweringSafetyChecks(s) || requiresLoweringSafetyChecks(b) || hasBodySafety
+    case .dictionaryMerge(let a, let b, let lp, let rp, let body, _),
+      .zipMap(let a, let b, let lp, let rp, let body, _):
+      var checkScope = context
+      checkScope.substitutions[lp.id] = checkScope.fresh("cx")
+      checkScope.substitutions[rp.id] = checkScope.fresh("cy")
+      let hasBodySafety = ((try? closureBodySafetyPredicate(body, in: checkScope)) ?? nil) != nil
+      return requiresLoweringSafetyChecks(a) || requiresLoweringSafetyChecks(b) || requiresLoweringSafetyChecks(body) || hasBodySafety
     }
   }
 
