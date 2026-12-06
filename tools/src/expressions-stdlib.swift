@@ -815,6 +815,93 @@ extension ExpressionTranslator {
     return .builtin(setCombineOp!, [receiver, rhsSet], receiver.type)
   }
 
+  /// Extracts a trailing or inline closure argument from `call`, optionally
+  /// preceded by `leadingArgs` unlabeled value arguments.
+  func extractInlineClosure(
+    _ call: FunctionCallExprSyntax,
+    leadingArgs: Int = 0,
+    label: String? = nil
+  ) -> (leading: [ExprSyntax], closure: ClosureExprSyntax)? {
+    guard call.additionalTrailingClosures.isEmpty else { return nil }
+    let args = Array(call.arguments)
+    if let trailing = call.trailingClosure {
+      guard args.count == leadingArgs, args.allSatisfy({ $0.label == nil }) else { return nil }
+      return (args.map(\.expression), trailing)
+    }
+    guard args.count == leadingArgs + 1,
+      args.prefix(leadingArgs).allSatisfy({ $0.label == nil }),
+      args[leadingArgs].label?.text == label,
+      let inline = args[leadingArgs].expression.as(ClosureExprSyntax.self) else {
+      return nil
+    }
+    return (args.prefix(leadingArgs).map(\.expression), inline)
+  }
+
+  func bindClosureParameters(
+    _ closure: ClosureExprSyntax,
+    types: [VerificationType],
+    shorthandIDs: [String],
+    operation: String
+  ) throws -> (scope: ExpressionTranslator, paramIDs: [String]) {
+    precondition(types.count == shorthandIDs.count && (1...2).contains(types.count))
+    var scope = self
+    if let signature = closure.signature {
+      guard signature.capture == nil, signature.attributes.isEmpty, signature.effectSpecifiers == nil else {
+        throw TranslationError("\(operation) closure does not support capture lists or effects")
+      }
+      let tokens: [TokenSyntax]
+      if let shorthand = signature.parameterClause?.as(ClosureShorthandParameterListSyntax.self),
+        shorthand.count == types.count {
+        tokens = shorthand.map(\.name)
+      } else if let clause = signature.parameterClause?.as(ClosureParameterClauseSyntax.self),
+        clause.parameters.count == types.count {
+        tokens = clause.parameters.map { $0.secondName ?? $0.firstName }
+      } else {
+        let expected = types.count == 1 ? "one parameter or $0" : "two parameters or $0/$1"
+        throw TranslationError("\(operation) requires \(expected)")
+      }
+      guard tokens.allSatisfy({ $0.identifier != nil }) else {
+        let expected = types.count == 1 ? "one named parameter" : "two named parameters"
+        throw TranslationError("\(operation) requires \(expected)")
+      }
+      scope.shorthandClosureParam = nil
+      scope.shorthandClosureParam2 = nil
+      var ids: [String] = []
+      for (token, type) in zip(tokens, types) {
+        let usr = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset).usr
+        scope.variables[usr] = type
+        ids.append(usr)
+      }
+      return (scope, ids)
+    }
+    scope.shorthandClosureParam = (shorthandIDs[0], types[0])
+    scope.shorthandClosureParam2 = types.count == 2 ? (shorthandIDs[1], types[1]) : nil
+    return (scope, shorthandIDs)
+  }
+
+  private func translateTotalClosure(
+    _ closure: ClosureExprSyntax,
+    paramTypes: [VerificationType],
+    shorthandPrefixes: [String],
+    expectedBodyType: VerificationType,
+    operation: String
+  ) throws -> (params: [VerificationParameter], body: VerificationExpression) {
+    guard closure.statements.count == 1, let item = closure.statements.first,
+      let bodySyntax = item.item.as(ReturnStmtSyntax.self)?.expression
+        ?? item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression else {
+      throw TranslationError("\(operation) requires a single-expression closure body")
+    }
+    let off = closure.positionAfterSkippingLeadingTrivia.utf8Offset
+    let shorthandIDs = shorthandPrefixes.map { "\($0):\(off)" }
+    var (scope, ids) = try bindClosureParameters(
+      closure, types: paramTypes, shorthandIDs: shorthandIDs, operation: operation)
+    scope.inSpecification = true
+    let bodyExpr = try scope.expression(bodySyntax, expected: expectedBodyType)
+    try requireTotalClosureBody(bodyExpr)
+    let params = zip(ids, paramTypes).map { VerificationParameter(id: $0, type: $1) }
+    return (params, bodyExpr)
+  }
+
   // Deterministic Swift.Dictionary.merging(_:uniquingKeysWith:) with a pure total combiner.
   func dictionaryMergeExpression(_ call: FunctionCallExprSyntax) throws -> VerificationExpression? {
     guard let member = call.calledExpression.as(MemberAccessExprSyntax.self),
@@ -826,75 +913,17 @@ extension ExpressionTranslator {
     guard binding.moduleName == "Swift" else {
       throw TranslationError("merging is not the Swift.Dictionary standard-library operation")
     }
-    let rhsExpr: ExprSyntax
-    let closure: ClosureExprSyntax
-    let args = Array(call.arguments)
-    if let trailing = call.trailingClosure, call.additionalTrailingClosures.isEmpty,
-      args.count == 1, args[0].label == nil {
-      rhsExpr = args[0].expression
-      closure = trailing
-    } else if call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
-      args.count == 2, args[0].label == nil, args[1].label?.text == "uniquingKeysWith",
-      let inline = args[1].expression.as(ClosureExprSyntax.self) {
-      rhsExpr = args[0].expression
-      closure = inline
-    } else {
+    guard let (leading, closure) = extractInlineClosure(call, leadingArgs: 1, label: "uniquingKeysWith") else {
       throw TranslationError("Dictionary.merging requires one dictionary and one inline combiner closure")
     }
-    guard closure.statements.count == 1, let item = closure.statements.first,
-      let bodySyntax = item.item.as(ReturnStmtSyntax.self)?.expression
-        ?? item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression else {
-      throw TranslationError("Dictionary.merging requires a single-expression combiner closure")
-    }
-    let rhs = try expression(rhsExpr, expected: lhs.type)
-    let leftID: String
-    let rightID: String
-    var scope = self
-    if let signature = closure.signature {
-      guard signature.capture == nil, signature.attributes.isEmpty, signature.effectSpecifiers == nil else {
-        throw TranslationError("Dictionary.merging closure does not support capture lists or effects")
-      }
-      if let shorthand = signature.parameterClause?.as(ClosureShorthandParameterListSyntax.self),
-        shorthand.count == 2 {
-        let params = Array(shorthand)
-        guard params[0].name.identifier != nil, params[1].name.identifier != nil else {
-          throw TranslationError("Dictionary.merging requires two named parameters")
-        }
-        leftID = try session.symbol(at: params[0].name.positionAfterSkippingLeadingTrivia.utf8Offset).usr
-        rightID = try session.symbol(at: params[1].name.positionAfterSkippingLeadingTrivia.utf8Offset).usr
-        scope.variables[leftID] = valueType
-        scope.variables[rightID] = valueType
-      } else if let clause = signature.parameterClause?.as(ClosureParameterClauseSyntax.self),
-        clause.parameters.count == 2 {
-        let params = Array(clause.parameters)
-        let t0 = params[0].secondName ?? params[0].firstName
-        let t1 = params[1].secondName ?? params[1].firstName
-        guard t0.identifier != nil, t1.identifier != nil else {
-          throw TranslationError("Dictionary.merging requires two named parameters")
-        }
-        leftID = try session.symbol(at: t0.positionAfterSkippingLeadingTrivia.utf8Offset).usr
-        rightID = try session.symbol(at: t1.positionAfterSkippingLeadingTrivia.utf8Offset).usr
-        scope.variables[leftID] = valueType
-        scope.variables[rightID] = valueType
-      } else {
-        throw TranslationError("Dictionary.merging requires two parameters or $0/$1")
-      }
-    } else {
-      let off = closure.positionAfterSkippingLeadingTrivia.utf8Offset
-      leftID = "#merge-lhs:\(off)"
-      rightID = "#merge-rhs:\(off)"
-      scope.shorthandClosureParam = (leftID, valueType)
-      scope.shorthandClosureParam2 = (rightID, valueType)
-    }
-    scope.inSpecification = true
-    let bodyExpr = try scope.expression(bodySyntax, expected: valueType)
-    try requireTotalClosureBody(bodyExpr)
+    let rhs = try expression(leading[0], expected: lhs.type)
+    let (params, bodyExpr) = try translateTotalClosure(
+      closure, paramTypes: [valueType, valueType],
+      shorthandPrefixes: ["#merge-lhs", "#merge-rhs"],
+      expectedBodyType: valueType, operation: "Dictionary.merging")
     return .dictionaryMerge(
-      lhs: lhs, rhs: rhs,
-      leftParam: VerificationParameter(id: leftID, type: valueType),
-      rightParam: VerificationParameter(id: rightID, type: valueType),
-      body: bodyExpr, type: lhs.type
-    )
+      lhs: lhs, rhs: rhs, leftParam: params[0], rightParam: params[1],
+      body: bodyExpr, type: lhs.type)
   }
 
   // General compositional lowering for total single-expression collection closures:
@@ -931,68 +960,19 @@ extension ExpressionTranslator {
     } else if case .sequence(let e) = rawRhs.type {
       rhsSeq = rawRhs; rhsElem = e
     } else { return nil }
-    let closure: ClosureExprSyntax
-    if let trailing = call.trailingClosure, call.arguments.isEmpty { closure = trailing }
-    else if call.trailingClosure == nil, call.arguments.count == 1,
-      let argument = call.arguments.first, argument.label == nil,
-      let inline = argument.expression.as(ClosureExprSyntax.self) { closure = inline }
-    else { throw TranslationError("zip(...).map requires one inline closure") }
-    guard call.additionalTrailingClosures.isEmpty,
-      closure.statements.count == 1, let item = closure.statements.first,
-      let bodySyntax = item.item.as(ReturnStmtSyntax.self)?.expression
-        ?? item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression else {
-      throw TranslationError("zip(...).map requires a single-expression closure body")
+    guard let (_, closure) = extractInlineClosure(call) else {
+      throw TranslationError("zip(...).map requires one inline closure")
     }
-    let leftID: String
-    let rightID: String
-    var scope = self
-    if let signature = closure.signature {
-      guard signature.capture == nil, signature.attributes.isEmpty, signature.effectSpecifiers == nil else {
-        throw TranslationError("zip(...).map closure does not support capture lists or effects")
-      }
-      if let shorthand = signature.parameterClause?.as(ClosureShorthandParameterListSyntax.self),
-        shorthand.count == 2 {
-        let params = Array(shorthand)
-        guard params[0].name.identifier != nil, params[1].name.identifier != nil else {
-          throw TranslationError("zip(...).map closure requires two named parameters")
-        }
-        let s0 = try session.symbol(at: params[0].name.positionAfterSkippingLeadingTrivia.utf8Offset)
-        let s1 = try session.symbol(at: params[1].name.positionAfterSkippingLeadingTrivia.utf8Offset)
-        leftID = s0.usr; rightID = s1.usr
-        scope.variables[leftID] = lhsElem; scope.variables[rightID] = rhsElem
-      } else if let clause = signature.parameterClause?.as(ClosureParameterClauseSyntax.self),
-        clause.parameters.count == 2 {
-        let params = Array(clause.parameters)
-        let t0 = params[0].secondName ?? params[0].firstName
-        let t1 = params[1].secondName ?? params[1].firstName
-        guard t0.identifier != nil, t1.identifier != nil else {
-          throw TranslationError("zip(...).map closure requires two named parameters")
-        }
-        let s0 = try session.symbol(at: t0.positionAfterSkippingLeadingTrivia.utf8Offset)
-        let s1 = try session.symbol(at: t1.positionAfterSkippingLeadingTrivia.utf8Offset)
-        leftID = s0.usr; rightID = s1.usr
-        scope.variables[leftID] = lhsElem; scope.variables[rightID] = rhsElem
-      } else {
-        throw TranslationError("zip(...).map requires two parameters or $0/$1")
-      }
-    } else {
-      let off = closure.positionAfterSkippingLeadingTrivia.utf8Offset
-      leftID = "#zip-lhs:\(off)"
-      rightID = "#zip-rhs:\(off)"
-      scope.shorthandClosureParam = (leftID, lhsElem)
-      scope.shorthandClosureParam2 = (rightID, rhsElem)
-    }
-    scope.inSpecification = true
     let resultType = try compilerType(ExprSyntax(call))
     guard case .sequence(let mappedElem) = resultType else {
       throw TranslationError("zip(...).map result must be an Array")
     }
-    let body = try scope.expression(bodySyntax, expected: mappedElem)
-    try requireTotalClosureBody(body)
+    let (params, body) = try translateTotalClosure(
+      closure, paramTypes: [lhsElem, rhsElem],
+      shorthandPrefixes: ["#zip-lhs", "#zip-rhs"],
+      expectedBodyType: mappedElem, operation: "zip(...).map")
     return .zipMap(
-      lhs: lhsSeq, rhs: rhsSeq,
-      leftParam: VerificationParameter(id: leftID, type: lhsElem),
-      rightParam: VerificationParameter(id: rightID, type: rhsElem),
+      lhs: lhsSeq, rhs: rhsSeq, leftParam: params[0], rightParam: params[1],
       body: body, type: resultType)
   }
 
@@ -1036,44 +1016,9 @@ extension ExpressionTranslator {
         ? "\(opName) is not a modeled Foundation.Data operation"
         : "\(opName) is not the Swift standard-library Array operation")
     }
-    let closure: ClosureExprSyntax
-    if let trailing = call.trailingClosure, call.arguments.isEmpty { closure = trailing }
-    else if call.trailingClosure == nil, call.arguments.count == 1,
-      let argument = call.arguments.first, argument.label?.text == expectedLabel,
-      let inline = argument.expression.as(ClosureExprSyntax.self) { closure = inline }
-    else { throw TranslationError("Array.\(opName) requires one inline closure") }
-    guard call.additionalTrailingClosures.isEmpty,
-      closure.statements.count == 1, let item = closure.statements.first,
-      let bodySyntax = item.item.as(ReturnStmtSyntax.self)?.expression
-        ?? item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression else {
-      throw TranslationError("Array.\(opName) requires a single-expression closure body")
+    guard let (_, closure) = extractInlineClosure(call, label: expectedLabel) else {
+      throw TranslationError("Array.\(opName) requires one inline closure")
     }
-    let paramID: String
-    var scope = self
-    if let signature = closure.signature {
-      guard signature.capture == nil, signature.attributes.isEmpty, signature.effectSpecifiers == nil else {
-        throw TranslationError("Array.\(opName) closure does not support capture lists or effects")
-      }
-      if let shorthand = signature.parameterClause?.as(ClosureShorthandParameterListSyntax.self),
-        shorthand.count == 1, let token = shorthand.first?.name, token.identifier != nil {
-        let sym = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
-        paramID = sym.usr
-        scope.variables[paramID] = elementType
-      } else if let clause = signature.parameterClause?.as(ClosureParameterClauseSyntax.self),
-        clause.parameters.count == 1, let first = clause.parameters.first {
-        let token = first.secondName ?? first.firstName
-        guard token.identifier != nil else { throw TranslationError("Array.\(opName) requires one named parameter") }
-        let sym = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
-        paramID = sym.usr
-        scope.variables[paramID] = elementType
-      } else {
-        throw TranslationError("Array.\(opName) requires one parameter or $0")
-      }
-    } else {
-      paramID = "#closure-elem:\(closure.positionAfterSkippingLeadingTrivia.utf8Offset)"
-      scope.shorthandClosureParam = (paramID, elementType)
-    }
-    scope.inSpecification = true
     let resultType = try compilerType(ExprSyntax(call))
     let expectedBodyType: VerificationType
     switch op {
@@ -1090,9 +1035,11 @@ extension ExpressionTranslator {
       }
       expectedBodyType = .optional(mappedElem)
     }
-    let bodyExpr = try scope.expression(bodySyntax, expected: expectedBodyType)
-    try requireTotalClosureBody(bodyExpr)
-    let param = VerificationParameter(id: paramID, type: elementType)
+    let (params, bodyExpr) = try translateTotalClosure(
+      closure, paramTypes: [elementType],
+      shorthandPrefixes: ["#closure-elem"],
+      expectedBodyType: expectedBodyType, operation: "Array.\(opName)")
+    let param = params[0]
     if isDataReceiver && (op == .firstIndexWhere || op == .lastIndexWhere) {
       let dID = "#data-recv:\(call.positionAfterSkippingLeadingTrivia.utf8Offset)"
       let dParam = VerificationParameter(id: dID, type: .data)
@@ -1111,48 +1058,12 @@ extension ExpressionTranslator {
 
   func removeAllWhereExpression(_ call: FunctionCallExprSyntax, sequence: VerificationExpression,
     elementType: VerificationType, resultType: VerificationType) throws -> VerificationExpression? {
-    let closure: ClosureExprSyntax
-    if let trailing = call.trailingClosure, call.arguments.isEmpty { closure = trailing }
-    else if call.trailingClosure == nil, call.arguments.count == 1,
-      let argument = call.arguments.first, argument.label?.text == "where",
-      let inline = argument.expression.as(ClosureExprSyntax.self) { closure = inline }
-    else { return nil }
-    guard call.additionalTrailingClosures.isEmpty,
-      closure.statements.count == 1, let item = closure.statements.first,
-      let bodySyntax = item.item.as(ReturnStmtSyntax.self)?.expression
-        ?? item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression else {
-      throw TranslationError("Array.removeAll(where:) requires a single-expression closure body")
-    }
-    let paramID: String
-    var scope = self
-    if let signature = closure.signature {
-      guard signature.capture == nil, signature.attributes.isEmpty, signature.effectSpecifiers == nil else {
-        throw TranslationError("Array.removeAll(where:) closure does not support capture lists or effects")
-      }
-      if let shorthand = signature.parameterClause?.as(ClosureShorthandParameterListSyntax.self),
-        shorthand.count == 1, let token = shorthand.first?.name, token.identifier != nil {
-        let sym = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
-        paramID = sym.usr
-        scope.variables[paramID] = elementType
-      } else if let clause = signature.parameterClause?.as(ClosureParameterClauseSyntax.self),
-        clause.parameters.count == 1, let first = clause.parameters.first {
-        let token = first.secondName ?? first.firstName
-        guard token.identifier != nil else { throw TranslationError("Array.removeAll(where:) requires one named parameter") }
-        let sym = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
-        paramID = sym.usr
-        scope.variables[paramID] = elementType
-      } else {
-        throw TranslationError("Array.removeAll(where:) requires one parameter or $0")
-      }
-    } else {
-      paramID = "#closure-elem:\(closure.positionAfterSkippingLeadingTrivia.utf8Offset)"
-      scope.shorthandClosureParam = (paramID, elementType)
-    }
-    scope.inSpecification = true
-    let predExpr = try scope.expression(bodySyntax, expected: .bool)
-    try requireTotalClosureBody(predExpr)
-    let param = VerificationParameter(id: paramID, type: elementType)
-    return .collectionClosure(.filter, sequence: sequence, parameter: param,
+    guard let (_, closure) = extractInlineClosure(call, label: "where") else { return nil }
+    let (params, predExpr) = try translateTotalClosure(
+      closure, paramTypes: [elementType],
+      shorthandPrefixes: ["#closure-elem"],
+      expectedBodyType: .bool, operation: "Array.removeAll(where:)")
+    return .collectionClosure(.filter, sequence: sequence, parameter: params[0],
       body: .unary("!", predExpr, .bool), type: resultType)
   }
 

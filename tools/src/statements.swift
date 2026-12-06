@@ -1497,19 +1497,12 @@ extension ExpressionTranslator {
     guard binding.moduleName == "Swift" else { return nil }
     let initialSyntax: ExprSyntax
     let closure: ClosureExprSyntax
-    if let trailing = call.trailingClosure, call.additionalTrailingClosures.isEmpty,
-      call.arguments.count == 1, let first = call.arguments.first, first.label == nil {
-      initialSyntax = first.expression
-      closure = trailing
+    if let (leading, extracted) = extractInlineClosure(call, leadingArgs: 1) {
+      initialSyntax = leading[0]
+      closure = extracted
     } else if call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
       call.arguments.count == 2 {
-      let args = Array(call.arguments)
-      guard args[0].label == nil, args[1].label == nil,
-        let inline = args[1].expression.as(ClosureExprSyntax.self) else {
-        throw TranslationError("Collection.reduce requires an initial value and an inline closure")
-      }
-      initialSyntax = args[0].expression
-      closure = inline
+      throw TranslationError("Collection.reduce requires an initial value and an inline closure")
     } else {
       return nil
     }
@@ -1531,46 +1524,14 @@ extension ExpressionTranslator {
     }
     let off = call.positionAfterSkippingLeadingTrivia.utf8Offset
     let initVal = try expression(initialSyntax, expected: targetType)
-    var inner = self
-    let loopElemID: String
-    if let signature = closure.signature {
-      guard signature.capture == nil, signature.attributes.isEmpty, signature.effectSpecifiers == nil else {
-        throw TranslationError("Collection.reduce closure does not support capture lists or effects")
-      }
-      if let shorthand = signature.parameterClause?.as(ClosureShorthandParameterListSyntax.self),
-        shorthand.count == 2 {
-        let params = Array(shorthand)
-        guard params[0].name.identifier != nil, params[1].name.identifier != nil else {
-          throw TranslationError("Collection.reduce requires two named parameters")
-        }
-        let accSym = try session.symbol(at: params[0].name.positionAfterSkippingLeadingTrivia.utf8Offset)
-        let elemSym = try session.symbol(at: params[1].name.positionAfterSkippingLeadingTrivia.utf8Offset)
-        inner.variables[accSym.usr] = targetType
-        inner.aliases[accSym.usr] = targetID
-        loopElemID = elemSym.usr
-        inner.variables[loopElemID] = elemType
-      } else if let clause = signature.parameterClause?.as(ClosureParameterClauseSyntax.self),
-        clause.parameters.count == 2 {
-        let params = Array(clause.parameters)
-        let t0 = params[0].secondName ?? params[0].firstName
-        let t1 = params[1].secondName ?? params[1].firstName
-        guard t0.identifier != nil, t1.identifier != nil else {
-          throw TranslationError("Collection.reduce requires two named parameters")
-        }
-        let accSym = try session.symbol(at: t0.positionAfterSkippingLeadingTrivia.utf8Offset)
-        let elemSym = try session.symbol(at: t1.positionAfterSkippingLeadingTrivia.utf8Offset)
-        inner.variables[accSym.usr] = targetType
-        inner.aliases[accSym.usr] = targetID
-        loopElemID = elemSym.usr
-        inner.variables[loopElemID] = elemType
-      } else {
-        throw TranslationError("Collection.reduce requires two parameters or $0/$1")
-      }
-    } else {
-      loopElemID = "#reduce_elem:\(off)"
-      inner.shorthandClosureParam = (targetID, targetType)
-      inner.shorthandClosureParam2 = (loopElemID, elemType)
+    var (inner, paramIDs) = try bindClosureParameters(
+      closure, types: [targetType, elemType],
+      shorthandIDs: [targetID, "#reduce_elem:\(off)"],
+      operation: "Collection.reduce")
+    if paramIDs[0] != targetID {
+      inner.aliases[paramIDs[0]] = targetID
     }
+    let loopElemID = paramIDs[1]
     let stepLabel = "reduce_step_\(off)"
     inner.iifeTarget = (targetID, stepLabel)
     let stepBody = try inner.statements(closure.statements, resultType: targetType, implicitReturn: true)
