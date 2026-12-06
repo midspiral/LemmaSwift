@@ -12,6 +12,7 @@ Every open entry below is backed by exact file/line citations in [`tools/src/`](
 
 | ID | Severity | Area | Summary | Status |
 | --- | --- | --- | --- | --- |
+| [SI-01](#si-01-remaining-structural-equatablehashable-synthesis-gate-edge-cases) | **High** | Nominals / Equality | Remaining structural `Equatable`/`Hashable` synthesis gate gaps: `#if`-wrapped extensions, `typealias` extensions, and local/imported protocol extensions overriding `hash(into:)` or `==` (`==` direct call sites fixed in `b47e27c`) | Open (partial) |
 | [SI-03](#si-03-generic-t-equatable--t-hashable-constraint-conflation-and-spelling) | **Medium** | Generics | `Equatable` vs `Hashable` conflated into one set and recognized by syntax spelling (concrete call-site and nominal instantiation checks fixed in `b47e27c`) | Open (partial) |
 | [SI-11](#si-11-mathematical-mode-disagrees-with-64-bit-failable-initializers) | **Medium** | Integer Model | Default `mathematical` mode omits 64-bit bounds on `Int(exactly:)`, `Int(str)`, `Int(str, radix:)`, and `Int(u)`, verifying unsound `!` unwraps (`BitShlInt` fixed in `b47e27c`) | Open (partial) |
 | [SI-12](#si-12-evaluation-order-and-duplicate-evaluation-edge-cases) | **Medium** | Lowering | Duplicate/reversed evaluation in nested mutations (`a[idx][k] = v`, `a[idx].append`/`insert`/`remove`/`formUnion`), `reduce`, `Data[range]`, `Data.firstIndex`/`lastIndex` (`Swift.max`, `Data` `self.init(d)`, `a[idx] += v`, and `tupleSwitchExpression` fixed) | Open (partial) |
@@ -22,6 +23,14 @@ Every open entry below is backed by exact file/line citations in [`tools/src/`](
 ---
 
 ## 1. Type System, Equality, Hashability, and Generics
+
+### SI-01: Remaining structural `Equatable`/`Hashable` synthesis gate edge cases
+- **Severity:** High
+- **Code:** [`tools/src/nominals.swift:129-139, 158-191, 445-479, 532-549`](../tools/src/nominals.swift)
+- **Cause:** Commit `b47e27c` tightened `equalityExpression` to require `opBinding.moduleName == "Swift" || opBinding.isSynthesized` (blocking free top-level `func ==`/`!=` and `typealias`-extension `==` at direct equality sites). However, `NominalCatalog` / `nominalShape` still rely on syntactic scanning of top-level extensions and miss paths that can supply a nonstructural `hash(into:)` or `==` witness:
+  1. **Top-level `#if`-wrapped extensions** (`nominals.swift:158-190`): `NominalCatalog.init` skips `IfConfigDeclSyntax`.
+  2. **`typealias` extensions** (`nominals.swift:129-139`): `typeIdentity` rejects `.typealias` symbols, so `extension AliasForStruct { func hash(into:) }` or `extension AliasForStruct: Hashable { ... }` is skipped.
+  3. **Protocol extensions on allowlisted protocols** (local or in imported `.swiftmodule` dependencies): e.g. `extension Hashable where Self: Identifiable { func hash(into:) ... }` or `extension Equatable where Self: Identifiable { static func == ... }` overrides compiler synthesis (note that `a == b` still resolves via `cursorInfo` to `Swift.Equatable.==`, while SourceKit's `indexsource` records the concrete implicit witness).
 
 ### SI-03: Generic `T: Equatable` / `T: Hashable` constraint conflation and spelling
 - **Severity:** Medium
@@ -102,7 +111,7 @@ Major soundness issues already fixed in `tools/src/` (retained here as regressio
 
 | Commit | Issue Resolved |
 | --- | --- |
-| `fix/soundness-audit` | **SI-01, SI-06, SI-22 (Wave 3 — all remaining High-severity issues):** Walked active top-level `#if` blocks for extensions and detected protocol extensions overriding `==`/`!=`/`hash`/`hashValue`; lowered `.matched` (`switch`) expressions through `DafnyLowering` and checked closure-body safety inside `while` `directCondition`; hardened `ProofMerge` with depth-aware subsequence matching, balanced-brace enforcement, rejection of `requires`/`reads`/`modifies` in generated headers, rejection of `return`/`break`/`continue`/variable-reassignment inside generated method bodies, and rejection of `include`/`assume`/`{:axiom}`/`{:verify}`/`{:extern}`/`{:only}`/`witness *` in both `.dfy` additions and standalone `proofFiles`. |
+| `0647840` | **SI-06, SI-22:** Lowered safety-sensitive `.matched` (`switch`) expressions through `DafnyLowering` and checked closure-body safety inside `while` `directCondition`; hardened `ProofMerge` with depth-aware subsequence matching, balanced-brace enforcement, rejection of `requires`/`reads`/`modifies` in generated headers, rejection of `return`/`break`/`continue`/variable-reassignment inside generated method bodies, and rejection of `include`/`assume`/`{:axiom}`/`{:verify}`/`{:extern}`/`{:only}`/`witness *` in both `.dfy` additions and standalone `proofFiles`. |
 | `fa1d724` | **SI-04, SI-05, SI-06 (partial), SI-12 (partial), SI-15, SI-20, SI-21:** Tracked and rejected colliding file-scoped `typealias` definitions; hoisted `Array.firstIndex(of:)` sequence and target via `.letIn`; checked signed fixed-width `%` overflow (`Int32.min % -1`), `.errorErase` argument evaluation, and constant-body closure receivers in `execution` mode; reset `startIndex` to `0` on `Data` `self.init(d)`; evaluated compound assignment index expressions and `tupleSwitchExpression` subjects/elements once; evaluated non-trivial overwritten stored-property default initializers before non-delegating `init` bodies; tightened `stubModules` Rule 1 (`==`/`!=` must involve an allowed `opaque(equatable)` type) and Rule 3 (resolve stub-local `typealias` chains); required `final` (or `private`) on verified stateless class methods and rejected `willSet`/`didSet` observer properties. |
 | `b47e27c` | **SI-02:** Rejected `Data` in composite `Equatable`/`Hashable` contexts (preserving `Result<Data, E> == .failure(e)`) and normalized `Set<Data>`/`Dictionary<Data, V>` keys to `MakeSwiftData(k.bytes, 0)` with `startIndex == 0` invariants. |
 | `b47e27c` | **SI-07, SI-08, SI-09, SI-10:** Closed-range subscript `lo <= hi` check; receiver evaluation on `ClosedRange.isEmpty` and nested `Array.reserveCapacity`; same-owner/same-generation `Substring` `String.Index` tracking; leading-zero integer literal key normalization in dictionary literals. |

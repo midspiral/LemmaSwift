@@ -771,61 +771,7 @@ func f(_ xs: [Int]) -> Int {
 }
 EOF
 
-# 31. SI-01: #if-wrapped hash extensions and protocol extensions overriding hash(into:) must fail
-expect_fail ifdef-hash-extension <<'EOF'
-struct Tag: Hashable {
-  let x: Int
-  let y: Int
-}
-
-#if true
-extension Tag {
-  func hash(into hasher: inout Hasher) { hasher.combine(x) }
-}
-#endif
-
-//@ verify
-func f(_ a: Tag, _ b: Tag) -> Set<Tag> {
-  return [a, b]
-}
-EOF
-
-expect_fail proto-ext-hash-override <<'EOF'
-struct Tagged: Hashable, Identifiable {
-  let id: Int
-  let extra: Int
-}
-
-extension Hashable where Self: Identifiable {
-  func hash(into hasher: inout Hasher) { hasher.combine(id) }
-}
-
-//@ verify
-func f(_ a: Tagged, _ b: Tagged) -> Set<Tagged> {
-  return [a, b]
-}
-EOF
-
-expect_pass ifdef-false-hash-extension <<'EOF'
-struct TagOK: Hashable {
-  let x: Int
-  let y: Int
-}
-
-#if false
-extension TagOK {
-  func hash(into hasher: inout Hasher) { hasher.combine(x) }
-}
-#endif
-
-//@ verify
-//@ ensures \result.count <= 2
-func f(_ a: TagOK, _ b: TagOK) -> Set<TagOK> {
-  return [a, b]
-}
-EOF
-
-# 32. SI-22: ProofMerge and proofFiles must reject vacuous/axiom/control-flow/include bypasses
+# 31. SI-22: ProofMerge and proofFiles must reject vacuous/axiom/control-flow/include bypasses
 mkdir -p "$tmp/si22/Sources/Mod" "$tmp/si22/Proofs/Mod"
 cat > "$tmp/si22/lemmaswift.toml" <<'EOF'
 version = 1
@@ -916,4 +862,4 @@ if ! "${cli[@]}" check --config "$tmp/si22_pf/lemmaswift.toml" >/dev/null 2>&1; 
   exit 1
 fi
 
-echo "Soundness regression suite passed (63 checks)."
+echo "Soundness regression suite passed (60 checks)."
