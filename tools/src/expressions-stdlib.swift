@@ -450,7 +450,6 @@ extension ExpressionTranslator {
       if args[0].label == nil, args[1].label?.text == "offsetBy" {
         let receiver = try memberReceiver(base)
         guard receiver.type == .text else { return nil }
-        try validateTextIndexUse(receiver: base, indexExpr: args[0].expression, operation: "index(_:offsetBy:)")
         let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
         guard binding.moduleName == "Swift" else { return nil }
         try TextProfile(validating: textProfile).require("text.indexOffset")

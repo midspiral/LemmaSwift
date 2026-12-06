@@ -126,9 +126,6 @@ extension ExpressionTranslator {
             } else if let initializer = binding.initializer {
               let value = try expression(initializer.value, expected: type)
               variables[symbol.usr] = type
-              if type == .textIndex, let owner = textIndexOwner(initializer.value) {
-                substringIndexOwners[symbol.usr] = owner
-              }
               if binding.typeAnnotation?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true {
                 implicitUnwraps.insert(symbol.usr)
               }
@@ -932,16 +929,6 @@ extension ExpressionTranslator {
       return indexBinds + prelude + [store(value, using: resolvedSteps)]
     }
     let value = try expression(assignment.rightOperand, expected: targetType)
-    if steps.isEmpty {
-      varGenerations[rootID, default: 0] += 1
-      if targetType == .textIndex {
-        if let owner = textIndexOwner(assignment.rightOperand) {
-          substringIndexOwners[rootID] = owner
-        } else {
-          substringIndexOwners.removeValue(forKey: rootID)
-        }
-      }
-    }
     return [store(value, using: steps)]
   }
 

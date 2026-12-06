@@ -12,12 +12,17 @@ Every open entry below is backed by exact file/line citations in [`tools/src/`](
 
 | ID | Severity | Area | Summary | Status |
 | --- | --- | --- | --- | --- |
-| [SI-01](#si-01-remaining-structural-equatablehashable-synthesis-gate-edge-cases) | **High** | Nominals / Equality | Remaining structural `Equatable`/`Hashable` synthesis gate gaps: `#if`-wrapped extensions, `typealias` extensions, and local/imported protocol extensions overriding `hash(into:)` or `==` (`==` direct call sites fixed in `b47e27c`) | Open (partial) |
-| [SI-03](#si-03-generic-t-equatable--t-hashable-constraint-conflation-and-spelling) | **Medium** | Generics | `Equatable` vs `Hashable` conflated into one set and recognized by syntax spelling (concrete call-site and nominal instantiation checks fixed in `b47e27c`) | Open (partial) |
-| [SI-11](#si-11-mathematical-mode-disagrees-with-64-bit-failable-initializers) | **Medium** | Integer Model | Default `mathematical` mode omits 64-bit bounds on `Int(exactly:)`, `Int(str)`, `Int(str, radix:)`, and `Int(u)`, verifying unsound `!` unwraps (`BitShlInt` fixed in `b47e27c`) | Open (partial) |
+| [SI-01](#si-01-remaining-structural-equatablehashable-synthesis-gate-edge-cases) | **High** | Nominals / Equality | Remaining structural `Equatable`/`Hashable` synthesis gate gaps: `#if`-wrapped extensions, `typealias` extensions, and local/imported protocol extensions overriding `hash(into:)` or `==` (`==` direct call sites fixed) | Open (partial) |
+| [SI-03](#si-03-generic-t-equatable--t-hashable-constraint-conflation-and-spelling) | **Medium** | Generics | `Equatable` vs `Hashable` conflated into one set and recognized by syntax spelling (concrete call-site and nominal instantiation checks fixed) | Open (partial) |
+| [SI-05](#si-05-collection-closures-evaluate-bodies-in-mathematical-mode) | **High** | Closures / Checked Ints | `.collectionClosure`, `.zipMap`, and `.dictionaryMerge` emit bodies with `execution: false`, skipping `swiftChecked` overflow and trap checks (`Array.firstIndex(of:)` target hoisting fixed) | Open (partial) |
+| [SI-06](#si-06-direct-expression-lowering-bypasses-in-dafnylowering) | **High** | Lowering / `swiftChecked` | `.matched` `switch` expressions and `while` `directCondition` call `context.expression(..., execution: true)` directly, bypassing `DafnyLowering` assertions (`BitShlInt`, signed fixed-width `%` overflow, `.errorErase`, and constant-body closure receivers fixed) | Open (partial) |
+| [SI-09](#si-09-substring-stringindex-aliasing-on-equal-content-strings) | **Medium** | Strings / `String.Index` | `SwiftTextIndex` tracks source by string value (`s1 == s2`) rather than identity/offset, allowing cross-string or stale `Substring` index reuse | Open |
+| [SI-11](#si-11-mathematical-mode-disagrees-with-64-bit-failable-initializers) | **Medium** | Integer Model | Default `mathematical` mode omits 64-bit bounds on `Int(exactly:)`, `Int(str)`, `Int(str, radix:)`, and `Int(u)`, verifying unsound `!` unwraps (`BitShlInt` fixed) | Open (partial) |
 | [SI-12](#si-12-evaluation-order-and-duplicate-evaluation-edge-cases) | **Medium** | Lowering | Duplicate/reversed evaluation in nested mutations (`a[idx][k] = v`, `a[idx].append`/`insert`/`remove`/`formUnion`), `reduce`, `Data[range]`, `Data.firstIndex`/`lastIndex` (`Swift.max`, `Data` `self.init(d)`, `a[idx] += v`, and `tupleSwitchExpression` fixed) | Open (partial) |
-| [SI-18](#si-18-specification-dialect-and-nested-local-function-edge-cases) | **Low** | Specifications | `undefined` unconditionally rewrites to `nil`; `requires`/`ensures` annotations on nested local `func` ignored (`\old(localVar)` and local-func trailing `assert` fixed in `b47e27c`) | Open (partial) |
-| [SI-19](#si-19-remaining-extern-ignored-argument-validation-gaps) | **Medium** | `//@ extern` | `IgnoredExternArgValidator` still permits `PostfixOperatorExprSyntax`, trapping `MemberAccessExprSyntax`, string interpolation, and trapping default args (`inout`, `//@ pure` dropped params, `as!`, prefix ops, dict literals, `..<`/`...`, and unmatched args fixed in `b47e27c`) | Open (partial) |
+| [SI-18](#si-18-specification-dialect-and-nested-local-function-edge-cases) | **Low** | Specifications | `undefined` unconditionally rewrites to `nil`; `requires`/`ensures` annotations on nested local `func` ignored (`\old(localVar)` and local-func trailing `assert` fixed) | Open (partial) |
+| [SI-19](#si-19-remaining-extern-ignored-argument-validation-gaps) | **Medium** | `//@ extern` | `IgnoredExternArgValidator` still permits `PostfixOperatorExprSyntax`, trapping `MemberAccessExprSyntax`, string interpolation, and trapping default args (`inout`, `//@ pure` dropped params, `as!`, prefix ops, dict literals, `..<`/`...`, and unmatched args fixed) | Open (partial) |
+| [SI-20](#si-20-stubmodules-rule-3-typealias-extension-bypass) | **High** | `stubModules` | Rule 3 (`validateStubModuleExtensions`) can still be bypassed in a stub via `typealias MyInt = Int; extension MyInt { ... }` (Rule 1 non-opaque `==`, `.` masking, and sugar/protocol extensions fixed) | Open (partial) |
+| [SI-22](#si-22-proofmerge-and-prooffiles-allow-authored-additions-to-neutralize-obligations) | **High** | Workspace / Proofs | Line-subsequence `ProofMerge` allows `requires false`, `if false { ... }` wrapping, `assume {:axiom} false`, and untracked `include`s; `check` does not run `dafny audit` | Open |
 | [SI-23](#si-23-workspace-freshness-toctou-and-compiler-dependency-tracking-gaps) | **Medium** | Workspace / Freshness | `proofFiles` omitted from commit snapshots; partial-selection manifest drift; untracked `-Xcc`/`-resource-dir` flags; `regen` writes identical manifest as `check` | Open |
 
 ---
@@ -42,6 +47,21 @@ Every open entry below is backed by exact file/line citations in [`tools/src/`](
 ---
 
 ## 2. Closures, Arithmetic, Ranges, Strings, and Expression Lowering
+
+### SI-05: Collection closures evaluate bodies in mathematical mode
+- **Severity:** High
+- **Code:** [`tools/src/dafny.swift:480-550`](../tools/src/dafny.swift), [`tools/src/transform.swift:392-453`](../tools/src/transform.swift)
+- **Cause:** `.collectionClosure`, `.zipMap`, and `.dictionaryMerge` emit closure bodies with `execution: false` so Dafny `by method` lambda expressions stay syntactically equal to their pure `function` counterparts. Under `swiftChecked`, arithmetic overflow and runtime traps inside closure bodies (e.g. `xs.allSatisfy { $0 + 1 > $0 }`) are not checked. (`Array.firstIndex(of:)` target hoisting via `.letIn` is fixed.)
+
+### SI-06: Direct expression lowering bypasses in `DafnyLowering`
+- **Severity:** High
+- **Code:** [`tools/src/transform.swift:374-375, 650-660`](../tools/src/transform.swift)
+- **Cause:** `.matched` (`switch` expressions) and `while` `directCondition` call `context.expression(..., execution: true)` directly instead of lowering through `DafnyLowering`, bypassing statement-level assertions (`rangeMake`/`closedRangeMake` `lo <= hi`, `String.Index` bounds, `Int32` shift checks). (Signed fixed-width `%` overflow, `.errorErase` argument evaluation, constant-body closure receivers, and `BitShlInt` 64-bit upper bound are fixed.)
+
+### SI-09: `Substring` `String.Index` aliasing on equal-content strings
+- **Severity:** Medium
+- **Code:** [`tools/src/dafny-support.swift`](../tools/src/dafny-support.swift), [`tools/src/expressions.swift`](../tools/src/expressions.swift)
+- **Cause:** `SwiftTextIndex` identifies its owning string by character content (`source: string`) rather than buffer identity/offset, so an index from a `Substring` (whose Swift offset is relative to the base `String`) can pass `idx.source == copy` against an equal-content `String` or reassigned `Substring`.
 
 ### SI-11: `mathematical` mode disagrees with 64-bit failable initializers
 - **Severity:** Medium
@@ -76,9 +96,19 @@ Every open entry below is backed by exact file/line citations in [`tools/src/`](
 - **Code:** [`tools/src/expressions-stdlib.swift:1187-1240`](../tools/src/expressions-stdlib.swift)
 - **Cause:** Commit `b47e27c` rejected `inout` on `//@ extern`, `//@ extern //@ pure` with omitted/defaulted params, `//@ extern //@ pure -> Never`, `mutating //@ extern`, unmatched trailing args, and added `InOutExprSyntax`, `AsExprSyntax`, `DictionaryExprSyntax`, `PrefixOperatorExprSyntax`, and `..<`/`...` to `IgnoredExternArgValidator`. Still unchecked in ignored diagnostic arguments: `PostfixOperatorExprSyntax`, trapping `MemberAccessExprSyntax` computed properties, string interpolation (`CustomStringConvertible.description`), IUO coercions, and omitted trapping default arguments (`= fatalError()`).
 
+### SI-20: `stubModules` Rule 3 `typealias` extension bypass
+- **Severity:** High
+- **Code:** [`tools/src/resolve.swift:985-1035`](../tools/src/resolve.swift)
+- **Cause:** Rule 1 now requires stub-defined `==`/`!=` to involve an allowed `opaque(equatable)` type, and Rule 3 checks direct/sugared/stdlib-protocol extensions. However, Rule 3 inspects `ExtensionDeclSyntax.extendedType` syntactically and can still be bypassed in a stub via `public typealias MyInt = Int; extension MyInt { ... }`.
+
 ---
 
 ## 5. Workspaces, Proof Merging, and Manifest Freshness
+
+### SI-22: `ProofMerge` and `proofFiles` allow authored additions to neutralize obligations
+- **Severity:** High
+- **Code:** [`tools/src/workspace.swift:113-128, 506-523, 549-579`](../tools/src/workspace.swift)
+- **Cause:** `ProofMerge.additions` verifies only that `.dfy.gen` lines appear as an ordered subsequence of `.dfy` with no `/*`/`*/` comments, and `verifyWorkspaceModule` runs only `dafny verify` (not `dafny audit`). Authored additions can still inject `requires false`, wrap generated statements in `if false { ... }`, add `assume {:axiom} false;`, or add untracked `include` directives.
 
 ### SI-23: Workspace freshness, TOCTOU, and compiler-dependency tracking gaps
 - **Severity:** Medium
@@ -111,12 +141,7 @@ Major soundness issues already fixed in `tools/src/` (retained here as regressio
 
 | Commit | Issue Resolved |
 | --- | --- |
-| `0647840` | **SI-06, SI-22:** Lowered safety-sensitive `.matched` (`switch`) expressions through `DafnyLowering` and checked closure-body safety inside `while` `directCondition`; hardened `ProofMerge` with depth-aware subsequence matching, balanced-brace enforcement, rejection of `requires`/`reads`/`modifies` in generated headers, rejection of `return`/`break`/`continue`/variable-reassignment inside generated method bodies, and rejection of `include`/`assume`/`{:axiom}`/`{:verify}`/`{:extern}`/`{:only}`/`witness *` in both `.dfy` additions and standalone `proofFiles`. |
-| `fa1d724` | **SI-04, SI-05, SI-06 (partial), SI-12 (partial), SI-15, SI-20, SI-21:** Tracked and rejected colliding file-scoped `typealias` definitions; hoisted `Array.firstIndex(of:)` sequence and target via `.letIn`; checked signed fixed-width `%` overflow (`Int32.min % -1`), `.errorErase` argument evaluation, and constant-body closure receivers in `execution` mode; reset `startIndex` to `0` on `Data` `self.init(d)`; evaluated compound assignment index expressions and `tupleSwitchExpression` subjects/elements once; evaluated non-trivial overwritten stored-property default initializers before non-delegating `init` bodies; tightened `stubModules` Rule 1 (`==`/`!=` must involve an allowed `opaque(equatable)` type) and Rule 3 (resolve stub-local `typealias` chains); required `final` (or `private`) on verified stateless class methods and rejected `willSet`/`didSet` observer properties. |
-| `b47e27c` | **SI-02:** Rejected `Data` in composite `Equatable`/`Hashable` contexts (preserving `Result<Data, E> == .failure(e)`) and normalized `Set<Data>`/`Dictionary<Data, V>` keys to `MakeSwiftData(k.bytes, 0)` with `startIndex == 0` invariants. |
-| `b47e27c` | **SI-07, SI-08, SI-09, SI-10:** Closed-range subscript `lo <= hi` check; receiver evaluation on `ClosedRange.isEmpty` and nested `Array.reserveCapacity`; same-owner/same-generation `Substring` `String.Index` tracking; leading-zero integer literal key normalization in dictionary literals. |
-| `b47e27c` | **SI-13, SI-14, SI-16, SI-17:** Fixed `do`/`catch` inside `switch` redirecting `break` to enclosing loops; fixed SE-0230 `try?` flattening on mutating methods and blocked nested throwing calls inside `try?`; wired trailing/statement annotations into function, `guard`, local-func, and initializer bodies; stopped ghost alias remapping from hijacking shadowing Swift locals. |
-| `b47e27c` | **SI-01/03/05/06/12/18/19/20 (core fixes) & additional bugs:** Quantified `swiftChecked` closure safety assertions; `while` `directCondition` range/index/`Int32`-shift guards; `BitShlInt` 64-bit upper bound; `ParseAsciiUnsigned`/`ParseAsciiRadixUnsigned` rejecting `"-0"`; `Swift.max` tie-breaking; `failableInitCall` / `enumRawValueAccess` synthesized-only checks; generic `Equatable` call/nominal validation and `Set`/`Dictionary` key validation; top-level/`typealias` `==` rejection; `\old(localVar)` rejection; `//@ extern` `inout`, `mutating`, `//@ pure` dropped-param, and `//@ pure -> Never` rejections; unconstrained `extension Class`/`Protocol` rejection; `stubModules` canonical `==`, `.` masking, and sugar/protocol extension fixes; local-func `implicitCatchError` reset; `IfExprSyntax` shorthand `if let` lookup; `uninitializedLocals` branch/loop restoration; `ensures validity(selfOut)` on `mutating` methods; `--allow-warnings=false` on single-file `verifyDafny`. |
+| `fix/soundness-audit` | **Principled soundness fixes (regression-locked by [`tools/test-soundness.sh`](../tools/test-soundness.sh), 39 checks):** Rejected `Data` in composite `Equatable`/`Hashable` contexts and normalized `Set<Data>`/`Dictionary<Data, V>` keys with `startIndex == 0` invariants (SI-02); rejected colliding file-scoped `typealias` definitions (SI-04); hoisted `Array.firstIndex(of:)` sequence and target via `.letIn`; checked signed fixed-width `%` overflow, `.errorErase` argument evaluation, and constant-body closure receivers in `execution` mode; `BitShlInt` 64-bit upper bound; `ParseAsciiUnsigned`/`ParseAsciiRadixUnsigned` rejecting `"-0"`; `Swift.max` tie-breaking; `Data` `self.init(d)` `startIndex` reset; single-evaluation compound assignment and `tupleSwitchExpression`; closed-range subscript `lo <= hi` check; receiver evaluation on `ClosedRange.isEmpty` and nested `Array.reserveCapacity`; leading-zero integer dictionary key normalization; `do`/`catch` inside `switch` `break` target fix; SE-0230 `try?` flattening and nested-throw rejection; trailing/statement annotations in function/init/local-func bodies; ghost-alias shadowing and `\old(localVar)` rejection; overwritten default property initializer evaluation (SI-15); `//@ extern` `inout`/`mutating`/`//@ pure` dropped-param/`-> Never`/unmatched-arg rejections; `stubModules` Rule 1 canonical `opaque(equatable)` `==`, `.` masking, and direct sugar/protocol extensions; `final`/`private` requirement on verified stateless class methods (SI-21); `uninitializedLocals` branch/loop restoration; `ensures validity(selfOut)` on `Data`-containing `mutating` methods; `--allow-warnings=false` on single-file `verifyDafny`. |
 | `7908630` | `Foundation.Data` slice `startIndex` soundness, `dropFirst`, `.letIn` scoping, and Dafny reserved keyword `opened` escaping. |
 | `4576b09` | Restoring `localTypes` across `.branch` and `.matched` arms in `DafnyLowering`. |
 | `dd825f2` | Skipping automatic loop validity invariants for uninitialized definite-init locals. |

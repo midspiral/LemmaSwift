@@ -856,8 +856,7 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
     // runs, even for fields subsequently overwritten by `self.field = ...`.
     for field in constructor.fields where assigned[field.id] != nil {
       guard let shapeField = shape.fields.first(where: { $0.id == field.id }),
-        let defaultInit = shapeField.initializer,
-        !isTrivialDefaultInitializer(defaultInit) else { continue }
+        let defaultInit = shapeField.initializer else { continue }
       var defaultTranslator = ExpressionTranslator(session: shape.declaration.session,
         generics: translator.generics, functions: translator.functions, variables: [:], nominals: translator.nominals)
       defaultTranslator.textProfile = translator.textProfile
@@ -948,27 +947,6 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
   return output
 }
 
-private func isTrivialDefaultInitializer(_ syntax: ExprSyntax) -> Bool {
-  if syntax.is(IntegerLiteralExprSyntax.self) || syntax.is(BooleanLiteralExprSyntax.self)
-    || syntax.is(NilLiteralExprSyntax.self) {
-    return true
-  }
-  if let str = syntax.as(StringLiteralExprSyntax.self) {
-    return str.segments.allSatisfy { segment in
-      guard let text = segment.as(StringSegmentSyntax.self) else { return false }
-      return text.content.text.unicodeScalars.allSatisfy { $0.value >= 32 && $0.value < 127 }
-    }
-  }
-  if let arr = syntax.as(ArrayExprSyntax.self) { return arr.elements.isEmpty }
-  if let dict = syntax.as(DictionaryExprSyntax.self) { return dict.content.is(TokenSyntax.self) }
-  if let prefix = syntax.as(PrefixOperatorExprSyntax.self),
-    prefix.operator.text == "-", prefix.expression.is(IntegerLiteralExprSyntax.self) {
-    return true
-  }
-  if let member = syntax.as(MemberAccessExprSyntax.self), member.base == nil { return true }
-  return false
-}
-
 // MARK: - Complete-module translation
 
 struct TranslationInput {
@@ -1016,61 +994,37 @@ private let forbiddenStubExtensionTypes: Set<String> = [
   "Codable", "Encodable", "Decodable",
 ]
 
-private func stubTypeBaseName(_ typeSyntax: TypeSyntax) -> String {
-  if typeSyntax.is(ArrayTypeSyntax.self) { return "Array" }
-  if typeSyntax.is(DictionaryTypeSyntax.self) { return "Dictionary" }
-  if typeSyntax.is(OptionalTypeSyntax.self) { return "Optional" }
-  if let ident = typeSyntax.as(IdentifierTypeSyntax.self) { return ident.name.text }
-  if let member = typeSyntax.as(MemberTypeSyntax.self),
-    ["Swift", "Foundation"].contains(member.baseType.trimmedDescription) {
-    return member.name.text
-  }
-  return typeSyntax.trimmedDescription
-}
-
 private func validateStubModuleExtensions(_ stub: StubModuleInput) throws {
   let parsed = try parseSwiftSyntax(stub.source)
-  final class AliasCollector: SyntaxVisitor {
-    let moduleName: String
-    var aliases: [String: String] = [:]
-    init(moduleName: String) {
-      self.moduleName = moduleName
-      super.init(viewMode: .sourceAccurate)
-    }
-    override func visit(_ node: TypeAliasDeclSyntax) -> SyntaxVisitorContinueKind {
-      let target = stubTypeBaseName(node.initializer.value)
-      aliases[node.name.text] = target
-      aliases["\(moduleName).\(node.name.text)"] = target
-      return .skipChildren
-    }
-  }
-  let aliasCollector = AliasCollector(moduleName: stub.name)
-  aliasCollector.walk(parsed)
   final class ExtChecker: SyntaxVisitor {
-    let aliases: [String: String]
     var violation: String?
-    init(aliases: [String: String]) {
-      self.aliases = aliases
-      super.init(viewMode: .sourceAccurate)
-    }
+    init() { super.init(viewMode: .sourceAccurate) }
     override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind {
       if violation != nil { return .skipChildren }
       let raw = node.extendedType.trimmedDescription
-      var current = stubTypeBaseName(node.extendedType)
-      var seen: Set<String> = []
-      while !forbiddenStubExtensionTypes.contains(current),
-            let next = aliases[current],
-            seen.insert(current).inserted {
-        current = next
+      let baseName: String
+      if node.extendedType.is(ArrayTypeSyntax.self) {
+        baseName = "Array"
+      } else if node.extendedType.is(DictionaryTypeSyntax.self) {
+        baseName = "Dictionary"
+      } else if node.extendedType.is(OptionalTypeSyntax.self) {
+        baseName = "Optional"
+      } else if let ident = node.extendedType.as(IdentifierTypeSyntax.self) {
+        baseName = ident.name.text
+      } else if let member = node.extendedType.as(MemberTypeSyntax.self),
+        ["Swift", "Foundation"].contains(member.baseType.trimmedDescription) {
+        baseName = member.name.text
+      } else {
+        baseName = raw
       }
-      if forbiddenStubExtensionTypes.contains(current) {
+      if forbiddenStubExtensionTypes.contains(baseName) {
         violation = raw
         return .skipChildren
       }
       return .skipChildren
     }
   }
-  let checker = ExtChecker(aliases: aliasCollector.aliases)
+  let checker = ExtChecker()
   checker.walk(parsed)
   if let bad = checker.violation {
     throw TranslationError("Stub module '\(stub.name)' (\(stub.path)) may not extend modeled stdlib/Foundation type '\(bad)'")

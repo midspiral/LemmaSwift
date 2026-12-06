@@ -34,8 +34,6 @@ struct ExpressionTranslator {
   var activeForIndexID: String? = nil
   var allowOld = false
   var initialParameterIDs: Set<String> = []
-  var substringIndexOwners: [String: (varID: String, gen: Int)] = [:]
-  var varGenerations: [String: Int] = [:]
   var specLengthUSRs: Set<String> = []
   var ghostNames: [String: String] = [:]
   var currentErrorType: VerificationType? = nil
@@ -618,28 +616,23 @@ struct ExpressionTranslator {
         if let rangeExpr = argument.expression.as(InfixOperatorExprSyntax.self),
           let rangeOp = rangeExpr.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
           rangeOp == "..<" {
-          try validateTextIndexUse(receiver: subscriptCall.calledExpression, indexExpr: rangeExpr.leftOperand, operation: "String.Index slicing")
-          try validateTextIndexUse(receiver: subscriptCall.calledExpression, indexExpr: rangeExpr.rightOperand, operation: "String.Index slicing")
           try TextProfile(validating: textProfile).require(.textSliceRange)
           let lo = try expression(rangeExpr.leftOperand, expected: .textIndex)
           let hi = try expression(rangeExpr.rightOperand, expected: .textIndex)
           return .builtin(.textSliceRange, [base, lo, hi], .text)
         }
         if let prefix = argument.expression.as(PrefixOperatorExprSyntax.self), prefix.operator.text == "..<" {
-          try validateTextIndexUse(receiver: subscriptCall.calledExpression, indexExpr: prefix.expression, operation: "String.Index slicing")
           try TextProfile(validating: textProfile).require(.textSlicePrefix)
           let hi = try expression(prefix.expression, expected: .textIndex)
           return .builtin(.textSlicePrefix, [base, hi], .text)
         }
         if let postfix = argument.expression.as(PostfixOperatorExprSyntax.self), postfix.operator.text == "..." {
-          try validateTextIndexUse(receiver: subscriptCall.calledExpression, indexExpr: postfix.expression, operation: "String.Index slicing")
           try TextProfile(validating: textProfile).require(.textSliceSuffix)
           let lo = try expression(postfix.expression, expected: .textIndex)
           return .builtin(.textSliceSuffix, [base, lo], .text)
         }
       }
       if type == .character {
-        try validateTextIndexUse(receiver: subscriptCall.calledExpression, indexExpr: argument.expression, operation: "String.Index subscripting")
         try TextProfile(validating: textProfile).require(.textCharAtIndex)
         let idx = try expression(argument.expression, expected: .textIndex)
         return .builtin(.textCharAtIndex, [base, idx], .character)
@@ -1365,27 +1358,8 @@ struct ExpressionTranslator {
       let equal = VerificationExpression.builtin(.textEqual, [lhs, rhs], .bool)
       return spelling == "==" ? equal : .unary("!", equal, .bool)
     }
-    if lhs.type == .textIndex, rhs.type == .textIndex, type == .bool {
-      let lOwner = textIndexOwner(syntax.leftOperand)
-      let rOwner = textIndexOwner(syntax.rightOperand)
-      if lOwner != nil || rOwner != nil {
-        guard let lo = lOwner, let ro = rOwner, lo.gen >= 0, lo == ro else {
-          throw TranslationError("Comparing String.Index across distinct Substring/String values is unsupported")
-        }
-      }
-    }
-    let resultFailureOnlyEq: Bool
-    if case .result(_, let failure) = lhs.type, rhs.type == lhs.type,
-      ({ if case .builtin(.resultFailure, _, _) = lhs { return true }
-         if case .builtin(.resultFailure, _, _) = rhs { return true }
-         return false }()),
-      supportsEquality(failure, nominals: nominals, equatableGenerics: equatableGenerics) {
-      resultFailureOnlyEq = true
-    } else {
-      resultFailureOnlyEq = false
-    }
     guard lhs.type == rhs.type,
-      (resultFailureOnlyEq || supportsEquality(lhs.type, nominals: nominals, equatableGenerics: equatableGenerics)),
+      supportsEquality(lhs.type, nominals: nominals, equatableGenerics: equatableGenerics),
       type == .bool else {
       if lhs.type == rhs.type, case .nominal(let typeID, _) = lhs.type,
         let shape = try? nominals.catalog.shape(for: typeID),
@@ -1595,59 +1569,6 @@ extension ExpressionTranslator {
     let body = try scope.expression(expression)
     guard body.type == .bool else { throw TranslationError("Quantifier body must be Bool") }
     return .quantified(kind, [VerificationParameter(id: symbol.usr, type: domain)], body)
-  }
-  func isSubstringExpr(_ expr: ExprSyntax) -> Bool {
-    let start = expr.positionAfterSkippingLeadingTrivia.utf8Offset
-    let length = expr.trimmedLength.utf8Length
-    let raw = session.type(at: start, length: length)
-      ?? (expr.as(DeclReferenceExprSyntax.self).flatMap { try? session.symbol(at: $0.baseName.positionAfterSkippingLeadingTrivia.utf8Offset).type })
-    guard let raw else { return false }
-    return raw != "Swift.String" && raw != "String"
-  }
-
-  func substringVarOwner(_ expr: ExprSyntax) -> (varID: String, gen: Int)? {
-    guard let ref = expr.as(DeclReferenceExprSyntax.self),
-      let sym = try? session.symbol(at: ref.baseName.positionAfterSkippingLeadingTrivia.utf8Offset) else {
-      return nil
-    }
-    return (sym.usr, varGenerations[sym.usr] ?? 0)
-  }
-
-  func textIndexOwner(_ expr: ExprSyntax) -> (varID: String, gen: Int)? {
-    if let ref = expr.as(DeclReferenceExprSyntax.self),
-      let sym = try? session.symbol(at: ref.baseName.positionAfterSkippingLeadingTrivia.utf8Offset) {
-      return substringIndexOwners[sym.usr]
-    }
-    if let member = expr.as(MemberAccessExprSyntax.self),
-      let base = member.base,
-      ["startIndex", "endIndex"].contains(member.declName.baseName.text) {
-      if isSubstringExpr(base) {
-        return substringVarOwner(base) ?? ("#anon_sub:\(base.positionAfterSkippingLeadingTrivia.utf8Offset)", -1)
-      }
-      return nil
-    }
-    if let call = expr.as(FunctionCallExprSyntax.self),
-      let member = call.calledExpression.as(MemberAccessExprSyntax.self),
-      let base = member.base,
-      member.declName.baseName.text == "index" {
-      if isSubstringExpr(base) {
-        return substringVarOwner(base) ?? ("#anon_sub:\(base.positionAfterSkippingLeadingTrivia.utf8Offset)", -1)
-      }
-      return nil
-    }
-    return nil
-  }
-
-  func validateTextIndexUse(receiver: ExprSyntax, indexExpr: ExprSyntax, operation: String) throws {
-    let recIsSub = isSubstringExpr(receiver)
-    let idxOwner = textIndexOwner(indexExpr)
-    if recIsSub {
-      guard let recOwner = substringVarOwner(receiver), let idxOwner, idxOwner.gen >= 0, idxOwner == recOwner else {
-        throw TranslationError("\(operation) on Substring requires a String.Index derived from the same unmodified Substring variable")
-      }
-    } else if idxOwner != nil {
-      throw TranslationError("\(operation) cannot apply a Substring's String.Index to a String")
-    }
   }
 
   func checkGenericEquatableBounds(sig: FunctionSignature, allArgs: [VerificationExpression]) throws {

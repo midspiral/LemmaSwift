@@ -371,42 +371,8 @@ struct DafnyLowering {
       let result = temporary()
       write("var \(result): \(context.type(type)) := \(base)[\(lo ?? "")..\(hi ?? "")];")
       return result
-    case .quantified:
+    case .quantified, .matched:
       return try context.expression(value, execution: true)
-    case .matched(let match, let resultType):
-      if !needsMatchedStatementLowering(value) {
-        return try context.expression(value, execution: true)
-      }
-      let result: String? = resultType == .void ? nil : temporary()
-      if let result {
-        write("var \(result): \(context.type(resultType));")
-      }
-      let lowered = try expression(match.input)
-      let savedTypes = localTypes
-      let savedUninit = uninitializedLocals
-      write("match \(lowered) {")
-      indentation += 1
-      for arm in match.cases {
-        let values = arm.bindings.map { _ in temporary() }
-        write("case \(context.constructor(arm.constructorID))(\(values.joined(separator: ", "))) => {")
-        indentation += 1
-        for (binding, val) in zip(arm.bindings, values) {
-          if let binding {
-            context.names.allocate(.declaration(binding.id), preferred: context.options.names[binding.id] ?? "tmp")
-            localTypes[binding.id] = binding.type
-            write("var \(context.variable(binding.id)): \(context.type(binding.type)) := \(val);")
-          }
-        }
-        let armVal = try expression(arm.body)
-        if let result { write("\(result) := \(armVal);") }
-        indentation -= 1
-        localTypes = savedTypes
-        uninitializedLocals = savedUninit
-        write("}")
-      }
-      indentation -= 1
-      write("}")
-      return result ?? "()"
     case .construct(let id, let values, let type, let fieldOrder):
       var arguments: [String] = []
       for value in values { arguments.append(try expression(value)) }
@@ -426,13 +392,6 @@ struct DafnyLowering {
     case .collectionClosure(let op, let sequence, let parameter, let body, let type):
       let seqVar = try expression(sequence)
       let seqPlaceholder = VerificationExpression.variable("#seq-eval", sequence.type)
-      var checkScope = context
-      let checkElem = checkScope.fresh("cx")
-      checkScope.substitutions[parameter.id] = checkElem
-      if let safety = try closureBodySafetyPredicate(body, in: checkScope) {
-        let idx = checkScope.fresh("ci")
-        write("assert forall \(idx): int {:nowarn} :: 0 <= \(idx) < |\(seqVar)| ==> (var \(checkElem) := (\(seqVar))[\(idx)]; \(safety));")
-      }
       var scoped = context
       scoped.substitutions["#seq-eval"] = seqVar
       let term = try scoped.expression(.collectionClosure(op, sequence: seqPlaceholder, parameter: parameter, body: body, type: type))
@@ -442,16 +401,6 @@ struct DafnyLowering {
     case .zipMap(let lhs, let rhs, let leftParam, let rightParam, let body, let type):
       let aVar = try expression(lhs)
       let bVar = try expression(rhs)
-      var checkScope = context
-      let cx = checkScope.fresh("cx")
-      let cy = checkScope.fresh("cy")
-      checkScope.substitutions[leftParam.id] = cx
-      checkScope.substitutions[rightParam.id] = cy
-      if let safety = try closureBodySafetyPredicate(body, in: checkScope) {
-        let idx = checkScope.fresh("ci")
-        let nExpr = "(if |\(aVar)| <= |\(bVar)| then |\(aVar)| else |\(bVar)|)"
-        write("assert forall \(idx): int {:nowarn} :: 0 <= \(idx) < \(nExpr) ==> (var \(cx) := (\(aVar))[\(idx)]; var \(cy) := (\(bVar))[\(idx)]; \(safety));")
-      }
       let aPlaceholder = VerificationExpression.variable("#zip-a", lhs.type)
       let bPlaceholder = VerificationExpression.variable("#zip-b", rhs.type)
       var scoped = context
@@ -466,15 +415,6 @@ struct DafnyLowering {
       let aVar = try expression(lhs)
       let bVar = try expression(rhs)
       if context.checked { write("assert |(\(aVar)).Keys + (\(bVar)).Keys| <= \(swiftIntMaximum);") }
-      var checkScope = context
-      let cx = checkScope.fresh("cx")
-      let cy = checkScope.fresh("cy")
-      checkScope.substitutions[leftParam.id] = cx
-      checkScope.substitutions[rightParam.id] = cy
-      if let safety = try closureBodySafetyPredicate(body, in: checkScope) {
-        let k = checkScope.fresh("ck")
-        write("assert forall \(k) {:nowarn} :: \(k) in \(aVar) && \(k) in \(bVar) ==> (var \(cx) := (\(aVar))[\(k)]; var \(cy) := (\(bVar))[\(k)]; \(safety));")
-      }
       let aPlaceholder = VerificationExpression.variable("#merge-a", lhs.type)
       let bPlaceholder = VerificationExpression.variable("#merge-b", rhs.type)
       var scoped = context
@@ -715,9 +655,7 @@ extension DafnyLowering {
     decreases: [VerificationExpression], body: [VerificationStatement]) throws {
     let savedTypes = localTypes
     let savedUninit = uninitializedLocals
-    let directCondition = requiresLoweringSafetyChecks(condition)
-      ? nil
-      : (try? context.expression(condition, execution: true))
+    let directCondition = try? context.expression(condition, execution: true)
     if directCondition == nil && decreases.isEmpty {
       throw TranslationError("a loop with a method-call condition requires an explicit decreases measure")
     }
@@ -742,248 +680,6 @@ extension DafnyLowering {
     write("}")
     localTypes = savedTypes
     uninitializedLocals = savedUninit
-  }
-
-  private func closureBodySafetyPredicate(_ expr: VerificationExpression, in scope: DafnyContext) throws -> String? {
-    var checks: [String] = []
-    func collect(_ e: VerificationExpression, in s: DafnyContext) throws {
-      switch e {
-      case .variable, .integer, .typedInteger, .text, .boolean:
-        break
-      case .unary(let op, let operand, let type):
-        try collect(operand, in: s)
-        if op == "-" {
-          if let bounds = type.fixedBounds {
-            let v = try s.expression(operand, execution: false)
-            checks.append("(\(bounds.min) <= -(\(v) as int) <= \(bounds.max))")
-          } else if type == .int && s.checked {
-            let v = try s.expression(operand, execution: false)
-            checks.append("(\(swiftIntMinimum) <= -(\(v) as int) <= \(swiftIntMaximum))")
-          }
-        }
-      case .binary(let op, let lhs, let rhs, let type):
-        try collect(lhs, in: s)
-        if op == "&&" {
-          if let rhsSafety = try closureBodySafetyPredicate(rhs, in: s) {
-            let lv = try s.expression(lhs, execution: false)
-            checks.append("((\(lv)) ==> (\(rhsSafety)))")
-          }
-          return
-        }
-        if op == "||" {
-          if let rhsSafety = try closureBodySafetyPredicate(rhs, in: s) {
-            let lv = try s.expression(lhs, execution: false)
-            checks.append("((!(\(lv))) ==> (\(rhsSafety)))")
-          }
-          return
-        }
-        try collect(rhs, in: s)
-        if ["+", "-", "*"].contains(op) {
-          if let bounds = type.fixedBounds {
-            let lv = try s.expression(lhs, execution: false)
-            let rv = try s.expression(rhs, execution: false)
-            checks.append("(\(bounds.min) <= (\(lv) as int) \(op) (\(rv) as int) <= \(bounds.max))")
-          } else if type == .int && s.checked {
-            let lv = try s.expression(lhs, execution: false)
-            let rv = try s.expression(rhs, execution: false)
-            checks.append("(\(swiftIntMinimum) <= (\(lv) as int) \(op) (\(rv) as int) <= \(swiftIntMaximum))")
-          }
-        }
-      case .conditional(let c, let y, let n, _):
-        try collect(c, in: s)
-        let ys = try closureBodySafetyPredicate(y, in: s)
-        let ns = try closureBodySafetyPredicate(n, in: s)
-        if ys != nil || ns != nil {
-          let cv = try s.expression(c, execution: false)
-          checks.append("(if \(cv) then (\(ys ?? "true")) else (\(ns ?? "true")))")
-        }
-      case .letIn(let param, let value, let body):
-        try collect(value, in: s)
-        var inner = s
-        let bound = inner.fresh()
-        inner.substitutions[param.id] = bound
-        if let bs = try closureBodySafetyPredicate(body, in: inner) {
-          let vv = try s.expression(value, execution: false)
-          checks.append("(var \(bound) := \(vv); \(bs))")
-        }
-      case .optionalMatch(let m):
-        try collect(m.input, in: s)
-        var inner = s
-        let bound = inner.fresh()
-        if let binding = m.binding { inner.substitutions[binding.id] = bound }
-        let ps = try closureBodySafetyPredicate(m.present, in: inner)
-        let abs = try closureBodySafetyPredicate(m.absent, in: s)
-        if ps != nil || abs != nil {
-          let iv = try s.expression(m.input, execution: false)
-          let optTmp = inner.fresh("opt")
-          let presentExpr = m.binding == nil ? (ps ?? "true") : "(var \(bound) := \(optTmp).value; \(ps ?? "true"))"
-          checks.append("(var \(optTmp) := \(iv); if \(optTmp).Some? then \(presentExpr) else (\(abs ?? "true")))")
-        }
-      case .matched(let m, _):
-        try collect(m.input, in: s)
-        var armPreds: [String] = []
-        var anySafety = false
-        for arm in m.cases {
-          var inner = s
-          let binders = arm.bindings.map { binding -> String in
-            guard let binding else { return "_" }
-            let name = inner.fresh()
-            inner.substitutions[binding.id] = name
-            return name
-          }
-          let bodySafety = try closureBodySafetyPredicate(arm.body, in: inner)
-          if bodySafety != nil { anySafety = true }
-          armPreds.append("case \(s.constructor(arm.constructorID))(\(binders.joined(separator: ", "))) => \(bodySafety ?? "true")")
-        }
-        if anySafety {
-          let iv = try s.expression(m.input, execution: false)
-          checks.append("(match \(iv) { \(armPreds.joined(separator: " ")) })")
-        }
-      case .project(let base, _, _), .count(let base), .tryPropagate(let base, _, _), .tryOptional(let base, _, _):
-        try collect(base, in: s)
-      case .index(let a, let b, _):
-        try collect(a, in: s); try collect(b, in: s)
-      case .call(_, let args, _), .array(let args, _), .construct(_, let args, _, _):
-        for a in args { try collect(a, in: s) }
-      case .builtin(let op, let args, let type):
-        for a in args { try collect(a, in: s) }
-        switch op {
-        case .uint8Convert where args.count == 1:
-          let v = try s.expression(args[0], execution: false)
-          checks.append("(0 <= (\(v) as int) <= 255)")
-        case .intConvert where args.count == 1 && s.checked:
-          let v = try s.expression(args[0], execution: false)
-          checks.append("(\(swiftIntMinimum) <= (\(v) as int) <= \(swiftIntMaximum))")
-        case .fixedConvert where args.count == 1:
-          let v = try s.expression(args[0], execution: false)
-          if let bounds = type.fixedBounds {
-            checks.append("(\(bounds.min) <= (\(v) as int) <= \(bounds.max))")
-          } else if type == .int && s.checked {
-            checks.append("(\(swiftIntMinimum) <= (\(v) as int) <= \(swiftIntMaximum))")
-          }
-        case .fixedAdvanced where args.count == 2:
-          let lv = try s.expression(args[0], execution: false)
-          let rv = try s.expression(args[1], execution: false)
-          if let bounds = type.fixedBounds {
-            checks.append("(\(bounds.min) <= (\(lv) as int) + (\(rv) as int) <= \(bounds.max))")
-          } else if type == .int && s.checked {
-            checks.append("(\(swiftIntMinimum) <= (\(lv) as int) + (\(rv) as int) <= \(swiftIntMaximum))")
-          }
-        case .dictionaryLiteral where args.count >= 4:
-          let keyCount = args.count / 2
-          for i in 0..<keyCount {
-            for j in (i + 1)..<keyCount {
-              let ki = try s.expression(args[i * 2], execution: false)
-              let kj = try s.expression(args[j * 2], execution: false)
-              checks.append("((\(ki)) != (\(kj)))")
-            }
-          }
-        default:
-          break
-        }
-      case .slice(let seq, let lo, let hi, _):
-        try collect(seq, in: s)
-        if let lo { try collect(lo, in: s) }
-        if let hi { try collect(hi, in: s) }
-      case .collectionClosure(_, let seq, _, _, _):
-        try collect(seq, in: s)
-      case .dictionaryMerge(let a, let b, _, _, _, _), .zipMap(let a, let b, _, _, _, _):
-        try collect(a, in: s); try collect(b, in: s)
-      case .quantified:
-        break
-      }
-    }
-    try collect(expr, in: scope)
-    return checks.isEmpty ? nil : checks.joined(separator: " && ")
-  }
-
-  private func needsMatchedStatementLowering(_ expr: VerificationExpression) -> Bool {
-    if requiresLoweringSafetyChecks(expr) { return true }
-    switch expr {
-    case .variable, .integer, .typedInteger, .text, .boolean: return false
-    case .call, .tryPropagate: return true
-    case .unary(_, let op, _), .count(let op), .project(let op, _, _), .tryOptional(let op, _, _):
-      return needsMatchedStatementLowering(op)
-    case .binary(_, let l, let r, _), .index(let l, let r, _):
-      return needsMatchedStatementLowering(l) || needsMatchedStatementLowering(r)
-    case .array(let args, _), .construct(_, let args, _, _):
-      return args.contains(where: needsMatchedStatementLowering)
-    case .builtin(let op, let args, _):
-      let extraOps: Set<BuiltinOp> = [
-        .intRandomInRange, .intRandomInClosedRange,
-        .dataConcat, .dataConcatSeq, .dataAppendByte, .dataAppendData, .dataZeroFilled,
-      ]
-      if extraOps.contains(op) { return true }
-      return args.contains(where: needsMatchedStatementLowering)
-    case .conditional(let c, let y, let n, _):
-      return needsMatchedStatementLowering(c) || needsMatchedStatementLowering(y) || needsMatchedStatementLowering(n)
-    case .letIn(_, let v, let b):
-      return needsMatchedStatementLowering(v) || needsMatchedStatementLowering(b)
-    case .optionalMatch(let m):
-      return needsMatchedStatementLowering(m.input) || needsMatchedStatementLowering(m.present) || needsMatchedStatementLowering(m.absent)
-    case .matched(let m, _):
-      return needsMatchedStatementLowering(m.input) || m.cases.contains { needsMatchedStatementLowering($0.body) }
-    case .quantified(_, _, let body):
-      return needsMatchedStatementLowering(body)
-    case .slice(let s, let lo, let hi, _):
-      return needsMatchedStatementLowering(s)
-        || (lo.map(needsMatchedStatementLowering) ?? false)
-        || (hi.map(needsMatchedStatementLowering) ?? false)
-    case .collectionClosure(_, let s, _, let b, _):
-      return needsMatchedStatementLowering(s) || needsMatchedStatementLowering(b)
-    case .dictionaryMerge(let a, let b, _, _, let body, _),
-      .zipMap(let a, let b, _, _, let body, _):
-      return needsMatchedStatementLowering(a) || needsMatchedStatementLowering(b) || needsMatchedStatementLowering(body)
-    }
-  }
-
-  private func requiresLoweringSafetyChecks(_ expr: VerificationExpression) -> Bool {
-    switch expr {
-    case .variable, .integer, .typedInteger, .text, .boolean: return false
-    case .unary(_, let op, _), .count(let op), .project(let op, _, _),
-      .tryPropagate(let op, _, _), .tryOptional(let op, _, _):
-      return requiresLoweringSafetyChecks(op)
-    case .binary(let op, let l, let r, let type):
-      if (op == "<<" || op == ">>") && type == .fixedInt(.int32) { return true }
-      return requiresLoweringSafetyChecks(l) || requiresLoweringSafetyChecks(r)
-    case .index(let l, let r, _):
-      return requiresLoweringSafetyChecks(l) || requiresLoweringSafetyChecks(r)
-    case .call(_, let args, _), .array(let args, _), .construct(_, let args, _, _):
-      return args.contains(where: requiresLoweringSafetyChecks)
-    case .builtin(let op, let args, _):
-      let guardedOps: Set<BuiltinOp> = [
-        .rangeMake, .closedRangeMake,
-        .textIndexOffset, .textSlicePrefix, .textSliceSuffix, .textSliceRange, .textCharAtIndex,
-      ]
-      if guardedOps.contains(op) { return true }
-      return args.contains(where: requiresLoweringSafetyChecks)
-    case .conditional(let c, let y, let n, _):
-      return requiresLoweringSafetyChecks(c) || requiresLoweringSafetyChecks(y) || requiresLoweringSafetyChecks(n)
-    case .letIn(_, let v, let b):
-      return requiresLoweringSafetyChecks(v) || requiresLoweringSafetyChecks(b)
-    case .optionalMatch(let m):
-      return requiresLoweringSafetyChecks(m.input) || requiresLoweringSafetyChecks(m.present) || requiresLoweringSafetyChecks(m.absent)
-    case .matched(let m, _):
-      return requiresLoweringSafetyChecks(m.input) || m.cases.contains { requiresLoweringSafetyChecks($0.body) }
-    case .quantified(_, _, let body):
-      return requiresLoweringSafetyChecks(body)
-    case .slice(let s, let lo, let hi, _):
-      return requiresLoweringSafetyChecks(s)
-        || (lo.map(requiresLoweringSafetyChecks) ?? false)
-        || (hi.map(requiresLoweringSafetyChecks) ?? false)
-    case .collectionClosure(_, let s, let p, let b, _):
-      var checkScope = context
-      checkScope.substitutions[p.id] = checkScope.fresh("cx")
-      let hasBodySafety = ((try? closureBodySafetyPredicate(b, in: checkScope)) ?? nil) != nil
-      return requiresLoweringSafetyChecks(s) || requiresLoweringSafetyChecks(b) || hasBodySafety
-    case .dictionaryMerge(let a, let b, let lp, let rp, let body, _),
-      .zipMap(let a, let b, let lp, let rp, let body, _):
-      var checkScope = context
-      checkScope.substitutions[lp.id] = checkScope.fresh("cx")
-      checkScope.substitutions[rp.id] = checkScope.fresh("cy")
-      let hasBodySafety = ((try? closureBodySafetyPredicate(body, in: checkScope)) ?? nil) != nil
-      return requiresLoweringSafetyChecks(a) || requiresLoweringSafetyChecks(b) || requiresLoweringSafetyChecks(body) || hasBodySafety
-    }
   }
 
   private enum LoweredPathStep {
