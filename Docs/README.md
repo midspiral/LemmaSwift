@@ -14,6 +14,7 @@ All repository documentation lives in `Docs/`. Documents are grouped by role: **
 | [SEMANTIC_TRANSLATION.md](SEMANTIC_TRANSLATION.md) | High-level Swift-to-Dafny proof claim and lowering semantics. |
 | [DIAGNOSTICS.md](DIAGNOSTICS.md) | Interpreting Swift compiler, LemmaSwift frontend, and Dafny verification errors. |
 | [CODEBASE_MAP.md](CODEBASE_MAP.md) | File-by-file map of [`tools/src/`](../tools/src/) and translation flow. |
+| [ARCHITECTURE1.md](ARCHITECTURE1.md) | One-page architecture overview, pipeline stages, and current seam map. |
 | [PROOF_PATTERNS.md](PROOF_PATTERNS.md) | Practical Dafny proof and `swiftChecked` verification recipes. |
 | [ISSUES.md](ISSUES.md) | Catalogue of known soundness issues, trust boundaries, and resolved soundness fixes. |
 

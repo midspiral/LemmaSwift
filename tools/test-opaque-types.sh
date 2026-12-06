@@ -68,6 +68,7 @@ func noneForbidden(_ items: [UUID], _ forbidden: UUID) -> Bool {
   var idx = 0
   //@ invariant 0 <= idx && idx <= items.count
   //@ invariant forall(j: int, 0 <= j && j < idx ==> items[j] != forbidden)
+  //@ decreases items.count - idx
   while idx < items.count {
     if items[idx] == forbidden { return false }
     idx += 1

@@ -284,8 +284,7 @@ private let dafnyKeywords: Set<String> = [
   "object", "old", "opaque", "opened", "predicate", "print", "reads", "real", "refines", "requires",
   "return", "returns", "reveal", "seq", "set", "static", "string", "then", "this", "to",
   "trait", "true", "twostate", "type", "unchanged", "var", "while", "witness", "yield",
-  "SwiftInt", "SwiftArray", "InInt64", "AsInt64", "JSTruncDiv", "JSRem", "AddInt64",
-  "SubtractInt64", "MultiplyInt64", "DivideInt64", "RemainderInt64", "NegateInt64",
+  "SwiftInt", "SwiftArray", "InInt64", "AsInt64", "JSTruncDiv", "JSRem",
   "SwiftSet", "SwiftMap", "SwiftUInt8", "SwiftUInt16", "SwiftUInt32", "SwiftUInt64",
   "SwiftInt32", "SwiftInt64", "SwiftUInt", "SwiftData", "MakeSwiftData", "SwiftUUID", "SwiftRange", "SwiftClosedRange", "MakeRange", "MakeClosedRange",
   "SeqLastIndexFrom", "SeqLastIndex",
@@ -297,7 +296,7 @@ private let dafnyKeywords: Set<String> = [
   "BitAnd32", "BitOr32", "BitXor32", "BitShl32", "BitShr32",
   "BitAnd64", "BitOr64", "BitXor64", "BitShl64", "BitShr64",
   "BitAndInt", "BitOrInt", "BitXorInt", "BitShlInt", "BitShrInt",
-  "AddUInt8", "SubtractUInt8", "MultiplyUInt8", "DivideUInt8", "RemainderUInt8", "IsASCII", "IsASCIIWithoutCR",
+  "IsASCII", "IsASCIIWithoutCR",
   "UTF8ScalarLength", "UTF8Length", "UTF8LengthAdditive", "NFC", "IsNFC", "NFCConcatCongruence",
   "ConcatString", "StringChars", "SwiftText", "SwiftCharacter", "IsDecimalText", "DigitChar", "NatToString",
   "IntToString", "BoolToString", "Flatten", "FlattenLengthBound", "IsCluster", "Clusters",
@@ -339,101 +338,64 @@ func dafnyOperator(_ operation: String) throws -> String {
 }
 
 extension DafnyContext {
-  // Contracts use mathematical arithmetic; execution opts into checked helpers.
-  func expression(_ expression: VerificationExpression, execution: Bool = false) throws -> String {
+  // Logical / specification expressions always use mathematical integer semantics;
+  // executable code lowers through DafnyLowering in transform.swift.
+  func expression(_ expression: VerificationExpression) throws -> String {
     switch expression {
     case .variable(let id, _): return variable(id)
-    case .integer(let value):
-      let literal = try dafnyInteger(value)
-      return execution && checked ? "AsInt64(\(literal))" : literal
-    case .typedInteger(let value, let type):
-      let literal = try dafnyInteger(value)
-      if let bounds = type.fixedBounds { return execution ? "\(bounds.asHelper)(\(literal))" : literal }
-      return execution && checked ? "AsInt64(\(literal))" : literal
+    case .integer(let value): return try dafnyInteger(value)
+    case .typedInteger(let value, _): return try dafnyInteger(value)
     case .text(let value): return dafnyTextLiteral(value, profile: options.textProfile)
     case .boolean(let value): return value ? "true" : "false"
     case .unary(let operation, let operand, let type):
       guard ["!", "-"].contains(operation) else { throw TranslationError("unsupported unary operator '\(operation)'") }
       if operation == "-", case .integer(let digits) = operand {
-        let literal = "(-\(try dafnyInteger(digits)))"
-        if let bounds = type.fixedBounds { return execution ? "\(bounds.asHelper)(\(literal))" : literal }
-        return execution && checked ? "AsInt64(\(literal))" : literal
+        return "(-\(try dafnyInteger(digits)))"
       }
       if operation == "-", case .typedInteger(let digits, _) = operand {
-        let literal = "(-\(try dafnyInteger(digits)))"
-        if let bounds = type.fixedBounds { return execution ? "\(bounds.asHelper)(\(literal))" : literal }
-        return execution && checked ? "AsInt64(\(literal))" : literal
+        return "(-\(try dafnyInteger(digits)))"
       }
-      var value = try self.expression(operand, execution: execution)
-      if operation == "-", !execution && (checked || type.fixedBounds != nil) { value = "(\(value) as int)" }
-      if execution && operation == "-" {
-        if let bounds = type.fixedBounds { return "\(bounds.asHelper)(-\(value))" }
-        if checked { return "NegateInt64(\(value))" }
-      }
+      var value = try self.expression(operand)
+      if operation == "-", checked || type.fixedBounds != nil { value = "(\(value) as int)" }
       return "(\(operation)\(value))"
     case .binary(let operation, let lhs, let rhs, let type):
-      var left = try self.expression(lhs, execution: execution)
-      var right = try self.expression(rhs, execution: execution)
+      var left = try self.expression(lhs)
+      var right = try self.expression(rhs)
       if operation == "/" || operation == "%" {
-        if execution && type == .uint8 {
-          return "\(operation == "/" ? "DivideUInt8" : "RemainderUInt8")(\(left), \(right))"
-        }
-        if execution, let bounds = type.fixedBounds {
-          if operation == "%" && bounds.isSigned {
-            var scope = self
-            let guardVar = scope.fresh("remGuard")
-            return "(var \(guardVar) := \(bounds.asHelper)(JSTruncDiv(\(left), \(right))); \(bounds.asHelper)(JSRem(\(left), \(right))))"
-          }
-          let fn = operation == "/" ? "JSTruncDiv" : "JSRem"
-          return "\(bounds.asHelper)(\(fn)(\(left), \(right)))"
-        }
-        let function = execution && checked ? (operation == "/" ? "DivideInt64" : "RemainderInt64")
-          : (operation == "/" ? "JSTruncDiv" : "JSRem")
-        return "\(function)(\(left), \(right))"
-      }
-      if execution && type == .uint8,
-        let function = ["+": "AddUInt8", "-": "SubtractUInt8", "*": "MultiplyUInt8"][operation] {
-        return "\(function)(\(left), \(right))"
-      }
-      if execution, let bounds = type.fixedBounds, ["+", "-", "*"].contains(operation) {
-        return "\(bounds.asHelper)((\(left) as int) \(try dafnyOperator(operation)) (\(right) as int))"
-      }
-      if execution && checked && type == .int,
-        let function = ["+": "AddInt64", "-": "SubtractInt64", "*": "MultiplyInt64"][operation] {
+        let function = operation == "/" ? "JSTruncDiv" : "JSRem"
         return "\(function)(\(left), \(right))"
       }
       if ["&", "|", "^", "<<", ">>"].contains(operation) {
         return try bitwiseHelperCall(operation: operation, left: left, right: right, type: type)
       }
-      if !execution && (checked || type.fixedBounds != nil) && ["+", "-", "*"].contains(operation) && type.isIntegerLike {
+      if (checked || type.fixedBounds != nil) && ["+", "-", "*"].contains(operation) && type.isIntegerLike {
         left = "(\(left) as int)"; right = "(\(right) as int)"
       }
       return "(\(left) \(try dafnyOperator(operation)) \(right))"
     case .count(let sequence):
-      let count = "|\(try self.expression(sequence, execution: execution))|"
-      return execution && checked ? "AsInt64(\(count))" : count
+      return "|\(try self.expression(sequence))|"
     case .index(let sequence, let index, _):
-      return "\(try self.expression(sequence, execution: execution))[\(try self.expression(index, execution: execution))]"
+      return "\(try self.expression(sequence))[\(try self.expression(index))]"
     case .array(let values, _):
-      return "[\(try values.map { try self.expression($0, execution: execution) }.joined(separator: ", "))]"
+      return "[\(try values.map { try self.expression($0) }.joined(separator: ", "))]"
     case .call(let id, let arguments, _):
       guard isPure(id) else { throw TranslationError("a logical expression cannot call a non-pure method") }
-      return "\(callable(id))(\(try arguments.map { try self.expression($0, execution: execution) }.joined(separator: ", ")))"
+      return "\(callable(id))(\(try arguments.map { try self.expression($0) }.joined(separator: ", ")))"
     case .conditional(let condition, let yes, let no, _):
-      return "(if \(try self.expression(condition, execution: execution)) then \(try self.expression(yes, execution: execution)) else \(try self.expression(no, execution: execution)))"
+      return "(if \(try self.expression(condition)) then \(try self.expression(yes)) else \(try self.expression(no)))"
     case .letIn(let param, let value, let body):
       var scope = self
       let bound = scope.fresh()
-      let loweredValue = try scope.expression(value, execution: execution)
+      let loweredValue = try scope.expression(value)
       scope.substitutions[param.id] = bound
-      return "(var \(bound) := \(loweredValue); \(try scope.expression(body, execution: execution)))"
+      return "(var \(bound) := \(loweredValue); \(try scope.expression(body)))"
     case .optionalMatch(let match):
       var scope = self
       let value = scope.fresh()
-      let input = try scope.expression(match.input, execution: execution)
-      let absent = try scope.expression(match.absent, execution: execution)
+      let input = try scope.expression(match.input)
+      let absent = try scope.expression(match.absent)
       if let binding = match.binding { scope.substitutions[binding.id] = value + ".value" }
-      return "(var \(value) := \(input); if \(value).Some? then \(try scope.expression(match.present, execution: execution)) else \(absent))"
+      return "(var \(value) := \(input); if \(value).Some? then \(try scope.expression(match.present)) else \(absent))"
     case .matched(let match, _):
       var arms: [String] = []
       for arm in match.cases {
@@ -443,10 +405,10 @@ extension DafnyContext {
           if let binding { branch.substitutions[binding.id] = name }
           return name
         }
-        let body = try branch.expression(arm.body, execution: execution)
+        let body = try branch.expression(arm.body)
         arms.append("case \(constructor(arm.constructorID))(\(bindings.joined(separator: ", "))) => \(body)")
       }
-      return "(match \(try self.expression(match.input, execution: execution)) { \(arms.joined(separator: " ")) })"
+      return "(match \(try self.expression(match.input)) { \(arms.joined(separator: " ")) })"
     case .quantified(let kind, let parameters, let body):
       var scope = self
       // Compiler binder identities include the temporary checking file. Alpha-
@@ -461,87 +423,73 @@ extension DafnyContext {
       // i == 0). Suppress that advisory locally, not axiom warnings or proof errors.
       return "(\(kind.rawValue) \(bindings) {:nowarn} :: \(try scope.expression(body)))"
     case .slice(let sequence, let lower, let upper, _):
-      return "\(try self.expression(sequence, execution: execution))[\(try lower.map { try self.expression($0, execution: execution) } ?? "")..\(try upper.map { try self.expression($0, execution: execution) } ?? "")]"
+      return "\(try self.expression(sequence))[\(try lower.map { try self.expression($0) } ?? "")..\(try upper.map { try self.expression($0) } ?? "")]"
     case .construct(let id, let arguments, _, let fieldOrder):
-      let values = try arguments.map { try self.expression($0, execution: execution) }
+      let values = try arguments.map { try self.expression($0) }
       let ordered = fieldOrder.map { order in order.map { values[$0] } } ?? values
       return "\(constructor(id))(\(ordered.joined(separator: ", ")))"
     case .project(let base, let id, _):
-      let receiver = try self.expression(base, execution: execution)
+      let receiver = try self.expression(base)
       if id.hasPrefix("tuple#") {
         return "(\(receiver)).\(id.dropFirst("tuple#".count))"
       }
       return "(\(receiver)).\(variable(id))"
     case .collectionClosure(let op, let sequence, let parameter, let body, _):
       var scope = self
-      let seqExpr = try scope.expression(sequence, execution: execution)
+      let seqExpr = try scope.expression(sequence)
       switch op {
       case .allSatisfy:
         if case .boolean(let constant) = body {
-          if constant {
-            if execution {
-              let guardVar = scope.fresh("seqGuard")
-              return "(var \(guardVar) := \(seqExpr); true)"
-            }
-            return "true"
-          }
-          return "(|\(seqExpr)| == 0)"
+          return constant ? "true" : "(|\(seqExpr)| == 0)"
         }
         let idx = scope.fresh("i")
         scope.substitutions[parameter.id] = "(\(seqExpr))[\(idx)]"
-        let bodyExpr = try scope.expression(body, execution: false)
+        let bodyExpr = try scope.expression(body)
         return "(forall \(idx): int {:nowarn} :: 0 <= \(idx) < |\(seqExpr)| ==> \(bodyExpr))"
       case .containsWhere:
         if case .boolean(let constant) = body {
-          if !constant {
-            if execution {
-              let guardVar = scope.fresh("seqGuard")
-              return "(var \(guardVar) := \(seqExpr); false)"
-            }
-            return "false"
-          }
-          return "(|\(seqExpr)| > 0)"
+          return constant ? "(|\(seqExpr)| > 0)" : "false"
         }
         let idx = scope.fresh("i")
         scope.substitutions[parameter.id] = "(\(seqExpr))[\(idx)]"
-        let bodyExpr = try scope.expression(body, execution: false)
+        let bodyExpr = try scope.expression(body)
         return "(exists \(idx): int {:nowarn} :: 0 <= \(idx) < |\(seqExpr)| && \(bodyExpr))"
       case .map:
         let idx = scope.fresh("i")
         let paramName = scope.fresh("x")
         scope.substitutions[parameter.id] = paramName
-        let bodyExpr = try scope.expression(body, execution: false)
+        let bodyExpr = try scope.expression(body)
         return "seq(|\(seqExpr)|, \(idx) requires 0 <= \(idx) < |\(seqExpr)| => var \(paramName) := (\(seqExpr))[\(idx)]; \(bodyExpr))"
       case .compactMap:
         let paramName = scope.fresh("x")
         scope.substitutions[parameter.id] = paramName
-        let bodyExpr = try scope.expression(body, execution: false)
+        let bodyExpr = try scope.expression(body)
         return "SeqCompactMap(\(seqExpr), (\(paramName): \(scope.type(parameter.type))) => \(bodyExpr))"
       case .filter:
         let paramName = scope.fresh("x")
         scope.substitutions[parameter.id] = paramName
-        let bodyExpr = try scope.expression(body, execution: false)
+        let bodyExpr = try scope.expression(body)
         return "SeqFilter(\(seqExpr), (\(paramName): \(scope.type(parameter.type))) => \(bodyExpr))"
       case .firstWhere:
         let paramName = scope.fresh("x")
         scope.substitutions[parameter.id] = paramName
-        let bodyExpr = try scope.expression(body, execution: false)
+        let bodyExpr = try scope.expression(body)
         return "SeqFirst(\(seqExpr), (\(paramName): \(scope.type(parameter.type))) => \(bodyExpr))"
       case .firstIndexWhere:
         let paramName = scope.fresh("x")
         scope.substitutions[parameter.id] = paramName
-        let bodyExpr = try scope.expression(body, execution: false)
+        let bodyExpr = try scope.expression(body)
         return "SeqFirstIndex(\(seqExpr), (\(paramName): \(scope.type(parameter.type))) => \(bodyExpr))"
       case .lastIndexWhere:
         let paramName = scope.fresh("x")
         scope.substitutions[parameter.id] = paramName
-        let bodyExpr = try scope.expression(body, execution: false)
+        let bodyExpr = try scope.expression(body)
         return "SeqLastIndex(\(seqExpr), (\(paramName): \(scope.type(parameter.type))) => \(bodyExpr))"
       }
     case .zipMap(let lhs, let rhs, let leftParam, let rightParam, let body, _):
       var scope = self
-      let a = try scope.expression(lhs, execution: execution)
-      let b = try scope.expression(rhs, execution: execution)
+      let a = try scope.expression(lhs)
+      let b = try scope.expression(rhs)
       let aTmp = scope.fresh("za")
       let bTmp = scope.fresh("zb")
       let nTmp = scope.fresh("zn")
@@ -550,18 +498,18 @@ extension DafnyContext {
       let y = scope.fresh("zy")
       scope.substitutions[leftParam.id] = x
       scope.substitutions[rightParam.id] = y
-      let mapped = try scope.expression(body, execution: false)
+      let mapped = try scope.expression(body)
       return "(var \(aTmp) := \(a); var \(bTmp) := \(b); var \(nTmp) := if |\(aTmp)| <= |\(bTmp)| then |\(aTmp)| else |\(bTmp)|; seq(\(nTmp), \(idx) requires 0 <= \(idx) < \(nTmp) => (var \(x) := \(aTmp)[\(idx)]; var \(y) := \(bTmp)[\(idx)]; \(mapped))))"
     case .dictionaryMerge(let lhs, let rhs, let leftParam, let rightParam, let body, _):
       var scope = self
-      let a = try scope.expression(lhs, execution: execution)
-      let b = try scope.expression(rhs, execution: execution)
+      let a = try scope.expression(lhs)
+      let b = try scope.expression(rhs)
       let k = scope.fresh("k")
       let x = scope.fresh("x")
       let y = scope.fresh("y")
       scope.substitutions[leftParam.id] = x
       scope.substitutions[rightParam.id] = y
-      let combined = try scope.expression(body, execution: false)
+      let combined = try scope.expression(body)
       let comp = "(map \(k) | \(k) in (\(a)).Keys + (\(b)).Keys :: if \(k) in (\(a)) && \(k) in (\(b)) then (var \(x) := (\(a))[\(k)]; var \(y) := (\(b))[\(k)]; \(combined)) else if \(k) in (\(a)) then (\(a))[\(k)] else (\(b))[\(k)])"
       if checked {
         let m = scope.fresh("m")
@@ -575,16 +523,16 @@ extension DafnyContext {
         }
         var oldCtx = self
         oldCtx.substitutions[oldSub.id] = oldSub.name
-        return try oldCtx.expression(arguments[0], execution: execution)
+        return try oldCtx.expression(arguments[0])
       }
-      return try builtin(operation, arguments: arguments.map { try self.expression($0, execution: execution) },
-        argumentTypes: arguments.map(\.type), type: type, execution: execution)
+      return try builtin(operation, arguments: arguments.map { try self.expression($0) },
+        argumentTypes: arguments.map(\.type), type: type)
     case .tryPropagate:
       throw TranslationError("try propagation requires statement-level lowering")
     case .tryOptional(let inner, _, let flatten):
       var scope = self
       let tmp = scope.fresh()
-      let innerStr = try scope.expression(inner, execution: execution)
+      let innerStr = try scope.expression(inner)
       let okVal = flatten ? "\(tmp).value" : "Some(\(tmp).value)"
       return "(var \(tmp) := \(innerStr); if \(tmp).Ok? then \(okVal) else None)"
     }

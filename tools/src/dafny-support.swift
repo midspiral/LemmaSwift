@@ -538,14 +538,6 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
     result += "type SwiftUUID(==, !new)\n"
   }
   result += "function AsUInt8(value: int): SwiftUInt8 requires 0 <= value <= 255 { value }\n"
-  for (name, operation) in [("Add", "+"), ("Subtract", "-"), ("Multiply", "*")] {
-    result += "function \(name)UInt8(a: int, b: int): SwiftUInt8\n"
-      + "  requires 0 <= a <= 255 && 0 <= b <= 255\n  requires 0 <= a \(operation) b <= 255\n{ a \(operation) b }\n"
-  }
-  for (name, operation) in [("Divide", "JSTruncDiv"), ("Remainder", "JSRem")] {
-    result += "function \(name)UInt8(a: int, b: int): SwiftUInt8\n"
-      + "  requires 0 <= a <= 255 && 0 <= b <= 255\n  requires b != 0\n  requires 0 <= \(operation)(a, b) <= 255\n{ \(operation)(a, b) }\n"
-  }
   for kind in FixedIntKind.allCases where needs.fixedInts.contains(kind) {
     result += "type \(kind.dafnyTypeName) = value: int | \(kind.minLiteral) <= value <= \(kind.maxLiteral) witness 0\n"
     result += "function \(kind.asHelperName)(value: int): \(kind.dafnyTypeName) requires \(kind.minLiteral) <= value <= \(kind.maxLiteral) { value }\n"
@@ -715,18 +707,8 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
     }
     ghost predicate InInt64(value: int) { \(swiftIntMinimum) <= value <= \(swiftIntMaximum) }
     function AsInt64(value: int): SwiftInt requires InInt64(value) { value }
-    function NegateInt64(value: int): SwiftInt requires InInt64(value) requires InInt64(-value) { -value }
 
     """
-  for (name, operation) in [("Add", "+"), ("Subtract", "-"), ("Multiply", "*")] {
-    result += "function \(name)Int64(a: int, b: int): SwiftInt\n"
-      + "  requires InInt64(a) && InInt64(b)\n  requires InInt64(a \(operation) b)\n{ a \(operation) b }\n\n"
-  }
-  for (name, operation) in [("Divide", "JSTruncDiv"), ("Remainder", "JSRem")] {
-    result += "function \(name)Int64(a: int, b: int): SwiftInt\n"
-      + "  requires InInt64(a) && InInt64(b)\n  requires b != 0\n  requires !(a == \(swiftIntMinimum) && b == -1)\n"
-      + "{ \(operation)(a, b) }\n\n"
-  }
   return result
 }
 

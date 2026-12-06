@@ -619,4 +619,56 @@ class OpenBase {
 }
 EOF
 
-echo "Soundness regression suite passed (39 checks)."
+# 30. SI-06: .matched switch expressions and while conditions must go through DafnyLowering
+expect_fail si06-matched-inverted-range <<'EOF'
+enum Flag { case a, b }
+
+//@ verify
+func f(_ flag: Flag) -> Bool {
+  let r: Range<Int> = switch flag {
+  case .a: 5..<2
+  case .b: 0..<1
+  }
+  return r.isEmpty
+}
+EOF
+
+expect_fail si06-matched-bad-shift <<'EOF'
+enum Flag { case a, b }
+
+//@ verify
+func f(_ flag: Flag) -> Int32 {
+  switch flag {
+  case .a: Int32(1) << 33
+  case .b: Int32(0)
+  }
+}
+EOF
+
+expect_fail si06-while-inverted-range <<'EOF'
+//@ verify
+func f(_ lo: Int, _ hi: Int) -> Int {
+  var i = 0
+  while i < 1 && (lo..<hi).contains(i) {
+    //@ invariant 0 <= i && i <= 1
+    //@ decreases 1 - i
+    i += 1
+  }
+  return i
+}
+EOF
+
+expect_fail si06-while-string-index-oob <<'EOF'
+//@ verify
+func f(_ s: String) -> Int {
+  var i = 0
+  while i < 10 && s[s.index(s.startIndex, offsetBy: i)] == "a" {
+    //@ invariant 0 <= i && i <= 10
+    //@ decreases 10 - i
+    i += 1
+  }
+  return i
+}
+EOF
+
+echo "Soundness regression suite passed (43 checks)."

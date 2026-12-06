@@ -19,6 +19,7 @@ struct Counter {
     var i = 0
     //@ invariant 0 <= i && i <= n
     //@ invariant value == \old(value) + i
+    //@ decreases n - i
     while i < n {
       self.value += 1
       i += 1

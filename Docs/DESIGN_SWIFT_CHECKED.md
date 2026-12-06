@@ -29,26 +29,16 @@ For a module configured with `integerModel = "swiftChecked"`, a successful `lemm
 
 ---
 
-## 2. Why Checked Helpers Instead of Boundary-Only Subset Types
+## 2. Why ANF Statement Lowering Instead of Boundary-Only Subset Types
 
-Swift `Int` values lower to Dafny `int` paired with explicit range predicates (`InInt64`) and checked arithmetic helpers (`AddInt64`, `SubInt64`, `MulInt64`, `NegInt64`, `DivInt64`, `RemInt64`):
+Swift `Int` values use the subset type `SwiftInt` (`-9223372036854775808 <= value <= 9223372036854775807`) at parameter, field, and return boundaries, paired with `InInt64` / `AsInt64` for conversions. Every executable arithmetic operation lowers through [`DafnyLowering.checkedInteger`](../tools/src/transform.swift) into an ANF temporary with an explicit range assertion:
 
 ```dafny
-const Int64Min: int := -9223372036854775808
-const Int64Max: int :=  9223372036854775807
-
-ghost predicate InInt64(value: int) {
-  Int64Min <= value <= Int64Max
-}
-
-function AddInt64(left: int, right: int): int
-  requires InInt64(left)
-  requires InInt64(right)
-  requires InInt64(left + right)
-{
-  left + right
-}
+var tmp0: int := (left + right);
+assert -9223372036854775808 <= tmp0 <= 9223372036854775807;
 ```
+
+Meanwhile, `DafnyContext.expression` in [`dafny.swift`](../tools/src/dafny.swift) renders strictly mathematical expressions for specifications and `//@ pure` functions (there is no `execution: Bool` dual mode on expression emission).
 
 ### Rejected Alternative: Boundary-Only Subset Types
 
@@ -62,7 +52,7 @@ function FinalRangeOnly(value: SwiftInt8): SwiftInt8
 }
 ```
 
-even though Swift traps on the intermediate `value + 1` before subtracting `1`. Making subset types sound would require normalizing every intermediate arithmetic subexpression — including inside short-circuit conditions and loop guards — into explicitly typed temporaries. Keeping `int` + checked helpers enforces every intermediate trap locally at each operator node, preserves Dafny's conditional well-formedness on the right-hand side of `&&` / `||`, and keeps `mathematical` and `swiftChecked` sharing one IR and expression printer.
+even though Swift traps on the intermediate `value + 1` before subtracting `1`. Normalizing every executable subexpression—including short-circuit `&&`/`||`, `switch` expressions (`.matched`), and all `while` conditions—through `DafnyLowering` enforces every intermediate trap in Swift's left-to-right evaluation order without duplicating checked-arithmetic helper functions across the support prelude.
 
 ### Fixed-Width Integers (`UInt8`, `UInt16`, `UInt32`, `UInt64`, `Int32`, `Int64`, `UInt`)
 

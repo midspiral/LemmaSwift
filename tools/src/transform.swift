@@ -105,32 +105,7 @@ struct DafnyLowering {
         uninitializedLocals = thenUninit.union(elseUninit)
         write("}")
       case .matched(let match):
-        let lowered = try expression(match.input)
-        let savedTypes = localTypes
-        let savedUninit = uninitializedLocals
-        var mergedUninit: Set<String> = []
-        write("match \(lowered) {")
-        indentation += 1
-        for arm in match.cases {
-          let values = arm.bindings.map { _ in temporary() }
-          write("case \(context.constructor(arm.constructorID))(\(values.joined(separator: ", "))) => {")
-          indentation += 1
-          for (binding, value) in zip(arm.bindings, values) {
-            if let binding {
-              localTypes[binding.id] = binding.type
-              write("var \(context.variable(binding.id)): \(context.type(binding.type)) := \(value);")
-            }
-          }
-          try statements(arm.body)
-          indentation -= 1
-          mergedUninit.formUnion(uninitializedLocals)
-          localTypes = savedTypes
-          uninitializedLocals = savedUninit
-          write("}")
-        }
-        indentation -= 1
-        uninitializedLocals = match.cases.isEmpty ? savedUninit : mergedUninit
-        write("}")
+        try matched(match) { lowering, body in try lowering.statements(body) }
       case .optionalMatch(let match):
         try optionalMatch(match) { lowering, body in try lowering.statements(body) }
       case .returned(let value):
@@ -239,7 +214,7 @@ struct DafnyLowering {
       return try checkedInteger(dafnyInteger(digits))
     case .typedInteger(let digits, let type):
       return try checkedInteger(dafnyInteger(digits), type: type)
-    case .text: return try context.expression(value, execution: true)
+    case .text(let literal): return dafnyTextLiteral(literal, profile: context.options.textProfile)
     case .boolean(let value):
       return value ? "true" : "false"
     case .unary(let operation, let operand, let type):
@@ -371,8 +346,18 @@ struct DafnyLowering {
       let result = temporary()
       write("var \(result): \(context.type(type)) := \(base)[\(lo ?? "")..\(hi ?? "")];")
       return result
-    case .quantified, .matched:
-      return try context.expression(value, execution: true)
+    case .quantified:
+      throw TranslationError("quantified expressions are only supported in specifications")
+    case .matched(let match, let resultType):
+      let result: String? = resultType == .void ? nil : temporary()
+      if let result {
+        write("var \(result): \(context.type(resultType));")
+      }
+      try matched(match) { lowering, body in
+        let lowered = try lowering.expression(body)
+        if let result { lowering.write("\(result) := \(lowered);") }
+      }
+      return result ?? "()"
     case .construct(let id, let values, let type, let fieldOrder):
       var arguments: [String] = []
       for value in values { arguments.append(try expression(value)) }
@@ -555,6 +540,38 @@ struct DafnyLowering {
   }
 
   // Expression and statement forms share evaluation, payload binding, and scope.
+  private mutating func matched<Body>(_ match: VerificationMatch<Body>,
+    emit: (inout DafnyLowering, Body) throws -> Void) throws {
+    let lowered = try expression(match.input)
+    let savedTypes = localTypes
+    let savedUninit = uninitializedLocals
+    var mergedUninit: Set<String> = []
+    write("match \(lowered) {")
+    indentation += 1
+    for arm in match.cases {
+      let values = arm.bindings.map { _ in temporary() }
+      write("case \(context.constructor(arm.constructorID))(\(values.joined(separator: ", "))) => {")
+      indentation += 1
+      for (binding, value) in zip(arm.bindings, values) {
+        if let binding {
+          context.names.allocate(.declaration(binding.id), preferred: context.options.names[binding.id] ?? "tmp")
+          localTypes[binding.id] = binding.type
+          write("var \(context.variable(binding.id)): \(context.type(binding.type)) := \(value);")
+        }
+      }
+      try emit(&self, arm.body)
+      indentation -= 1
+      mergedUninit.formUnion(uninitializedLocals)
+      localTypes = savedTypes
+      uninitializedLocals = savedUninit
+      write("}")
+    }
+    indentation -= 1
+    uninitializedLocals = match.cases.isEmpty ? savedUninit : mergedUninit
+    write("}")
+  }
+
+  // Expression and statement forms share evaluation, payload binding, and scope.
   private mutating func optionalMatch<Body>(_ match: VerificationOptionalMatch<Body>,
     emit: (inout DafnyLowering, Body) throws -> Void) throws {
     let input = try expression(match.input)
@@ -655,11 +672,7 @@ extension DafnyLowering {
     decreases: [VerificationExpression], body: [VerificationStatement]) throws {
     let savedTypes = localTypes
     let savedUninit = uninitializedLocals
-    let directCondition = try? context.expression(condition, execution: true)
-    if directCondition == nil && decreases.isEmpty {
-      throw TranslationError("a loop with a method-call condition requires an explicit decreases measure")
-    }
-    write("while \(directCondition ?? "true")")
+    write("while true")
     for invariant in invariants { write("  invariant \(try context.expression(invariant))") }
     for id in localTypes.keys.sorted() where !uninitializedLocals.contains(id) {
       if let type = localTypes[id], let validity = context.validity(context.variable(id), type: type) {
@@ -671,7 +684,8 @@ extension DafnyLowering {
     }
     write("{")
     indentation += 1
-    if directCondition == nil {
+    if case .boolean(true) = condition {
+    } else {
       let test = try expression(condition)
       write("if !(\(test)) { break; }")
     }
