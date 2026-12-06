@@ -1,5 +1,13 @@
 import SwiftSyntax
 
+private struct SwitchTarget<Body> {
+  let bindTemp: (VerificationParameter, VerificationExpression, Body) -> Body
+  let branch: (VerificationExpression, Body, Body) -> Body
+  let match: (VerificationMatch<Body>) -> Body
+  let optionalMatch: (VerificationOptionalMatch<Body>) -> Body
+  let lowerArm: (inout ExpressionTranslator, Int, SwitchCaseSyntax) throws -> Body
+}
+
 extension ExpressionTranslator {
   func switchStatement(_ syntax: SwitchExprSyntax, resultType: VerificationType,
     implicitReturn: Bool) throws -> [VerificationStatement] {
@@ -31,48 +39,62 @@ extension ExpressionTranslator {
       }
       return try branch.statements(arm.statements, resultType: resultType, implicitReturn: implicitReturn)
     }
-    if let tupleResult = try tupleSwitchStatement(syntax, rawArms: rawArms, lowerArm: lowerArm) {
-      return tupleResult
-    }
-    if let scalarResult = try scalarSwitchStatement(syntax, rawArms: rawArms, lowerArm: lowerArm) {
-      return scalarResult
-    }
-    var armIdx = 0
-    let match = try switchMatch(syntax) { branch, arm in
-      while armIdx < rawArms.count && rawArms[armIdx].id != arm.id { armIdx += 1 }
-      return try lowerArm(&branch, index: armIdx)
-    }
-    if case .optional = match.input.type,
-      let present = match.cases.first(where: { $0.constructorID == "optional.some" }),
-      let absent = match.cases.first(where: { $0.constructorID == "optional.none" }) {
-      return [.optionalMatch(VerificationOptionalMatch(input: match.input, binding: present.bindings[0],
-        present: present.body, absent: absent.body))]
-    }
-    return [.matched(match)]
+    return try translateSwitch(syntax, target: SwitchTarget(
+      bindTemp: { param, value, body in [.bind(param.id, param.type, value)] + body },
+      branch: { cond, yes, no in [.branch(cond, yes, no)] },
+      match: { [.matched($0)] },
+      optionalMatch: { [.optionalMatch($0)] },
+      lowerArm: { branch, idx, _ in try lowerArm(&branch, index: idx) }
+    ))
   }
 
   func specificationSwitchExpression(_ syntax: SwitchExprSyntax,
     resultType: VerificationType) throws -> VerificationExpression {
-    if let tupleExpr = try tupleSwitchExpression(syntax, resultType: resultType) {
-      return tupleExpr
-    }
-    if let scalarExpr = try scalarSwitchExpression(syntax, resultType: resultType) {
-      return scalarExpr
-    }
-    let match = try switchMatch(syntax) { branch, arm in
-      guard arm.statements.count == 1, let item = arm.statements.first,
-        let value = item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression else {
-        throw TranslationError("A specification switch arm must contain exactly one expression")
+    try translateSwitch(syntax, target: SwitchTarget(
+      bindTemp: { param, value, body in .letIn(param, value, body) },
+      branch: { cond, yes, no in .conditional(cond, yes, no, resultType) },
+      match: { .matched($0, resultType) },
+      optionalMatch: { .optionalMatch($0) },
+      lowerArm: { branch, _, arm in
+        guard arm.statements.count == 1, let item = arm.statements.first,
+          let value = item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression else {
+          throw TranslationError("A specification switch arm must contain exactly one expression")
+        }
+        return try branch.expression(value, expected: resultType)
       }
-      return try branch.expression(value, expected: resultType)
+    ))
+  }
+
+  private func translateSwitch<Body>(_ syntax: SwitchExprSyntax, target: SwitchTarget<Body>) throws -> Body {
+    if let tupleResult = try tupleSwitch(syntax, target: target) { return tupleResult }
+    if let scalarResult = try scalarSwitch(syntax, target: target) { return scalarResult }
+    let rawArms = syntax.cases.compactMap { $0.as(SwitchCaseSyntax.self) }
+    var armIdx = 0
+    let match = try switchMatch(syntax) { branch, arm in
+      while armIdx < rawArms.count && rawArms[armIdx].id != arm.id { armIdx += 1 }
+      return try target.lowerArm(&branch, armIdx, arm)
     }
+    return wrapSwitchMatch(match, target: target)
+  }
+
+  private func wrapSwitchMatch<Body>(_ match: VerificationMatch<Body>, target: SwitchTarget<Body>) -> Body {
     if case .optional = match.input.type,
       let present = match.cases.first(where: { $0.constructorID == "optional.some" }),
       let absent = match.cases.first(where: { $0.constructorID == "optional.none" }) {
-      return .optionalMatch(VerificationOptionalMatch(input: match.input, binding: present.bindings[0],
+      return target.optionalMatch(VerificationOptionalMatch(
+        input: match.input, binding: present.bindings[0],
         present: present.body, absent: absent.body))
     }
-    return .matched(match, resultType)
+    return target.match(match)
+  }
+
+  private func isWildcardPayload(_ expr: ExprSyntax) -> Bool {
+    if expr.is(DiscardAssignmentExprSyntax.self) { return true }
+    if let p = expr.as(PatternExprSyntax.self)?.pattern {
+      let unwrapped = p.as(ValueBindingPatternSyntax.self)?.pattern ?? p
+      return unwrapped.is(WildcardPatternSyntax.self)
+    }
+    return false
   }
 
   private enum TupleSlotPattern {
@@ -175,15 +197,7 @@ extension ExpressionTranslator {
         if isMulti {
           for sp in slotPatterns {
             if case .matched(_, let payloads) = sp {
-              let allWildcards = payloads.allSatisfy { expr in
-                if expr.is(DiscardAssignmentExprSyntax.self) { return true }
-                if let p = expr.as(PatternExprSyntax.self)?.pattern {
-                  let u = p.as(ValueBindingPatternSyntax.self)?.pattern ?? p
-                  return u.is(WildcardPatternSyntax.self)
-                }
-                return false
-              }
-              guard allWildcards else {
+              guard payloads.allSatisfy(isWildcardPayload) else {
                 throw TranslationError("Multi-case tuple switch arms cannot bind associated-value payloads")
               }
             }
@@ -213,11 +227,10 @@ extension ExpressionTranslator {
     return nil
   }
 
-  private func tupleSwitchStatement(_ syntax: SwitchExprSyntax, rawArms: [SwitchCaseSyntax],
-    lowerArm: (inout ExpressionTranslator, Int) throws -> [VerificationStatement]) throws -> [VerificationStatement]? {
-    let subjectExpr: VerificationExpression
-    var prelude: [VerificationStatement] = []
+  private func tupleSwitch<Body>(_ syntax: SwitchExprSyntax,
+    target: SwitchTarget<Body>) throws -> Body? {
     var elemExprs: [VerificationExpression] = []
+    var bindings: [(VerificationParameter, VerificationExpression)] = []
     let off = syntax.positionAfterSkippingLeadingTrivia.utf8Offset
     if let tupleLit = syntax.subject.as(TupleExprSyntax.self), tupleLit.elements.count >= 2 {
       guard tupleLit.elements.count <= 4 else {
@@ -228,13 +241,13 @@ extension ExpressionTranslator {
         if case .variable = lowered {
           elemExprs.append(lowered)
         } else {
-          let tmpID = "#tsw_\(off)_\(idx)"
-          prelude.append(.bind(tmpID, lowered.type, lowered))
-          elemExprs.append(.variable(tmpID, lowered.type))
+          let param = VerificationParameter(id: "#tsw_\(off)_\(idx)", type: lowered.type)
+          bindings.append((param, lowered))
+          elemExprs.append(.variable(param.id, param.type))
         }
       }
     } else {
-      subjectExpr = try expression(syntax.subject)
+      let subjectExpr = try expression(syntax.subject)
       guard case .tuple(let elementTypes) = subjectExpr.type else { return nil }
       guard elementTypes.count >= 2 && elementTypes.count <= 4 else {
         throw TranslationError("Tuple switches support 2 to 4 elements")
@@ -243,23 +256,19 @@ extension ExpressionTranslator {
       if case .variable = subjectExpr {
         baseRef = subjectExpr
       } else {
-        let tmpID = "#tsw_\(off)"
-        prelude.append(.bind(tmpID, subjectExpr.type, subjectExpr))
-        baseRef = .variable(tmpID, subjectExpr.type)
+        let param = VerificationParameter(id: "#tsw_\(off)", type: subjectExpr.type)
+        bindings.append((param, subjectExpr))
+        baseRef = .variable(param.id, param.type)
       }
       for (idx, elemType) in elementTypes.enumerated() {
-        let projID = "#tsw_\(off)_\(idx)"
-        prelude.append(.bind(projID, elemType, .project(baseRef, "tuple#\(idx)", elemType)))
-        elemExprs.append(.variable(projID, elemType))
+        elemExprs.append(.project(baseRef, "tuple#\(idx)", elemType))
       }
     }
     let elementTypes = elemExprs.map(\.type)
     let slotConstructors = try elementTypes.map { try tupleConstructors(for: $0) }
     let specs = try parseTupleArmPatterns(syntax, elementTypes: elementTypes, slotConstructors: slotConstructors)
 
-    func build(slot: Int, chosen: [VerificationConstructor],
-      bindingsPerSlot: [[VerificationParameter?]],
-      ctx: ExpressionTranslator) throws -> [VerificationStatement] {
+    func build(slot: Int, chosen: [VerificationConstructor], ctx: ExpressionTranslator) throws -> Body {
       if slot == elementTypes.count {
         guard let (spec, matchedPat) = matchingTupleArm(chosen, specs: specs) else {
           throw TranslationError("Tuple switch must cover every case or provide a default")
@@ -273,20 +282,18 @@ extension ExpressionTranslator {
             }
           }
         }
-        return try lowerArm(&branch, spec.armIndex)
+        return try target.lowerArm(&branch, spec.armIndex, spec.arm)
       }
       let elemType = elementTypes[slot]
       let elemExpr = elemExprs[slot]
       let ctors = slotConstructors[slot]
       if elemType == .bool {
-        let trueBody = try build(slot: slot + 1, chosen: chosen + [ctors[0]], bindingsPerSlot: bindingsPerSlot + [[]], ctx: ctx)
-        let falseBody = try build(slot: slot + 1, chosen: chosen + [ctors[1]], bindingsPerSlot: bindingsPerSlot + [[]], ctx: ctx)
-        return [.branch(elemExpr, trueBody, falseBody)]
+        let trueBody = try build(slot: slot + 1, chosen: chosen + [ctors[0]], ctx: ctx)
+        let falseBody = try build(slot: slot + 1, chosen: chosen + [ctors[1]], ctx: ctx)
+        return target.branch(elemExpr, trueBody, falseBody)
       }
-      var matchCases: [VerificationMatchCase<[VerificationStatement]>] = []
+      var matchCases: [VerificationMatchCase<Body>] = []
       for ctor in ctors {
-        // Compute bindings for this slot when the leaf arm binds them:
-        // collect candidate payload expressions only if all leaves under this slot agree or bind at leaf.
         var slotCtx = ctx
         var slotBindings: [VerificationParameter?] = ctor.fields.map { _ in nil }
         if slot == elementTypes.count - 1 {
@@ -296,18 +303,14 @@ extension ExpressionTranslator {
             slotBindings = try slotCtx.switchBindings(payloads, fields: ctor.fields)
           }
         } else {
-          // If an outer slot binds payload variables, bind them into fresh locals or directly if unambiguous.
           var boundPayloads: [ExprSyntax]? = nil
           for spec in specs where !spec.isDefault {
             for pat in spec.patterns {
               if case .matched(let pc, let payloads) = pat[slot], pc.id == ctor.id, !payloads.isEmpty {
                 let hasVar = payloads.contains { e in
-                  if e.is(DiscardAssignmentExprSyntax.self) { return false }
-                  if let p = e.as(PatternExprSyntax.self)?.pattern {
-                    let u = p.as(ValueBindingPatternSyntax.self)?.pattern ?? p
-                    return u.is(IdentifierPatternSyntax.self)
-                  }
-                  return false
+                  !e.is(DiscardAssignmentExprSyntax.self) &&
+                    ((e.as(PatternExprSyntax.self)?.pattern.as(ValueBindingPatternSyntax.self)?.pattern
+                      ?? e.as(PatternExprSyntax.self)?.pattern)?.is(IdentifierPatternSyntax.self) == true)
                 }
                 if hasVar {
                   if boundPayloads != nil {
@@ -322,115 +325,17 @@ extension ExpressionTranslator {
             slotBindings = try slotCtx.switchBindings(boundPayloads, fields: ctor.fields)
           }
         }
-        let body = try build(slot: slot + 1, chosen: chosen + [ctor],
-          bindingsPerSlot: bindingsPerSlot + [slotBindings], ctx: slotCtx)
-        matchCases.append(VerificationMatchCase(constructorID: ctor.id, bindings: slotBindings, body: body))
-      }
-      if case .optional = elemType,
-         let present = matchCases.first(where: { $0.constructorID == "optional.some" }),
-         let absent = matchCases.first(where: { $0.constructorID == "optional.none" }) {
-        return [.optionalMatch(VerificationOptionalMatch(input: elemExpr, binding: present.bindings[0],
-          present: present.body, absent: absent.body))]
-      }
-      return [.matched(VerificationMatch(input: elemExpr, cases: matchCases))]
-    }
-
-    let root = try build(slot: 0, chosen: [], bindingsPerSlot: [], ctx: self)
-    return prelude + root
-  }
-
-  private func tupleSwitchExpression(_ syntax: SwitchExprSyntax,
-    resultType: VerificationType) throws -> VerificationExpression? {
-    var elemExprs: [VerificationExpression] = []
-    var letBindings: [(VerificationParameter, VerificationExpression)] = []
-    if let tupleLit = syntax.subject.as(TupleExprSyntax.self), tupleLit.elements.count >= 2 {
-      guard tupleLit.elements.count <= 4 else {
-        throw TranslationError("Tuple switches support up to 4 elements")
-      }
-      for (idx, elem) in tupleLit.elements.enumerated() {
-        let translated = try expression(elem.expression)
-        if case .variable = translated {
-          elemExprs.append(translated)
-        } else {
-          let param = VerificationParameter(
-            id: "#tsw_elem:\(elem.expression.positionAfterSkippingLeadingTrivia.utf8Offset)_\(idx)",
-            type: translated.type)
-          letBindings.append((param, translated))
-          elemExprs.append(.variable(param.id, param.type))
-        }
-      }
-    } else {
-      let subjectExpr = try expression(syntax.subject)
-      guard case .tuple(let elementTypes) = subjectExpr.type else { return nil }
-      guard elementTypes.count >= 2 && elementTypes.count <= 4 else {
-        throw TranslationError("Tuple switches support 2 to 4 elements")
-      }
-      let baseExpr: VerificationExpression
-      if case .variable = subjectExpr {
-        baseExpr = subjectExpr
-      } else {
-        let param = VerificationParameter(
-          id: "#tsw_expr:\(syntax.subject.positionAfterSkippingLeadingTrivia.utf8Offset)",
-          type: subjectExpr.type)
-        letBindings.append((param, subjectExpr))
-        baseExpr = .variable(param.id, param.type)
-      }
-      for (idx, elemType) in elementTypes.enumerated() {
-        elemExprs.append(.project(baseExpr, "tuple#\(idx)", elemType))
-      }
-    }
-    let elementTypes = elemExprs.map(\.type)
-    let slotConstructors = try elementTypes.map { try tupleConstructors(for: $0) }
-    let specs = try parseTupleArmPatterns(syntax, elementTypes: elementTypes, slotConstructors: slotConstructors)
-
-    func build(slot: Int, chosen: [VerificationConstructor],
-      ctx: ExpressionTranslator) throws -> VerificationExpression {
-      if slot == elementTypes.count {
-        guard let (spec, _) = matchingTupleArm(chosen, specs: specs) else {
-          throw TranslationError("Tuple switch must cover every case or provide a default")
-        }
-        guard spec.arm.statements.count == 1, let item = spec.arm.statements.first,
-              let value = item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression else {
-          throw TranslationError("A specification switch arm must contain exactly one expression")
-        }
-        return try ctx.expression(value, expected: resultType)
-      }
-      let elemType = elementTypes[slot]
-      let elemExpr = elemExprs[slot]
-      let ctors = slotConstructors[slot]
-      if elemType == .bool {
-        let trueExpr = try build(slot: slot + 1, chosen: chosen + [ctors[0]], ctx: ctx)
-        let falseExpr = try build(slot: slot + 1, chosen: chosen + [ctors[1]], ctx: ctx)
-        return .conditional(elemExpr, trueExpr, falseExpr, resultType)
-      }
-      var matchCases: [VerificationMatchCase<VerificationExpression>] = []
-      for ctor in ctors {
-        var slotCtx = ctx
-        var slotBindings: [VerificationParameter?] = ctor.fields.map { _ in nil }
-        if slot == elementTypes.count - 1 {
-          if let (_, matchedPat) = matchingTupleArm(chosen + [ctor], specs: specs),
-             let pat = matchedPat?[slot],
-             case .matched(_, let payloads) = pat, !payloads.isEmpty {
-            slotBindings = try slotCtx.switchBindings(payloads, fields: ctor.fields)
-          }
-        }
         let body = try build(slot: slot + 1, chosen: chosen + [ctor], ctx: slotCtx)
         matchCases.append(VerificationMatchCase(constructorID: ctor.id, bindings: slotBindings, body: body))
       }
-      if case .optional = elemType,
-         let present = matchCases.first(where: { $0.constructorID == "optional.some" }),
-         let absent = matchCases.first(where: { $0.constructorID == "optional.none" }) {
-        return .optionalMatch(VerificationOptionalMatch(input: elemExpr, binding: present.bindings[0],
-          present: present.body, absent: absent.body))
-      }
-      return .matched(VerificationMatch(input: elemExpr, cases: matchCases), resultType)
+      return wrapSwitchMatch(VerificationMatch(input: elemExpr, cases: matchCases), target: target)
     }
 
-    var result = try build(slot: 0, chosen: [], ctx: self)
-    for (param, value) in letBindings.reversed() {
-      result = .letIn(param, value, result)
+    var root = try build(slot: 0, chosen: [], ctx: self)
+    for (param, value) in bindings.reversed() {
+      root = target.bindTemp(param, value, root)
     }
-    return result
+    return root
   }
 
   private struct ScalarSwitchArmSpec {
@@ -583,73 +488,36 @@ extension ExpressionTranslator {
     return specs
   }
 
-  private func scalarSwitchStatement(_ syntax: SwitchExprSyntax, rawArms: [SwitchCaseSyntax],
-    lowerArm: (inout ExpressionTranslator, Int) throws -> [VerificationStatement]) throws -> [VerificationStatement]? {
+  private func scalarSwitch<Body>(_ syntax: SwitchExprSyntax,
+    target: SwitchTarget<Body>) throws -> Body? {
     let subjectExpr = try expression(syntax.subject)
     guard isScalarSwitchType(subjectExpr.type) else { return nil }
     let specs = try parseScalarSwitchArms(syntax, subjectType: subjectExpr.type)
     let off = syntax.positionAfterSkippingLeadingTrivia.utf8Offset
-    var prelude: [VerificationStatement] = []
+    let letParam: VerificationParameter?
     let subjectRef: VerificationExpression
     if case .variable = subjectExpr {
+      letParam = nil
       subjectRef = subjectExpr
     } else {
-      let tmpID = "#ssw_\(off)"
-      prelude.append(.bind(tmpID, subjectExpr.type, subjectExpr))
-      subjectRef = .variable(tmpID, subjectExpr.type)
+      let param = VerificationParameter(id: "#ssw_\(off)", type: subjectExpr.type)
+      letParam = param
+      subjectRef = .variable(param.id, subjectExpr.type)
     }
-    var loweredBodies: [[VerificationStatement]] = []
-    for spec in specs {
+    let loweredBodies: [Body] = try specs.map { spec in
       var branch = self
       branch.breakTargetsSwitch = true
-      loweredBodies.append(try lowerArm(&branch, spec.armIndex))
+      return try target.lowerArm(&branch, spec.armIndex, spec.arm)
     }
     var current = loweredBodies[specs.count - 1]
     if specs.count >= 2 {
       for idx in stride(from: specs.count - 2, through: 0, by: -1) {
         let cond = try scalarSwitchCondition(subject: subjectRef, literals: specs[idx].literals)
-        current = [.branch(cond, loweredBodies[idx], current)]
+        current = target.branch(cond, loweredBodies[idx], current)
       }
     }
-    return prelude + current
-  }
-
-  private func scalarSwitchExpression(_ syntax: SwitchExprSyntax,
-    resultType: VerificationType) throws -> VerificationExpression? {
-    let subjectExpr = try expression(syntax.subject)
-    guard isScalarSwitchType(subjectExpr.type) else { return nil }
-    let specs = try parseScalarSwitchArms(syntax, subjectType: subjectExpr.type)
-    let off = syntax.positionAfterSkippingLeadingTrivia.utf8Offset
-    let needsLet: Bool
-    let subjectRef: VerificationExpression
-    let letParam: VerificationParameter?
-    if case .variable = subjectExpr {
-      needsLet = false
-      subjectRef = subjectExpr
-      letParam = nil
-    } else {
-      needsLet = true
-      let param = VerificationParameter(id: "#ssw_\(off)", type: subjectExpr.type)
-      letParam = param
-      subjectRef = .variable(param.id, subjectExpr.type)
-    }
-    var loweredExprs: [VerificationExpression] = []
-    for spec in specs {
-      guard spec.arm.statements.count == 1, let item = spec.arm.statements.first,
-        let value = item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression else {
-        throw TranslationError("A specification switch arm must contain exactly one expression")
-      }
-      loweredExprs.append(try expression(value, expected: resultType))
-    }
-    var current = loweredExprs[specs.count - 1]
-    if specs.count >= 2 {
-      for idx in stride(from: specs.count - 2, through: 0, by: -1) {
-        let cond = try scalarSwitchCondition(subject: subjectRef, literals: specs[idx].literals)
-        current = .conditional(cond, loweredExprs[idx], current, resultType)
-      }
-    }
-    if needsLet, let letParam {
-      return .letIn(letParam, subjectExpr, current)
+    if let letParam {
+      return target.bindTemp(letParam, subjectExpr, current)
     }
     return current
   }
@@ -684,15 +552,7 @@ extension ExpressionTranslator {
             throw TranslationError("Switch case where clauses are unsupported")
           }
           let pattern = try switchPatternItem(item, type: subject.type, constructors: constructors)
-          let allWildcards = pattern.payloads.allSatisfy { expr in
-            if expr.is(DiscardAssignmentExprSyntax.self) { return true }
-            if let p = expr.as(PatternExprSyntax.self)?.pattern {
-              let unwrapped = p.as(ValueBindingPatternSyntax.self)?.pattern ?? p
-              return unwrapped.is(WildcardPatternSyntax.self)
-            }
-            return false
-          }
-          guard allWildcards else {
+          guard pattern.payloads.allSatisfy(isWildcardPayload) else {
             throw TranslationError("Multi-case switch arms cannot bind associated-value payloads")
           }
           guard covered.insert(pattern.constructor.id).inserted else {
