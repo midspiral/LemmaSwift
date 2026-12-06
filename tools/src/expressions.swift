@@ -640,6 +640,13 @@ struct ExpressionTranslator {
     }
     if base.type == .data {
       if type == .data {
+        let baseOff = subscriptCall.positionAfterSkippingLeadingTrivia.utf8Offset
+        func withOrderedBase(_ makeSlice: (VerificationExpression) -> VerificationExpression) -> VerificationExpression {
+          if case .variable = base { return makeSlice(base) }
+          let dID = "#data-base:\(baseOff)"
+          let dParam = VerificationParameter(id: dID, type: .data)
+          return .letIn(dParam, base, makeSlice(.variable(dID, .data)))
+        }
         if let rangeExpr = argument.expression.as(InfixOperatorExprSyntax.self),
           let rangeOp = rangeExpr.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
           rangeOp == "..<" || rangeOp == "..." {
@@ -652,7 +659,7 @@ struct ExpressionTranslator {
             let cr = VerificationExpression.builtin(.closedRangeMake, [lo, hiRaw], .closedRange(.int))
             let loBound = VerificationExpression.builtin(.rangeLowerBound, [rVar], .int)
             let hiBound = VerificationExpression.binary("+", .builtin(.rangeUpperBound, [rVar], .int), .integer("1"), .int)
-            return .letIn(rParam, cr, .builtin(.dataSlice, [base, loBound, hiBound], .data))
+            return withOrderedBase { b in .letIn(rParam, cr, .builtin(.dataSlice, [b, loBound, hiBound], .data)) }
           }
           return .builtin(.dataSlice, [base, lo, hiRaw], .data)
         }
@@ -669,15 +676,17 @@ struct ExpressionTranslator {
         if case .range(.int) = rangeVal.type {
           let rParam = VerificationParameter(id: rID, type: .range(.int))
           let rVar = VerificationExpression.variable(rID, .range(.int))
-          return .letIn(rParam, rangeVal,
-            .builtin(.dataSlice, [base, .builtin(.rangeLowerBound, [rVar], .int), .builtin(.rangeUpperBound, [rVar], .int)], .data))
+          return withOrderedBase { b in
+            .letIn(rParam, rangeVal,
+              .builtin(.dataSlice, [b, .builtin(.rangeLowerBound, [rVar], .int), .builtin(.rangeUpperBound, [rVar], .int)], .data))
+          }
         }
         if case .closedRange(.int) = rangeVal.type {
           let rParam = VerificationParameter(id: rID, type: .closedRange(.int))
           let rVar = VerificationExpression.variable(rID, .closedRange(.int))
           let lo = VerificationExpression.builtin(.rangeLowerBound, [rVar], .int)
           let hi = VerificationExpression.binary("+", .builtin(.rangeUpperBound, [rVar], .int), .integer("1"), .int)
-          return .letIn(rParam, rangeVal, .builtin(.dataSlice, [base, lo, hi], .data))
+          return withOrderedBase { b in .letIn(rParam, rangeVal, .builtin(.dataSlice, [b, lo, hi], .data)) }
         }
       }
       let index = try expression(argument.expression, expected: .int)

@@ -671,4 +671,70 @@ func f(_ s: String) -> Int {
 }
 EOF
 
-echo "Soundness regression suite passed (43 checks)."
+# 31. SI-12: Single-evaluation nested mutations & Data.firstIndex(where:); left-to-right reduce & Data[range]
+expect_pass si12-nested-dict-assign-single-eval <<'EOF'
+//@ verify
+func f() -> Bool {
+  var a: [[Int: Int]] = [[1: 10], [2: 20]]
+  a[Int.random(in: 0..<2)][3] = 30
+  //@ assert a[0][1] == 10 && a[1][2] == 20
+  return true
+}
+EOF
+
+expect_pass si12-nested-array-append-single-eval <<'EOF'
+//@ verify
+func f() -> Bool {
+  var a: [[Int]] = [[1], [2]]
+  a[Int.random(in: 0..<2)].append(99)
+  //@ assert a[0][0] == 1 && a[1][0] == 2
+  return true
+}
+EOF
+
+expect_pass si12-data-first-index-single-eval <<'EOF'
+import Foundation
+
+//@ verify
+func f() -> Bool {
+  let d0 = Data([1])
+  let d1 = Data([0, 0]).dropFirst(1)
+  let ds: [Data] = [d0, d1]
+  let idx = ds[Int.random(in: 0..<2)].firstIndex(where: { $0 == 1 })
+  //@ assert idx == nil || idx == 0
+  return true
+}
+EOF
+
+expect_fail si12-reduce-receiver-before-init <<'EOF'
+enum E: Error { case boom }
+
+//@ verify
+func alwaysFail() throws(E) -> Int {
+  throw .boom
+}
+
+//@ verify
+func f(_ a: [[Int]]) throws(E) -> Int {
+  let s = a[999].reduce(try alwaysFail()) { acc, x in acc + x }
+  return s
+}
+EOF
+
+expect_fail si12-data-range-receiver-before-range <<'EOF'
+import Foundation
+
+enum E: Error { case boom }
+
+//@ verify
+func alwaysFailRange() throws(E) -> Range<Int> {
+  throw .boom
+}
+
+//@ verify
+func f(_ ds: [Data]) throws(E) -> Data {
+  return ds[999][try alwaysFailRange()]
+}
+EOF
+
+echo "Soundness regression suite passed (48 checks)."

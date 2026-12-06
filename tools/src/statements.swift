@@ -773,23 +773,23 @@ extension ExpressionTranslator {
     throw TranslationError("Mutation requires a local variable")
   }
 
-  private func mutablePath(_ syntax: ExprSyntax) throws -> (rootID: String, steps: [VerificationPathStep], targetType: VerificationType) {
+  private func mutablePath(_ syntax: ExprSyntax) throws -> (rootID: String, rootType: VerificationType, steps: [VerificationPathStep], targetType: VerificationType) {
     if let reference = syntax.as(DeclReferenceExprSyntax.self) {
       if reference.baseName.text == "self", let selfParam {
-        return (selfParam.id, [], selfParam.type)
+        return (selfParam.id, selfParam.type, [], selfParam.type)
       }
       let symbol = try session.symbol(at: reference.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
       if let type = variables[symbol.usr] {
-        return (symbol.usr, [], type)
+        return (symbol.usr, type, [], type)
       }
       if let selfParam, case .nominal(let ownerID, let ownerArgs) = selfParam.type,
         nominals.catalog.types[ownerID]?.kind == .structure,
         let constructors = try? nominals.substitutedConstructors(for: ownerID, arguments: ownerArgs),
         let field = constructors[0].fields.first(where: { $0.id == symbol.usr }) {
         if let localID = initFieldLocals[field.id] {
-          return (localID, [], field.type)
+          return (localID, field.type, [], field.type)
         }
-        return (selfParam.id, [.field(field.id, field.type)], field.type)
+        return (selfParam.id, selfParam.type, [.field(field.id, field.type)], field.type)
       }
       throw TranslationError("Mutation target lacks a local compiler binding")
     }
@@ -801,10 +801,10 @@ extension ExpressionTranslator {
         let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
         if let field = constructors[0].fields.first(where: { $0.id == binding.usr }),
           let localID = initFieldLocals[field.id] {
-          return (localID, [], field.type)
+          return (localID, field.type, [], field.type)
         }
       }
-      let (rootID, steps, baseType) = try mutablePath(base)
+      let (rootID, rootType, steps, baseType) = try mutablePath(base)
       guard case .nominal(let typeID, let typeArgs) = baseType, nominals.catalog.types[typeID]?.kind == .structure else {
         throw TranslationError("Field mutation requires a modeled struct")
       }
@@ -813,18 +813,69 @@ extension ExpressionTranslator {
       guard let field = constructors[0].fields.first(where: { $0.id == binding.usr }) else {
         throw TranslationError("Field mutation requires a stored struct field")
       }
-      return (rootID, steps + [.field(field.id, field.type)], field.type)
+      return (rootID, rootType, steps + [.field(field.id, field.type)], field.type)
     }
     if let sub = syntax.as(SubscriptCallExprSyntax.self),
       sub.arguments.count == 1, let arg = sub.arguments.first, arg.label == nil {
-      let (rootID, steps, baseType) = try mutablePath(sub.calledExpression)
+      let (rootID, rootType, steps, baseType) = try mutablePath(sub.calledExpression)
       guard case .sequence(let element) = baseType else {
         throw TranslationError("Subscript path mutation requires an array")
       }
       let index = try expression(arg.expression, expected: .int)
-      return (rootID, steps + [.index(index, element)], element)
+      return (rootID, rootType, steps + [.index(index, element)], element)
     }
     throw TranslationError("Unsupported mutation target: \(syntax.trimmedDescription)")
+  }
+
+  /// Evaluates each path index once into a temporary binding so reads and writes
+  /// on nested paths share the same index values and preserve left-to-right traps.
+  private func materializePath(
+    rootID: String,
+    rootType: VerificationType,
+    steps: [VerificationPathStep],
+    targetType: VerificationType,
+    offset: Int,
+    alwaysBindIndices: Bool = false,
+    bindIndexedTarget: Bool = false
+  ) -> (prelude: [VerificationStatement], steps: [VerificationPathStep], readExpr: VerificationExpression) {
+    var prelude: [VerificationStatement] = []
+    var resolved: [VerificationPathStep] = []
+    var current = VerificationExpression.variable(rootID, rootType)
+    var hasIndexStep = false
+    for (idx, step) in steps.enumerated() {
+      switch step {
+      case .field(let fieldID, let fieldType):
+        resolved.append(step)
+        current = .project(current, fieldID, fieldType)
+      case .index(let idxExpr, let elemType):
+        hasIndexStep = true
+        let isSimple: Bool
+        if !alwaysBindIndices {
+          switch idxExpr {
+          case .variable, .integer, .typedInteger: isSimple = true
+          default: isSimple = false
+          }
+        } else {
+          isSimple = false
+        }
+        if isSimple {
+          resolved.append(step)
+          current = .index(current, idxExpr, elemType)
+        } else {
+          let idxID = "#path_idx:\(offset)_\(idx)"
+          let idxRef = VerificationExpression.variable(idxID, .int)
+          prelude.append(.bind(idxID, .int, idxExpr))
+          resolved.append(.index(idxRef, elemType))
+          current = .index(current, idxRef, elemType)
+        }
+      }
+    }
+    if bindIndexedTarget && hasIndexStep {
+      let recvID = "#path_recv:\(offset)"
+      prelude.append(.bind(recvID, targetType, current))
+      current = .variable(recvID, targetType)
+    }
+    return (prelude, resolved, current)
   }
 
   private func mutatingAssignmentRHS(_ rhs: ExprSyntax, expected: VerificationType,
@@ -884,13 +935,15 @@ extension ExpressionTranslator {
           return [.dictionaryUpdate(id, key, value)]
         }
       }
-      if let (rootID, steps, baseType) = try? mutablePath(subscriptCall.calledExpression),
+      if let (rootID, rootType, steps, baseType) = try? mutablePath(subscriptCall.calledExpression),
         case .dictionary(let keyType, let valType) = baseType {
-        let curDict = try expression(subscriptCall.calledExpression)
+        let (pathPrelude, resolvedSteps, curDict) = materializePath(
+          rootID: rootID, rootType: rootType, steps: steps, targetType: baseType,
+          offset: off, bindIndexedTarget: true)
         let key = try expression(argument.expression, expected: keyType)
         if assignment.rightOperand.is(NilLiteralExprSyntax.self) {
           let updated = VerificationExpression.builtin(.dictionaryRemoveKey, [curDict, key], baseType)
-          return [steps.isEmpty ? .dictionaryRemove(rootID, key) : .pathUpdate(rootID, steps, updated)]
+          return pathPrelude + [resolvedSteps.isEmpty ? .dictionaryRemove(rootID, key) : .pathUpdate(rootID, resolvedSteps, updated)]
         }
         let rhsRaw = try expression(assignment.rightOperand)
         if rhsRaw.type == .optional(valType) {
@@ -902,30 +955,21 @@ extension ExpressionTranslator {
               binding: valParam,
               present: .builtin(.dictionaryUpdateKey, [curDict, .variable(keyParam.id, keyType), .variable(valParam.id, valType)], baseType),
               absent: .builtin(.dictionaryRemoveKey, [curDict, .variable(keyParam.id, keyType)], baseType))))
-          return [steps.isEmpty ? .assign(rootID, updated) : .pathUpdate(rootID, steps, updated)]
+          return pathPrelude + [resolvedSteps.isEmpty ? .assign(rootID, updated) : .pathUpdate(rootID, resolvedSteps, updated)]
         }
         let value = try expression(assignment.rightOperand, expected: valType)
         let updated = VerificationExpression.builtin(.dictionaryUpdateKey, [curDict, key, value], baseType)
-        return [steps.isEmpty ? .dictionaryUpdate(rootID, key, value) : .pathUpdate(rootID, steps, updated)]
+        return pathPrelude + [resolvedSteps.isEmpty ? .dictionaryUpdate(rootID, key, value) : .pathUpdate(rootID, resolvedSteps, updated)]
       }
     }
-    let (rootID, steps, targetType) = try mutablePath(assignment.leftOperand)
+    let (rootID, rootType, steps, targetType) = try mutablePath(assignment.leftOperand)
     func store(_ value: VerificationExpression, using resolvedSteps: [VerificationPathStep]) -> VerificationStatement {
       resolvedSteps.isEmpty ? .assign(rootID, value) : .pathUpdate(rootID, resolvedSteps, value)
     }
     if let (prelude, value) = try mutatingAssignmentRHS(assignment.rightOperand, expected: targetType, offset: off) {
-      var indexBinds: [VerificationStatement] = []
-      var resolvedSteps: [VerificationPathStep] = []
-      for (idx, step) in steps.enumerated() {
-        switch step {
-        case .field:
-          resolvedSteps.append(step)
-        case .index(let idxExpr, let elemType):
-          let idxID = "#assign_idx:\(off)_\(idx)"
-          indexBinds.append(.bind(idxID, .int, idxExpr))
-          resolvedSteps.append(.index(.variable(idxID, .int), elemType))
-        }
-      }
+      let (indexBinds, resolvedSteps, _) = materializePath(
+        rootID: rootID, rootType: rootType, steps: steps, targetType: targetType,
+        offset: off, alwaysBindIndices: true)
       return indexBinds + prelude + [store(value, using: resolvedSteps)]
     }
     let value = try expression(assignment.rightOperand, expected: targetType)
@@ -933,47 +977,13 @@ extension ExpressionTranslator {
   }
 
   private func compoundAssignmentStatement(_ assignment: InfixOperatorExprSyntax, op: String) throws -> [VerificationStatement] {
-    let (rootID, steps, targetType) = try mutablePath(assignment.leftOperand)
+    let (rootID, rootType, steps, targetType) = try mutablePath(assignment.leftOperand)
     guard targetType.isIntegerLike else {
       throw TranslationError("Compound assignment '\(op)=' is supported only on integer types")
     }
     let off = assignment.positionAfterSkippingLeadingTrivia.utf8Offset
-    var indexBinds: [VerificationStatement] = []
-    var resolvedSteps: [VerificationPathStep] = []
-    for (idx, step) in steps.enumerated() {
-      switch step {
-      case .field:
-        resolvedSteps.append(step)
-      case .index(let idxExpr, let elemType):
-        if case .variable = idxExpr {
-          resolvedSteps.append(step)
-        } else if case .integer = idxExpr {
-          resolvedSteps.append(step)
-        } else {
-          let idxID = "#cmp_idx:\(off)_\(idx)"
-          indexBinds.append(.bind(idxID, .int, idxExpr))
-          resolvedSteps.append(.index(.variable(idxID, .int), elemType))
-        }
-      }
-    }
-    let current: VerificationExpression
-    if indexBinds.isEmpty {
-      current = try expression(assignment.leftOperand, expected: targetType)
-    } else {
-      guard let rootType = variables[rootID] else {
-        throw TranslationError("Compound assignment root variable lacks a tracked type")
-      }
-      var projected: VerificationExpression = .variable(rootID, rootType)
-      for step in resolvedSteps {
-        switch step {
-        case .field(let fieldID, let fieldType):
-          projected = .project(projected, fieldID, fieldType)
-        case .index(let idxVar, let elemType):
-          projected = .index(projected, idxVar, elemType)
-        }
-      }
-      current = projected
-    }
+    let (indexBinds, resolvedSteps, current) = materializePath(
+      rootID: rootID, rootType: rootType, steps: steps, targetType: targetType, offset: off)
     let delta: VerificationExpression
     if op == "<<" || op == ">>" {
       delta = try expression(assignment.rightOperand)
@@ -1038,7 +1048,7 @@ extension ExpressionTranslator {
       call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
     let isOptional = tryExpr.questionOrExclamationMark?.tokenKind == .postfixQuestionMark
     let token: TokenSyntax
-    let targetPath: (rootID: String, steps: [VerificationPathStep], targetType: VerificationType)
+    let targetPath: (rootID: String, rootType: VerificationType, steps: [VerificationPathStep], targetType: VerificationType)
     if let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base {
       token = member.declName.baseName
       let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
@@ -1049,7 +1059,7 @@ extension ExpressionTranslator {
       let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
       guard let sig = signaturesByID[binding.usr], sig.isMutating, sig.errorType != nil,
         sig.ownerTypeID == selfParam.ownerTypeID else { return nil }
-      targetPath = (selfParam.id, [], selfParam.type)
+      targetPath = (selfParam.id, selfParam.type, [], selfParam.type)
     } else { return nil }
     let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
     guard let sig = signaturesByID[binding.usr], let errType = sig.errorType else { return nil }
@@ -1096,7 +1106,7 @@ extension ExpressionTranslator {
     bindResult: VerificationParameter?) throws -> VerificationStatement? {
     guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
     let token: TokenSyntax
-    let targetPath: (rootID: String, steps: [VerificationPathStep], targetType: VerificationType)
+    let targetPath: (rootID: String, rootType: VerificationType, steps: [VerificationPathStep], targetType: VerificationType)
     if let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base {
       token = member.declName.baseName
       let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
@@ -1106,7 +1116,7 @@ extension ExpressionTranslator {
       token = ref.baseName
       let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
       guard let sig = signaturesByID[binding.usr], sig.isMutating, sig.ownerTypeID == selfParam.ownerTypeID else { return nil }
-      targetPath = (selfParam.id, [], selfParam.type)
+      targetPath = (selfParam.id, selfParam.type, [], selfParam.type)
     } else { return nil }
     let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
     guard let sig = signaturesByID[binding.usr], sig.isMutating else { return nil }
@@ -1187,25 +1197,29 @@ extension ExpressionTranslator {
       ["append", "insert", "remove", "removeFirst", "removeValue", "updateValue", "removeAll", "formUnion", "reserveCapacity"].contains(name) else {
       return nil
     }
-    guard let (rootID, steps, type) = try? mutablePath(base) else { return nil }
+    guard let (rootID, rootType, steps, type) = try? mutablePath(base) else { return nil }
     let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
     let off = call.positionAfterSkippingLeadingTrivia.utf8Offset
     if case .sequence = type, name == "reserveCapacity" {
       guard binding.moduleName == "Swift",
         call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
         call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil else { return nil }
-      var prelude: [VerificationStatement] = []
+      let (pathPrelude, _, readExpr) = materializePath(
+        rootID: rootID, rootType: rootType, steps: steps, targetType: type, offset: off)
+      var prelude = pathPrelude
       if !steps.isEmpty {
-        prelude.append(.discard(try expression(base)))
+        prelude.append(.discard(readExpr))
       }
       let cap = try expression(argument.expression, expected: .int)
       prelude.append(.discard(cap))
       return (prelude, .builtin(.voidUnit, [], .void))
     }
-    let curExpr = try expression(base)
+    let (pathPrelude, resolvedSteps, curExpr) = materializePath(
+      rootID: rootID, rootType: rootType, steps: steps, targetType: type,
+      offset: off, bindIndexedTarget: true)
 
     func updatePath(_ newExpr: VerificationExpression) -> VerificationStatement {
-      steps.isEmpty ? .assign(rootID, newExpr) : .pathUpdate(rootID, steps, newExpr)
+      resolvedSteps.isEmpty ? .assign(rootID, newExpr) : .pathUpdate(rootID, resolvedSteps, newExpr)
     }
 
     if type == .text {
@@ -1215,11 +1229,11 @@ extension ExpressionTranslator {
       let arg = try expression(argument.expression)
       if arg.type == .character {
         try TextProfile(validating: textProfile).require("text.appendChar")
-        return ([updatePath(.builtin(.textAppendChar, [curExpr, arg], .text))], .builtin(.voidUnit, [], .void))
+        return (pathPrelude + [updatePath(.builtin(.textAppendChar, [curExpr, arg], .text))], .builtin(.voidUnit, [], .void))
       }
       if arg.type == .text {
         try TextProfile(validating: textProfile).require("text.concat")
-        return ([updatePath(.builtin(.textConcat, [curExpr, arg], .text))], .builtin(.voidUnit, [], .void))
+        return (pathPrelude + [updatePath(.builtin(.textConcat, [curExpr, arg], .text))], .builtin(.voidUnit, [], .void))
       }
       return nil
     }
@@ -1230,18 +1244,18 @@ extension ExpressionTranslator {
         if argument.label == nil {
           let arg = try expression(argument.expression)
           if arg.type == .uint8 {
-            return ([updatePath(.builtin(.dataAppendByte, [curExpr, arg], .data))], .builtin(.voidUnit, [], .void))
+            return (pathPrelude + [updatePath(.builtin(.dataAppendByte, [curExpr, arg], .data))], .builtin(.voidUnit, [], .void))
           }
           if arg.type == .data {
-            return ([updatePath(.builtin(.dataAppendData, [curExpr, arg], .data))], .builtin(.voidUnit, [], .void))
+            return (pathPrelude + [updatePath(.builtin(.dataAppendData, [curExpr, arg], .data))], .builtin(.voidUnit, [], .void))
           }
         } else if argument.label?.text == "contentsOf" {
           let arg = try expression(argument.expression)
           if arg.type == .data {
-            return ([updatePath(.builtin(.dataAppendData, [curExpr, arg], .data))], .builtin(.voidUnit, [], .void))
+            return (pathPrelude + [updatePath(.builtin(.dataAppendData, [curExpr, arg], .data))], .builtin(.voidUnit, [], .void))
           }
           if arg.type == .sequence(.uint8) {
-            return ([updatePath(.builtin(.dataConcatSeq, [curExpr, arg], .data))], .builtin(.voidUnit, [], .void))
+            return (pathPrelude + [updatePath(.builtin(.dataConcatSeq, [curExpr, arg], .data))], .builtin(.voidUnit, [], .void))
           }
         }
       }
@@ -1249,11 +1263,11 @@ extension ExpressionTranslator {
         let resID = "#mut_res:\(off)"
         let firstExpr = VerificationExpression.builtin(.dataFirstByte, [curExpr], .uint8)
         let remStmt = updatePath(.builtin(.dataRemoveFirst, [curExpr], .data))
-        return ([.bind(resID, .uint8, firstExpr), remStmt], .variable(resID, .uint8))
+        return (pathPrelude + [.bind(resID, .uint8, firstExpr), remStmt], .variable(resID, .uint8))
       }
       if name == "removeFirst", call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil {
         let n = try expression(arg.expression, expected: .int)
-        return ([updatePath(.builtin(.dataRemoveFirstN, [curExpr, n], .data))], .builtin(.voidUnit, [], .void))
+        return (pathPrelude + [updatePath(.builtin(.dataRemoveFirstN, [curExpr, n], .data))], .builtin(.voidUnit, [], .void))
       }
       return nil
     }
@@ -1263,10 +1277,10 @@ extension ExpressionTranslator {
       if name == "append", call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
         call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil {
         let elem = try expression(argument.expression, expected: element)
-        let stmt: VerificationStatement = steps.isEmpty
+        let stmt: VerificationStatement = resolvedSteps.isEmpty
           ? .append(rootID, elem)
-          : .pathUpdate(rootID, steps, .builtin(.arrayConcat, [curExpr, .array([elem], type)], type))
-        return ([stmt], .builtin(.voidUnit, [], .void))
+          : .pathUpdate(rootID, resolvedSteps, .builtin(.arrayConcat, [curExpr, .array([elem], type)], type))
+        return (pathPrelude + [stmt], .builtin(.voidUnit, [], .void))
       }
       if name == "insert", call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
         call.arguments.count == 2 {
@@ -1276,10 +1290,10 @@ extension ExpressionTranslator {
         }
         let elem = try expression(args[0].expression, expected: element)
         let idx = try expression(args[1].expression, expected: .int)
-        let stmt: VerificationStatement = steps.isEmpty
+        let stmt: VerificationStatement = resolvedSteps.isEmpty
           ? .insert(rootID, elem, idx)
-          : .pathUpdate(rootID, steps, .builtin(.arrayInsertAt, [curExpr, elem, idx], type))
-        return ([stmt], .builtin(.voidUnit, [], .void))
+          : .pathUpdate(rootID, resolvedSteps, .builtin(.arrayInsertAt, [curExpr, elem, idx], type))
+        return (pathPrelude + [stmt], .builtin(.voidUnit, [], .void))
       }
       if name == "remove", call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
         call.arguments.count == 1, let argument = call.arguments.first,
@@ -1289,21 +1303,21 @@ extension ExpressionTranslator {
         let resID = "#mut_res:\(off)"
         let idxRef = VerificationExpression.variable(idxID, .int)
         let resExpr = VerificationExpression.index(curExpr, idxRef, element)
-        let removeStmt: VerificationStatement = steps.isEmpty
+        let removeStmt: VerificationStatement = resolvedSteps.isEmpty
           ? .remove(rootID, idxRef)
-          : .pathUpdate(rootID, steps, .builtin(.arrayRemoveAt, [curExpr, idxRef], type))
-        return ([.bind(idxID, .int, idx), .bind(resID, element, resExpr), removeStmt], .variable(resID, element))
+          : .pathUpdate(rootID, resolvedSteps, .builtin(.arrayRemoveAt, [curExpr, idxRef], type))
+        return (pathPrelude + [.bind(idxID, .int, idx), .bind(resID, element, resExpr), removeStmt], .variable(resID, element))
       }
       if name == "removeAll", call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
         call.arguments.isEmpty {
-        return ([updatePath(.array([], type))], .builtin(.voidUnit, [], .void))
+        return (pathPrelude + [updatePath(.array([], type))], .builtin(.voidUnit, [], .void))
       }
       if name == "removeAll" {
         // Array.removeAll(where: { ... }) lowers to filtering by the negated predicate.
         guard let filtered = try removeAllWhereExpression(call, sequence: curExpr, elementType: element, resultType: type) else {
           throw TranslationError("Unsupported Swift.Array.removeAll signature")
         }
-        return ([updatePath(filtered)], .builtin(.voidUnit, [], .void))
+        return (pathPrelude + [updatePath(filtered)], .builtin(.voidUnit, [], .void))
       }
       return nil
     }
@@ -1311,7 +1325,7 @@ extension ExpressionTranslator {
     if case .set(let element) = type {
       guard binding.moduleName == "Swift", call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
       if name == "removeAll", call.arguments.isEmpty {
-        return ([updatePath(.builtin(.setLiteral, [], type))], .builtin(.voidUnit, [], .void))
+        return (pathPrelude + [updatePath(.builtin(.setLiteral, [], type))], .builtin(.voidUnit, [], .void))
       }
       if name == "formUnion", call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil {
         let other = try expression(argument.expression)
@@ -1323,7 +1337,7 @@ extension ExpressionTranslator {
         } else {
           throw TranslationError("Swift.Set.formUnion requires a matching Set or Array argument")
         }
-        return ([updatePath(.builtin(.setUnion, [curExpr, otherSet], type))], .builtin(.voidUnit, [], .void))
+        return (pathPrelude + [updatePath(.builtin(.setUnion, [curExpr, otherSet], type))], .builtin(.voidUnit, [], .void))
       }
       guard call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil else {
         throw TranslationError("Unsupported Swift.Set mutation")
@@ -1336,10 +1350,10 @@ extension ExpressionTranslator {
         let tupleType = VerificationType.tuple([.bool, element])
         let wasInserted = VerificationExpression.unary("!", .builtin(.setContains, [curExpr, argRef], .bool), .bool)
         let resExpr = VerificationExpression.builtin(.tupleMake, [wasInserted, argRef], tupleType)
-        let update: VerificationStatement = steps.isEmpty
+        let update: VerificationStatement = resolvedSteps.isEmpty
           ? .setInsert(rootID, argRef)
-          : .pathUpdate(rootID, steps, .builtin(.setUnion, [curExpr, .builtin(.setLiteral, [argRef], type)], type))
-        return ([.bind(argID, element, elem), .bind(resID, tupleType, resExpr), update], .variable(resID, tupleType))
+          : .pathUpdate(rootID, resolvedSteps, .builtin(.setUnion, [curExpr, .builtin(.setLiteral, [argRef], type)], type))
+        return (pathPrelude + [.bind(argID, element, elem), .bind(resID, tupleType, resExpr), update], .variable(resID, tupleType))
       }
       if name == "remove" {
         let optType = VerificationType.optional(element)
@@ -1347,10 +1361,10 @@ extension ExpressionTranslator {
         let resExpr = VerificationExpression.conditional(present,
           .builtin(.optionalSome, [argRef], optType),
           .builtin(.optionalNone, [], optType), optType)
-        let update: VerificationStatement = steps.isEmpty
+        let update: VerificationStatement = resolvedSteps.isEmpty
           ? .setRemove(rootID, argRef)
-          : .pathUpdate(rootID, steps, .builtin(.setSubtracting, [curExpr, .builtin(.setLiteral, [argRef], type)], type))
-        return ([.bind(argID, element, elem), .bind(resID, optType, resExpr), update], .variable(resID, optType))
+          : .pathUpdate(rootID, resolvedSteps, .builtin(.setSubtracting, [curExpr, .builtin(.setLiteral, [argRef], type)], type))
+        return (pathPrelude + [.bind(argID, element, elem), .bind(resID, optType, resExpr), update], .variable(resID, optType))
       }
       return nil
     }
@@ -1358,7 +1372,7 @@ extension ExpressionTranslator {
     if case .dictionary(let keyType, let valType) = type {
       guard binding.moduleName == "Swift", call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
       if name == "removeAll", call.arguments.isEmpty {
-        return ([updatePath(.builtin(.dictionaryLiteral, [], type))], .builtin(.voidUnit, [], .void))
+        return (pathPrelude + [updatePath(.builtin(.dictionaryLiteral, [], type))], .builtin(.voidUnit, [], .void))
       }
       if name == "removeValue", call.arguments.count == 1,
         let argument = call.arguments.first, argument.label?.identifier?.name == "forKey" {
@@ -1368,10 +1382,10 @@ extension ExpressionTranslator {
         let keyRef = VerificationExpression.variable(keyID, keyType)
         let optType = VerificationType.optional(valType)
         let resExpr = VerificationExpression.builtin(.dictionaryLookup, [curExpr, keyRef], optType)
-        let update: VerificationStatement = steps.isEmpty
+        let update: VerificationStatement = resolvedSteps.isEmpty
           ? .dictionaryRemove(rootID, keyRef)
-          : .pathUpdate(rootID, steps, .builtin(.dictionaryRemoveKey, [curExpr, keyRef], type))
-        return ([.bind(keyID, keyType, key), .bind(resID, optType, resExpr), update], .variable(resID, optType))
+          : .pathUpdate(rootID, resolvedSteps, .builtin(.dictionaryRemoveKey, [curExpr, keyRef], type))
+        return (pathPrelude + [.bind(keyID, keyType, key), .bind(resID, optType, resExpr), update], .variable(resID, optType))
       }
       if name == "updateValue", call.arguments.count == 2 {
         let args = Array(call.arguments)
@@ -1387,10 +1401,10 @@ extension ExpressionTranslator {
         let keyRef = VerificationExpression.variable(keyID, keyType)
         let optType = VerificationType.optional(valType)
         let resExpr = VerificationExpression.builtin(.dictionaryLookup, [curExpr, keyRef], optType)
-        let update: VerificationStatement = steps.isEmpty
+        let update: VerificationStatement = resolvedSteps.isEmpty
           ? .dictionaryUpdate(rootID, keyRef, valRef)
-          : .pathUpdate(rootID, steps, .builtin(.dictionaryUpdateKey, [curExpr, keyRef, valRef], type))
-        return ([.bind(valID, valType, val), .bind(keyID, keyType, key), .bind(resID, optType, resExpr), update], .variable(resID, optType))
+          : .pathUpdate(rootID, resolvedSteps, .builtin(.dictionaryUpdateKey, [curExpr, keyRef, valRef], type))
+        return (pathPrelude + [.bind(valID, valType, val), .bind(keyID, keyType, key), .bind(resID, optType, resExpr), update], .variable(resID, optType))
       }
       return nil
     }
@@ -1560,9 +1574,18 @@ extension ExpressionTranslator {
     let stepLabel = "reduce_step_\(off)"
     inner.iifeTarget = (targetID, stepLabel)
     let stepBody = try inner.statements(closure.statements, resultType: targetType, implicitReturn: true)
+    if case .variable = seqExpr {
+      return [
+        .bind(targetID, targetType, initVal),
+        .forSequence(loopElemID, type: elemType, sequence: seqExpr, invariants: [],
+          body: [.labeledBlock(label: stepLabel, body: stepBody)]),
+      ]
+    }
+    let seqID = "#reduce_seq:\(off)"
     return [
+      .bind(seqID, seqExpr.type, seqExpr),
       .bind(targetID, targetType, initVal),
-      .forSequence(loopElemID, type: elemType, sequence: seqExpr, invariants: [],
+      .forSequence(loopElemID, type: elemType, sequence: .variable(seqID, seqExpr.type), invariants: [],
         body: [.labeledBlock(label: stepLabel, body: stepBody)]),
     ]
   }

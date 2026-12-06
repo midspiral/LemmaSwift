@@ -1093,11 +1093,20 @@ extension ExpressionTranslator {
     let bodyExpr = try scope.expression(bodySyntax, expected: expectedBodyType)
     try requireTotalClosureBody(bodyExpr)
     let param = VerificationParameter(id: paramID, type: elementType)
-    let lowered = VerificationExpression.collectionClosure(op, sequence: sequence, parameter: param, body: bodyExpr, type: resultType)
     if isDataReceiver && (op == .firstIndexWhere || op == .lastIndexWhere) {
-      return .builtin(.dataShiftOptionalIndex, [receiver, lowered], resultType)
+      let dID = "#data-recv:\(call.positionAfterSkippingLeadingTrivia.utf8Offset)"
+      let dParam = VerificationParameter(id: dID, type: .data)
+      let dVar = VerificationExpression.variable(dID, .data)
+      let shifted = VerificationExpression.collectionClosure(
+        op,
+        sequence: .builtin(.dataBytes, [dVar], .sequence(.uint8)),
+        parameter: param,
+        body: bodyExpr,
+        type: resultType
+      )
+      return .letIn(dParam, receiver, .builtin(.dataShiftOptionalIndex, [dVar, shifted], resultType))
     }
-    return lowered
+    return VerificationExpression.collectionClosure(op, sequence: sequence, parameter: param, body: bodyExpr, type: resultType)
   }
 
   func removeAllWhereExpression(_ call: FunctionCallExprSyntax, sequence: VerificationExpression,
