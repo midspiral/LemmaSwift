@@ -824,69 +824,23 @@ private func isAtomicLogicalExpression(_ expr: VerificationExpression) -> Bool {
 }
 
 private func countUses(_ id: String, in expr: VerificationExpression) -> Int {
-  switch expr {
-  case .variable(let name, _): return name == id ? 1 : 0
-  case .integer, .typedInteger, .text, .boolean: return 0
-  case .unary(_, let operand, _), .count(let operand), .project(let operand, _, _):
-    return countUses(id, in: operand)
-  case .binary(_, let lhs, let rhs, _), .index(let lhs, let rhs, _):
-    return countUses(id, in: lhs) + countUses(id, in: rhs)
-  case .call(_, let args, _), .array(let args, _), .construct(_, let args, _, _), .builtin(_, let args, _):
-    return args.reduce(0) { $0 + countUses(id, in: $1) }
-  case .conditional(let c, let y, let n, _):
-    return countUses(id, in: c) + countUses(id, in: y) + countUses(id, in: n)
-  case .letIn(let param, let value, let body):
-    return countUses(id, in: value) + (param.id == id ? 0 : countUses(id, in: body))
-  case .optionalMatch(let m):
-    let inPresent = m.binding?.id == id ? 0 : countUses(id, in: m.present)
-    return countUses(id, in: m.input) + inPresent + countUses(id, in: m.absent)
-  case .matched(let m, _):
-    return countUses(id, in: m.input) + m.cases.reduce(0) { acc, c in
-      c.bindings.contains(where: { $0?.id == id }) ? acc : acc + countUses(id, in: c.body)
+  if case .variable(let name, _) = expr { return name == id ? 1 : 0 }
+  var total = 0
+  expr.forEachChild { child, binders in
+    if !binders.contains(where: { $0.id == id }) {
+      total += countUses(id, in: child)
     }
-  case .quantified(_, let params, let body):
-    return params.contains(where: { $0.id == id }) ? 0 : countUses(id, in: body)
-  case .slice(let seq, let lo, let hi, _):
-    return countUses(id, in: seq) + (lo.map { countUses(id, in: $0) } ?? 0) + (hi.map { countUses(id, in: $0) } ?? 0)
-  case .collectionClosure(_, let seq, let param, let body, _):
-    return countUses(id, in: seq) + (param.id == id ? 0 : countUses(id, in: body))
-  case .dictionaryMerge(let lhs, let rhs, let lp, let rp, let body, _),
-    .zipMap(let lhs, let rhs, let lp, let rp, let body, _):
-    return countUses(id, in: lhs) + countUses(id, in: rhs)
-      + ((lp.id == id || rp.id == id) ? 0 : countUses(id, in: body))
-  case .tryPropagate(let inner, _, _), .tryOptional(let inner, _, _):
-    return countUses(id, in: inner)
   }
+  return total
 }
 
 func containsTryPropagate(_ expr: VerificationExpression) -> Bool {
-  switch expr {
-  case .tryPropagate: return true
-  case .variable, .integer, .typedInteger, .text, .boolean: return false
-  case .unary(_, let op, _), .count(let op), .project(let op, _, _), .tryOptional(let op, _, _):
-    return containsTryPropagate(op)
-  case .binary(_, let l, let r, _), .index(let l, let r, _):
-    return containsTryPropagate(l) || containsTryPropagate(r)
-  case .call(_, let args, _), .array(let args, _), .construct(_, let args, _, _), .builtin(_, let args, _):
-    return args.contains(where: containsTryPropagate)
-  case .conditional(let c, let y, let n, _):
-    return containsTryPropagate(c) || containsTryPropagate(y) || containsTryPropagate(n)
-  case .letIn(_, let value, let body):
-    return containsTryPropagate(value) || containsTryPropagate(body)
-  case .optionalMatch(let m):
-    return containsTryPropagate(m.input) || containsTryPropagate(m.present) || containsTryPropagate(m.absent)
-  case .matched(let m, _):
-    return containsTryPropagate(m.input) || m.cases.contains { containsTryPropagate($0.body) }
-  case .quantified(_, _, let body):
-    return containsTryPropagate(body)
-  case .slice(let seq, let lo, let hi, _):
-    return containsTryPropagate(seq) || (lo.map(containsTryPropagate) ?? false) || (hi.map(containsTryPropagate) ?? false)
-  case .collectionClosure(_, let seq, _, let body, _):
-    return containsTryPropagate(seq) || containsTryPropagate(body)
-  case .dictionaryMerge(let lhs, let rhs, _, _, let body, _),
-    .zipMap(let lhs, let rhs, _, _, let body, _):
-    return containsTryPropagate(lhs) || containsTryPropagate(rhs) || containsTryPropagate(body)
+  if case .tryPropagate = expr { return true }
+  var found = false
+  expr.forEachChild { child, _ in
+    if !found && containsTryPropagate(child) { found = true }
   }
+  return found
 }
 
 /// CPS lowering for expressions that may contain `tryPropagate` inside a `//@ pure` throwing function.

@@ -1667,51 +1667,13 @@ extension ExpressionTranslator {
 }
 
 private func validateOldOperand(_ expr: VerificationExpression, allowed: Set<String>, bound: Set<String> = []) throws {
-  switch expr {
-  case .variable(let id, _):
+  if case .variable(let id, _) = expr {
     guard bound.contains(id) || allowed.contains(id) else {
       throw TranslationError("\\old(...) may only reference self and function parameters, not local or ghost variables")
     }
-  case .integer, .typedInteger, .text, .boolean:
-    break
-  case .unary(_, let op, _), .count(let op), .project(let op, _, _),
-    .tryPropagate(let op, _, _), .tryOptional(let op, _, _):
-    try validateOldOperand(op, allowed: allowed, bound: bound)
-  case .binary(_, let l, let r, _), .index(let l, let r, _):
-    try validateOldOperand(l, allowed: allowed, bound: bound)
-    try validateOldOperand(r, allowed: allowed, bound: bound)
-  case .call(_, let args, _), .array(let args, _), .construct(_, let args, _, _), .builtin(_, let args, _):
-    for arg in args { try validateOldOperand(arg, allowed: allowed, bound: bound) }
-  case .conditional(let c, let y, let n, _):
-    try validateOldOperand(c, allowed: allowed, bound: bound)
-    try validateOldOperand(y, allowed: allowed, bound: bound)
-    try validateOldOperand(n, allowed: allowed, bound: bound)
-  case .letIn(let param, let value, let body):
-    try validateOldOperand(value, allowed: allowed, bound: bound)
-    try validateOldOperand(body, allowed: allowed, bound: bound.union([param.id]))
-  case .optionalMatch(let m):
-    try validateOldOperand(m.input, allowed: allowed, bound: bound)
-    try validateOldOperand(m.present, allowed: allowed, bound: bound.union(m.binding.map { [$0.id] } ?? []))
-    try validateOldOperand(m.absent, allowed: allowed, bound: bound)
-  case .matched(let m, _):
-    try validateOldOperand(m.input, allowed: allowed, bound: bound)
-    for arm in m.cases {
-      let armBound = bound.union(arm.bindings.compactMap { $0?.id })
-      try validateOldOperand(arm.body, allowed: allowed, bound: armBound)
-    }
-  case .quantified(_, let params, let body):
-    try validateOldOperand(body, allowed: allowed, bound: bound.union(params.map(\.id)))
-  case .slice(let seq, let lo, let hi, _):
-    try validateOldOperand(seq, allowed: allowed, bound: bound)
-    if let lo { try validateOldOperand(lo, allowed: allowed, bound: bound) }
-    if let hi { try validateOldOperand(hi, allowed: allowed, bound: bound) }
-  case .collectionClosure(_, let seq, let param, let body, _):
-    try validateOldOperand(seq, allowed: allowed, bound: bound)
-    try validateOldOperand(body, allowed: allowed, bound: bound.union([param.id]))
-  case .dictionaryMerge(let lhs, let rhs, let p1, let p2, let body, _),
-    .zipMap(let lhs, let rhs, let p1, let p2, let body, _):
-    try validateOldOperand(lhs, allowed: allowed, bound: bound)
-    try validateOldOperand(rhs, allowed: allowed, bound: bound)
-    try validateOldOperand(body, allowed: allowed, bound: bound.union([p1.id, p2.id]))
+    return
+  }
+  try expr.forEachChild { child, binders in
+    try validateOldOperand(child, allowed: allowed, bound: binders.isEmpty ? bound : bound.union(binders.map(\.id)))
   }
 }

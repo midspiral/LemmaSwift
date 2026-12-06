@@ -1069,32 +1069,14 @@ extension ExpressionTranslator {
 
   private func requireTotalClosureBody(_ expr: VerificationExpression) throws {
     switch expr {
-    case .variable, .integer, .typedInteger, .text, .boolean: return
-    case .unary(_, let operand, _): try requireTotalClosureBody(operand)
-    case .binary(let op, let lhs, let rhs, _):
+    case .binary(let op, _, _, _):
       guard op != "/" && op != "%" else {
         throw TranslationError("Potentially trapping division/remainder is not supported inside collection closures")
       }
-      try requireTotalClosureBody(lhs)
-      try requireTotalClosureBody(rhs)
-    case .conditional(let c, let y, let n, _):
-      try requireTotalClosureBody(c); try requireTotalClosureBody(y); try requireTotalClosureBody(n)
-    case .letIn(_, let v, let b):
-      try requireTotalClosureBody(v); try requireTotalClosureBody(b)
-    case .optionalMatch(let m):
-      try requireTotalClosureBody(m.input); try requireTotalClosureBody(m.present); try requireTotalClosureBody(m.absent)
-    case .matched(let m, _):
-      try requireTotalClosureBody(m.input)
-      for c in m.cases { try requireTotalClosureBody(c.body) }
-    case .project(let base, _, _), .count(let base):
-      try requireTotalClosureBody(base)
-    case .construct(_, let args, _, _), .array(let args, _):
-      for a in args { try requireTotalClosureBody(a) }
-    case .call(let id, let args, _):
+    case .call(let id, _, _):
       guard pureFunctions.contains(id) else {
         throw TranslationError("Collection closures may call only //@ pure verified functions")
       }
-      for a in args { try requireTotalClosureBody(a) }
     case .builtin(let op, let args, _):
       guard op != .optionalValue else {
         throw TranslationError("Force unwrap is not supported inside collection closures")
@@ -1113,19 +1095,14 @@ extension ExpressionTranslator {
       guard !trappingIndexOps.contains(op) else {
         throw TranslationError("Potentially trapping operation '\(op.rawValue)' is not supported inside collection closures")
       }
-      for a in args { try requireTotalClosureBody(a) }
-    case .collectionClosure(_, let seq, _, let body, _):
-      try requireTotalClosureBody(seq); try requireTotalClosureBody(body)
-    case .dictionaryMerge(let lhs, let rhs, _, _, let body, _),
-      .zipMap(let lhs, let rhs, _, _, let body, _):
-      try requireTotalClosureBody(lhs); try requireTotalClosureBody(rhs); try requireTotalClosureBody(body)
-    case .quantified(_, _, let body):
-      try requireTotalClosureBody(body)
     case .index, .slice:
       throw TranslationError("Potentially trapping indexing/slicing is not supported inside collection closures")
     case .tryPropagate, .tryOptional:
       throw TranslationError("Throwing expressions are not supported inside collection closures")
+    default:
+      break
     }
+    try expr.forEachChild { child, _ in try requireTotalClosureBody(child) }
   }
 
 }

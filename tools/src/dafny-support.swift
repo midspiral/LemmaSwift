@@ -126,23 +126,14 @@ private struct DafnySupportNeeds {
   private mutating func visit(expr: VerificationExpression) {
     visit(type: expr.type)
     switch expr {
-    case .variable, .integer, .typedInteger, .text, .boolean: break
-    case .unary(_, let op, _): visit(expr: op)
-    case .binary(let op, let lhs, let rhs, let type):
-      visit(expr: lhs); visit(expr: rhs)
-      if ["&", "|", "^", "<<", ">>"].contains(op) {
-        switch type {
-        case .uint8: bitwiseWidths.insert(8)
-        case .fixedInt(.uint16): bitwiseWidths.insert(16); fixedInts.insert(.uint16)
-        case .fixedInt(.uint32): bitwiseWidths.insert(32); fixedInts.insert(.uint32)
-        case .fixedInt(.uint64), .fixedInt(.uint): bitwiseWidths.insert(64); fixedInts.insert(.uint64)
-        default: bitwiseWidths.insert(0)
-        }
+    case .binary(let op, _, _, let type) where ["&", "|", "^", "<<", ">>"].contains(op):
+      switch type {
+      case .uint8: bitwiseWidths.insert(8)
+      case .fixedInt(.uint16): bitwiseWidths.insert(16); fixedInts.insert(.uint16)
+      case .fixedInt(.uint32): bitwiseWidths.insert(32); fixedInts.insert(.uint32)
+      case .fixedInt(.uint64), .fixedInt(.uint): bitwiseWidths.insert(64); fixedInts.insert(.uint64)
+      default: bitwiseWidths.insert(0)
       }
-    case .count(let s): visit(expr: s)
-    case .index(let s, let i, _): visit(expr: s); visit(expr: i)
-    case .array(let elems, _): for e in elems { visit(expr: e) }
-    case .call(_, let args, _): for a in args { visit(expr: a) }
     case .builtin(let op, let args, _):
       switch op {
       case .textChars, .textAppendChar, .textFromChar, .textFirst, .charLiteral:
@@ -169,39 +160,17 @@ private struct DafnySupportNeeds {
       default:
         break
       }
-      for a in args { visit(expr: a) }
-    case .conditional(let c, let y, let n, _): visit(expr: c); visit(expr: y); visit(expr: n)
-    case .letIn(let p, let v, let b): visit(type: p.type); visit(expr: v); visit(expr: b)
-    case .optionalMatch(let m):
-      visit(expr: m.input)
-      if let b = m.binding { visit(type: b.type) }
-      visit(expr: m.present); visit(expr: m.absent)
-    case .matched(let m, _):
-      visit(expr: m.input)
-      for arm in m.cases {
-        for b in arm.bindings.compactMap({ $0 }) { visit(type: b.type) }
-        visit(expr: arm.body)
-      }
-    case .quantified(_, let params, let body):
-      for p in params { visit(type: p.type) }
-      visit(expr: body)
-    case .slice(let s, let lo, let hi, _):
-      visit(expr: s)
-      if let lo { visit(expr: lo) }
-      if let hi { visit(expr: hi) }
-    case .construct(_, let args, _, _): for a in args { visit(expr: a) }
-    case .project(let base, _, _): visit(expr: base)
-    case .collectionClosure(let op, let seq, let param, let body, _):
+    case .collectionClosure(let op, _, _, _, _):
       if op == .lastIndexWhere { seqLastIndex = true }
       if op == .compactMap { seqCompactMap = true }
-      visit(expr: seq); visit(type: param.type); visit(expr: body)
-    case .dictionaryMerge(let lhs, let rhs, let lp, let rp, let body, _),
-    .zipMap(let lhs, let rhs, let lp, let rp, let body, _):
-      visit(expr: lhs); visit(expr: rhs); visit(type: lp.type); visit(type: rp.type); visit(expr: body)
-    case .tryPropagate(let inner, let s, let e):
-      visit(expr: inner); visit(type: s); visit(type: e)
-    case .tryOptional(let inner, let r, _):
-      visit(expr: inner); visit(type: r)
+    case .tryPropagate(_, _, let errorType):
+      visit(type: errorType)
+    default:
+      break
+    }
+    expr.forEachChild { child, binders in
+      for binder in binders { visit(type: binder.type) }
+      visit(expr: child)
     }
   }
 }

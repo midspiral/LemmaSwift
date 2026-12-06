@@ -434,6 +434,43 @@ indirect enum VerificationExpression {
     case .text: .text
     }
   }
+
+  /// Visits every direct child expression alongside any parameters bound in that child's scope.
+  func forEachChild(_ body: (VerificationExpression, [VerificationParameter]) throws -> Void) rethrows {
+    switch self {
+    case .variable, .integer, .typedInteger, .text, .boolean:
+      break
+    case .unary(_, let op, _), .count(let op), .project(let op, _, _),
+      .tryPropagate(let op, _, _), .tryOptional(let op, _, _):
+      try body(op, [])
+    case .binary(_, let lhs, let rhs, _), .index(let lhs, let rhs, _):
+      try body(lhs, []); try body(rhs, [])
+    case .call(_, let args, _), .array(let args, _), .construct(_, let args, _, _), .builtin(_, let args, _):
+      for arg in args { try body(arg, []) }
+    case .conditional(let c, let y, let n, _):
+      try body(c, []); try body(y, []); try body(n, [])
+    case .letIn(let param, let value, let inner):
+      try body(value, []); try body(inner, [param])
+    case .optionalMatch(let m):
+      try body(m.input, [])
+      try body(m.present, m.binding.map { [$0] } ?? [])
+      try body(m.absent, [])
+    case .matched(let m, _):
+      try body(m.input, [])
+      for arm in m.cases { try body(arm.body, arm.bindings.compactMap { $0 }) }
+    case .quantified(_, let params, let inner):
+      try body(inner, params)
+    case .slice(let seq, let lo, let hi, _):
+      try body(seq, [])
+      if let lo { try body(lo, []) }
+      if let hi { try body(hi, []) }
+    case .collectionClosure(_, let seq, let param, let inner, _):
+      try body(seq, []); try body(inner, [param])
+    case .dictionaryMerge(let lhs, let rhs, let p1, let p2, let inner, _),
+      .zipMap(let lhs, let rhs, let p1, let p2, let inner, _):
+      try body(lhs, []); try body(rhs, []); try body(inner, [p1, p2])
+    }
+  }
 }
 
 indirect enum VerificationStatement {
