@@ -546,17 +546,103 @@ func workspaceProject(paths: [String]) throws -> String {
 }
 
 
+private final class ConcurrentProofResults: @unchecked Sendable {
+  private let lock = NSLock()
+  private var values: [Result<String, Error>?]
+
+  init(count: Int) {
+    self.values = Array(repeating: nil, count: count)
+  }
+
+  func set(_ index: Int, _ result: Result<String, Error>) {
+    lock.lock()
+    values[index] = result
+    lock.unlock()
+  }
+
+  func collect() throws -> [String] {
+    var out: [String] = []
+    out.reserveCapacity(values.count)
+    for item in values {
+      switch item! {
+      case .success(let transcript): out.append(transcript)
+      case .failure(let error): throw error
+      }
+    }
+    return out
+  }
+}
+
+private func defaultWorkspaceVerificationJobs() -> Int {
+  if let raw = ProcessInfo.processInfo.environment["LEMMASWIFT_JOBS"],
+    let parsed = Int(raw), parsed > 0 {
+    return parsed
+  }
+  return max(1, min(8, ProcessInfo.processInfo.activeProcessorCount / 2))
+}
+
+func verifyWorkspaceModules(_ modules: [WorkspaceModulePlan], timeout: Int,
+  maxConcurrency: Int = defaultWorkspaceVerificationJobs()) throws -> [String] {
+  if modules.count <= 1 || maxConcurrency <= 1 {
+    return try modules.map { try verifyWorkspaceModule($0, timeout: timeout) }
+  }
+  let jobs = min(modules.count, maxConcurrency)
+  let semaphore = DispatchSemaphore(value: jobs)
+  let group = DispatchGroup()
+  let queue = DispatchQueue(label: "lemmaswift.dafny.verify", attributes: .concurrent)
+  let results = ConcurrentProofResults(count: modules.count)
+  for (index, plan) in modules.enumerated() {
+    let moduleName = plan.module.name
+    let proofRoot = plan.module.proofRoot
+    let artifacts = plan.artifacts
+    let project = plan.project
+    semaphore.wait()
+    group.enter()
+    queue.async {
+      defer {
+        semaphore.signal()
+        group.leave()
+      }
+      do {
+        let transcript = try verifyStagedModule(
+          moduleName: moduleName,
+          proofRoot: proofRoot,
+          artifacts: artifacts,
+          project: project,
+          timeout: timeout
+        )
+        results.set(index, .success(transcript))
+      } catch {
+        results.set(index, .failure(error))
+      }
+    }
+  }
+  group.wait()
+  return try results.collect()
+}
+
 func verifyWorkspaceModule(_ plan: WorkspaceModulePlan, timeout: Int) throws -> String {
+  try verifyStagedModule(
+    moduleName: plan.module.name,
+    proofRoot: plan.module.proofRoot,
+    artifacts: plan.artifacts,
+    project: plan.project,
+    timeout: timeout
+  )
+}
+
+private func verifyStagedModule(moduleName: String, proofRoot: String, artifacts: [String: String],
+  project projectText: String, timeout: Int) throws -> String {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent("LemmaSwift-proof-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: directory) }
-  for (path, text) in plan.artifacts {
+  for (path, text) in artifacts {
     let destination = directory.appendingPathComponent(path)
     try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data(text.utf8).write(to: destination)
   }
   let project = directory.appendingPathComponent("dfyconfig.toml")
-  try Data(plan.project.utf8).write(to: project)
+  try Data(projectText.utf8).write(to: project)
   let process = Process()
   let binary = ProcessInfo.processInfo.environment["LEMMASWIFT_DAFNY"]
   process.executableURL = URL(fileURLWithPath: binary ?? "/usr/bin/env")
@@ -572,8 +658,8 @@ func verifyWorkspaceModule(_ plan: WorkspaceModulePlan, timeout: Int) throws -> 
   let transcript = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
   guard process.terminationReason == .exit, process.terminationStatus == 0 else {
     let rewritten = annotateDafnyFailure(transcript, stagingDirectory: directory.path,
-      proofRoot: plan.module.proofRoot, artifacts: plan.artifacts)
-    throw TranslationError("Dafny rejected module '\(plan.module.name)':\n\(rewritten)")
+      proofRoot: proofRoot, artifacts: artifacts)
+    throw TranslationError("Dafny rejected module '\(moduleName)':\n\(rewritten)")
   }
   return transcript
 }
@@ -719,7 +805,7 @@ func runWorkspace(command: String, arguments: [String]) throws {
   }
   var proofs: [String] = []
   if command == "check", !options.emitOnly {
-    for module in plan.modules { proofs.append(try verifyWorkspaceModule(module, timeout: options.timeout)) }
+    proofs = try verifyWorkspaceModules(plan.modules, timeout: options.timeout)
   }
   try commitWorkspace(plan.writes, sourceSnapshots: plan.snapshots, dependencySnapshots: plan.dependencySnapshots)
   for module in plan.modules {

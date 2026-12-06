@@ -16,27 +16,16 @@ fail() {
   exit 1
 }
 
+inner_jobs="${LEMMASWIFT_INNER_JOBS:-4}"
+work_list="$test_dir/work.tsv"
+: > "$work_list"
+
 verified() {
-  local fixture="$1"
-  if ! "${cli[@]}" check "$tools_dir/fixtures/$fixture.swift" >"$test_dir/stdout" 2>"$test_dir/stderr"; then
-    sed -n '1,100p' "$test_dir/stderr" >&2
-    fail "$fixture did not verify"
-  fi
-  grep -Fq "0 errors" "$test_dir/stdout" || fail "$fixture did not report successful proof"
+  printf 'verified\t%s\t\0' "$1" >> "$work_list"
 }
 
 rejected() {
-  local fixture="$1" diagnostic="$2"
-  if "${cli[@]}" check "$tools_dir/fixtures/$fixture.swift" --output "$test_dir/rejected.dfy" \
-    >"$test_dir/stdout" 2>"$test_dir/stderr"; then
-    fail "$fixture unexpectedly verified"
-  fi
-  [[ ! -e "$test_dir/rejected.dfy" ]] || fail "$fixture published an unverified artifact"
-  [[ ! -s "$test_dir/stdout" ]] || fail "$fixture published partial success output"
-  if ! grep -Fiq "$diagnostic" "$test_dir/stderr"; then
-    sed -n '1,100p' "$test_dir/stderr" >&2
-    fail "$fixture failed for an unexpected reason (expected $diagnostic)"
-  fi
+  printf 'rejected\t%s\t%s\0' "$1" "$2" >> "$work_list"
 }
 
 verified contracts
@@ -120,6 +109,60 @@ rejected switch-fallthrough-false postcondition
 rejected string-dropfirst-negative-arg assertion
 rejected verify-stored-static-let-rejected "verified computed properties require a single typed getter"
 rejected custom-operators-false assertion
+
+export VERIFY_TOOLS_DIR="$tools_dir"
+export VERIFY_TEST_DIR="$test_dir"
+export VERIFY_LEMMASWIFT="${LEMMASWIFT:-}"
+
+xargs -0 -P "$inner_jobs" -I {} bash -c '
+  IFS=$'\''\t'\'' read -r kind fixture diagnostic <<< "$1"
+  if [[ -n "$VERIFY_LEMMASWIFT" ]]; then
+    cli=("$VERIFY_LEMMASWIFT")
+  else
+    cli=(swift run --package-path "$VERIFY_TOOLS_DIR" --quiet lemmaswift)
+  fi
+  out="$VERIFY_TEST_DIR/$fixture.stdout"
+  err="$VERIFY_TEST_DIR/$fixture.stderr"
+  if [[ "$kind" == "verified" ]]; then
+    if ! "${cli[@]}" check "$VERIFY_TOOLS_DIR/fixtures/$fixture.swift" >"$out" 2>"$err"; then
+      sed -n "1,100p" "$err" >&2
+      echo "ERROR: $fixture did not verify" >&2
+      printf "FAIL" > "$VERIFY_TEST_DIR/$fixture.fail"
+      exit 0
+    fi
+    if ! grep -Fq "0 errors" "$out"; then
+      echo "ERROR: $fixture did not report successful proof" >&2
+      printf "FAIL" > "$VERIFY_TEST_DIR/$fixture.fail"
+    fi
+  else
+    rej="$VERIFY_TEST_DIR/$fixture.rejected.dfy"
+    if "${cli[@]}" check "$VERIFY_TOOLS_DIR/fixtures/$fixture.swift" --output "$rej" >"$out" 2>"$err"; then
+      echo "ERROR: $fixture unexpectedly verified" >&2
+      printf "FAIL" > "$VERIFY_TEST_DIR/$fixture.fail"
+      exit 0
+    fi
+    if [[ -e "$rej" ]]; then
+      echo "ERROR: $fixture published an unverified artifact" >&2
+      printf "FAIL" > "$VERIFY_TEST_DIR/$fixture.fail"
+      exit 0
+    fi
+    if [[ -s "$out" ]]; then
+      echo "ERROR: $fixture published partial success output" >&2
+      printf "FAIL" > "$VERIFY_TEST_DIR/$fixture.fail"
+      exit 0
+    fi
+    if ! grep -Fiq "$diagnostic" "$err"; then
+      sed -n "1,100p" "$err" >&2
+      echo "ERROR: $fixture failed for an unexpected reason (expected $diagnostic)" >&2
+      printf "FAIL" > "$VERIFY_TEST_DIR/$fixture.fail"
+    fi
+  fi
+' _ {} < "$work_list"
+
+failed_cases=( "$test_dir"/*.fail )
+if [[ -e "${failed_cases[0]}" ]]; then
+  fail "${#failed_cases[@]} verification fixture(s) failed"
+fi
 
 # These are translatable Swift programs, not frontend refusals. `gen` emits
 # them; only `check` invokes Dafny and rejects the datatype/proof obligations.
