@@ -375,41 +375,30 @@ struct DafnyLowering {
       }
       return result
     case .collectionClosure(let op, let sequence, let parameter, let body, let type):
-      let seqVar = try expression(sequence)
-      let seqPlaceholder = VerificationExpression.variable("#seq-eval", sequence.type)
-      var scoped = context
-      scoped.substitutions["#seq-eval"] = seqVar
-      let term = try scoped.expression(.collectionClosure(op, sequence: seqPlaceholder, parameter: parameter, body: body, type: type))
-      let result = temporary()
-      write("var \(result): \(context.type(type)) := \(term);")
-      return result
+      return try lowerClosureExpression(
+        inputs: [sequence], binderPrefix: "i", binderType: "int",
+        range: { "0 <= \($1) < |\($0[0])|" },
+        params: [parameter], body: body, type: type) { ph in
+          .collectionClosure(op, sequence: ph[0], parameter: parameter, body: body, type: type)
+      }
     case .zipMap(let lhs, let rhs, let leftParam, let rightParam, let body, let type):
-      let aVar = try expression(lhs)
-      let bVar = try expression(rhs)
-      let aPlaceholder = VerificationExpression.variable("#zip-a", lhs.type)
-      let bPlaceholder = VerificationExpression.variable("#zip-b", rhs.type)
-      var scoped = context
-      scoped.substitutions["#zip-a"] = aVar
-      scoped.substitutions["#zip-b"] = bVar
-      let term = try scoped.expression(.zipMap(lhs: aPlaceholder, rhs: bPlaceholder,
-        leftParam: leftParam, rightParam: rightParam, body: body, type: type))
-      let result = temporary()
-      write("var \(result): \(context.type(type)) := \(term);")
-      return result
+      return try lowerClosureExpression(
+        inputs: [lhs, rhs], binderPrefix: "zi", binderType: "int",
+        range: { "0 <= \($1) < (if |\($0[0])| <= |\($0[1])| then |\($0[0])| else |\($0[1])|)" },
+        params: [leftParam, rightParam], body: body, type: type) { ph in
+          .zipMap(lhs: ph[0], rhs: ph[1], leftParam: leftParam, rightParam: rightParam, body: body, type: type)
+      }
     case .dictionaryMerge(let lhs, let rhs, let leftParam, let rightParam, let body, let type):
-      let aVar = try expression(lhs)
-      let bVar = try expression(rhs)
-      if context.checked { write("assert |(\(aVar)).Keys + (\(bVar)).Keys| <= \(swiftIntMaximum);") }
-      let aPlaceholder = VerificationExpression.variable("#merge-a", lhs.type)
-      let bPlaceholder = VerificationExpression.variable("#merge-b", rhs.type)
-      var scoped = context
-      scoped.substitutions["#merge-a"] = aVar
-      scoped.substitutions["#merge-b"] = bVar
-      let term = try scoped.expression(.dictionaryMerge(lhs: aPlaceholder, rhs: bPlaceholder,
-        leftParam: leftParam, rightParam: rightParam, body: body, type: type))
-      let result = temporary()
-      write("var \(result): \(context.type(type)) := \(term);")
-      return result
+      guard case .dictionary(let keyType, _) = lhs.type else {
+        throw TranslationError("Dictionary.merging requires dictionary operands")
+      }
+      return try lowerClosureExpression(
+        inputs: [lhs, rhs], binderPrefix: "mk", binderType: context.type(keyType),
+        extraAssert: context.checked ? { "|(\($0[0])).Keys + (\($0[1])).Keys| <= \(swiftIntMaximum)" } : nil,
+        range: { "\($1) in (\($0[0])) && \($1) in (\($0[1]))" },
+        params: [leftParam, rightParam], body: body, type: type) { ph in
+          .dictionaryMerge(lhs: ph[0], rhs: ph[1], leftParam: leftParam, rightParam: rightParam, body: body, type: type)
+      }
     case .builtin(let operation, let values, let type):
       var arguments: [String] = []
       for value in values { arguments.append(try expression(value)) }
@@ -604,6 +593,51 @@ struct DafnyLowering {
     } else if context.checked {
       write("assert \(swiftIntMinimum) <= \(result) <= \(swiftIntMaximum);")
     }
+    return result
+  }
+
+  private mutating func lowerClosureExpression(
+    inputs: [VerificationExpression],
+    binderPrefix: String,
+    binderType: String,
+    extraAssert: (([String]) -> String)? = nil,
+    range: ([String], String) -> String,
+    params: [VerificationParameter],
+    body: VerificationExpression,
+    type: VerificationType,
+    rebuild: ([VerificationExpression]) -> VerificationExpression
+  ) throws -> String {
+    let cols = try inputs.map { try expression($0) }
+    if let condition = extraAssert?(cols) { write("assert \(condition);") }
+    var child = DafnyLowering(context: context, directReturns: directReturns, wrappingOk: wrappingOk)
+    child.indentation = indentation + 1
+    child.localTypes = localTypes
+    child.uninitializedLocals = uninitializedLocals
+    let binder = child.context.fresh(binderPrefix)
+    let indent = String(repeating: "  ", count: indentation + 1)
+    let bindingLines = zip(params, cols).map { param, col -> String in
+      let elem = child.context.fresh("x")
+      child.context.substitutions[param.id] = elem
+      child.localTypes[param.id] = param.type
+      return "\(indent)var \(elem): \(child.context.type(param.type)) := (\(col))[\(binder)];"
+    }
+    _ = try child.expression(body)
+    if !child.lines.isEmpty {
+      context.names = child.context.names
+      write("forall \(binder): \(binderType) {:nowarn} | \(range(cols, binder)) ensures true {")
+      lines.append(contentsOf: bindingLines)
+      lines.append(contentsOf: child.lines)
+      write("}")
+    }
+    var scoped = context
+    let placeholders = zip(inputs, cols).enumerated().map { idx, pair -> VerificationExpression in
+      let id = "#closure-col-\(idx)"
+      scoped.substitutions[id] = pair.1
+      return .variable(id, pair.0.type)
+    }
+    let term = try scoped.expression(rebuild(placeholders))
+    let result = temporary()
+    write("var \(result): \(context.type(type)) := \(term);")
     return result
   }
 

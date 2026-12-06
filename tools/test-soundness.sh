@@ -737,4 +737,63 @@ func f(_ ds: [Data]) throws(E) -> Data {
 }
 EOF
 
-echo "Soundness regression suite passed (48 checks)."
+# 32. SI-05: Collection closures, zipMap, and dictionaryMerge enforce swiftChecked & fixed-width traps
+expect_fail si05-all-satisfy-overflow <<'EOF'
+//@ verify
+func f(_ xs: [Int]) -> Bool {
+  xs.allSatisfy { $0 + 1 > $0 }
+}
+EOF
+
+expect_fail si05-map-intermediate-overflow <<'EOF'
+//@ verify
+//@ pure
+func f(_ xs: [Int]) -> [Int] {
+  xs.map { ($0 + 1) - 1 }
+}
+EOF
+
+expect_pass si05-all-satisfy-short-circuit-guarded <<'EOF'
+//@ verify
+func f(_ xs: [Int]) -> Bool {
+  xs.allSatisfy { $0 < 100 && $0 + 1 > 0 }
+}
+EOF
+
+expect_fail si05-zip-map-overflow <<'EOF'
+//@ verify
+func f(_ a: [Int], _ b: [Int]) -> [Int] {
+  zip(a, b).map { ($0 + $1) - $1 }
+}
+EOF
+
+expect_fail si05-dict-merge-overflow <<'EOF'
+//@ verify
+//@ requires a.count + b.count <= 1000
+func f(_ a: [Int: Int], _ b: [Int: Int]) -> [Int: Int] {
+  a.merging(b) { ($0 + $1) - $1 }
+}
+EOF
+
+expect_fail si05-uint8-filter-overflow <<'EOF'
+//@ verify
+func f(_ xs: [UInt8]) -> [UInt8] {
+  xs.filter { $0 + 1 > 0 }
+}
+EOF
+
+expect_fail si05-nested-closure-overflow <<'EOF'
+//@ verify
+func f(_ matrix: [[Int]]) -> [Bool] {
+  matrix.map { row in row.allSatisfy { $0 + 1 > $0 } }
+}
+EOF
+
+expect_fail si05-closure-dict-duplicate-key <<'EOF'
+//@ verify
+func f(_ xs: [Int]) -> [[Int: Int]] {
+  xs.map { [$0: 1, 0: 2] }
+}
+EOF
+
+echo "Soundness regression suite passed (56 checks)."
