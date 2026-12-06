@@ -68,7 +68,10 @@ extension WorkspaceConfiguration {
   // dependencies; caches and compiler outputs are not compilation inputs.
   func dependencyURLs(for module: ModuleConfiguration, arguments: [String]) -> [URL] {
     var paths = module.dependencies ?? []
-    let pathFlags = ["-I", "-F", "-Fsystem", "-import-objc-header", "-vfsoverlay", "-isystem", "-iquote", "-ivfsoverlay"]
+    let pathFlags: Set<String> = [
+      "-I", "-F", "-Fsystem", "-import-objc-header", "-resource-dir",
+      "-include", "-imacros", "-iframework", "-isystem", "-iquote", "-ivfsoverlay", "-vfsoverlay",
+    ]
     var sdkPath: String?
     for index in arguments.indices {
       let argument = arguments[index]
@@ -77,7 +80,10 @@ extension WorkspaceConfiguration {
       if pathFlags.contains(argument), index + 1 < arguments.count {
         let next = arguments[index + 1] == "-Xcc" ? index + 2 : index + 1
         if next < arguments.count { paths.append(arguments[next]) }
-      } else if let flag = ["-I", "-F", "-fmodule-map-file=", "-fmodule-file="].first(where: {
+      } else if let flag = [
+        "-I", "-F", "-fmodule-map-file=", "-fmodule-file=", "-resource-dir=",
+        "-include=", "-imacros=", "-iframework=", "-isystem=", "-iquote=", "-ivfsoverlay=", "-vfsoverlay=",
+      ].first(where: {
         argument.hasPrefix($0) && argument.count > $0.count
       }) {
         var path = String(argument.dropFirst(flag.count))
@@ -284,6 +290,19 @@ struct WorkspaceModuleRecord: Codable, Equatable {
   let proofHashes: [String: String]
   let projectHash: String
   let compilation: WorkspaceCompilationRecord?
+  let verified: Bool?
+
+  init(configuration: ModuleConfiguration, sourceHashes: [String: String], generatedHashes: [String: String],
+    proofHashes: [String: String], projectHash: String, compilation: WorkspaceCompilationRecord?,
+    verified: Bool? = true) {
+    self.configuration = configuration
+    self.sourceHashes = sourceHashes
+    self.generatedHashes = generatedHashes
+    self.proofHashes = proofHashes
+    self.projectHash = projectHash
+    self.compilation = compilation
+    self.verified = verified
+  }
 }
 
 struct WorkspaceCompilationRecord: Codable, Equatable {
@@ -391,7 +410,8 @@ struct WorkspacePlan {
   var stalePaths: [String] { writes.filter(\.changed).map { $0.url.path } }
 }
 
-func planWorkspace(_ config: WorkspaceConfiguration, selecting selected: Set<String>? = nil) throws -> WorkspacePlan {
+func planWorkspace(_ config: WorkspaceConfiguration, selecting selected: Set<String>? = nil,
+  verified: Bool = true) throws -> WorkspacePlan {
   let oldManifestData = try workspaceRead(config.manifestURL)
   let oldManifest = oldManifestData.flatMap { try? JSONDecoder().decode(WorkspaceManifest.self, from: $0) }
   var snapshots = [config.url: config.contents]
@@ -449,14 +469,22 @@ func planWorkspace(_ config: WorkspaceConfiguration, selecting selected: Set<Str
       throw TranslationError("Module '\(module.name)' has no verified declarations")
     }
     plans.append(try planModule(module, rendered: rendered, hashes: hashes, config: config,
-      oldManifestData: oldManifestData, compilation: compilation))
+      oldManifestData: oldManifestData, compilation: compilation, verified: verified, snapshots: &snapshots))
   }
   var records = oldManifest?.modules ?? []
   let refreshed = Set(plans.map { $0.module.name })
   records.removeAll { refreshed.contains($0.configuration.name) || !config.modules.map(\.name).contains($0.configuration.name) }
   records += plans.map(\.record)
   records.sort { $0.configuration.name < $1.configuration.name }
-  let manifest = WorkspaceManifest(configurationHash: workspaceHash(config.contents), modules: records)
+  // Only advance the top-level configurationHash when every configured module's
+  // recorded configuration matches the current lemmaswift.toml; otherwise a
+  // partial-selection check would mask stale unselected modules.
+  let recordByName = Dictionary(uniqueKeysWithValues: records.map { ($0.configuration.name, $0.configuration) })
+  let allModulesMatchConfig = config.modules.allSatisfy { recordByName[$0.name] == $0 }
+  let recordedConfigHash = allModulesMatchConfig
+    ? workspaceHash(config.contents)
+    : (oldManifest?.configurationHash ?? "")
+  let manifest = WorkspaceManifest(configurationHash: recordedConfigHash, modules: records)
   var writes = plans.flatMap(\.writes)
   writes.append(WorkspaceWrite(url: config.manifestURL, old: oldManifestData, data: try manifest.encoded()))
   guard Set(writes.map { $0.url.resolvingSymlinksInPath().path }).count == writes.count else {
@@ -467,7 +495,8 @@ func planWorkspace(_ config: WorkspaceConfiguration, selecting selected: Set<Str
 }
 
 private func planModule(_ module: ModuleConfiguration, rendered: [String: String], hashes: [String: String],
-  config: WorkspaceConfiguration, oldManifestData: Data?, compilation: WorkspaceCompilationRecord) throws -> WorkspaceModulePlan {
+  config: WorkspaceConfiguration, oldManifestData: Data?, compilation: WorkspaceCompilationRecord,
+  verified: Bool, snapshots: inout [URL: Data]) throws -> WorkspaceModulePlan {
   let root = config.absolute(module.proofRoot).resolvingSymlinksInPath()
   var writes: [WorkspaceWrite] = []
   var artifacts: [String: String] = [:]
@@ -518,6 +547,7 @@ private func planModule(_ module: ModuleConfiguration, rendered: [String: String
       let extraText = String(data: extraData, encoding: .utf8) else {
       throw TranslationError("Module '\(module.name)' proofFiles entry not found or not UTF-8: \(extraURL.path)")
     }
+    snapshots[extraURL] = extraData
     artifacts[extra] = extraText
     proofHashes[extra] = workspaceHash(extraData)
   }
@@ -525,7 +555,8 @@ private func planModule(_ module: ModuleConfiguration, rendered: [String: String
   let projectURL = root.appendingPathComponent("dfyconfig.toml")
   writes.append(WorkspaceWrite(url: projectURL, old: try workspaceRead(projectURL), data: Data(project.utf8)))
   let record = WorkspaceModuleRecord(configuration: module, sourceHashes: hashes, generatedHashes: generatedHashes,
-    proofHashes: proofHashes, projectHash: workspaceHash(Data(project.utf8)), compilation: compilation)
+    proofHashes: proofHashes, projectHash: workspaceHash(Data(project.utf8)), compilation: compilation,
+    verified: verified)
   return WorkspaceModulePlan(module: module, artifacts: artifacts, project: project, record: record, writes: writes)
 }
 
@@ -795,7 +826,8 @@ func runWorkspace(command: String, arguments: [String]) throws {
     print(String(decoding: encoded, as: UTF8.self))
     return
   }
-  let plan = try planWorkspace(config, selecting: selected)
+  let willVerify = (command == "check" && !options.emitOnly) || command == "freshness"
+  let plan = try planWorkspace(config, selecting: selected, verified: willVerify)
   if command == "freshness" {
     guard plan.stalePaths.isEmpty else {
       throw TranslationError("Proof workspace is stale:\n" + plan.stalePaths.joined(separator: "\n"))

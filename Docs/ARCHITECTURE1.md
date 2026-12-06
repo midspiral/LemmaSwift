@@ -80,7 +80,7 @@ Most open issues in [`Docs/ISSUES.md`](ISSUES.md) come from **three places where
 
 - **Stage 2 peeking at syntax instead of compiler facts** (*SI-01, SI-03, SI-20*): `nominals.swift`, `extract.swift`, and `stubModules` validation still inspect raw `SwiftSyntax` in a few spots (extension target names, `"Equatable"`/`"Hashable"` spelling), which breaks around `#if`, `typealias`, and protocol extensions.
 - **Stage 3/4 still overlapping on collection closures** (*SI-05*): `dafny.swift`'s `DafnyContext.expression` is now pure/mathematical only (`.matched` and all `while` conditions lower uniformly through `DafnyLowering`, and nested path mutations materialize indices once), but collection-closure bodies still render inline via `DafnyContext.expression`, skipping `swiftChecked` checks inside closure bodies.
-- **Stage 5 trusting text diffs & skipping `dafny audit`** (*SI-22, SI-23*): `ProofMerge` checks line subsequences rather than Dafny structure, and `check` runs `dafny verify` without `dafny audit`, leaving authored `.dfy` edits and `proofFiles` under-checked.
+- **Stage 5 trusting text diffs & skipping `dafny audit`** (*SI-22*): `ProofMerge` checks line subsequences rather than Dafny structure, and `check` runs `dafny verify` without `dafny audit`, leaving authored `.dfy` edits and `proofFiles` under-checked.
 
 ---
 

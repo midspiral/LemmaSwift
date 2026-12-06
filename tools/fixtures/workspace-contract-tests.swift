@@ -215,6 +215,81 @@ func translateModule(sources: [TranslationInput], moduleName: String,
       """
     try write("unterminated.toml", unterminatedArray)
     try fails { _ = try WorkspaceConfiguration(url: root.appendingPathComponent("unterminated.toml")) }
+
+    // SI-23 (1): standalone proofFiles are snapshotted against mid-verification TOCTOU edits.
+    let pfRoot = root.appendingPathComponent("si23-prooffiles")
+    let pfConfigURL = pfRoot.appendingPathComponent("lemmaswift.toml")
+    try write("si23-prooffiles/Sources/A.swift", "a")
+    try write("si23-prooffiles/Proofs/Mod/Extra.dfy", "lemma Helper() {}\n")
+    try write("si23-prooffiles/lemmaswift.toml", """
+      version = 1
+      [[modules]]
+      name = "Mod"
+      sourceRoot = "Sources"
+      proofRoot = "Proofs/Mod"
+      proofFiles = ["Extra.dfy"]
+      """)
+    let pfConfig = try WorkspaceConfiguration(url: pfConfigURL)
+    let pfPlan = try planWorkspace(pfConfig)
+    try write("si23-prooffiles/Proofs/Mod/Extra.dfy", "lemma Helper() { assume {:axiom} false; }\n")
+    try fails { try commitWorkspace(pfPlan.writes, sourceSnapshots: pfPlan.snapshots, dependencySnapshots: pfPlan.dependencySnapshots) }
+
+    // SI-23 (2): partial-selection plan does not advance configurationHash when unselected module config changed.
+    let partRoot = root.appendingPathComponent("si23-partial")
+    let partConfigURL = partRoot.appendingPathComponent("lemmaswift.toml")
+    try write("si23-partial/Sources/A/One.swift", "one")
+    try write("si23-partial/Sources/B/Two.swift", "two")
+    try write("si23-partial/lemmaswift.toml", """
+      version = 1
+      [[modules]]
+      name = "ModA"
+      sourceRoot = "Sources/A"
+      proofRoot = "Proofs/ModA"
+      [[modules]]
+      name = "ModB"
+      sourceRoot = "Sources/B"
+      proofRoot = "Proofs/ModB"
+      """)
+    let partConfig1 = try WorkspaceConfiguration(url: partConfigURL)
+    let fullPlan = try planWorkspace(partConfig1)
+    try commitWorkspace(fullPlan.writes, sourceSnapshots: fullPlan.snapshots)
+    try write("si23-partial/lemmaswift.toml", """
+      version = 1
+      [[modules]]
+      name = "ModA"
+      sourceRoot = "Sources/A"
+      proofRoot = "Proofs/ModA"
+      [[modules]]
+      name = "ModB"
+      sourceRoot = "Sources/B"
+      proofRoot = "Proofs/ModB"
+      integerModel = "swiftChecked"
+      """)
+    let partConfig2 = try WorkspaceConfiguration(url: partConfigURL)
+    let partialPlan = try planWorkspace(partConfig2, selecting: ["ModA"])
+    try commitWorkspace(partialPlan.writes, sourceSnapshots: partialPlan.snapshots)
+    let partialManifest = try JSONDecoder().decode(WorkspaceManifest.self, from: Data(contentsOf: partConfig2.manifestURL))
+    try expect(partialManifest.configurationHash != workspaceHash(partConfig2.contents))
+    try expect(!(try planWorkspace(partConfig2).stalePaths.isEmpty))
+
+    // SI-23 (3): dependencyURLs tracks -resource-dir and Clang -Xcc path flags.
+    let depURLs = partConfig1.dependencyURLs(for: partConfig1.modules[0], arguments: [
+      "-resource-dir", "res",
+      "-Xcc", "-include", "-Xcc", "inc.h",
+      "-Xcc", "-imacros=mac.h",
+      "-Xcc", "-iframework", "-Xcc", "fw",
+    ])
+    let depNames = Set(depURLs.map(\.lastPathComponent))
+    try expect(depNames.isSuperset(of: ["res", "inc.h", "mac.h", "fw"]))
+
+    // SI-23 (4): unverified (regen / --emit-only) manifest is flagged stale by verified freshness check.
+    let unverifiedPlan = try planWorkspace(partConfig2, verified: false)
+    try commitWorkspace(unverifiedPlan.writes, sourceSnapshots: unverifiedPlan.snapshots)
+    try expect(!(try planWorkspace(partConfig2, verified: true).stalePaths.isEmpty))
+    let verifiedPlan = try planWorkspace(partConfig2, verified: true)
+    try commitWorkspace(verifiedPlan.writes, sourceSnapshots: verifiedPlan.snapshots)
+    try expect(try planWorkspace(partConfig2, verified: true).stalePaths.isEmpty)
+
     print("Workspace contract tests passed: selection, defaults, fresh rendering, merge, freshness, atomic planning, concurrent edit guards.")
   }
 }

@@ -52,7 +52,8 @@
         "Features/WordGame/Core/Routing/WordGameRoute.swift" : "4342b99c02dc925ce8e5a7cf681b016a9ce9f931d1643c2792f5dcf700fdd3dd",
         "Features/WordGame/Core/State/WordGameState.swift" : "e51a5aa4b6bdcd5a323af3b6d7938d81282eaa4cbd4e20beee93d0af5bda01bb",
         "Store/Store.swift" : "57cc7b19811cd4e2537a6224d206de383460a5d71d66b11cf57c1bcfedb14bfe"
-      }
+      },
+      "verified" : true
     }
   ],
   "schemaVersion" : 1
