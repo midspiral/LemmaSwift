@@ -6,46 +6,100 @@ struct LocalFunctionDef {
   let params: [(id: String, type: VerificationType)]
 }
 
+struct TranslationModuleContext {
+  let nominals: NominalModels
+  let functions: Set<String>
+  let signaturesByID: [String: FunctionSignature]
+  let pureFunctions: Set<String>
+  let implicitUnwraps: Set<String>
+  let textProfile: String
+  let displayPath: String
+  let quantifiers: [String: GeneratedQuantifier]
+  let permHelperUSR: String?
+  let oldHelperUSR: String?
+  let indexHelperUSR: String?
+  let specLengthUSRs: Set<String>
+}
+
+struct TranslationFunctionContext {
+  var generics: Set<String> = []
+  var equatableGenerics: Set<String> = []
+  var proofs: ProofContext? = nil
+  var initialParameterIDs: Set<String> = []
+}
+
 struct ExpressionTranslator {
   let session: CompilerSession
-  let generics: Set<String>
-  let functions: Set<String>
+  let module: TranslationModuleContext
+  let function: TranslationFunctionContext
+
+  // Lexical scope bindings
   var variables: [String: VerificationType]
-  let nominals: NominalModels
   var aliases: [String: String] = [:]
-  var inSpecification = false
-  var proofs: ProofContext?
-  var pureFunctions: Set<String> = []
-  var quantifiers: [String: GeneratedQuantifier] = [:]
   var refinements: [String: VerificationType] = [:]
-  var breakTargetsSwitch = false
-  var implicitUnwraps: Set<String> = []
-  var chainBindings: [SyntaxIdentifier: VerificationExpression] = [:]
-  var textProfile = "asciiNoCR"
-  var displayPath = "<input>"
-  var signaturesByID: [String: FunctionSignature] = [:]
+  var implicitUnwraps: Set<String>
+  var ghostNames: [String: String] = [:]
+  var localFunctions: [String: LocalFunctionDef] = [:]
+  var activeLocalFunctions: Set<String> = []
+
+  // Receiver, specification, closure, and initializer context
   var selfParam: (id: String, ownerTypeID: String, type: VerificationType)? = nil
-  var equatableGenerics: Set<String> = []
+  var inSpecification = false
+  var allowOld = false
   var shorthandClosureParam: (id: String, type: VerificationType)? = nil
   var shorthandClosureParam2: (id: String, type: VerificationType)? = nil
-  var permHelperUSR: String? = nil
-  var oldHelperUSR: String? = nil
-  var indexHelperUSR: String? = nil
+  var chainBindings: [SyntaxIdentifier: VerificationExpression] = [:]
+  var visitedConstants: Set<String> = []
+  var initFieldLocals: [String: String] = [:]
+  var dataInitTarget: (receiverID: String, isFailable: Bool)? = nil
+
+  // Control flow and error propagation state
+  var breakTargetsSwitch = false
   var activeForIndexID: String? = nil
-  var allowOld = false
-  var initialParameterIDs: Set<String> = []
-  var specLengthUSRs: Set<String> = []
-  var ghostNames: [String: String] = [:]
+  var iifeTarget: (varID: String, label: String)? = nil
   var currentErrorType: VerificationType? = nil
   var implicitCatchError: (id: String, type: VerificationType)? = nil
   var inTryContext = false
   var inTryOptional = false
-  var visitedConstants: Set<String> = []
-  var iifeTarget: (varID: String, label: String)? = nil
-  var initFieldLocals: [String: String] = [:]
-  var dataInitTarget: (receiverID: String, isFailable: Bool)? = nil
-  var localFunctions: [String: LocalFunctionDef] = [:]
-  var activeLocalFunctions: Set<String> = []
+
+  init(
+    session: CompilerSession,
+    module: TranslationModuleContext,
+    function: TranslationFunctionContext,
+    variables: [String: VerificationType] = [:]
+  ) {
+    self.session = session
+    self.module = module
+    self.function = function
+    self.variables = variables
+    self.implicitUnwraps = module.implicitUnwraps
+  }
+
+  func subtranslator(
+    session: CompilerSession? = nil,
+    generics: Set<String>? = nil
+  ) -> ExpressionTranslator {
+    let fn = generics.map {
+      TranslationFunctionContext(generics: $0, equatableGenerics: function.equatableGenerics)
+    } ?? function
+    return ExpressionTranslator(session: session ?? self.session, module: module, function: fn)
+  }
+
+  var nominals: NominalModels { module.nominals }
+  var functions: Set<String> { module.functions }
+  var signaturesByID: [String: FunctionSignature] { module.signaturesByID }
+  var pureFunctions: Set<String> { module.pureFunctions }
+  var textProfile: String { module.textProfile }
+  var displayPath: String { module.displayPath }
+  var quantifiers: [String: GeneratedQuantifier] { module.quantifiers }
+  var permHelperUSR: String? { module.permHelperUSR }
+  var oldHelperUSR: String? { module.oldHelperUSR }
+  var indexHelperUSR: String? { module.indexHelperUSR }
+  var specLengthUSRs: Set<String> { module.specLengthUSRs }
+  var generics: Set<String> { function.generics }
+  var equatableGenerics: Set<String> { function.equatableGenerics }
+  var proofs: ProofContext? { function.proofs }
+  var initialParameterIDs: Set<String> { function.initialParameterIDs }
 
   func tupleSlotIndex(of memberName: String, on base: ExprSyntax, count: Int) throws -> Int? {
     if let index = Int(memberName), index >= 0, index < count { return index }
@@ -943,13 +997,7 @@ struct ExpressionTranslator {
     guard let patBinding = varDecl.bindings.first(where: {
       $0.pattern.as(IdentifierPatternSyntax.self)?.identifier.text == binding.name && $0.accessorBlock == nil
     }), let initExpr = patBinding.initializer?.value else { return nil }
-    var constTranslator = ExpressionTranslator(session: memberDecl.session, generics: [],
-      functions: functions, variables: [:], nominals: nominals)
-    constTranslator.textProfile = textProfile
-    constTranslator.displayPath = displayPath
-    constTranslator.signaturesByID = signaturesByID
-    constTranslator.pureFunctions = pureFunctions
-    constTranslator.equatableGenerics = equatableGenerics
+    var constTranslator = subtranslator(session: memberDecl.session, generics: [])
     constTranslator.inSpecification = inSpecification
     constTranslator.visitedConstants = visitedConstants.union([binding.usr])
     return try constTranslator.expression(initExpr, expected: expected)

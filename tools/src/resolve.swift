@@ -172,6 +172,18 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
   let oldHelperUSR = try session.symbol(at: specifications.oldHelperOffset).usr
   let indexHelperUSR = try session.symbol(at: specifications.indexHelperOffset).usr
   let specLengthUSRs = Set(try specifications.specLengthOffsets.map { try session.symbol(at: $0).usr })
+  let pureFunctions = Set(allSignatures.filter { $0.contracts.contains { $0.kind == "pure" } }.map(\.id))
+  let implicitUnwraps = Set(allSignatures.compactMap { sig -> String? in
+    guard let fn = sig.raw?.syntax,
+      fn.signature.returnClause?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true else { return nil }
+    return sig.id
+  })
+  let moduleContext = TranslationModuleContext(
+    nominals: nominals, functions: ids, signaturesByID: signaturesByID,
+    pureFunctions: pureFunctions, implicitUnwraps: implicitUnwraps,
+    textProfile: textProfile, displayPath: file, quantifiers: quantifiers,
+    permHelperUSR: permHelperUSR, oldHelperUSR: oldHelperUSR,
+    indexHelperUSR: indexHelperUSR, specLengthUSRs: specLengthUSRs)
   let names = sourceFunctionNames(allSignatures)
   let result = try signatures.enumerated().map { index, function in
     let ownerNode: SwiftSyntax.SyntaxProtocol = function.syntaxNode
@@ -179,17 +191,15 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
     return try nominals.withSameTypeSubst(function.sameTypeSubst) {
       do {
       let isExtern = function.contracts.contains { $0.kind == "extern" }
-      let generics = Set(function.generics)
+      let proof = ProofContext(source: specifications, owner: index, function: function, declarations: functionDeclarations, file: file)
+      let functionContext = TranslationFunctionContext(
+        generics: Set(function.generics),
+        equatableGenerics: function.equatableGenerics,
+        proofs: proof,
+        initialParameterIDs: Set(function.parameters.map(\.id)))
       let variables = Dictionary(uniqueKeysWithValues: function.parameters.map { ($0.id, $0.type) })
-      var translator = ExpressionTranslator(session: session, generics: generics, functions: ids, variables: variables, nominals: nominals)
-      translator.textProfile = textProfile
-      translator.displayPath = file
-      translator.signaturesByID = signaturesByID
-      translator.equatableGenerics = function.equatableGenerics
-      translator.permHelperUSR = permHelperUSR
-      translator.oldHelperUSR = oldHelperUSR
-      translator.indexHelperUSR = indexHelperUSR
-      translator.specLengthUSRs = specLengthUSRs
+      var translator = ExpressionTranslator(
+        session: session, module: moduleContext, function: functionContext, variables: variables)
       translator.currentErrorType = function.errorType
       if let receiverID = function.receiverID, let ownerTypeID = function.ownerTypeID {
         if function.isInitializer {
@@ -205,17 +215,7 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
           translator.selfParam = (receiverID, ownerTypeID, selfType)
         }
       }
-      let proof = ProofContext(source: specifications, owner: index, function: function, declarations: functionDeclarations, file: file)
-      translator.proofs = proof
-      translator.quantifiers = quantifiers
-      translator.pureFunctions = Set(allSignatures.filter { $0.contracts.contains { $0.kind == "pure" } }.map(\.id))
-      translator.implicitUnwraps = Set(allSignatures.compactMap { sig -> String? in
-        guard let fn = sig.raw?.syntax,
-          fn.signature.returnClause?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true else { return nil }
-        return sig.id
-      })
       translator.refinements = try functionRefinements(function, session: session, nominals: nominals)
-      translator.initialParameterIDs = Set(function.parameters.map(\.id))
       translator.allowOld = false
       let requires = try proof.declaration("requires", translator: translator)
       let decreases = try proof.declaration("decreases", translator: translator)
@@ -817,15 +817,10 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
     }
     // Swift evaluates stored property default initializers before a non-delegating init body
     // runs, even for fields subsequently overwritten by `self.field = ...`.
+    let defaultTranslator = translator.subtranslator(session: shape.declaration.session)
     for field in constructor.fields where assigned[field.id] != nil {
       guard let shapeField = shape.fields.first(where: { $0.id == field.id }),
         let defaultInit = shapeField.initializer else { continue }
-      var defaultTranslator = ExpressionTranslator(session: shape.declaration.session,
-        generics: translator.generics, functions: translator.functions, variables: [:], nominals: translator.nominals)
-      defaultTranslator.textProfile = translator.textProfile
-      defaultTranslator.displayPath = translator.displayPath
-      defaultTranslator.signaturesByID = translator.signaturesByID
-      defaultTranslator.equatableGenerics = translator.equatableGenerics
       let defaultExpr = try defaultTranslator.expression(defaultInit, expected: field.type)
       output.append(.discard(defaultExpr))
     }
@@ -838,12 +833,6 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
         fieldExprs.append(expr)
       } else if let shapeField = shape.fields.first(where: { $0.id == field.id }),
         let defaultInit = shapeField.initializer {
-        var defaultTranslator = ExpressionTranslator(session: shape.declaration.session,
-          generics: translator.generics, functions: translator.functions, variables: [:], nominals: translator.nominals)
-        defaultTranslator.textProfile = translator.textProfile
-        defaultTranslator.displayPath = translator.displayPath
-        defaultTranslator.signaturesByID = translator.signaturesByID
-        defaultTranslator.equatableGenerics = translator.equatableGenerics
         let expr = try defaultTranslator.expression(defaultInit, expected: field.type)
         fieldExprs.append(expr)
       } else {
@@ -865,12 +854,6 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
           output.append(.bind(localID, field.type, expr))
         } else if let shapeField = shape.fields.first(where: { $0.id == field.id }),
           let defaultInit = shapeField.initializer {
-          var defaultTranslator = ExpressionTranslator(session: shape.declaration.session,
-            generics: translator.generics, functions: translator.functions, variables: [:], nominals: translator.nominals)
-          defaultTranslator.textProfile = translator.textProfile
-          defaultTranslator.displayPath = translator.displayPath
-          defaultTranslator.signaturesByID = translator.signaturesByID
-          defaultTranslator.equatableGenerics = translator.equatableGenerics
           let expr = try defaultTranslator.expression(defaultInit, expected: field.type)
           output.append(.bind(localID, field.type, expr))
         } else {

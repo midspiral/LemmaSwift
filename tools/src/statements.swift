@@ -1458,21 +1458,12 @@ extension ExpressionTranslator {
     }
     let off = call.positionAfterSkippingLeadingTrivia.utf8Offset
     var stmts: [VerificationStatement] = []
-    var inner = self
     // Non-capturing: local function body may only access its own parameters, globals, and static constants.
-    inner.variables = [:]
-    inner.aliases = [:]
-    inner.selfParam = nil
-    inner.implicitUnwraps = []
-    inner.shorthandClosureParam = nil
-    inner.shorthandClosureParam2 = nil
-    inner.implicitCatchError = nil
-    inner.currentErrorType = nil
-    inner.activeForIndexID = nil
-    inner.dataInitTarget = nil
-    inner.initFieldLocals = [:]
-    inner.breakTargetsSwitch = false
-    inner.activeLocalFunctions.insert(def.id)
+    var inner = subtranslator()
+    inner.localFunctions = localFunctions
+    inner.activeLocalFunctions = activeLocalFunctions.union([def.id])
+    inner.refinements = refinements
+    inner.ghostNames = ghostNames
     for (idx, (argument, param)) in zip(call.arguments, def.params).enumerated() {
       let argVal = try expression(argument.expression, expected: param.type)
       let argID = "#local_arg:\(off):\(idx)"
