@@ -657,6 +657,22 @@ func initializerSignature(_ raw: RawInitializer, owner: Int, specifications: Spe
   }
 }
 
+private func initReturnExpression(receiverID: String, selfType: VerificationType,
+  isFailable: Bool) -> VerificationExpression {
+  let selfRef = VerificationExpression.variable(receiverID, selfType)
+  return isFailable ? .builtin(.optionalSome, [selfRef], .optional(selfType)) : selfRef
+}
+
+private func isSelfInitCall(_ expr: ExprSyntax?) -> (call: FunctionCallExprSyntax, token: TokenSyntax)? {
+  guard let call = expr?.as(FunctionCallExprSyntax.self),
+    let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+    member.declName.baseName.text == "init",
+    let baseRef = member.base?.as(DeclReferenceExprSyntax.self), baseRef.baseName.text == "self" else {
+    return nil
+  }
+  return (call, member.declName.baseName)
+}
+
 private func lowerDataInitializerBody(_ body: CodeBlockSyntax, receiverID: String, isFailable: Bool,
   translator: inout ExpressionTranslator) throws -> [VerificationStatement] {
   let returnType: VerificationType = isFailable ? .optional(.data) : .data
@@ -665,11 +681,159 @@ private func lowerDataInitializerBody(_ body: CodeBlockSyntax, receiverID: Strin
   translator.variables[receiverID] = .data
   var output: [VerificationStatement] = [.declare(receiverID, .data)]
   output += try translator.blockStatements(body, resultType: returnType, implicitReturn: false)
-  let finalResult: VerificationExpression = isFailable
-    ? .builtin(.optionalSome, [.variable(receiverID, .data)], .optional(.data))
-    : .variable(receiverID, .data)
-  output.append(.returned(finalResult))
+  output.append(.returned(initReturnExpression(receiverID: receiverID, selfType: .data, isFailable: isFailable)))
   return output
+}
+
+private func lowerDelegatingSelfInit(
+  call: FunctionCallExprSyntax, initToken: TokenSyntax, item: CodeBlockItemSyntax,
+  isLastItem: Bool, body: CodeBlockSyntax,
+  ownerTypeID: String, receiverID: String, selfType: VerificationType,
+  constructor: VerificationConstructor, isFailable: Bool,
+  output: inout [VerificationStatement], translator: inout ExpressionTranslator
+) throws -> [VerificationStatement]? {
+  output += try translator.statementAnnotations(item)
+  let offset = initToken.positionAfterSkippingLeadingTrivia.utf8Offset
+  let binding = try translator.session.symbol(at: offset)
+  if let sig = translator.signaturesByID[binding.usr], sig.isInitializer {
+    let fnType = try translator.compilerFunctionType(call.calledExpression)
+    guard fnType.parameters.count == call.arguments.count else {
+      throw TranslationError("Delegating self.init argument count differs from compiler signature")
+    }
+    let args = try zip(call.arguments, fnType.parameters).map { argument, parameter in
+      try translator.expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
+        generics: translator.generics, nominals: translator.nominals))
+    }
+    if sig.isFailableInit {
+      guard isFailable else { throw TranslationError("Non-failable init cannot delegate to failable init?") }
+      let optID = "#init_delegate:\(offset)"
+      let optExpr = VerificationExpression.call(sig.id, args, .optional(selfType))
+      output.append(.bind(optID, .optional(selfType), optExpr))
+      output.append(.optionalMatch(VerificationOptionalMatch(
+        input: .variable(optID, .optional(selfType)),
+        binding: VerificationParameter(id: receiverID, type: selfType),
+        present: [],
+        absent: [.returned(.builtin(.optionalNone, [], .optional(selfType)))])))
+      if isLastItem {
+        let trailing = try translator.trailingAnnotations(body)
+        if trailing.isEmpty {
+          return Array(output.dropLast(2)) + [.returned(optExpr)]
+        }
+        return output + trailing + [.returned(initReturnExpression(receiverID: receiverID, selfType: selfType, isFailable: true))]
+      }
+      throw TranslationError("Statements after delegating failable self.init are unsupported")
+    }
+    output.append(.bind(receiverID, selfType, .call(sig.id, args, selfType)))
+  } else {
+    let construction = try translator.nominals.catalog.construction(at: offset, session: translator.session,
+      argumentCount: call.arguments.count, resultTypeID: ownerTypeID)
+    let arguments = try zip(call.arguments, construction.argumentFieldIDs).map { argument, fieldID in
+      guard let field = constructor.fields.first(where: { $0.id == fieldID }) else {
+        throw TranslationError("Delegating self.init argument lacks its stored field")
+      }
+      return try translator.expression(argument.expression, expected: field.type)
+    }
+    let order = try constructor.fields.map { field -> Int in
+      guard let index = construction.argumentFieldIDs.firstIndex(of: field.id) else {
+        throw TranslationError("Delegating self.init arguments do not match stored fields")
+      }
+      return index
+    }
+    output.append(.bind(receiverID, selfType, .construct(constructor.id, arguments, selfType, fieldOrder: order)))
+  }
+  return nil
+}
+
+private func lowerStoredFieldInit(
+  items: [CodeBlockItemSyntax], consumed: inout Int, body: CodeBlockSyntax,
+  shape: NominalShape, constructor: VerificationConstructor,
+  receiverID: String, selfType: VerificationType, isFailable: Bool,
+  output: inout [VerificationStatement], translator: inout ExpressionTranslator
+) throws -> [VerificationStatement]? {
+  // Collect leading direct stored-field assignments (`field = expr` or `self.field = expr`).
+  var assigned: [String: VerificationExpression] = [:]
+  var leadingOutput: [VerificationStatement] = []
+  let fieldsByID = Dictionary(uniqueKeysWithValues: constructor.fields.map { ($0.id, $0) })
+  while consumed < items.count {
+    let item = items[consumed]
+    guard let expr = item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression,
+      let assignment = expr.as(InfixOperatorExprSyntax.self),
+      assignment.operator.is(AssignmentExprSyntax.self) else { break }
+    let fieldToken: TokenSyntax?
+    if let ref = assignment.leftOperand.as(DeclReferenceExprSyntax.self) {
+      fieldToken = ref.baseName
+    } else if let member = assignment.leftOperand.as(MemberAccessExprSyntax.self),
+      let baseRef = member.base?.as(DeclReferenceExprSyntax.self), baseRef.baseName.text == "self" {
+      fieldToken = member.declName.baseName
+    } else {
+      fieldToken = nil
+    }
+    guard let token = fieldToken,
+      let sym = try? translator.session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset),
+      let field = fieldsByID[sym.usr], assigned[field.id] == nil else { break }
+    leadingOutput += try translator.statementAnnotations(item)
+    let rhs = try translator.expression(assignment.rightOperand, expected: field.type)
+    let tmpID = "#init_f:\(token.positionAfterSkippingLeadingTrivia.utf8Offset)"
+    leadingOutput.append(.bind(tmpID, field.type, rhs))
+    assigned[field.id] = .variable(tmpID, field.type)
+    consumed += 1
+  }
+  // Swift evaluates stored property default initializers before a non-delegating init body
+  // runs, even for fields subsequently overwritten by `self.field = ...`.
+  let defaultTranslator = translator.subtranslator(session: shape.declaration.session)
+  for field in constructor.fields where assigned[field.id] != nil {
+    guard let shapeField = shape.fields.first(where: { $0.id == field.id }),
+      let defaultInit = shapeField.initializer else { continue }
+    output.append(.discard(try defaultTranslator.expression(defaultInit, expected: field.type)))
+  }
+  output += leadingOutput
+  // Fill any remaining stored fields from their default initializers if declared in the same session.
+  var fieldExprs: [VerificationExpression] = []
+  var missingFields = false
+  for field in constructor.fields {
+    if let expr = assigned[field.id] {
+      fieldExprs.append(expr)
+    } else if let shapeField = shape.fields.first(where: { $0.id == field.id }),
+      let defaultInit = shapeField.initializer {
+      fieldExprs.append(try defaultTranslator.expression(defaultInit, expected: field.type))
+    } else {
+      missingFields = true
+      break
+    }
+  }
+  if missingFields {
+    let remaining = items.dropFirst(consumed)
+    guard !remaining.isEmpty else {
+      throw TranslationError("Verified initializer did not initialize all stored fields")
+    }
+    var fieldLocals: [String: String] = [:]
+    for field in constructor.fields {
+      let localID = "#init_field:\(field.id)"
+      fieldLocals[field.id] = localID
+      translator.variables[localID] = field.type
+      if let expr = assigned[field.id] {
+        output.append(.bind(localID, field.type, expr))
+      } else if let shapeField = shape.fields.first(where: { $0.id == field.id }),
+        let defaultInit = shapeField.initializer {
+        output.append(.bind(localID, field.type, try defaultTranslator.expression(defaultInit, expected: field.type)))
+      } else {
+        output.append(.declare(localID, field.type))
+      }
+    }
+    translator.initFieldLocals = fieldLocals
+    let resultType: VerificationType = isFailable ? .optional(selfType) : selfType
+    output += try translator.statements(remaining, resultType: resultType, implicitReturn: false, trailingBlock: body)
+    translator.initFieldLocals = [:]
+    let built = VerificationExpression.construct(
+      constructor.id,
+      constructor.fields.map { .variable(fieldLocals[$0.id]!, $0.type) },
+      selfType)
+    output.append(.bind(receiverID, selfType, built))
+    output.append(.returned(initReturnExpression(receiverID: receiverID, selfType: selfType, isFailable: isFailable)))
+    return output
+  }
+  output.append(.bind(receiverID, selfType, .construct(constructor.id, fieldExprs, selfType)))
+  return nil
 }
 
 func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID: String,
@@ -686,10 +850,7 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
     let initReturnType: VerificationType = isFailable ? .optional(selfType) : selfType
     var enumOut: [VerificationStatement] = [.declare(receiverID, selfType)]
     enumOut += try translator.blockStatements(body, resultType: initReturnType, implicitReturn: false)
-    let finalResult: VerificationExpression = isFailable
-      ? .builtin(.optionalSome, [.variable(receiverID, selfType)], .optional(selfType))
-      : .variable(receiverID, selfType)
-    enumOut.append(.returned(finalResult))
+    enumOut.append(.returned(initReturnExpression(receiverID: receiverID, selfType: selfType, isFailable: isFailable)))
     return enumOut
   }
   let constructor = try translator.nominals.substitutedConstructors(for: ownerTypeID, arguments: ownerArgs)[0]
@@ -697,28 +858,17 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
   var output: [VerificationStatement] = []
   var consumed = 0
 
-  // Allow leading prelude statements (local bindings, guard-return-nil checks,
-  // runtime assertions, and void/never extern checks) before `self.init(...)`
-  // or stored-field initialization.
+  // Allow leading prelude statements before `self.init(...)` or stored-field initialization.
   while consumed < items.count {
     let item = items[consumed]
     let expr = item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression
-    if let call = expr?.as(FunctionCallExprSyntax.self),
-      let member = call.calledExpression.as(MemberAccessExprSyntax.self),
-      member.declName.baseName.text == "init",
-      let baseRef = member.base?.as(DeclReferenceExprSyntax.self), baseRef.baseName.text == "self" {
-      break
-    }
+    if isSelfInitCall(expr) != nil { break }
     if let assignment = expr?.as(InfixOperatorExprSyntax.self),
-      assignment.operator.is(AssignmentExprSyntax.self) {
-      break
-    }
+      assignment.operator.is(AssignmentExprSyntax.self) { break }
     let isBoolGuard = item.item.as(GuardStmtSyntax.self).map { g in
       g.conditions.allSatisfy { $0.condition.is(ExprSyntax.self) }
     } ?? false
-    if item.item.is(VariableDeclSyntax.self)
-      || isBoolGuard
-      || expr?.is(FunctionCallExprSyntax.self) == true {
+    if item.item.is(VariableDeclSyntax.self) || isBoolGuard || expr?.is(FunctionCallExprSyntax.self) == true {
       output += try translator.statements([item],
         resultType: isFailable ? .optional(selfType) : selfType, implicitReturn: false)
       consumed += 1
@@ -727,155 +877,24 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
     }
   }
 
-  // Handle delegating `self.init(...)`.
   if consumed < items.count,
     let expr = items[consumed].item.as(ExprSyntax.self) ?? items[consumed].item.as(ExpressionStmtSyntax.self)?.expression,
-    let call = expr.as(FunctionCallExprSyntax.self),
-    let member = call.calledExpression.as(MemberAccessExprSyntax.self),
-    member.declName.baseName.text == "init",
-    let baseRef = member.base?.as(DeclReferenceExprSyntax.self), baseRef.baseName.text == "self" {
-    let initToken = member.declName.baseName
-    output += try translator.statementAnnotations(items[consumed])
-    let offset = initToken.positionAfterSkippingLeadingTrivia.utf8Offset
-    let binding = try translator.session.symbol(at: offset)
-    if let sig = translator.signaturesByID[binding.usr], sig.isInitializer {
-      let fnType = try translator.compilerFunctionType(call.calledExpression)
-      guard fnType.parameters.count == call.arguments.count else {
-        throw TranslationError("Delegating self.init argument count differs from compiler signature")
-      }
-      let args = try zip(call.arguments, fnType.parameters).map { argument, parameter in
-        try translator.expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
-          generics: translator.generics, nominals: translator.nominals))
-      }
-      if sig.isFailableInit {
-        guard isFailable else { throw TranslationError("Non-failable init cannot delegate to failable init?") }
-        let optID = "#init_delegate:\(offset)"
-        let optExpr = VerificationExpression.call(sig.id, args, .optional(selfType))
-        output.append(.bind(optID, .optional(selfType), optExpr))
-        output.append(.optionalMatch(VerificationOptionalMatch(
-          input: .variable(optID, .optional(selfType)),
-          binding: VerificationParameter(id: receiverID, type: selfType),
-          present: [],
-          absent: [.returned(.builtin(.optionalNone, [], .optional(selfType)))])))
-        // Return early for simple delegating failable init if no more statements.
-        if consumed + 1 == items.count {
-          let trailing = try translator.trailingAnnotations(body)
-          if trailing.isEmpty {
-            return Array(output.dropLast(2)) + [.returned(optExpr)]
-          }
-          return output + trailing + [.returned(.builtin(.optionalSome, [.variable(receiverID, selfType)], .optional(selfType)))]
-        }
-        throw TranslationError("Statements after delegating failable self.init are unsupported")
-      }
-      output.append(.bind(receiverID, selfType, .call(sig.id, args, selfType)))
-    } else {
-      let construction = try translator.nominals.catalog.construction(at: offset, session: translator.session,
-        argumentCount: call.arguments.count, resultTypeID: ownerTypeID)
-      let arguments = try zip(call.arguments, construction.argumentFieldIDs).map { argument, fieldID in
-        guard let field = constructor.fields.first(where: { $0.id == fieldID }) else {
-          throw TranslationError("Delegating self.init argument lacks its stored field")
-        }
-        return try translator.expression(argument.expression, expected: field.type)
-      }
-      let order = try constructor.fields.map { field -> Int in
-        guard let index = construction.argumentFieldIDs.firstIndex(of: field.id) else {
-          throw TranslationError("Delegating self.init arguments do not match stored fields")
-        }
-        return index
-      }
-      output.append(.bind(receiverID, selfType, .construct(constructor.id, arguments, selfType, fieldOrder: order)))
+    let (call, initToken) = isSelfInitCall(expr) {
+    if let early = try lowerDelegatingSelfInit(
+      call: call, initToken: initToken, item: items[consumed],
+      isLastItem: consumed + 1 == items.count, body: body,
+      ownerTypeID: ownerTypeID, receiverID: receiverID, selfType: selfType,
+      constructor: constructor, isFailable: isFailable,
+      output: &output, translator: &translator) {
+      return early
     }
     consumed += 1
-  } else {
-    // Collect leading direct stored-field assignments (`field = expr` or `self.field = expr`).
-    var assigned: [String: VerificationExpression] = [:]
-    var leadingOutput: [VerificationStatement] = []
-    let fieldsByID = Dictionary(uniqueKeysWithValues: constructor.fields.map { ($0.id, $0) })
-    while consumed < items.count {
-      let item = items[consumed]
-      guard let expr = item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression,
-        let assignment = expr.as(InfixOperatorExprSyntax.self),
-        assignment.operator.is(AssignmentExprSyntax.self) else { break }
-      let fieldToken: TokenSyntax?
-      if let ref = assignment.leftOperand.as(DeclReferenceExprSyntax.self) {
-        fieldToken = ref.baseName
-      } else if let member = assignment.leftOperand.as(MemberAccessExprSyntax.self),
-        let baseRef = member.base?.as(DeclReferenceExprSyntax.self), baseRef.baseName.text == "self" {
-        fieldToken = member.declName.baseName
-      } else {
-        fieldToken = nil
-      }
-      guard let token = fieldToken,
-        let sym = try? translator.session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset),
-        let field = fieldsByID[sym.usr], assigned[field.id] == nil else { break }
-      leadingOutput += try translator.statementAnnotations(item)
-      let rhs = try translator.expression(assignment.rightOperand, expected: field.type)
-      let tmpID = "#init_f:\(token.positionAfterSkippingLeadingTrivia.utf8Offset)"
-      leadingOutput.append(.bind(tmpID, field.type, rhs))
-      assigned[field.id] = .variable(tmpID, field.type)
-      consumed += 1
-    }
-    // Swift evaluates stored property default initializers before a non-delegating init body
-    // runs, even for fields subsequently overwritten by `self.field = ...`.
-    let defaultTranslator = translator.subtranslator(session: shape.declaration.session)
-    for field in constructor.fields where assigned[field.id] != nil {
-      guard let shapeField = shape.fields.first(where: { $0.id == field.id }),
-        let defaultInit = shapeField.initializer else { continue }
-      let defaultExpr = try defaultTranslator.expression(defaultInit, expected: field.type)
-      output.append(.discard(defaultExpr))
-    }
-    output += leadingOutput
-    // Fill any remaining stored fields from their default initializers if declared in the same session.
-    var fieldExprs: [VerificationExpression] = []
-    var missingFields = false
-    for field in constructor.fields {
-      if let expr = assigned[field.id] {
-        fieldExprs.append(expr)
-      } else if let shapeField = shape.fields.first(where: { $0.id == field.id }),
-        let defaultInit = shapeField.initializer {
-        let expr = try defaultTranslator.expression(defaultInit, expected: field.type)
-        fieldExprs.append(expr)
-      } else {
-        missingFields = true
-        break
-      }
-    }
-    if missingFields {
-      let remaining = items.dropFirst(consumed)
-      guard !remaining.isEmpty else {
-        throw TranslationError("Verified initializer did not initialize all stored fields")
-      }
-      var fieldLocals: [String: String] = [:]
-      for field in constructor.fields {
-        let localID = "#init_field:\(field.id)"
-        fieldLocals[field.id] = localID
-        translator.variables[localID] = field.type
-        if let expr = assigned[field.id] {
-          output.append(.bind(localID, field.type, expr))
-        } else if let shapeField = shape.fields.first(where: { $0.id == field.id }),
-          let defaultInit = shapeField.initializer {
-          let expr = try defaultTranslator.expression(defaultInit, expected: field.type)
-          output.append(.bind(localID, field.type, expr))
-        } else {
-          output.append(.declare(localID, field.type))
-        }
-      }
-      translator.initFieldLocals = fieldLocals
-      let resultType: VerificationType = isFailable ? .optional(selfType) : selfType
-      output += try translator.statements(remaining, resultType: resultType, implicitReturn: false, trailingBlock: body)
-      translator.initFieldLocals = [:]
-      let built = VerificationExpression.construct(
-        constructor.id,
-        constructor.fields.map { .variable(fieldLocals[$0.id]!, $0.type) },
-        selfType)
-      output.append(.bind(receiverID, selfType, built))
-      let finalSelf: VerificationExpression = isFailable
-        ? .builtin(.optionalSome, [.variable(receiverID, selfType)], resultType)
-        : .variable(receiverID, selfType)
-      output.append(.returned(finalSelf))
-      return output
-    }
-    output.append(.bind(receiverID, selfType, .construct(constructor.id, fieldExprs, selfType)))
+  } else if let early = try lowerStoredFieldInit(
+    items: items, consumed: &consumed, body: body,
+    shape: shape, constructor: constructor,
+    receiverID: receiverID, selfType: selfType, isFailable: isFailable,
+    output: &output, translator: &translator) {
+    return early
   }
 
   translator.variables[receiverID] = selfType
@@ -886,10 +905,7 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
   } else {
     output += try translator.trailingAnnotations(body)
   }
-  let finalSelf: VerificationExpression = isFailable
-    ? .builtin(.optionalSome, [.variable(receiverID, selfType)], resultType)
-    : .variable(receiverID, selfType)
-  output.append(.returned(finalSelf))
+  output.append(.returned(initReturnExpression(receiverID: receiverID, selfType: selfType, isFailable: isFailable)))
   return output
 }
 

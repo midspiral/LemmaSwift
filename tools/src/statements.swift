@@ -1,10 +1,10 @@
 import SwiftSyntax
 
 extension ExpressionTranslator {
-  mutating func statementAnnotations(_ item: CodeBlockItemSyntax) throws -> [VerificationStatement] {
+  private mutating func lowerAnnotations(_ annotations: [SourceAnnotation]) throws -> [VerificationStatement] {
     guard let proofs else { return [] }
     var output: [VerificationStatement] = []
-    for annotation in proofs.source.annotations.statement(item) {
+    for annotation in annotations {
       if annotation.kind == "ghost" {
         output.append(try proofs.ghost(annotation, translator: &self))
       } else {
@@ -13,6 +13,11 @@ extension ExpressionTranslator {
       }
     }
     return output
+  }
+
+  mutating func statementAnnotations(_ item: CodeBlockItemSyntax) throws -> [VerificationStatement] {
+    guard let proofs else { return [] }
+    return try lowerAnnotations(proofs.source.annotations.statement(item))
   }
 
   mutating func statements(_ items: some Collection<CodeBlockItemSyntax>, resultType: VerificationType,
@@ -37,134 +42,7 @@ extension ExpressionTranslator {
       }
       try locating(item, file: displayPath) {
         if let declaration = item.item.as(VariableDeclSyntax.self) {
-          guard declaration.attributes.isEmpty, declaration.modifiers.isEmpty, declaration.bindings.count == 1,
-            let binding = declaration.bindings.first, binding.accessorBlock == nil else {
-            throw TranslationError("Only initialized single local bindings are supported")
-          }
-          if let tuplePattern = binding.pattern.as(TuplePatternSyntax.self) {
-            guard let initializer = binding.initializer else {
-              throw TranslationError("Tuple destructuring bindings require an initializer")
-            }
-            let tupleID = "#tuple:\(binding.positionAfterSkippingLeadingTrivia.utf8Offset)"
-            let rhsType: VerificationType
-            if let call = initializer.value.as(FunctionCallExprSyntax.self),
-              let callType = try? compilerType(initializer.value),
-              let mutatingStmt = try mutatingMethodStatement(call, bindResult: VerificationParameter(id: tupleID, type: callType)) {
-              rhsType = callType
-              variables[tupleID] = rhsType
-              output.append(mutatingStmt)
-            } else if let (prelude, result) = try unwrapCollectionMutation(initializer.value) {
-              rhsType = result.type
-              variables[tupleID] = rhsType
-              output += prelude
-              output.append(.bind(tupleID, rhsType, result))
-            } else {
-              let rhs = try expression(initializer.value)
-              rhsType = rhs.type
-              variables[tupleID] = rhsType
-              output.append(.bind(tupleID, rhsType, rhs))
-            }
-            guard case .tuple(let elementTypes) = rhsType, elementTypes.count == tuplePattern.elements.count else {
-              throw TranslationError("Tuple destructuring pattern does not match initializer tuple arity")
-            }
-            for (slot, elem) in tuplePattern.elements.enumerated() {
-              let unwrapped = elem.pattern.as(ValueBindingPatternSyntax.self)?.pattern ?? elem.pattern
-              if unwrapped.is(WildcardPatternSyntax.self) { continue }
-              guard let ident = unwrapped.as(IdentifierPatternSyntax.self) else {
-                throw TranslationError("Tuple destructuring supports only identifier and wildcard elements")
-              }
-              let symbol = try session.symbol(at: ident.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
-              let elemType = try verificationType(symbol.type, generics: generics, nominals: nominals)
-              guard elemType == elementTypes[slot] else {
-                throw TranslationError("Tuple destructuring binding type mismatch")
-              }
-              variables[symbol.usr] = elemType
-              let projected = VerificationExpression.project(.variable(tupleID, rhsType), "tuple#\(slot)", elemType)
-              if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, projected)) }
-              else { output.append(.bind(symbol.usr, elemType, projected)) }
-            }
-          } else if let pattern = binding.pattern.as(IdentifierPatternSyntax.self) {
-            let symbol = try session.symbol(at: pattern.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
-            let type = try verificationType(symbol.type, generics: generics, nominals: nominals)
-            if let initializer = binding.initializer,
-              let iifeCall = initializer.value.as(FunctionCallExprSyntax.self),
-              iifeCall.arguments.isEmpty, iifeCall.trailingClosure == nil, iifeCall.additionalTrailingClosures.isEmpty,
-              let closure = iifeCall.calledExpression.as(ClosureExprSyntax.self),
-              closure.signature == nil {
-              let label = "iife_\(binding.positionAfterSkippingLeadingTrivia.utf8Offset)"
-              variables[symbol.usr] = type
-              output.append(.declare(symbol.usr, type))
-              var inner = self
-              inner.iifeTarget = (symbol.usr, label)
-              let bodyStmts = try inner.statements(closure.statements, resultType: type, implicitReturn: true)
-              output.append(.labeledBlock(label: label, body: bodyStmts))
-            } else if let initializer = binding.initializer,
-              let localCall = try localFunctionCallStatements(initializer.value, targetID: symbol.usr, targetType: type) {
-              variables[symbol.usr] = type
-              output.append(.declare(symbol.usr, type))
-              output += localCall
-            } else if let initializer = binding.initializer,
-              let reduceStmts = try reduceCallStatements(initializer.value, targetID: symbol.usr, targetType: type) {
-              variables[symbol.usr] = type
-              output += reduceStmts
-            } else if let initializer = binding.initializer,
-              let tryMut = try tryMutatingMethodCall(initializer.value, bindResult: VerificationParameter(id: symbol.usr, type: type)) {
-              variables[symbol.usr] = type
-              output += tryMut
-            } else if let initializer = binding.initializer,
-              let call = initializer.value.as(FunctionCallExprSyntax.self),
-              let mutatingStmt = try mutatingMethodStatement(call, bindResult: VerificationParameter(id: symbol.usr, type: type)) {
-              variables[symbol.usr] = type
-              output.append(mutatingStmt)
-            } else if let initializer = binding.initializer,
-              let (prelude, rawResult) = try unwrapCollectionMutation(initializer.value) {
-              let value = try wrapInOptionalIfNeeded(rawResult, to: type)
-              variables[symbol.usr] = type
-              output += prelude
-              if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, value)) }
-              else { output.append(.bind(symbol.usr, type, value)) }
-            } else if let initializer = binding.initializer {
-              let value = try expression(initializer.value, expected: type)
-              variables[symbol.usr] = type
-              if binding.typeAnnotation?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true {
-                implicitUnwraps.insert(symbol.usr)
-              }
-              if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, value)) }
-              else { output.append(.bind(symbol.usr, type, value)) }
-            } else if declaration.bindingSpecifier.tokenKind == .keyword(.var), case .optional = type {
-              let value = VerificationExpression.builtin(.optionalNone, [], type)
-              variables[symbol.usr] = type
-              if binding.typeAnnotation?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true {
-                implicitUnwraps.insert(symbol.usr)
-              }
-              if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, value)) }
-              else { output.append(.bind(symbol.usr, type, value)) }
-            } else {
-              guard refinements[symbol.usr] == nil else {
-                throw TranslationError("Refined locals require an initializer")
-              }
-              variables[symbol.usr] = type
-              if binding.typeAnnotation?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true {
-                implicitUnwraps.insert(symbol.usr)
-              }
-              output.append(.declare(symbol.usr, type))
-            }
-          } else if binding.pattern.is(WildcardPatternSyntax.self) {
-            guard let initializer = binding.initializer else {
-              throw TranslationError("Wildcard binding requires an initializer")
-            }
-            if let call = initializer.value.as(FunctionCallExprSyntax.self),
-              let mutatingStmt = try mutatingMethodStatement(call, bindResult: nil) {
-              output.append(mutatingStmt)
-            } else if let (prelude, _) = try unwrapCollectionMutation(initializer.value) {
-              output += prelude
-            } else {
-              let value = try expression(initializer.value)
-              output.append(.discard(value))
-            }
-          } else {
-            throw TranslationError("Only initialized single local bindings and tuple destructuring are supported")
-          }
+          output += try variableDeclarationStatements(declaration)
         } else if let localFn = item.item.as(FunctionDeclSyntax.self) {
           try registerLocalFunction(localFn)
         } else if let loop = item.item.as(WhileStmtSyntax.self) {
@@ -177,157 +55,16 @@ extension ExpressionTranslator {
         } else if let statement = item.item.as(ContinueStmtSyntax.self), statement.label == nil {
           output.append(.continued)
         } else if let returned = item.item.as(ReturnStmtSyntax.self) {
-          if let iife = iifeTarget {
-            guard let value = returned.expression else {
-              throw TranslationError("Immediately-invoked closure return requires a value")
-            }
-            let expr = try expression(value, expected: resultType)
-            output.append(.assign(iife.varID, expr))
-            output.append(.breakLabel(iife.label))
-          } else if let value = returned.expression {
-            if value.is(NilLiteralExprSyntax.self), case .optional = resultType {
-              output.append(.returned(.builtin(.optionalNone, [], resultType)))
-            } else if let localCall = try localFunctionCallStatements(value,
-              targetID: "#ret_local:\(returned.positionAfterSkippingLeadingTrivia.utf8Offset)", targetType: resultType) {
-              let retID = "#ret_local:\(returned.positionAfterSkippingLeadingTrivia.utf8Offset)"
-              output.append(.declare(retID, resultType))
-              output += localCall
-              output.append(.returned(.variable(retID, resultType)))
-            } else if let reduceStmts = try reduceCallStatements(value,
-              targetID: "#ret_reduce:\(returned.positionAfterSkippingLeadingTrivia.utf8Offset)", targetType: resultType) {
-              let retID = "#ret_reduce:\(returned.positionAfterSkippingLeadingTrivia.utf8Offset)"
-              output += reduceStmts
-              output.append(.returned(.variable(retID, resultType)))
-            } else if let tryMut = try tryMutatingMethodCall(value,
-              bindResult: resultType == .void ? nil : VerificationParameter(id: "#ret_try_mut:\(returned.positionAfterSkippingLeadingTrivia.utf8Offset)", type: resultType)) {
-              output += tryMut
-              if resultType == .void {
-                output.append(.returned(nil))
-              } else {
-                output.append(.returned(.variable("#ret_try_mut:\(returned.positionAfterSkippingLeadingTrivia.utf8Offset)", resultType)))
-              }
-            } else if let (prelude, rawResult) = try unwrapCollectionMutation(value) {
-              output += prelude
-              output.append(.returned(try wrapInOptionalIfNeeded(rawResult, to: resultType)))
-            } else {
-              let expression = try expression(value, expected: resultType)
-              output.append(.returned(expression))
-            }
-          } else {
-            if let selfParam, resultType == selfParam.type {
-              output.append(.returned(.variable(selfParam.id, selfParam.type)))
-            } else if let selfParam, resultType == .optional(selfParam.type) {
-              output.append(.returned(.builtin(.optionalSome, [.variable(selfParam.id, selfParam.type)], resultType)))
-            } else {
-              guard resultType == .void else { throw TranslationError("Non-Void function return requires a value") }
-              output.append(.returned(nil))
-            }
-          }
+          output += try returnStatements(returned, resultType: resultType)
         } else if let thrown = item.item.as(ThrowStmtSyntax.self) {
           guard let errorType = currentErrorType else {
             throw TranslationError("'throw' requires an enclosing throwing function or do/catch block")
           }
-          let value = try expression(thrown.expression, expected: errorType)
-          output.append(.thrown(value))
+          output.append(.thrown(try expression(thrown.expression, expected: errorType)))
         } else if let doStmt = item.item.as(DoStmtSyntax.self) {
           output.append(try doCatchStatement(doStmt, resultType: resultType))
         } else if let syntax = item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression {
-          if let dataInit = dataInitTarget,
-            let call = syntax.as(FunctionCallExprSyntax.self),
-            let member = call.calledExpression.as(MemberAccessExprSyntax.self),
-            member.declName.baseName.text == "init",
-            let baseRef = member.base?.as(DeclReferenceExprSyntax.self), baseRef.baseName.text == "self" {
-            let initToken = member.declName.baseName
-            let offset = initToken.positionAfterSkippingLeadingTrivia.utf8Offset
-            let binding = try session.symbol(at: offset)
-            if let sig = signaturesByID[binding.usr], sig.isInitializer {
-              let fnType = try compilerFunctionType(call.calledExpression)
-              guard fnType.parameters.count == call.arguments.count else {
-                throw TranslationError("Delegating self.init argument count differs from compiler signature")
-              }
-              let args = try zip(call.arguments, fnType.parameters).map { argument, parameter in
-                try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
-                  generics: generics, nominals: nominals))
-              }
-              if sig.isFailableInit {
-                guard dataInit.isFailable else { throw TranslationError("Non-failable init cannot delegate to failable init?") }
-                let optID = "#data_init_delegate:\(offset)"
-                let optExpr = VerificationExpression.call(sig.id, args, .optional(.data))
-                output.append(.bind(optID, .optional(.data), optExpr))
-                output.append(.optionalMatch(VerificationOptionalMatch(
-                  input: .variable(optID, .optional(.data)),
-                  binding: VerificationParameter(id: "#data_init_val:\(offset)", type: .data),
-                  present: [.assign(dataInit.receiverID, .variable("#data_init_val:\(offset)", .data))],
-                  absent: [.returned(.builtin(.optionalNone, [], .optional(.data)))])))
-              } else {
-                output.append(.assign(dataInit.receiverID, .call(sig.id, args, .data)))
-              }
-            } else if call.arguments.isEmpty {
-              output.append(.assign(dataInit.receiverID, .builtin(.dataEmpty, [], .data)))
-            } else if call.arguments.count == 1, let arg = call.arguments.first {
-              if arg.label?.text == "count" {
-                let n = try expression(arg.expression, expected: .int)
-                output.append(.assign(dataInit.receiverID, .builtin(.dataZeroFilled, [n], .data)))
-              } else if arg.label == nil {
-                let val = try expression(arg.expression)
-                if val.type == .sequence(.uint8) {
-                  output.append(.assign(dataInit.receiverID, .builtin(.dataFromBytes, [val], .data)))
-                } else if val.type == .data {
-                  output.append(.assign(dataInit.receiverID, .builtin(.dataFromBytes, [.builtin(.dataBytes, [val], .sequence(.uint8))], .data)))
-                } else {
-                  throw TranslationError("Unsupported self.init argument for Foundation.Data initializer")
-                }
-              } else {
-                throw TranslationError("Unsupported self.init argument for Foundation.Data initializer")
-              }
-            } else {
-              throw TranslationError("Unsupported self.init form in Foundation.Data initializer")
-            }
-          } else if let branch = syntax.as(IfExprSyntax.self) {
-            output += try conditional(branch, resultType: resultType, implicitReturn: implicitReturn && items.count == 1)
-          } else if let match = syntax.as(SwitchExprSyntax.self) {
-            output += try switchStatement(match, resultType: resultType, implicitReturn: implicitReturn && items.count == 1)
-          } else if let assignment = syntax.as(InfixOperatorExprSyntax.self), assignment.operator.is(AssignmentExprSyntax.self) {
-            output += try assignmentStatement(assignment)
-          } else if let compound = syntax.as(InfixOperatorExprSyntax.self),
-            let op = compound.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
-            ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="].contains(op) {
-            output += try compoundAssignmentStatement(compound, op: String(op.dropLast()))
-          } else if implicitReturn && items.count == 1 {
-            let value = try expression(syntax, expected: resultType)
-            if let iife = iifeTarget {
-              output.append(.assign(iife.varID, value))
-              output.append(.breakLabel(iife.label))
-            } else {
-              output.append(.returned(value))
-            }
-          } else if let tryExpr = syntax.as(TryExprSyntax.self) {
-            if let tryMut = try tryMutatingMethodCall(ExprSyntax(tryExpr), bindResult: nil) {
-              output += tryMut
-            } else {
-              let lowered = try expression(ExprSyntax(tryExpr))
-              guard lowered.type == .void else {
-                throw TranslationError("Discarding the result of a non-Void throwing call is unsupported; bind it or use 'let _ ='")
-              }
-              output.append(.discard(lowered))
-            }
-          } else if let call = syntax.as(FunctionCallExprSyntax.self) {
-            if let assertStmt = try runtimeAssertStatement(call) {
-              output.append(assertStmt)
-            } else if let externStmt = try externVoidOrNeverStatement(call) {
-              output.append(externStmt)
-            } else if let mutatingStmt = try mutatingMethodStatement(call, bindResult: nil) {
-              output.append(mutatingStmt)
-            } else if let (prelude, _) = try collectionMutationCall(call) {
-              output += prelude
-            } else if let lowered = try? expression(ExprSyntax(call)), lowered.type == .void {
-              output.append(.discard(lowered))
-            } else {
-              throw TranslationError("Unsupported expression statement: \(syntax.trimmedDescription)")
-            }
-          } else {
-            throw TranslationError("Unsupported expression statement: \(syntax.trimmedDescription)")
-          }
+          output += try expressionStatement(syntax, resultType: resultType, implicitReturn: implicitReturn && items.count == 1)
         } else {
           throw TranslationError("Unsupported statement: \(item.trimmedDescription)")
         }
@@ -339,18 +76,282 @@ extension ExpressionTranslator {
     return output
   }
 
-  mutating func trailingAnnotations(_ block: CodeBlockSyntax) throws -> [VerificationStatement] {
-    guard let proofs else { return [] }
+  private mutating func variableDeclarationStatements(_ declaration: VariableDeclSyntax) throws -> [VerificationStatement] {
+    guard declaration.attributes.isEmpty, declaration.modifiers.isEmpty, declaration.bindings.count == 1,
+      let binding = declaration.bindings.first, binding.accessorBlock == nil else {
+      throw TranslationError("Only initialized single local bindings are supported")
+    }
     var output: [VerificationStatement] = []
-    for annotation in proofs.source.annotations.trailing(block) {
-      if annotation.kind == "ghost" {
-        output.append(try proofs.ghost(annotation, translator: &self))
-      } else {
-        let value = try proofs.value(annotation, translator: self)
-        output.append(annotation.kind == "assert" ? .asserted(value) : .assumed(value))
+    if let tuplePattern = binding.pattern.as(TuplePatternSyntax.self) {
+      guard let initializer = binding.initializer else {
+        throw TranslationError("Tuple destructuring bindings require an initializer")
       }
+      let tupleID = "#tuple:\(binding.positionAfterSkippingLeadingTrivia.utf8Offset)"
+      let rhsType: VerificationType
+      if let call = initializer.value.as(FunctionCallExprSyntax.self),
+        let callType = try? compilerType(initializer.value),
+        let mutatingStmt = try mutatingMethodStatement(call, bindResult: VerificationParameter(id: tupleID, type: callType)) {
+        rhsType = callType
+        variables[tupleID] = rhsType
+        output.append(mutatingStmt)
+      } else if let (prelude, result) = try unwrapCollectionMutation(initializer.value) {
+        rhsType = result.type
+        variables[tupleID] = rhsType
+        output += prelude
+        output.append(.bind(tupleID, rhsType, result))
+      } else {
+        let rhs = try expression(initializer.value)
+        rhsType = rhs.type
+        variables[tupleID] = rhsType
+        output.append(.bind(tupleID, rhsType, rhs))
+      }
+      guard case .tuple(let elementTypes) = rhsType, elementTypes.count == tuplePattern.elements.count else {
+        throw TranslationError("Tuple destructuring pattern does not match initializer tuple arity")
+      }
+      for (slot, elem) in tuplePattern.elements.enumerated() {
+        let unwrapped = elem.pattern.as(ValueBindingPatternSyntax.self)?.pattern ?? elem.pattern
+        if unwrapped.is(WildcardPatternSyntax.self) { continue }
+        guard let ident = unwrapped.as(IdentifierPatternSyntax.self) else {
+          throw TranslationError("Tuple destructuring supports only identifier and wildcard elements")
+        }
+        let symbol = try session.symbol(at: ident.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
+        let elemType = try verificationType(symbol.type, generics: generics, nominals: nominals)
+        guard elemType == elementTypes[slot] else {
+          throw TranslationError("Tuple destructuring binding type mismatch")
+        }
+        variables[symbol.usr] = elemType
+        let projected = VerificationExpression.project(.variable(tupleID, rhsType), "tuple#\(slot)", elemType)
+        if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, projected)) }
+        else { output.append(.bind(symbol.usr, elemType, projected)) }
+      }
+    } else if let pattern = binding.pattern.as(IdentifierPatternSyntax.self) {
+      let symbol = try session.symbol(at: pattern.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
+      let type = try verificationType(symbol.type, generics: generics, nominals: nominals)
+      if let initializer = binding.initializer,
+        let iifeCall = initializer.value.as(FunctionCallExprSyntax.self),
+        iifeCall.arguments.isEmpty, iifeCall.trailingClosure == nil, iifeCall.additionalTrailingClosures.isEmpty,
+        let closure = iifeCall.calledExpression.as(ClosureExprSyntax.self),
+        closure.signature == nil {
+        let label = "iife_\(binding.positionAfterSkippingLeadingTrivia.utf8Offset)"
+        variables[symbol.usr] = type
+        output.append(.declare(symbol.usr, type))
+        var inner = self
+        inner.iifeTarget = (symbol.usr, label)
+        let bodyStmts = try inner.statements(closure.statements, resultType: type, implicitReturn: true)
+        output.append(.labeledBlock(label: label, body: bodyStmts))
+      } else if let initializer = binding.initializer,
+        let localCall = try localFunctionCallStatements(initializer.value, targetID: symbol.usr, targetType: type) {
+        variables[symbol.usr] = type
+        output.append(.declare(symbol.usr, type))
+        output += localCall
+      } else if let initializer = binding.initializer,
+        let reduceStmts = try reduceCallStatements(initializer.value, targetID: symbol.usr, targetType: type) {
+        variables[symbol.usr] = type
+        output += reduceStmts
+      } else if let initializer = binding.initializer,
+        let tryMut = try tryMutatingMethodCall(initializer.value, bindResult: VerificationParameter(id: symbol.usr, type: type)) {
+        variables[symbol.usr] = type
+        output += tryMut
+      } else if let initializer = binding.initializer,
+        let call = initializer.value.as(FunctionCallExprSyntax.self),
+        let mutatingStmt = try mutatingMethodStatement(call, bindResult: VerificationParameter(id: symbol.usr, type: type)) {
+        variables[symbol.usr] = type
+        output.append(mutatingStmt)
+      } else if let initializer = binding.initializer,
+        let (prelude, rawResult) = try unwrapCollectionMutation(initializer.value) {
+        let value = try wrapInOptionalIfNeeded(rawResult, to: type)
+        variables[symbol.usr] = type
+        output += prelude
+        if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, value)) }
+        else { output.append(.bind(symbol.usr, type, value)) }
+      } else if let initializer = binding.initializer {
+        let value = try expression(initializer.value, expected: type)
+        variables[symbol.usr] = type
+        if binding.typeAnnotation?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true {
+          implicitUnwraps.insert(symbol.usr)
+        }
+        if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, value)) }
+        else { output.append(.bind(symbol.usr, type, value)) }
+      } else if declaration.bindingSpecifier.tokenKind == .keyword(.var), case .optional = type {
+        let value = VerificationExpression.builtin(.optionalNone, [], type)
+        variables[symbol.usr] = type
+        if binding.typeAnnotation?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true {
+          implicitUnwraps.insert(symbol.usr)
+        }
+        if let refinement = refinements[symbol.usr] { output.append(.refinedBind(symbol.usr, refinement, value)) }
+        else { output.append(.bind(symbol.usr, type, value)) }
+      } else {
+        guard refinements[symbol.usr] == nil else {
+          throw TranslationError("Refined locals require an initializer")
+        }
+        variables[symbol.usr] = type
+        if binding.typeAnnotation?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true {
+          implicitUnwraps.insert(symbol.usr)
+        }
+        output.append(.declare(symbol.usr, type))
+      }
+    } else if binding.pattern.is(WildcardPatternSyntax.self) {
+      guard let initializer = binding.initializer else {
+        throw TranslationError("Wildcard binding requires an initializer")
+      }
+      if let call = initializer.value.as(FunctionCallExprSyntax.self),
+        let mutatingStmt = try mutatingMethodStatement(call, bindResult: nil) {
+        output.append(mutatingStmt)
+      } else if let (prelude, _) = try unwrapCollectionMutation(initializer.value) {
+        output += prelude
+      } else {
+        output.append(.discard(try expression(initializer.value)))
+      }
+    } else {
+      throw TranslationError("Only initialized single local bindings and tuple destructuring are supported")
     }
     return output
+  }
+
+  private mutating func returnStatements(_ returned: ReturnStmtSyntax,
+    resultType: VerificationType) throws -> [VerificationStatement] {
+    if let iife = iifeTarget {
+      guard let value = returned.expression else {
+        throw TranslationError("Immediately-invoked closure return requires a value")
+      }
+      return [.assign(iife.varID, try expression(value, expected: resultType)), .breakLabel(iife.label)]
+    }
+    guard let value = returned.expression else {
+      if let selfParam, resultType == selfParam.type {
+        return [.returned(.variable(selfParam.id, selfParam.type))]
+      }
+      if let selfParam, resultType == .optional(selfParam.type) {
+        return [.returned(.builtin(.optionalSome, [.variable(selfParam.id, selfParam.type)], resultType))]
+      }
+      guard resultType == .void else { throw TranslationError("Non-Void function return requires a value") }
+      return [.returned(nil)]
+    }
+    let off = returned.positionAfterSkippingLeadingTrivia.utf8Offset
+    if value.is(NilLiteralExprSyntax.self), case .optional = resultType {
+      return [.returned(.builtin(.optionalNone, [], resultType))]
+    }
+    if let localCall = try localFunctionCallStatements(value, targetID: "#ret_local:\(off)", targetType: resultType) {
+      return [.declare("#ret_local:\(off)", resultType)] + localCall + [.returned(.variable("#ret_local:\(off)", resultType))]
+    }
+    if let reduceStmts = try reduceCallStatements(value, targetID: "#ret_reduce:\(off)", targetType: resultType) {
+      return reduceStmts + [.returned(.variable("#ret_reduce:\(off)", resultType))]
+    }
+    let tryMutID = "#ret_try_mut:\(off)"
+    if let tryMut = try tryMutatingMethodCall(value,
+      bindResult: resultType == .void ? nil : VerificationParameter(id: tryMutID, type: resultType)) {
+      return tryMut + [.returned(resultType == .void ? nil : .variable(tryMutID, resultType))]
+    }
+    if let (prelude, rawResult) = try unwrapCollectionMutation(value) {
+      return prelude + [.returned(try wrapInOptionalIfNeeded(rawResult, to: resultType))]
+    }
+    return [.returned(try expression(value, expected: resultType))]
+  }
+
+  private mutating func dataSelfInitStatements(_ call: FunctionCallExprSyntax,
+    dataInit: (receiverID: String, isFailable: Bool)) throws -> [VerificationStatement]? {
+    guard let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.text == "init",
+      let baseRef = member.base?.as(DeclReferenceExprSyntax.self), baseRef.baseName.text == "self" else {
+      return nil
+    }
+    let offset = member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset
+    let binding = try session.symbol(at: offset)
+    if let sig = signaturesByID[binding.usr], sig.isInitializer {
+      let fnType = try compilerFunctionType(call.calledExpression)
+      guard fnType.parameters.count == call.arguments.count else {
+        throw TranslationError("Delegating self.init argument count differs from compiler signature")
+      }
+      let args = try zip(call.arguments, fnType.parameters).map { argument, parameter in
+        try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
+          generics: generics, nominals: nominals))
+      }
+      if sig.isFailableInit {
+        guard dataInit.isFailable else { throw TranslationError("Non-failable init cannot delegate to failable init?") }
+        let optID = "#data_init_delegate:\(offset)"
+        let valID = "#data_init_val:\(offset)"
+        return [
+          .bind(optID, .optional(.data), .call(sig.id, args, .optional(.data))),
+          .optionalMatch(VerificationOptionalMatch(
+            input: .variable(optID, .optional(.data)),
+            binding: VerificationParameter(id: valID, type: .data),
+            present: [.assign(dataInit.receiverID, .variable(valID, .data))],
+            absent: [.returned(.builtin(.optionalNone, [], .optional(.data)))])),
+        ]
+      }
+      return [.assign(dataInit.receiverID, .call(sig.id, args, .data))]
+    }
+    if call.arguments.isEmpty {
+      return [.assign(dataInit.receiverID, .builtin(.dataEmpty, [], .data))]
+    }
+    if call.arguments.count == 1, let arg = call.arguments.first {
+      if arg.label?.text == "count" {
+        let n = try expression(arg.expression, expected: .int)
+        return [.assign(dataInit.receiverID, .builtin(.dataZeroFilled, [n], .data))]
+      }
+      if arg.label == nil {
+        let val = try expression(arg.expression)
+        if val.type == .sequence(.uint8) {
+          return [.assign(dataInit.receiverID, .builtin(.dataFromBytes, [val], .data))]
+        }
+        if val.type == .data {
+          return [.assign(dataInit.receiverID, .builtin(.dataFromBytes, [.builtin(.dataBytes, [val], .sequence(.uint8))], .data))]
+        }
+      }
+      throw TranslationError("Unsupported self.init argument for Foundation.Data initializer")
+    }
+    throw TranslationError("Unsupported self.init form in Foundation.Data initializer")
+  }
+
+  private mutating func expressionStatement(_ syntax: ExprSyntax, resultType: VerificationType,
+    implicitReturn: Bool) throws -> [VerificationStatement] {
+    if let dataInit = dataInitTarget, let call = syntax.as(FunctionCallExprSyntax.self),
+      let dataStmts = try dataSelfInitStatements(call, dataInit: dataInit) {
+      return dataStmts
+    }
+    if let branch = syntax.as(IfExprSyntax.self) {
+      return try conditional(branch, resultType: resultType, implicitReturn: implicitReturn)
+    }
+    if let match = syntax.as(SwitchExprSyntax.self) {
+      return try switchStatement(match, resultType: resultType, implicitReturn: implicitReturn)
+    }
+    if let assignment = syntax.as(InfixOperatorExprSyntax.self), assignment.operator.is(AssignmentExprSyntax.self) {
+      return try assignmentStatement(assignment)
+    }
+    if let compound = syntax.as(InfixOperatorExprSyntax.self),
+      let op = compound.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
+      ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="].contains(op) {
+      return try compoundAssignmentStatement(compound, op: String(op.dropLast()))
+    }
+    if implicitReturn {
+      let value = try expression(syntax, expected: resultType)
+      if let iife = iifeTarget {
+        return [.assign(iife.varID, value), .breakLabel(iife.label)]
+      }
+      return [.returned(value)]
+    }
+    if let tryExpr = syntax.as(TryExprSyntax.self) {
+      if let tryMut = try tryMutatingMethodCall(ExprSyntax(tryExpr), bindResult: nil) {
+        return tryMut
+      }
+      let lowered = try expression(ExprSyntax(tryExpr))
+      guard lowered.type == .void else {
+        throw TranslationError("Discarding the result of a non-Void throwing call is unsupported; bind it or use 'let _ ='")
+      }
+      return [.discard(lowered)]
+    }
+    if let call = syntax.as(FunctionCallExprSyntax.self) {
+      if let assertStmt = try runtimeAssertStatement(call) { return [assertStmt] }
+      if let externStmt = try externVoidOrNeverStatement(call) { return [externStmt] }
+      if let mutatingStmt = try mutatingMethodStatement(call, bindResult: nil) { return [mutatingStmt] }
+      if let (prelude, _) = try collectionMutationCall(call) { return prelude }
+      if let lowered = try? expression(ExprSyntax(call)), lowered.type == .void { return [.discard(lowered)] }
+    }
+    throw TranslationError("Unsupported expression statement: \(syntax.trimmedDescription)")
+  }
+
+  mutating func trailingAnnotations(_ block: CodeBlockSyntax) throws -> [VerificationStatement] {
+    guard let proofs else { return [] }
+    return try lowerAnnotations(proofs.source.annotations.trailing(block))
   }
 
   mutating func blockStatements(_ block: CodeBlockSyntax, resultType: VerificationType,

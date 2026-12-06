@@ -179,6 +179,15 @@ private struct DafnySupportNeeds {
 // They are the proven, nonnegative-quotient definitions from the previous backend.
 func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator? = nil) throws -> String {
   let needs = DafnySupportNeeds.collect(options: options)
+  return emitCoreSequenceSupport(needs: needs)
+    + emitAsciiParsingSupport(needs: needs)
+    + (try emitTextAndDataSupport(options: options, needs: needs))
+    + emitBitwiseSupport(needs: needs)
+    + emitNominalSupport(options: options, names: names)
+    + emitCheckedModelSupport(options: options)
+}
+
+private func emitCoreSequenceSupport(needs: DafnySupportNeeds) -> String {
   var result = """
     function JSTruncDiv(a: int, b: int): int
       requires b != 0
@@ -360,6 +369,11 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
       }
       """ + "\n"
   }
+  return result
+}
+
+private func emitAsciiParsingSupport(needs: DafnySupportNeeds) -> String {
+  var result = ""
   if needs.parseAsciiInt {
     result += """
       function ParseAsciiDigits(s: string): Option<nat>
@@ -451,7 +465,11 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
       }
       """ + "\n"
   }
-  result += "\n"
+  return result
+}
+
+private func emitTextAndDataSupport(options: DafnyOptions, needs: DafnySupportNeeds) throws -> String {
+  var result = "\n"
   result += "function MapAddUnique<K, V>(values: map<K, V>, key: K, value: V): map<K, V>\n"
     + "  requires key !in values\n{ values[key := value] }\n\n"
   result += try dafnyTextSupport(profile: options.textProfile, literals: options.textLiterals,
@@ -511,6 +529,11 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
     result += "type \(kind.dafnyTypeName) = value: int | \(kind.minLiteral) <= value <= \(kind.maxLiteral) witness 0\n"
     result += "function \(kind.asHelperName)(value: int): \(kind.dafnyTypeName) requires \(kind.minLiteral) <= value <= \(kind.maxLiteral) { value }\n"
   }
+  return result
+}
+
+private func emitBitwiseSupport(needs: DafnySupportNeeds) -> String {
+  var result = ""
   if !needs.bitwiseWidths.isEmpty {
     result += """
       function Pow2(n: nat): nat
@@ -633,6 +656,11 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
     }
   }
   result += "\n"
+  return result
+}
+
+private func emitNominalSupport(options: DafnyOptions, names: DafnyNameAllocator?) -> String {
+  var result = ""
   if !options.opaqueTypes.isEmpty {
     let opaqueContext = DafnyContext(options: options, names: names)
     for opaque in options.opaqueTypes {
@@ -660,8 +688,12 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
     }
     result += "datatype \(dtContext.datatype(shape.id))\(dtGenerics) = \(constructors.joined(separator: " | "))\n\n"
   }
-  guard options.integerModel == .swiftChecked else { return result }
-  result += """
+  return result
+}
+
+private func emitCheckedModelSupport(options: DafnyOptions) -> String {
+  guard options.integerModel == .swiftChecked else { return "" }
+  return """
     type SwiftInt = value: int | \(swiftIntMinimum) <= value <= \(swiftIntMaximum) witness 0
     type SwiftArray<T> = value: seq<T> | |value| <= \(swiftIntMaximum) witness []
     type SwiftSet<T> = value: set<T> | |value| <= \(swiftIntMaximum) witness {}
@@ -678,6 +710,5 @@ func emitDafnySupport(options: DafnyOptions = .init(), names: DafnyNameAllocator
     function AsInt64(value: int): SwiftInt requires InInt64(value) { value }
 
     """
-  return result
 }
 
