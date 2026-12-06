@@ -142,53 +142,16 @@ private func externErrorInitProbeDeclarations(for initializers: [RawInitializer]
 }
 
 func translateSource(_ source: String, moduleName: String, file: String = "<input>", textProfile: String = "asciiNoCR") throws -> TranslationResult {
-  let raw = try extractModule(source: source, file: file)
-  let directory = FileManager.default.temporaryDirectory.appendingPathComponent("LemmaSwift-\(UUID().uuidString)")
-  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-  defer { try? FileManager.default.removeItem(at: directory) }
-  let input = directory.appendingPathComponent("Input.swift")
-  try source.write(to: input, atomically: true, encoding: .utf8)
-  try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: input.path, moduleName: moduleName))
-  let opaqueProbeText = raw.opaqueTypes.isEmpty ? "" : opaqueProbeDeclarations(for: raw.opaqueTypes, prefix: "__lemma_opaque_check").source
-  let errInitProbeText = externErrorInitProbeDeclarations(for: raw.initializers, prefix: "__lemma_err_init_check")
-  if !opaqueProbeText.isEmpty || !errInitProbeText.isEmpty {
-    try (source + opaqueProbeText + errInitProbeText).write(to: input, atomically: true, encoding: .utf8)
-    do {
-      try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: input.path, moduleName: moduleName))
-    } catch let error as SwiftCompilerError {
-      let label = !errInitProbeText.isEmpty && opaqueProbeText.isEmpty
-        ? "//@ extern error initializer requires an Error-conforming owner type"
-        : "Opaque type conformance check failed"
-      throw TranslationError("\(label): \(error.description)")
-    }
-  }
-  let nestedTypes = try NestedTypeScopeTable(files: [(file, source)])
-  let specifications = try SpecificationSource(raw: raw, file: file, nestedTypes: nestedTypes)
-  try specifications.source.write(to: input, atomically: true, encoding: .utf8)
-  let session = try CompilerSession(sourcePath: input.path, moduleName: moduleName)
-  let nominals = try NominalModels(sessions: [session])
-  try registerOpaqueTypes(specifications: specifications, session: session, nominals: nominals, file: file)
-  let functionSigs = try raw.functions.enumerated().map { offset, rawFunction in
-    try locating(rawFunction.syntax, file: file) {
-      try signature(rawFunction, owner: offset, specifications: specifications, session: session, nominals: nominals)
-    }
-  }
-  let propertySigs = try raw.computedProperties.enumerated().map { offset, rawProp in
-    try locating(rawProp.decl, file: file) {
-      try propertySignature(rawProp, owner: raw.functions.count + offset, specifications: specifications, session: session, nominals: nominals)
-    }
-  }
-  let initSigs = try raw.initializers.enumerated().map { offset, rawInit in
-    try locating(rawInit.syntax, file: file) {
-      try initializerSignature(rawInit, owner: raw.functions.count + raw.computedProperties.count + offset,
-        specifications: specifications, session: session, nominals: nominals)
-    }
-  }
-  let signatures = functionSigs + propertySigs + initSigs
-  let functions = try translateFunctions(raw: raw, specifications: specifications, session: session,
-    signatures: signatures, allSignatures: signatures, nominals: nominals, textProfile: textProfile, file: file)
-  return TranslationResult(functions: functions, datatypes: nominals.declarations,
-    opaqueTypes: nominals.opaqueDeclarations, names: nominals.names)
+  let translated = try translateModuleCore(
+    sources: [TranslationInput(path: "Input.swift", source: source)],
+    displayPaths: ["Input.swift": file],
+    moduleName: moduleName,
+    textProfile: textProfile)
+  return TranslationResult(
+    functions: translated.functionsByIndex[0] ?? [],
+    datatypes: translated.nominals.declarations,
+    opaqueTypes: translated.nominals.opaqueDeclarations,
+    names: translated.nominals.names)
 }
 
 func translateFunctions(raw: RawModule, specifications: SpecificationSource, session: CompilerSession,
@@ -1198,12 +1161,21 @@ private func enforceStubModuleIsolation(
   }
 }
 
-func translateModule(sources: [TranslationInput], moduleName: String,
-  integerModel: String, textProfile: String, context: SwiftCompilationContext = .init(),
-  verificationPaths: Set<String>? = nil, stubModules: [StubModuleInput] = []) throws -> [String: String] {
-  guard let integer = VerificationIntegerModel(rawValue: integerModel) else {
-    throw TranslationError("Unknown integer model: \(integerModel)")
-  }
+private struct ModuleTranslation {
+  let inputs: [TranslationInput]
+  let functionsByIndex: [Int: [VerificationFunction]]
+  let nominals: NominalModels
+}
+
+private func translateModuleCore(
+  sources: [TranslationInput],
+  displayPaths: [String: String] = [:],
+  moduleName: String,
+  textProfile: String,
+  context: SwiftCompilationContext = .init(),
+  verificationPaths: Set<String>? = nil,
+  stubModules: [StubModuleInput] = []
+) throws -> ModuleTranslation {
   guard ["asciiNoCR", "opaque"].contains(textProfile) else {
     throw TranslationError("Unsupported textProfile '\(textProfile)' (supported: asciiNoCR, opaque)")
   }
@@ -1236,10 +1208,11 @@ func translateModule(sources: [TranslationInput], moduleName: String,
   guard selectedPaths.isSubset(of: Set(inputs.map(\.path))) else {
     throw TranslationError("Verification source paths must belong to the compilation source set")
   }
+  let displayPath: (TranslationInput) -> String = { displayPaths[$0.path] ?? $0.path }
   // Non-selected sources provide compiler bindings and nominal declarations,
   // but their annotations are not interpreted as verification instructions.
   let raw = try inputs.map { input in
-    try selectedPaths.contains(input.path) ? extractModule(source: input.source, file: input.path)
+    try selectedPaths.contains(input.path) ? extractModule(source: input.source, file: displayPath(input))
       : RawModule(source: input.source, functions: [])
   }
   let paths = try inputs.map { input -> String in
@@ -1254,17 +1227,20 @@ func translateModule(sources: [TranslationInput], moduleName: String,
   if let first = paths.first {
     try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: first, moduleName: moduleName,
       sourcePaths: paths, context: compilerContext))
-    let hasOpaqueProbes = raw.contains { !$0.opaqueTypes.isEmpty }
-    let hasErrInitProbes = raw.contains { r in r.initializers.contains { $0.contracts.contains { $0.kind == "extern" } } }
+    let opaqueProbes = raw.indices.map { i in
+      raw[i].opaqueTypes.isEmpty ? "" : opaqueProbeDeclarations(for: raw[i].opaqueTypes, prefix: "__lemma_opaque_check_\(i)").source
+    }
+    let errInitProbes = raw.indices.map { i in
+      externErrorInitProbeDeclarations(for: raw[i].initializers, prefix: "__lemma_err_init_check_\(i)")
+    }
+    let hasOpaqueProbes = opaqueProbes.contains { !$0.isEmpty }
+    let hasErrInitProbes = errInitProbes.contains { !$0.isEmpty }
     if hasOpaqueProbes || hasErrInitProbes {
       var modifiedIndices: [Int] = []
-      for index in inputs.indices {
-        let opaqueProbeText = raw[index].opaqueTypes.isEmpty ? "" : opaqueProbeDeclarations(for: raw[index].opaqueTypes, prefix: "__lemma_opaque_check_\(index)").source
-        let errInitProbeText = externErrorInitProbeDeclarations(for: raw[index].initializers, prefix: "__lemma_err_init_check_\(index)")
-        if !opaqueProbeText.isEmpty || !errInitProbeText.isEmpty {
-          try (inputs[index].source + opaqueProbeText + errInitProbeText).write(to: URL(fileURLWithPath: paths[index]), atomically: true, encoding: .utf8)
-          modifiedIndices.append(index)
-        }
+      for index in inputs.indices where !opaqueProbes[index].isEmpty || !errInitProbes[index].isEmpty {
+        try (inputs[index].source + opaqueProbes[index] + errInitProbes[index]).write(
+          to: URL(fileURLWithPath: paths[index]), atomically: true, encoding: .utf8)
+        modifiedIndices.append(index)
       }
       do {
         try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: first, moduleName: moduleName,
@@ -1280,9 +1256,11 @@ func translateModule(sources: [TranslationInput], moduleName: String,
       }
     }
   }
-  let nestedTypes = try NestedTypeScopeTable(files: inputs.map { ($0.path, $0.source) })
+  let nestedTypes = try NestedTypeScopeTable(files: inputs.map { (displayPath($0), $0.source) })
   let specifications: [SpecificationSource?] = try inputs.indices.map { index in
-    selectedPaths.contains(inputs[index].path) ? try SpecificationSource(raw: raw[index], file: inputs[index].path, nestedTypes: nestedTypes) : nil
+    selectedPaths.contains(inputs[index].path)
+      ? try SpecificationSource(raw: raw[index], file: displayPath(inputs[index]), nestedTypes: nestedTypes)
+      : nil
   }
   for index in inputs.indices {
     guard let specification = specifications[index] else { continue }
@@ -1293,25 +1271,24 @@ func translateModule(sources: [TranslationInput], moduleName: String,
   // Types may live in files without any selected functions. Collect the whole
   // compiler-checked module before mapping any function boundary.
   for index in inputs.indices {
-    let session = try CompilerSession(sourcePath: paths[index], moduleName: moduleName,
+    sessions[index] = try CompilerSession(sourcePath: paths[index], moduleName: moduleName,
       sourcePaths: paths, context: compilerContext)
-    sessions[index] = session
   }
   let nominals = try NominalModels(sessions: inputs.indices.compactMap { sessions[$0] })
   for index in inputs.indices {
     guard let session = sessions[index], let specification = specifications[index] else { continue }
-    try registerOpaqueTypes(specifications: specification, session: session, nominals: nominals, file: inputs[index].path)
+    try registerOpaqueTypes(specifications: specification, session: session, nominals: nominals, file: displayPath(inputs[index]))
   }
   if !stubModuleNames.isEmpty {
     for index in inputs.indices {
       guard let session = sessions[index], let specification = specifications[index] else { continue }
       try enforceStubModuleIsolation(raw: raw[index], specifications: specification,
-        session: session, stubModules: stubModuleNames, nominals: nominals, file: inputs[index].path)
+        session: session, stubModules: stubModuleNames, nominals: nominals, file: displayPath(inputs[index]))
     }
   }
   for index in inputs.indices {
     guard let session = sessions[index], let specification = specifications[index] else { continue }
-    let file = inputs[index].path
+    let file = displayPath(inputs[index])
     let fnSigs = try raw[index].functions.enumerated().map { offset, rawFunction in
       try locating(rawFunction.syntax, file: file) {
         try signature(rawFunction, owner: offset, specifications: specification, session: session, nominals: nominals)
@@ -1336,7 +1313,7 @@ func translateModule(sources: [TranslationInput], moduleName: String,
     guard let session = sessions[index], let own = signatures[index], let specification = specifications[index] else { continue }
     functions[index] = try translateFunctions(raw: raw[index], specifications: specification,
       session: session, signatures: own, allSignatures: allSignatures, nominals: nominals,
-      textProfile: textProfile, file: inputs[index].path)
+      textProfile: textProfile, file: displayPath(inputs[index]))
   }
   if !stubModuleNames.isEmpty {
     let allowedOpaqueSpellings = nominals.allOpaqueCanonicalSpellings
@@ -1359,21 +1336,33 @@ func translateModule(sources: [TranslationInput], moduleName: String,
       }
     }
   }
+  for session in sessions.values { try session.validateSnapshot() }
+  return ModuleTranslation(inputs: inputs, functionsByIndex: functions, nominals: nominals)
+}
+
+func translateModule(sources: [TranslationInput], moduleName: String,
+  integerModel: String, textProfile: String, context: SwiftCompilationContext = .init(),
+  verificationPaths: Set<String>? = nil, stubModules: [StubModuleInput] = []) throws -> [String: String] {
+  guard let integer = VerificationIntegerModel(rawValue: integerModel) else {
+    throw TranslationError("Unknown integer model: \(integerModel)")
+  }
+  let translated = try translateModuleCore(
+    sources: sources, moduleName: moduleName, textProfile: textProfile,
+    context: context, verificationPaths: verificationPaths, stubModules: stubModules)
   var options = DafnyOptions()
   options.integerModel = integer
   options.textProfile = textProfile
   options.includeSupport = false
-  options.functions = inputs.indices.flatMap { functions[$0] ?? [] }
-  options.datatypes = nominals.declarations
-  options.opaqueTypes = nominals.opaqueDeclarations
-  options.names = nominals.names
+  options.functions = translated.inputs.indices.flatMap { translated.functionsByIndex[$0] ?? [] }
+  options.datatypes = translated.nominals.declarations
+  options.opaqueTypes = translated.nominals.opaqueDeclarations
+  options.names = translated.nominals.names
   var artifacts = ["__LemmaSwiftSupport.dfy": try emitDafnySupport(options: options)]
-  for index in inputs.indices {
-    guard let declarations = functions[index], !declarations.isEmpty else { continue }
-    let path = String(inputs[index].path.dropLast(".swift".count)) + ".dfy"
+  for index in translated.inputs.indices {
+    guard let declarations = translated.functionsByIndex[index], !declarations.isEmpty else { continue }
+    let path = String(translated.inputs[index].path.dropLast(".swift".count)) + ".dfy"
     artifacts[path] = try emitDafny(declarations, options: options)
   }
-  for session in sessions.values { try session.validateSnapshot() }
   return artifacts
 }
 
