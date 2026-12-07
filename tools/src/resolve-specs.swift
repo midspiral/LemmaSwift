@@ -210,7 +210,10 @@ struct SpecificationSource {
     self.file = file
     annotations = try SourceAnnotations(source: raw.source, tree: tree, file: file)
     prefix = "__lemma_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
-    var source = raw.source
+    let verifiedNodes: [Syntax] = raw.functions.map { Syntax($0.syntax) }
+      + raw.computedProperties.map { Syntax($0.decl) }
+      + raw.initializers.map { Syntax($0.syntax) }
+    var source = Self.exposePrivateNestedOwners(in: raw.source, for: verifiedNodes)
     var helpers: [Helper] = []
     var quantifierHelpers: [GeneratedQuantifier] = []
     for kind in QuantifierKind.allCases {
@@ -478,6 +481,51 @@ struct SpecificationSource {
     return byInsertion
   }
 
+  /// Replaces `private` (7 UTF-8 bytes) with 7 spaces on nested type declarations
+  /// that own verified members in the temporary specification query copy, so appended
+  /// `extension Outer.Inner` helpers typecheck without shifting any source byte offset.
+  private static func exposePrivateNestedOwners(in source: String, for nodes: [Syntax]) -> String {
+    var ranges: [Range<Int>] = []
+    var seen = Set<Int>()
+    for node in nodes {
+      var cursor: Syntax? = node.parent
+      while let current = cursor {
+        let modifiers: DeclModifierListSyntax? =
+          current.as(StructDeclSyntax.self)?.modifiers
+          ?? current.as(EnumDeclSyntax.self)?.modifiers
+          ?? current.as(ClassDeclSyntax.self)?.modifiers
+        if let modifiers, sourceOwner(current) != nil {
+          for mod in modifiers where mod.name.text == "private" && mod.detail == nil {
+            let start = mod.name.positionAfterSkippingLeadingTrivia.utf8Offset
+            let end = mod.name.endPositionBeforeTrailingTrivia.utf8Offset
+            if end - start == 7, seen.insert(start).inserted {
+              ranges.append(start..<end)
+            }
+          }
+        }
+        cursor = current.parent
+      }
+    }
+    guard !ranges.isEmpty else { return source }
+    var bytes = Array(source.utf8)
+    let space = UInt8(ascii: " ")
+    for r in ranges where r.lowerBound >= 0 && r.upperBound <= bytes.count {
+      for i in r { bytes[i] = space }
+    }
+    return String(decoding: bytes, as: UTF8.self)
+  }
+
+  private static func stripInlinableAttributes(_ attributes: AttributeListSyntax, start: Int) -> [SourceEdit] {
+    var edits: [SourceEdit] = []
+    for attr in attributes {
+      if case .attribute(let a) = attr, a.attributeName.trimmedDescription == "inlinable" {
+        let r = (attr.positionAfterSkippingLeadingTrivia.utf8Offset - start)..<(attr.endPositionBeforeTrailingTrivia.utf8Offset - start)
+        edits.append(SourceEdit(range: r, replacement: ""))
+      }
+    }
+    return edits
+  }
+
   private static func cloneGhost(_ function: FunctionDeclSyntax, name: String, marker: String,
     ghost: GhostClause, precedingGhosts: [GhostClause]) throws -> EditedSource {
     guard function.body != nil else { throw TranslationError("Ghost variable requires a function body") }
@@ -486,7 +534,8 @@ struct SpecificationSource {
       (syntax.positionAfterSkippingLeadingTrivia.utf8Offset - start)..<(syntax.endPositionBeforeTrailingTrivia.utf8Offset - start)
     }
     let nameReplacement = function.name.leadingTrivia.isEmpty ? " " + name : name
-    var edits = [SourceEdit(range: range(function.name), replacement: nameReplacement)]
+    var edits = stripInlinableAttributes(function.attributes, start: start)
+      + [SourceEdit(range: range(function.name), replacement: nameReplacement)]
     var byInsertion = renderPrecedingGhosts(precedingGhosts, start: start)
     let ghostOff = ghost.insertion - start
     let typeSuffix = ghost.typeAnnotation.map { ": \($0)" } ?? ""
@@ -509,7 +558,8 @@ struct SpecificationSource {
       (syntax.positionAfterSkippingLeadingTrivia.utf8Offset - start)..<(syntax.endPositionBeforeTrailingTrivia.utf8Offset - start)
     }
     let nameReplacement = function.name.leadingTrivia.isEmpty ? " " + name : name
-    var edits = [SourceEdit(range: range(function.name), replacement: nameReplacement)]
+    var edits = stripInlinableAttributes(function.attributes, start: start)
+      + [SourceEdit(range: range(function.name), replacement: nameReplacement)]
     for modifier in function.modifiers where modifier.name.text == "mutating" {
       if insertion == nil {
         edits.append(SourceEdit(range: range(modifier), replacement: ""))
@@ -594,7 +644,7 @@ struct SpecificationSource {
     ghost: GhostClause, precedingGhosts: [GhostClause]) throws -> EditedSource {
     guard initializer.body != nil else { throw TranslationError("Ghost variable requires an initializer body") }
     let start = initializer.positionAfterSkippingLeadingTrivia.utf8Offset
-    var edits: [SourceEdit] = []
+    var edits = stripInlinableAttributes(initializer.attributes, start: start)
     let initEnd = (initializer.optionalMark?.endPositionBeforeTrailingTrivia ?? initializer.initKeyword.endPositionBeforeTrailingTrivia).utf8Offset - start
     let initStart = initializer.initKeyword.positionAfterSkippingLeadingTrivia.utf8Offset - start
     edits.append(SourceEdit(range: initStart..<initEnd, replacement: "mutating func \(name)"))
@@ -618,7 +668,7 @@ struct SpecificationSource {
     func range(_ syntax: some SyntaxProtocol) -> Range<Int> {
       (syntax.positionAfterSkippingLeadingTrivia.utf8Offset - start)..<(syntax.endPositionBeforeTrailingTrivia.utf8Offset - start)
     }
-    var edits: [SourceEdit] = []
+    var edits = stripInlinableAttributes(initializer.attributes, start: start)
     let initEnd = (initializer.optionalMark?.endPositionBeforeTrailingTrivia ?? initializer.initKeyword.endPositionBeforeTrailingTrivia).utf8Offset - start
     let initStart = initializer.initKeyword.positionAfterSkippingLeadingTrivia.utf8Offset - start
     let expectedType = annotation.kind == "decreases" ? "Swift.Int" : "Swift.Bool"

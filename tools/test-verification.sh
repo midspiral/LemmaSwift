@@ -67,6 +67,7 @@ verified string-dropfirst-and-branching-init
 verified extern-static-let-and-conformances
 verified custom-operators-and-minmax
 verified array-indices-removelast-swap
+verified private-nested-inlinable-old
 
 rejected bad-postcondition postcondition
 rejected overflow assertion
