@@ -378,8 +378,11 @@ final class NominalModels {
       let baseNoGen = base.as(GenericSpecializationExprSyntax.self)?.expression ?? base
       let qualifier = baseNoGen.as(DeclReferenceExprSyntax.self)?.baseName
         ?? baseNoGen.as(MemberAccessExprSyntax.self)?.declName.baseName
-      guard isTypeQualifier(baseNoGen), let qualifier,
-        try session.symbol(at: qualifier.positionAfterSkippingLeadingTrivia.utf8Offset).usr == typeID else {
+      guard isTypeQualifier(baseNoGen), let qualifier else {
+        throw TranslationError("Enum cases require a static type qualifier or contextual .case syntax")
+      }
+      let qualifierSym = try session.symbol(at: qualifier.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard qualifierSym.usr == typeID || qualifierSym.kind.hasSuffix(".typealias") else {
         throw TranslationError("Enum cases require a static type qualifier or contextual .case syntax")
       }
     }
