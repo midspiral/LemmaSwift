@@ -448,8 +448,39 @@ final class NominalBoundaryVisitor: SyntaxVisitor {
     return .skipChildren
   }
   override func visit(_ node: IfConfigDeclSyntax) -> SyntaxVisitorContinueKind {
-    reason = "conditional declarations prevent a complete stored-shape witness check"
-    shapeReason = reason
+    // Allow #if/#elseif/#else blocks when every branch contains only computed
+    // or static properties (excluding hashValue) and non-witness methods,
+    // since none of those can alter stored shape or Equatable/Hashable synthesis.
+    let allSafe = node.clauses.allSatisfy { clause in
+      guard case .decls(let members) = clause.elements else { return false }
+      return members.allSatisfy { member in
+        if let varDecl = member.decl.as(VariableDeclSyntax.self) {
+          let isStatic = varDecl.modifiers.contains { $0.name.text == "static" || $0.name.text == "class" }
+          let isComputed = varDecl.bindings.allSatisfy { binding in
+            guard let block = binding.accessorBlock else { return false }
+            switch block.accessors {
+            case .getter: return true
+            case .accessors(let list):
+              return list.allSatisfy { $0.accessorSpecifier.text == "get" || $0.accessorSpecifier.text == "set" }
+            @unknown default: return false
+            }
+          }
+          let isHashValue = varDecl.bindings.contains {
+            $0.pattern.as(IdentifierPatternSyntax.self)?.identifier.text == "hashValue"
+          }
+          return (isStatic || isComputed) && !isHashValue
+        }
+        if let fn = member.decl.as(FunctionDeclSyntax.self) {
+          let name = fn.name.text
+          return name != "==" && name != "!=" && name != "hash"
+        }
+        return false
+      }
+    }
+    if !allSafe {
+      reason = "conditional declarations prevent a complete stored-shape witness check"
+      shapeReason = reason
+    }
     return .skipChildren
   }
 }
