@@ -284,6 +284,11 @@ extension ExpressionTranslator {
         let n = try expression(arg.expression, expected: .int)
         return [.assign(dataInit.receiverID, .builtin(.dataZeroFilled, [n], .data))]
       }
+      if arg.label?.text == "capacity" {
+        let n = try expression(arg.expression, expected: .int)
+        let capID = "#data_init_cap:\(call.positionAfterSkippingLeadingTrivia.utf8Offset)"
+        return [.bind(capID, .int, n), .assign(dataInit.receiverID, .builtin(.dataEmpty, [], .data))]
+      }
       if arg.label == nil {
         let val = try expression(arg.expression)
         if val.type == .sequence(.uint8) {

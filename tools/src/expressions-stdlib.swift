@@ -259,6 +259,11 @@ extension ExpressionTranslator {
           if arg.label?.text == "count" {
             return .builtin(.dataZeroFilled, [try expression(arg.expression, expected: .int)], .data)
           }
+          if arg.label?.text == "capacity" {
+            let cap = try expression(arg.expression, expected: .int)
+            let capID = "#data-cap:\(call.positionAfterSkippingLeadingTrivia.utf8Offset)"
+            return .letIn(VerificationParameter(id: capID, type: .int), cap, .builtin(.dataEmpty, [], .data))
+          }
           if arg.label == nil {
             let inner = try expression(arg.expression)
             if inner.type == .sequence(.uint8) { return .builtin(.dataFromBytes, [inner], .data) }
@@ -348,9 +353,10 @@ extension ExpressionTranslator {
     }
     guard case .sequence(let element) = type,
       call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
-    let calleeName = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text
-      ?? call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text
-    guard calleeName == "Array" else { return nil }
+    let isArrayType = call.calledExpression.is(ArrayExprSyntax.self)
+      || call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Array"
+      || call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Array"
+    guard isArrayType else { return nil }
     if call.arguments.count == 2 {
       let args = Array(call.arguments)
       if args[0].label?.text == "repeating", args[1].label?.text == "count" {
@@ -412,6 +418,10 @@ extension ExpressionTranslator {
       try TextProfile(validating: textProfile).require("text.chars")
       let strVal = try expression(inner, expected: .text)
       return .builtin(.textChars, [strVal], type)
+    }
+    if element == .uint8 && innerType == .data {
+      let dataVal = try expression(inner, expected: .data)
+      return .builtin(.dataBytes, [dataVal], type)
     }
     if innerType == .arraySlice(element) || innerType == .sequence(element) {
       let sliceVal = try expression(inner)

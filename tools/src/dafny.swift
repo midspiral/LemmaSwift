@@ -352,7 +352,15 @@ extension DafnyContext {
     case .text(let value): return dafnyTextLiteral(value, profile: options.textProfile)
     case .boolean(let value): return value ? "true" : "false"
     case .unary(let operation, let operand, let type):
-      guard ["!", "-"].contains(operation) else { throw TranslationError("unsupported unary operator '\(operation)'") }
+      guard ["!", "-", "~"].contains(operation) else { throw TranslationError("unsupported unary operator '\(operation)'") }
+      if operation == "~" {
+        let value = try self.expression(operand)
+        if type == .uint8 { return "(255 - (\(value) as int))" }
+        if let bounds = type.fixedBounds, !bounds.isSigned {
+          return "(\(bounds.max) - (\(value) as int))"
+        }
+        return "(-(\(value) as int) - 1)"
+      }
       if operation == "-", case .integer(let digits) = operand {
         return "(-\(try dafnyInteger(digits)))"
       }

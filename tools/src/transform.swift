@@ -228,6 +228,13 @@ struct DafnyLowering {
       }
       let lowered = try expression(operand)
       if operation == "-" { return checkedInteger("(-\(lowered))", type: type) }
+      if operation == "~" {
+        if type == .uint8 { return checkedInteger("(255 - (\(lowered) as int))", type: type) }
+        if let bounds = type.fixedBounds, !bounds.isSigned {
+          return checkedInteger("(\(bounds.max) - (\(lowered) as int))", type: type)
+        }
+        return checkedInteger("(-(\(lowered) as int) - 1)", type: type)
+      }
       guard operation == "!" else {
         throw TranslationError("unsupported unary operator '\(operation)'")
       }
@@ -417,8 +424,12 @@ struct DafnyLowering {
         if isSigned { write("assert 0 <= \(left) <= \(swiftIntMaximum);") }
         write("assert 0 <= \(right) < \(limit);")
       } else if isSigned {
-        write("assert 0 <= \(left) <= \(swiftIntMaximum);")
-        write("assert 0 <= \(right) <= \(swiftIntMaximum);")
+        if operation == "&" {
+          write("assert (\(left) >= 0 || \(right) >= 0) && \(swiftIntMinimum) <= \(left) <= \(swiftIntMaximum) && \(swiftIntMinimum) <= \(right) <= \(swiftIntMaximum);")
+        } else {
+          write("assert 0 <= \(left) <= \(swiftIntMaximum);")
+          write("assert 0 <= \(right) <= \(swiftIntMaximum);")
+        }
       }
       let call = try bitwiseHelperCall(operation: operation, left: left, right: right, type: type)
       return checkedInteger(call, type: type)

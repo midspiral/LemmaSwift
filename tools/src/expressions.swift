@@ -223,7 +223,8 @@ struct ExpressionTranslator {
       let expectedOperand: VerificationType = prefix.operator.text == "!" ? .bool : type
       let operand = try expression(prefix.expression, expected: expectedOperand)
       guard (prefix.operator.text == "!" && operand.type == .bool && type == .bool)
-        || (prefix.operator.text == "-" && (operand.type == .int || operand.type.fixedBounds?.isSigned == true) && operand.type == type) else {
+        || (prefix.operator.text == "-" && (operand.type == .int || operand.type.fixedBounds?.isSigned == true) && operand.type == type)
+        || (prefix.operator.text == "~" && operand.type.isIntegerLike && operand.type == type) else {
         throw TranslationError("Unsupported prefix operator")
       }
       try requireSwiftOperator(prefix.operator)
@@ -304,6 +305,12 @@ struct ExpressionTranslator {
         if name.baseName.text == "isEmpty", type == .bool { return .builtin(.dataIsEmpty, [selfExpr], .bool) }
         if name.baseName.text == "startIndex", type == .int { return .builtin(.dataStartIndex, [selfExpr], .int) }
         if name.baseName.text == "endIndex", type == .int { return .builtin(.dataEndIndex, [selfExpr], .int) }
+        if name.baseName.text == "first", type == .optional(.uint8) {
+          return .builtin(.arrayFirst, [.builtin(.dataBytes, [selfExpr], .sequence(.uint8))], .optional(.uint8))
+        }
+        if name.baseName.text == "last", type == .optional(.uint8) {
+          return .builtin(.arrayLast, [.builtin(.dataBytes, [selfExpr], .sequence(.uint8))], .optional(.uint8))
+        }
       }
       if let sig = signaturesByID[binding.usr], sig.isComputedProperty, sig.ownerTypeID == selfParam.ownerTypeID {
         guard !inSpecification || pureFunctions.contains(sig.id) else {
@@ -603,6 +610,10 @@ struct ExpressionTranslator {
       case "isEmpty": .builtin(.dataIsEmpty, [value], .bool)
       case "startIndex": .builtin(.dataStartIndex, [value], .int)
       case "endIndex": .builtin(.dataEndIndex, [value], .int)
+      case "first" where type == .optional(.uint8):
+        .builtin(.arrayFirst, [.builtin(.dataBytes, [value], .sequence(.uint8))], .optional(.uint8))
+      case "last" where type == .optional(.uint8):
+        .builtin(.arrayLast, [.builtin(.dataBytes, [value], .sequence(.uint8))], .optional(.uint8))
       default: nil
     }
   }

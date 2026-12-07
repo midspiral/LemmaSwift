@@ -132,3 +132,37 @@ func siblingBranchLocalLoops(_ flag: Bool, _ n: Int) -> Int {
   }
   return total
 }
+
+//@ verify
+//@ ensures d.isEmpty ==> \result == nil
+//@ ensures !d.isEmpty ==> \result == d[d.startIndex]
+func dataFirstByte(_ d: Data) -> UInt8? {
+  return d.first
+}
+
+//@ verify
+//@ requires d.count >= 2 && d.count <= 32
+//@ ensures \result.count == d.count + 4
+//@ ensures \result[0] == d[d.startIndex]
+func dataCapacityAndBytes(_ d: Data) -> [UInt8] {
+  var buf = Data(capacity: d.count + 4)
+  let bytes = [UInt8](d)
+  let pad = [UInt8](repeating: 0, count: 4)
+  buf.append(contentsOf: bytes)
+  buf.append(contentsOf: pad)
+  return [UInt8](buf)
+}
+
+//@ verify
+//@ requires n >= 0 && n <= 1_000_000
+//@ ensures \result >= n && \result <= n + 3
+//@ ensures \result % 4 == 0
+func alignUp4(_ n: Int) -> Int {
+  return (n + 3) & ~3
+}
+
+//@ verify
+//@ ensures \result == 255 - x
+func invertByte(_ x: UInt8) -> UInt8 {
+  return ~x
+}

@@ -560,6 +560,7 @@ private func emitBitwiseSupport(needs: DafnySupportNeeds) -> String {
       }
       function BitAndNat(a: nat, b: nat): nat
         ensures BitAndNat(a, b) <= a && BitAndNat(a, b) <= b
+        ensures b == 3 ==> BitAndNat(a, b) == a % 4
         ensures b == 15 ==> BitAndNat(a, b) == a % 16
         ensures b == 127 ==> BitAndNat(a, b) == a % 128
         ensures b == 128 ==> BitAndNat(a, b) == (if (a / 128) % 2 == 1 then 128 else 0)
@@ -567,6 +568,7 @@ private func emitBitwiseSupport(needs: DafnySupportNeeds) -> String {
         decreases a
       {
         if a == 0 || b == 0 then 0
+        else if b == 3 then a % 4
         else if b == 15 then a % 16
         else if b == 127 then a % 128
         else if b == 128 then (if (a / 128) % 2 == 1 then 128 else 0)
@@ -646,13 +648,21 @@ private func emitBitwiseSupport(needs: DafnySupportNeeds) -> String {
     if needs.bitwiseWidths.contains(0) {
       result += """
         function BitAndInt(a: int, b: int): int
-          requires 0 <= a <= \(swiftIntMaximum) && 0 <= b <= \(swiftIntMaximum)
-          ensures 0 <= BitAndInt(a, b) <= a && BitAndInt(a, b) <= b
-          ensures b == 15 ==> BitAndInt(a, b) == a % 16
-          ensures b == 127 ==> BitAndInt(a, b) == a % 128
-          ensures b == 128 ==> BitAndInt(a, b) == (if (a / 128) % 2 == 1 then 128 else 0)
-          ensures b == 255 ==> BitAndInt(a, b) == a % 256
-        { BitAndNat(a, b) }
+          requires (a >= 0 || b >= 0) && \(swiftIntMinimum) <= a <= \(swiftIntMaximum) && \(swiftIntMinimum) <= b <= \(swiftIntMaximum)
+          ensures 0 <= BitAndInt(a, b) <= \(swiftIntMaximum)
+          ensures a >= 0 ==> BitAndInt(a, b) <= a
+          ensures b >= 0 ==> BitAndInt(a, b) <= b
+          ensures a >= 0 && b == 3 ==> BitAndInt(a, b) == a % 4
+          ensures a >= 0 && b == 15 ==> BitAndInt(a, b) == a % 16
+          ensures a >= 0 && b == 127 ==> BitAndInt(a, b) == a % 128
+          ensures a >= 0 && b == 128 ==> BitAndInt(a, b) == (if (a / 128) % 2 == 1 then 128 else 0)
+          ensures a >= 0 && b == 255 ==> BitAndInt(a, b) == a % 256
+          ensures a >= 0 && b == -4 ==> BitAndInt(a, b) == a - (a % 4)
+        {
+          if a >= 0 && b >= 0 then BitAndNat(a, b)
+          else if a >= 0 then a - BitAndNat(a, -b - 1)
+          else b - BitAndNat(b, -a - 1)
+        }
         function BitOrInt(a: int, b: int): int
           requires 0 <= a <= \(swiftIntMaximum) && 0 <= b <= \(swiftIntMaximum)
           ensures 0 <= BitOrInt(a, b) <= \(swiftIntMaximum)
