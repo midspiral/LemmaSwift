@@ -96,6 +96,41 @@ func parseSwiftSyntax(_ source: String) throws -> SourceFileSyntax {
     let custom = try NominalCatalog(sessions: [witnesses])
     let key = try custom.shape(for: custom.identity(forCompilerSpelling: "NominalWitnesses.Key")!)
     precondition(key.equalityReason != nil && key.hashabilityReason != nil)
+
+    let attrsSession = try session("NominalAttrs", """
+      @propertyWrapper
+      struct Box<T> { var wrappedValue: T }
+      public struct RawSingle: Hashable, RawRepresentable, LosslessStringConvertible {
+        public let rawValue: String
+        public init?(rawValue: String) { self.rawValue = rawValue }
+        public init?(_ description: String) { self.rawValue = description }
+        public var description: String { self.rawValue }
+        @_spi(Testing)
+        public func tag() -> Int { 1 }
+      }
+      public struct UsableStored: Hashable {
+        @usableFromInline
+        let value: UInt8
+        @inlinable
+        public var doubled: UInt8 { value }
+      }
+      public struct RawMulti: Hashable, RawRepresentable {
+        public let rawValue: Int
+        public let extra: Int
+        public init?(rawValue: Int) { self.rawValue = rawValue; self.extra = 0 }
+      }
+      public struct WrappedProp {
+        @Box var value: Int
+      }
+      """)
+    let attrsCatalog = try NominalCatalog(sessions: [attrsSession])
+    let rawSingle = try attrsCatalog.shape(for: attrsCatalog.identity(forCompilerSpelling: "NominalAttrs.RawSingle")!)
+    precondition(rawSingle.fields.count == 1 && rawSingle.equalityReason == nil && rawSingle.hashabilityReason == nil)
+    let usableStored = try attrsCatalog.shape(for: attrsCatalog.identity(forCompilerSpelling: "NominalAttrs.UsableStored")!)
+    precondition(usableStored.fields.count == 1 && usableStored.equalityReason == nil && usableStored.hashabilityReason == nil)
+    let rawMulti = try attrsCatalog.shape(for: attrsCatalog.identity(forCompilerSpelling: "NominalAttrs.RawMulti")!)
+    precondition(rawMulti.equalityReason != nil && rawMulti.hashabilityReason != nil)
+    try fails { _ = try attrsCatalog.shape(for: attrsCatalog.identity(forCompilerSpelling: "NominalAttrs.WrappedProp")!) }
     let duplicates = ["First", "Second"].map { root.appendingPathComponent($0 + ".swift") }
     for path in duplicates { try Data("fileprivate struct Token { let value: Int }\n".utf8).write(to: path) }
     try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: duplicates[0].path,

@@ -422,7 +422,11 @@ final class NominalCatalog {
 // Declaration-boundary evidence, checked per modeled nominal rather than
 // poisoning the whole module over unrelated UI/app attributes.
 private let benignNominalAttributes: Set<String> = [
-  "frozen", "usableFromInline", "inlinable", "discardableResult", "Sendable", "available", "MainActor", "objc",
+  "frozen", "usableFromInline", "inlinable", "discardableResult", "Sendable", "available", "MainActor", "objc", "_spi",
+]
+
+private let benignStoredPropertyAttributes: Set<String> = [
+  "usableFromInline", "available", "objc", "_spi",
 ]
 
 final class NominalBoundaryVisitor: SyntaxVisitor {
@@ -502,6 +506,7 @@ func nominalShape(_ declaration: NominalDeclaration, catalog: NominalCatalog) th
   var witnessReason = localBoundary.reason
   var inherited = Set<String>()
   var markers = Set<String>()
+  var hasRawRepresentable = false
   var rawType: TypeSyntax?
   let inheritance = [(declaration.inheritance, session)]
     + (catalog.extensions[declaration.id] ?? []).map { ($0.0.inheritanceClause, $0.1) }
@@ -511,8 +516,15 @@ func nominalShape(_ declaration: NominalDeclaration, catalog: NominalCatalog) th
       guard let token else { throw TranslationError("Unsupported nominal conformance composition") }
       let symbol = try ownerSession.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
       inherited.insert(symbol.usr)
-      if symbol.moduleName == "Swift", ["Equatable", "Hashable", "Comparable", "Sendable", "Codable", "Encodable", "Decodable", "CaseIterable", "Error", "Identifiable", "CustomStringConvertible", "CustomDebugStringConvertible"].contains(symbol.name) {
+      if symbol.moduleName == "Swift", [
+        "Equatable", "Hashable", "Comparable", "Sendable", "Codable", "Encodable", "Decodable",
+        "CaseIterable", "Error", "Identifiable", "CustomStringConvertible",
+        "CustomDebugStringConvertible", "LosslessStringConvertible", "ExpressibleByIntegerLiteral",
+        "CustomPlaygroundDisplayConvertible",
+      ].contains(symbol.name) {
         markers.insert(symbol.name)
+      } else if symbol.moduleName == "Swift", symbol.name == "RawRepresentable" {
+        hasRawRepresentable = true
       } else if declaration.kind == .enumeration, !symbol.kind.hasSuffix(".protocol") {
         guard rawType == nil else { throw TranslationError("Multiple enum raw types") }
         rawType = item.type
@@ -524,7 +536,19 @@ func nominalShape(_ declaration: NominalDeclaration, catalog: NominalCatalog) th
   for item in declaration.members {
     if let property = item.decl.as(VariableDeclSyntax.self) {
       if property.modifiers.contains(where: { $0.name.text == "static" || $0.name.text == "class" }) { continue }
-      guard property.attributes.isEmpty, !property.modifiers.contains(where: { $0.name.text == "lazy" }) else {
+      let isStoredProperty = property.bindings.contains { binding in
+        guard let accessors = binding.accessorBlock else { return true }
+        if case .accessors(let list) = accessors.accessors {
+          return list.contains(where: { ["willSet", "didSet"].contains($0.accessorSpecifier.text) })
+        }
+        return false
+      }
+      let allowedAttrs = isStoredProperty ? benignStoredPropertyAttributes : benignNominalAttributes
+      let hasUnsupportedAttr = property.attributes.contains { element in
+        guard case .attribute(let attr) = element else { return true }
+        return !allowedAttrs.contains(attr.attributeName.trimmedDescription)
+      }
+      guard !hasUnsupportedAttr, !property.modifiers.contains(where: { $0.name.text == "lazy" }) else {
         throw TranslationError("Stored-property wrappers and lazy storage are unsupported")
       }
       for binding in property.bindings {
@@ -583,6 +607,12 @@ func nominalShape(_ declaration: NominalDeclaration, catalog: NominalCatalog) th
     if let property = member.as(VariableDeclSyntax.self), property.bindings.contains(where: {
       $0.pattern.as(IdentifierPatternSyntax.self)?.identifier.identifier?.name == "hashValue"
     }) { witnessReason = "a declared hashValue may replace synthesized hashing" }
+  }
+  if hasRawRepresentable {
+    let singleRawValueStruct = declaration.kind == .structure && fields.count == 1 && fields[0].name == "rawValue"
+    if !singleRawValueStruct && declaration.kind != .enumeration {
+      witnessReason = "conformance 'RawRepresentable' can supply a nonstructural equality or hash witness"
+    }
   }
   let simpleEnum = declaration.kind == .enumeration && cases.allSatisfy { $0.payloads.isEmpty }
   let equality = witnessReason ?? (markers.contains("Equatable") || markers.contains("Hashable") || markers.contains("Comparable") || simpleEnum
