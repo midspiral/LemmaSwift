@@ -16,7 +16,7 @@ See the [tools guide](../tools/README.md) for commands and the
   - free functions;
   - `struct` and `enum` instance methods, `static` methods, `mutating` methods, and `init` / `init?` initializers (including stored-property default values and `self.init` delegation);
   - `extension Foundation.Data` instance/mutating methods, initializers (`init` / `init?` delegating via `self.init(...)`), and computed properties;
-  - stateless `static func` declarations on `class` owners (no instance/heap access);
+  - stateless `static func` declarations on `class` owners (no instance/heap access), and stateless (`self`-free) instance methods on fieldless non-generic `class` owners when the class or method is `final`/`private` (or explicitly annotated `//@ assume_final`, which emits an auditable `lemma {:axiom} <name>_assume_final()` visible to `dafny audit`);
   - verified computed properties (`//@ verify` on a getter `var name: T { ... }`);
   - `Void`-returning functions and `mutating` methods.
 - `//@ extern` on a function, `static func`, computed property, or stored `static let` constant emits a trusted `function {:axiom}` or `method {:axiom}`

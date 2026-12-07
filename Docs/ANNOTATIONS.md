@@ -15,6 +15,7 @@ contracts and function bodies.
 | `//@ opaque` | — | requires `//@ pure` (incompatible with `//@ extern`). Emits `function {:opaque}` with `ensures` directly on the function and `reveal <name>();` inside `by method`, hiding the body from callers unless explicitly revealed in Dafny proofs (zero `dafny audit` findings). |
 | `//@ extern` | — | emit a trusted `function {:axiom}` or `method {:axiom}` with its contracts (for functions, properties, stored `static let`, or `Error` `init`s) and skip body translation (visible to `dafny audit`). |
 | `//@ extern opaque` | `opaque` / `opaque(equatable)` / `opaque(hashable)` | declare an audited uninterpreted Dafny value type (`type {:axiom}`) with `swiftc`-verified conformance probes and zero structural leakage (visible to `dafny audit`). |
+| `//@ assume_final` | — | requires `//@ verify`. Opt-in brownfield escape hatch for a non-`final`, non-`private` instance method on a stateless (fieldless, `self`-free) non-`final` `class`. Verifies the base implementation and emits an explicit `lemma {:axiom} <name>_assume_final()` so `dafny audit` surfaces the non-override trust assumption (1 finding per method). |
 | `//@ requires` | expression | a precondition callers must establish. |
 | `//@ ensures` | expression | a postcondition this declaration promises. `\result` names the return value. |
 | `//@ decreases` | integer expression | a measure that strictly decreases on every recursive call. |
@@ -46,6 +47,16 @@ clauses. Duplicate singleton directives and duplicate `type` targets remain erro
 `//@ pure`, `//@ requires`, and `//@ ensures`). LemmaSwift emits a Dafny `{:axiom}` signature without
 translating its Swift body, so callers can verify against its contract while `dafny audit` flags the
 assumption.
+
+`//@ assume_final` is an opt-in brownfield boundary for comments-only verification of upstream Swift
+classes that cannot be marked `final`. By default, LemmaSwift requires `final` (on the class or method)
+or `private` for verified stateless `class` instance methods so subclasses cannot silently override the
+verified implementation. Adding `//@ assume_final` alongside `//@ verify` on a non-`final`,
+non-`private` stateless `class` instance method keeps all statelessness checks intact (no non-static
+stored or observer properties, no `self` reference) and emits a `lemma {:axiom} <name>_assume_final()`
+marker so `dafny audit` records the non-override assumption explicitly. Placing `//@ assume_final` on
+an already-`final`/`private` method, a stateful class, a `static` method, or a non-class declaration
+is an error.
 
 Loop `invariant` and `decreases` clauses likewise work immediately before a `while` or `for` loop,
 at the uninterrupted start of its braced body, or split across both placements. Invariants compose;

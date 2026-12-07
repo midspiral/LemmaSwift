@@ -619,6 +619,75 @@ class OpenBase {
 }
 EOF
 
+# 29b. SI-21 opt-in brownfield boundary: //@ assume_final on stateless non-final class method
+# passes verification and surfaces an explicit {:axiom} finding to dafny audit, while
+# rejecting misuse (without //@ verify, on already-final/stateful classes, or on free functions).
+cat > "$tmp/assume-final-pass.swift" <<'EOF'
+class TransitionManager {
+  //@ verify
+  //@ pure
+  //@ assume_final
+  //@ requires x < 100
+  //@ ensures \result == x + 1
+  func next(_ x: Int) -> Int {
+    guard x < 100 else { return x }
+    return x + 1
+  }
+}
+EOF
+if ! "${cli[@]}" check "$tmp/assume-final-pass.swift" --output "$tmp/assume-final-pass.dfy" >/dev/null 2>&1; then
+  echo "ERROR: valid test 'assume-final-pass' failed to verify!" >&2
+  "${cli[@]}" check "$tmp/assume-final-pass.swift" || true
+  exit 1
+fi
+audit_out="$("$LEMMASWIFT_DAFNY" audit "$tmp/assume-final-pass.dfy" 2>&1 || true)"
+if ! printf '%s\n' "$audit_out" | grep -Fq "Dafny auditor completed with 1 findings"; then
+  echo "ERROR: assume-final-pass did not emit expected 1 dafny audit finding:" >&2
+  printf '%s\n' "$audit_out" >&2
+  exit 1
+fi
+
+expect_fail assume-final-without-verify <<'EOF'
+class Base {
+  //@ assume_final
+  func f() -> Int { 1 }
+}
+EOF
+
+expect_fail assume-final-on-final-class <<'EOF'
+final class AlreadyFinal {
+  //@ verify
+  //@ assume_final
+  func f() -> Int { 1 }
+}
+EOF
+
+expect_fail assume-final-on-stateful-class <<'EOF'
+class Stateful {
+  var count: Int = 0
+  //@ verify
+  //@ assume_final
+  func f() -> Int { 1 }
+}
+EOF
+
+expect_fail assume-final-on-self-referencing-method <<'EOF'
+class SelfUsing {
+  //@ verify
+  //@ assume_final
+  func f() -> Int {
+    let _ = self
+    return 1
+  }
+}
+EOF
+
+expect_fail assume-final-on-free-func <<'EOF'
+//@ verify
+//@ assume_final
+func f() -> Int { 1 }
+EOF
+
 # 30. SI-06: .matched switch expressions and while conditions must go through DafnyLowering
 expect_fail si06-matched-inverted-range <<'EOF'
 enum Flag { case a, b }
@@ -796,4 +865,4 @@ func f(_ xs: [Int]) -> [[Int: Int]] {
 }
 EOF
 
-echo "Soundness regression suite passed (56 checks)."
+echo "Soundness regression suite passed (62 checks)."

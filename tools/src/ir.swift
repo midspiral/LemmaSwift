@@ -375,6 +375,7 @@ struct VerificationFunction {
   var isPure = false
   var isOpaque = false
   var isExtern = false
+  var assumeFinal = false
   var isNever = false
   var isMutating = false
   var receiverID: String? = nil

@@ -22,7 +22,7 @@ LemmaSwift targets Swift's pure value-semantics core (structs, enums, tuples, op
 - **`struct`:** One constructor whose fields match the compiler-ordered stored properties (preserving `static let` constant inlining and nested value types inside `struct`, `enum`, `extension SomeClass`, and `extension Foundation.Data`).
 - **`enum`:** One Dafny constructor per compiler-bound case (fieldless, associated-value, generic, and `indirect` recursive).
 - **Recursive datatypes:** While building a datatype whose fields or payloads mention itself (directly via `indirect enum` or through arrays/optionals), `NominalModels` emits a type-ID reference and leaves finiteness/inhabitance checking to Dafny's inductive datatype checker with zero axioms.
-- **Stateless `class` owners:** Verified `static func` and stateless methods on fieldless `class` declarations are admitted without modeling heap objects or reference identity; any attempt to read/write mutable class storage fails closed.
+- **Stateless `class` owners:** Verified `static func` and stateless (`self`-free) instance methods on fieldless non-generic `class` declarations are admitted without modeling heap objects or reference identity; any attempt to read/write mutable class storage (including stored properties with `willSet`/`didSet` observers) fails closed. Instance methods require `final`/`private` by default, or an explicit `//@ assume_final` annotation that emits a `dafny audit`-visible `lemma {:axiom}` marker recording the non-override assumption.
 
 ### 2.2 Initializers (`init` / `init?`)
 

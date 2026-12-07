@@ -1,7 +1,8 @@
 import Foundation
 import SwiftSyntax
 
-private func validateDeclaration(_ function: FunctionDeclSyntax, selected: Bool, isExtern: Bool = false) throws {
+private func validateDeclaration(_ function: FunctionDeclSyntax, selected: Bool,
+  isExtern: Bool = false, assumeFinal: Bool = false) throws {
   guard selected else { return }
   var isIdentifierName = false
   if case .identifier = function.name.tokenKind { isIdentifierName = true }
@@ -29,7 +30,15 @@ private func validateDeclaration(_ function: FunctionDeclSyntax, selected: Bool,
     throw TranslationError("function attributes and non-access modifiers are unsupported")
   }
   let isStatic = function.modifiers.contains { $0.name.text == "static" }
-  try validateFunctionOwner(function, allowStaticClass: isStatic || isStatelessClassMethod(function, isExtern: isExtern))
+  if assumeFinal {
+    guard !isStatic,
+      let cls = enclosingStatelessClass(function),
+      !cls.modifiers.contains(where: { $0.name.text == "final" }),
+      !function.modifiers.contains(where: { $0.name.text == "final" || $0.name.text == "private" }) else {
+      throw TranslationError("//@ assume_final is only valid on a non-final, non-private instance method of a stateless non-final class")
+    }
+  }
+  try validateFunctionOwner(function, allowStaticClass: isStatic || isStatelessClassMethod(function, isExtern: isExtern, assumeFinal: assumeFinal))
   let fnGenericNames = Set((function.genericParameterClause?.parameters ?? []).compactMap { try? swiftIdentifier($0.name) })
   guard (isExtern || function.body != nil),
     whereClauseSupportsOnlyEquatable(function.genericWhereClause, generics: fnGenericNames) else {
@@ -90,10 +99,11 @@ func extractModule(source: String, file: String = "<input>") throws -> RawModule
   for function in declarations.functions {
     let annotations = attachment.declaration(function)
     let isExtern = annotations.contains { $0.kind == "extern" }
+    let assumeFinal = annotations.contains { $0.kind == "assume_final" }
     let inProtocol = isInsideProtocol(function)
     let selected = annotations.contains { $0.kind == "verify" } || (isExtern && !inProtocol)
     try locating(function, file: file) {
-      try validateDeclaration(function, selected: selected, isExtern: isExtern && !inProtocol)
+      try validateDeclaration(function, selected: selected, isExtern: isExtern && !inProtocol, assumeFinal: assumeFinal)
       if selected {
         if !isExtern {
           let unsupported = UnsupportedSyntax()
@@ -253,7 +263,7 @@ private func isComputedOnlyProperty(_ accessorBlock: AccessorBlockSyntax) -> Boo
   return false
 }
 
-private func isStatelessClassMethod(_ function: FunctionDeclSyntax, isExtern: Bool = false) -> Bool {
+private func enclosingStatelessClass(_ function: FunctionDeclSyntax) -> ClassDeclSyntax? {
   var parent = function.parent
   var enclosingClass: ClassDeclSyntax? = nil
   while let current = parent {
@@ -264,16 +274,11 @@ private func isStatelessClassMethod(_ function: FunctionDeclSyntax, isExtern: Bo
     if current.is(StructDeclSyntax.self) || current.is(EnumDeclSyntax.self)
       || current.is(ActorDeclSyntax.self) || current.is(ProtocolDeclSyntax.self)
       || current.is(ExtensionDeclSyntax.self) {
-      return false
+      return nil
     }
     parent = current.parent
   }
-  guard let cls = enclosingClass, cls.genericParameterClause == nil else { return false }
-  if !isExtern {
-    let classIsFinal = cls.modifiers.contains { $0.name.text == "final" }
-    let methodIsFinalOrPrivate = function.modifiers.contains { $0.name.text == "final" || $0.name.text == "private" }
-    guard classIsFinal || methodIsFinalOrPrivate else { return false }
-  }
+  guard let cls = enclosingClass, cls.genericParameterClause == nil else { return nil }
   for member in cls.memberBlock.members {
     if let prop = member.decl.as(VariableDeclSyntax.self),
       !prop.modifiers.contains(where: { $0.name.text == "static" || $0.name.text == "class" }),
@@ -281,12 +286,21 @@ private func isStatelessClassMethod(_ function: FunctionDeclSyntax, isExtern: Bo
         guard let block = binding.accessorBlock else { return true }
         return !isComputedOnlyProperty(block)
       }) {
-      return false
+      return nil
     }
   }
   let selfChecker = SelfReferenceChecker()
   if let body = function.body { selfChecker.walk(body) }
-  return !selfChecker.referencesSelf
+  return selfChecker.referencesSelf ? nil : cls
+}
+
+private func isStatelessClassMethod(_ function: FunctionDeclSyntax, isExtern: Bool = false,
+  assumeFinal: Bool = false) -> Bool {
+  guard let cls = enclosingStatelessClass(function) else { return false }
+  if isExtern || assumeFinal { return true }
+  let classIsFinal = cls.modifiers.contains { $0.name.text == "final" }
+  let methodIsFinalOrPrivate = function.modifiers.contains { $0.name.text == "final" || $0.name.text == "private" }
+  return classIsFinal || methodIsFinalOrPrivate
 }
 
 private final class SelfReferenceChecker: SyntaxVisitor {

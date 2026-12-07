@@ -44,7 +44,7 @@ Every feature follows three acceptability invariants:
 - `//@ verify` on struct and enum `init` / `init?` lowers to Dafny factory methods supporting stored-property defaults, prelude bindings/assertions, branching / `guard let` field initialization, loops, `return nil`, `self = ...`, and `self.init(...)` / `.init(...)` delegation.
 - Raw-value enums (`Int`, `UInt*`, `Int*`, `String`) support `.rawValue` and `EnumType(rawValue:)` via exhaustive match / single-evaluation chained conditionals (zero axioms).
 - Exhaustive `switch` statements support `fallthrough` into non-binding cases.
-- Stateless `static func` and stateless instance methods on fieldless `class` owners, as well as nested value types (`struct`/`enum`) inside `class` and `extension Class`, are permitted soundly without introducing heap/aliasing assumptions.
+- Stateless `static func` and stateless (`self`-free) instance methods on fieldless non-generic `class` owners, as well as nested value types (`struct`/`enum`) inside `class` and `extension Class`, are permitted without introducing heap/aliasing assumptions. Verified stateless instance methods require `final` (on the class or method) or `private` by default so subclass overrides cannot violate contracts; brownfield comments-only codebases may opt in with `//@ assume_final`, which preserves all statelessness checks and emits an explicit `lemma {:axiom} <name>_assume_final()` surfaced by `dafny audit`.
 
 ## 8. Brownfield Workspace Scoping & On-Demand Support Emission
 - Multiple `[[modules]]` may share a `sourceRoot` when their explicit `sources` file sets are pairwise disjoint (enabling distinct `textProfile` or `-import-objc-header` settings for files in the same directory).

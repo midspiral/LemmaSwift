@@ -181,7 +181,7 @@ struct DafnyContext {
 
 // Generated companions and generic parameters cannot alias a source identity.
 enum DafnyNameID: Hashable {
-  case declaration(String), typeParameter(String), pure(String), ensures(String)
+  case declaration(String), typeParameter(String), pure(String), ensures(String), assumeFinal(String)
 }
 
 struct DafnyNameAllocator {
@@ -271,6 +271,10 @@ func dafnyGlobalNames(_ functions: [VerificationFunction], options: DafnyOptions
     let name = names.name(.declaration(function.id))
     names.allocate(.pure(function.id), preferred: name + "_pure")
     names.allocate(.ensures(function.id), preferred: name + "_ensures")
+  }
+  for function in functions where function.assumeFinal {
+    let name = names.name(.declaration(function.id))
+    names.allocate(.assumeFinal(function.id), preferred: name + "_assume_final")
   }
   return names
 }
@@ -1328,6 +1332,11 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
     }
     if function.isPure && !function.isOpaque && !postconditions.isEmpty {
       lines += ["", "lemma \(context.names.name(.ensures(function.id)))\(ghostGenerics)(\(parameterList))"] + requirements + postconditions + ["{", "}"]
+    }
+    if function.assumeFinal {
+      lines += ["", "// Assumed non-overridden in Swift subclasses (//@ assume_final)",
+        "lemma {:axiom} \(context.names.name(.assumeFinal(function.id)))()",
+        "  ensures true"]
     }
     declarations.append(lines.joined(separator: "\n"))
   }

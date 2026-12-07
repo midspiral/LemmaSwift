@@ -93,7 +93,7 @@ final class SourceAnnotations {
   }
 
   static func validate(_ annotations: [SourceAnnotation]) throws {
-    for marker in ["verify", "pure", "opaque", "extern", "decreases"] {
+    for marker in ["verify", "pure", "opaque", "extern", "assume_final", "decreases"] {
       guard annotations.filter({ $0.kind == marker }).count <= 1 else {
         throw TranslationError("duplicate //@ \(marker) directive")
       }
@@ -115,6 +115,11 @@ final class SourceAnnotations {
         throw TranslationError("//@ opaque cannot be combined with //@ extern")
       }
     }
+    if annotations.contains(where: { $0.kind == "assume_final" }) {
+      guard annotations.contains(where: { $0.kind == "verify" }) else {
+        throw TranslationError("//@ assume_final requires //@ verify")
+      }
+    }
   }
 
   private static func read(_ trivia: Trivia, at start: AbsolutePosition,
@@ -129,7 +134,7 @@ final class SourceAnnotations {
       let words = comment.dropFirst(3).split(maxSplits: 1, whereSeparator: \.isWhitespace)
       let kind = words.first.map(String.init) ?? ""
       let text = words.dropFirst().first.map(String.init)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      let markers: Set<String> = ["verify", "pure", "opaque", "extern"]
+      let markers: Set<String> = ["verify", "pure", "opaque", "extern", "assume_final"]
       let clauses: Set<String> = ["contract", "requires", "ensures", "decreases", "type", "invariant", "assert", "assume", "ghost"]
       guard markers.contains(kind) || clauses.contains(kind) else {
         throw TranslationError("unsupported specification directive: //@ \(kind)", span: span)
@@ -159,7 +164,7 @@ final class AnnotationScanner: SyntaxVisitor {
   let annotations: SourceAnnotations
   let file: String
   var error: Error?
-  let declarationKinds: Set<String> = ["contract", "verify", "pure", "opaque", "extern", "requires", "ensures", "decreases", "type"]
+  let declarationKinds: Set<String> = ["contract", "verify", "pure", "opaque", "extern", "assume_final", "requires", "ensures", "decreases", "type"]
 
   init(annotations: SourceAnnotations, file: String = "<input>") {
     self.annotations = annotations
@@ -226,6 +231,9 @@ final class AnnotationScanner: SyntaxVisitor {
       if clauses.contains(where: { $0.kind == "extern" && !$0.text.isEmpty }) {
         throw TranslationError("//@ extern opaque(...) can only annotate a type or empty extension declaration")
       }
+      if clauses.contains(where: { $0.kind == "assume_final" }) {
+        throw TranslationError("//@ assume_final can only annotate an instance method on a stateless non-final class")
+      }
       annotations.declarations[node.positionAfterSkippingLeadingTrivia.utf8Offset] = clauses
     }
     return .visitChildren
@@ -252,6 +260,9 @@ final class AnnotationScanner: SyntaxVisitor {
       if clauses.contains(where: { $0.kind == "extern" && !$0.text.isEmpty }) {
         throw TranslationError("//@ extern opaque(...) can only annotate a type or empty extension declaration")
       }
+      if clauses.contains(where: { $0.kind == "assume_final" }) {
+        throw TranslationError("//@ assume_final can only annotate an instance method on a stateless non-final class")
+      }
       if clauses.contains(where: { $0.kind == "extern" }) {
         guard !prefix.contains(where: { $0.kind == "extern" }) else {
           throw TranslationError("extern must be placed above the property declaration")
@@ -269,6 +280,9 @@ final class AnnotationScanner: SyntaxVisitor {
       try SourceAnnotations.validate(clauses)
       if clauses.contains(where: { $0.kind == "extern" }) {
         throw TranslationError("extern must annotate the protocol requirement, not its accessor")
+      }
+      if clauses.contains(where: { $0.kind == "assume_final" }) {
+        throw TranslationError("//@ assume_final can only annotate an instance method on a stateless non-final class")
       }
       annotations.declarations[node.positionAfterSkippingLeadingTrivia.utf8Offset] = clauses
     }
