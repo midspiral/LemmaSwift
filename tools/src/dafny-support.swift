@@ -633,6 +633,7 @@ private func emitBitwiseSupport(needs: DafnySupportNeeds) -> String {
         { BitXorBounded(a, b, \(bound)) }
         function BitShl\(bits)(a: \(ty), s: int): \(ty)
           requires 0 <= s < \(bits)
+          ensures s == 8 && a * 256 < \(bound) ==> BitShl\(bits)(a, s) == a * 256 && BitShl\(bits)(a, s) % 256 == 0
         { (a * Pow2(s)) % \(bound) }
         function BitShr\(bits)(a: \(ty), s: int): \(ty)
           requires 0 <= s < \(bits)
@@ -681,6 +682,7 @@ private func emitBitwiseSupport(needs: DafnySupportNeeds) -> String {
           requires a * Pow2(s) <= \(swiftIntMaximum)
           ensures 0 <= BitShlInt(a, s) <= \(swiftIntMaximum)
           ensures BitShlInt(a, s) == a * Pow2(s)
+          ensures s == 8 ==> BitShlInt(a, s) == a * 256 && BitShlInt(a, s) % 256 == 0
         { a * Pow2(s) }
         function BitShrInt(a: int, s: int): int
           requires 0 <= a <= \(swiftIntMaximum) && 0 <= s < 63
