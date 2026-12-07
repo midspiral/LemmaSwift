@@ -70,6 +70,176 @@ public struct CompilerSymbol: Codable, Equatable, Sendable {
   public var secondarySymbols: [CompilerSymbol] = []
 }
 
+/// Compiler-resolved protocol witness thunk targets extracted from `swiftc -emit-silgen`.
+struct NominalWitnessTargets: Equatable, Sendable {
+  var equalsCallee: String?
+  var hashIntoCallee: String?
+  var hashValueCallee: String?
+  var rawHashValueCallee: String?
+  var rawValueGetterCallee: String?
+}
+
+struct WitnessTableEvidence: Sendable {
+  enum RequirementKind: Sendable {
+    case equals
+    case hashInto
+    case hashValue
+    case rawHashValue
+    case rawValueGetter
+  }
+
+  /// Each entry maps a witness thunk symbol (starting with `$s`) to its requirement kind and callee (`$s...`).
+  let thunkCallees: [(thunk: String, kind: RequirementKind, callee: String?)]
+  /// Every `function_ref @$...` appearing inside each witness callee's SIL body (keyed by `$s...`).
+  let calleeFunctionRefs: [String: [String]]
+
+  static func parse(_ sil: String) -> WitnessTableEvidence {
+    var pendingThunks: [String: RequirementKind] = [:]
+    var thunkOrder: [(thunk: String, kind: RequirementKind)] = []
+    var inWitnessTable = false
+    let lines = sil.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    for line in lines {
+      if line.hasPrefix("sil_witness_table ") {
+        inWitnessTable = true
+        continue
+      }
+      if inWitnessTable {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed == "}" {
+          inWitnessTable = false
+          continue
+        }
+        let kind: RequirementKind?
+        if trimmed.hasPrefix("method #Equatable.\"==\":") {
+          kind = .equals
+        } else if trimmed.hasPrefix("method #Hashable.hash:") {
+          kind = .hashInto
+        } else if trimmed.hasPrefix("method #Hashable.hashValue!getter:") {
+          kind = .hashValue
+        } else if trimmed.hasPrefix("method #Hashable._rawHashValue:") {
+          kind = .rawHashValue
+        } else if trimmed.hasPrefix("method #RawRepresentable.rawValue!getter:") {
+          kind = .rawValueGetter
+        } else {
+          kind = nil
+        }
+        if let kind, let marker = trimmed.range(of: " : @$") {
+          let rest = trimmed[marker.upperBound...]
+          let sym = rest.prefix { !$0.isWhitespace }
+          if !sym.isEmpty {
+            let thunk = "$" + sym
+            if pendingThunks[thunk] == nil {
+              pendingThunks[thunk] = kind
+              thunkOrder.append((thunk, kind))
+            }
+          }
+        }
+      }
+    }
+
+    var resolved: [String: String] = [:]
+    var activeThunk: String? = nil
+    for line in lines {
+      if activeThunk == nil {
+        if line.hasPrefix("sil "), let atRange = line.range(of: "@$") {
+          let rest = line[atRange.upperBound...]
+          let sym = rest.prefix { !$0.isWhitespace }
+          let full = "$" + sym
+          if pendingThunks[full] != nil {
+            activeThunk = full
+          }
+        }
+      } else {
+        if let refRange = line.range(of: "function_ref @$") {
+          let rest = line[refRange.upperBound...]
+          let sym = rest.prefix { !$0.isWhitespace }
+          if !sym.isEmpty {
+            resolved[activeThunk!] = "$" + sym
+            activeThunk = nil
+          }
+        } else if line.hasPrefix("}") {
+          activeThunk = nil
+        }
+      }
+    }
+
+    // Collect every `function_ref @$...` inside the bodies of all resolved witness callees
+    // so we can audit comparisons inside synthesized `__derived_*_equals`, `hash(into:)`,
+    // and `rawValue.getter` bodies.
+    let targetCallees = Set(resolved.values)
+    var calleeFunctionRefs: [String: [String]] = [:]
+    var activeCallee: String? = nil
+    var activeRefs: [String] = []
+    for line in lines {
+      if activeCallee == nil {
+        if line.hasPrefix("sil "), let atRange = line.range(of: "@$") {
+          let rest = line[atRange.upperBound...]
+          let sym = rest.prefix { !$0.isWhitespace }
+          let full = "$" + sym
+          if targetCallees.contains(full) && !line.trimmingCharacters(in: .whitespaces).hasSuffix(")") && line.contains("{") {
+            activeCallee = full
+            activeRefs = []
+          }
+        }
+      } else {
+        if let refRange = line.range(of: "function_ref @$") {
+          let rest = line[refRange.upperBound...]
+          let sym = rest.prefix { !$0.isWhitespace }
+          if !sym.isEmpty { activeRefs.append("$" + sym) }
+        }
+        if line.hasPrefix("}") {
+          calleeFunctionRefs[activeCallee!] = activeRefs
+          activeCallee = nil
+          activeRefs = []
+        }
+      }
+    }
+
+    let entries = thunkOrder.map { ($0.thunk, $0.kind, resolved[$0.thunk]) }
+    return WitnessTableEvidence(thunkCallees: entries, calleeFunctionRefs: calleeFunctionRefs)
+  }
+
+  func functionRefs(in callee: String) -> [String]? {
+    calleeFunctionRefs[callee]
+  }
+
+  /// Return the protocol witness targets for a local nominal with USR `typeID` (e.g. `s:3App4GoodV`).
+  func targets(forNominalUSR typeID: String) -> NominalWitnessTargets {
+    guard typeID.hasPrefix("s:") else { return NominalWitnessTargets() }
+    let mangled = String(typeID.dropFirst(2))
+    let prefix = "$s" + mangled
+    var result = NominalWitnessTargets()
+    for entry in thunkCallees where entry.thunk.hasPrefix(prefix) {
+      let remainder = entry.thunk.dropFirst(prefix.count)
+      // Non-generic nominal witness thunk starts with `SQ` / `SH` / `SY`;
+      // generic nominal witness thunk starts with `y` (`y...G` generic args) followed by `SQ` / `SH` / `SY`.
+      // Reject digits so an outer nominal never matches a nested nominal's witness table.
+      let protoTag: String
+      switch entry.kind {
+      case .equals: protoTag = "SQ"
+      case .hashInto, .hashValue, .rawHashValue: protoTag = "SH"
+      case .rawValueGetter: protoTag = "SY"
+      }
+      let matchesProto = remainder.hasPrefix(protoTag)
+        || (remainder.hasPrefix("y") && remainder.contains("G" + protoTag))
+      guard matchesProto else { continue }
+      switch entry.kind {
+      case .equals:
+        if result.equalsCallee == nil { result.equalsCallee = entry.callee }
+      case .hashInto:
+        if result.hashIntoCallee == nil { result.hashIntoCallee = entry.callee }
+      case .hashValue:
+        if result.hashValueCallee == nil { result.hashValueCallee = entry.callee }
+      case .rawHashValue:
+        if result.rawHashValueCallee == nil { result.rawHashValueCallee = entry.callee }
+      case .rawValueGetter:
+        if result.rawValueGetterCallee == nil { result.rawValueGetterCallee = entry.callee }
+      }
+    }
+    return result
+  }
+}
+
 // MARK: - Toolchain invocation
 
 /// Build settings supplied by the caller, shared by swiftc and SourceKit.
@@ -260,6 +430,33 @@ enum SwiftCompiler {
         .trimmingCharacters(in: .whitespacesAndNewlines)
       throw SwiftCompilerError(message.isEmpty ? "swiftc typecheck failed" : message)
     }
+  }
+
+  /// Run `swiftc -emit-silgen -whole-module-optimization` on the original module
+  /// sources and parse protocol witness thunk targets for `Equatable` and `Hashable`.
+  static func emitWitnessTableEvidence(arguments: [String]) throws -> WitnessTableEvidence {
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("LemmaSwift-silgen-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+    let silURL = tempDir.appendingPathComponent("module.sil")
+    let process = Process()
+    process.executableURL = try executable()
+    process.arguments = ["-emit-silgen", "-whole-module-optimization", "-o", silURL.path] + arguments
+    let diagnostics = Pipe()
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = diagnostics
+    try process.run()
+    let errData = diagnostics.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    guard process.terminationReason == .exit, process.terminationStatus == 0 else {
+      let message = String(decoding: errData, as: UTF8.self)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      throw SwiftCompilerError(message.isEmpty ? "swiftc -emit-silgen failed" : message)
+    }
+    let silData = try Data(contentsOf: silURL)
+    let silText = String(decoding: silData, as: UTF8.self)
+    return WitnessTableEvidence.parse(silText)
   }
 
   static func stubCompilerArguments(from contextArguments: [String], outputDirectory: String) -> [String] {

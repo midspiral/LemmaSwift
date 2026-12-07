@@ -14,6 +14,7 @@ struct FunctionSignature {
   let sourceName: String
   let generics: [String]
   let equatableGenerics: Set<String>
+  var hashableGenerics: Set<String> = []
   let parameters: [VerificationParameter]
   let resultType: VerificationType
   let errorType: VerificationType?
@@ -202,6 +203,7 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
       let functionContext = TranslationFunctionContext(
         generics: Set(function.generics),
         equatableGenerics: function.equatableGenerics,
+        hashableGenerics: function.hashableGenerics,
         proofs: proof,
         initialParameterIDs: Set(function.parameters.map(\.id)))
       let variables = Dictionary(uniqueKeysWithValues: function.parameters.map { ($0.id, $0.type) })
@@ -278,10 +280,10 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
 }
 
 private func enclosingExtensionConstraints(_ node: some SyntaxProtocol, ownerGenerics: [String],
-  session: CompilerSession, nominals: NominalModels) throws -> (sameType: [String: VerificationType], equatable: Set<String>) {
+  session: CompilerSession, nominals: NominalModels) throws -> (sameType: [String: VerificationType], equatable: Set<String>, hashable: Set<String>) {
   var sameType: [String: VerificationType] = [:]
   var equatable: Set<String> = []
-  let allowedConformances: Set<String> = ["Equatable", "Swift.Equatable", "Hashable", "Swift.Hashable"]
+  var hashable: Set<String> = []
   var parent = node.parent
   while let current = parent {
     if let ext = current.as(ExtensionDeclSyntax.self), let whereClause = ext.genericWhereClause {
@@ -291,8 +293,9 @@ private func enclosingExtensionConstraints(_ node: some SyntaxProtocol, ownerGen
            left.genericArgumentClause == nil,
            let name = try? swiftIdentifier(left.name),
            ownerGenerics.contains(name),
-           allowedConformances.contains(conformance.rightType.trimmedDescription) {
-          equatable.insert(name)
+           let resolved = resolvedSwiftEqualityConstraint(conformance.rightType, session: session) {
+          if resolved.isEquatable { equatable.insert(name) }
+          if resolved.isHashable { hashable.insert(name) }
         } else if let eq = req.requirement.as(SameTypeRequirementSyntax.self),
                   case .type(let leftType) = eq.leftType,
                   case .type(let rightType) = eq.rightType,
@@ -328,14 +331,17 @@ private func enclosingExtensionConstraints(_ node: some SyntaxProtocol, ownerGen
     }
     parent = current.parent
   }
-  return (sameType, equatable)
+  return (sameType, equatable, hashable)
 }
 
 func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSource,
   session: CompilerSession, nominals: NominalModels) throws -> FunctionSignature {
   let syntax = raw.syntax
   var generics = try syntax.genericParameterClause?.parameters.map { try swiftIdentifier($0.name) } ?? []
-  var equatableGenerics = equatableGenericParameters(syntax.genericParameterClause, whereClause: syntax.genericWhereClause)
+  let fnConstraints = try resolvedGenericConstraints(syntax.genericParameterClause,
+    whereClause: syntax.genericWhereClause, session: session, requireKnownSwiftProtocol: true)
+  var equatableGenerics = fnConstraints.equatable
+  var hashableGenerics = fnConstraints.hashable
   let function = try session.symbol(at: syntax.name.positionAfterSkippingLeadingTrivia.utf8Offset)
   let isStatic = syntax.modifiers.contains { $0.name.text == "static" }
   let isMutating = syntax.modifiers.contains { $0.name.text == "mutating" }
@@ -360,6 +366,8 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
     }
     equatableGenerics.formUnion(ownerDecl.equatableGenerics.filter { extSameType[$0] == nil })
     equatableGenerics.formUnion(extConstraints.equatable.filter { extSameType[$0] == nil })
+    hashableGenerics.formUnion(ownerDecl.hashableGenerics.filter { extSameType[$0] == nil })
+    hashableGenerics.formUnion(extConstraints.hashable.filter { extSameType[$0] == nil })
   }
   let effectiveOwnerID = ownerTypeID ?? externalOwner?.id
   if isInsideExtension(syntax) && effectiveOwnerID == nil {
@@ -479,7 +487,7 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
     DefaultArgSpec(label: param.firstName.text == "_" ? nil : param.firstName.text, defaultExpr: param.defaultValue?.value)
   }
   return FunctionSignature(raw: raw, rawProperty: nil, id: function.usr, sourceName: resolvedSourceName,
-    generics: generics, equatableGenerics: equatableGenerics, parameters: parameters,
+    generics: generics, equatableGenerics: equatableGenerics, hashableGenerics: hashableGenerics, parameters: parameters,
     resultType: resultType, errorType: errorType, ownerTypeID: effectiveOwnerID, isStatic: isStatic, isMutating: isMutating,
     isComputedProperty: false, isNever: isNeverExtern, externParamSpecs: externSpecs, paramDefaults: defaults,
     declSession: session, sameTypeSubst: extSameType, receiverID: receiverID, contracts: raw.contracts)
@@ -542,6 +550,9 @@ func propertySignature(_ raw: RawComputedProperty, owner: Int, specifications: S
   let ownerEquatableGenerics = (ownerTypeID.flatMap { nominals.catalog.types[$0]?.equatableGenerics } ?? [])
     .union(extConstraints.equatable)
     .filter { extConstraints.sameType[$0] == nil }
+  let ownerHashableGenerics = (ownerTypeID.flatMap { nominals.catalog.types[$0]?.hashableGenerics } ?? [])
+    .union(extConstraints.hashable)
+    .filter { extConstraints.sameType[$0] == nil }
   let scope = Set(ownerGenerics)
   var parameters: [VerificationParameter] = []
   var receiverID: String? = nil
@@ -583,7 +594,7 @@ func propertySignature(_ raw: RawComputedProperty, owner: Int, specifications: S
       errorType = nil
     }
     return FunctionSignature(raw: nil, rawProperty: raw, id: property.usr, sourceName: raw.name.text,
-      generics: ownerGenerics, equatableGenerics: ownerEquatableGenerics, parameters: parameters, resultType: resultType,
+      generics: ownerGenerics, equatableGenerics: ownerEquatableGenerics, hashableGenerics: ownerHashableGenerics, parameters: parameters, resultType: resultType,
       errorType: errorType, ownerTypeID: effectiveOwnerID, isStatic: isStatic, isMutating: false,
       isComputedProperty: true, sameTypeSubst: extConstraints.sameType, receiverID: receiverID, contracts: raw.contracts)
   }
@@ -646,12 +657,14 @@ func initializerSignature(_ raw: RawInitializer, owner: Int, specifications: Spe
   let ownerTypeID: String
   let rawGenerics: [String]
   let ownerEquatableBase: Set<String>
-  let extConstraints: (sameType: [String: VerificationType], equatable: Set<String>)
+  let ownerHashableBase: Set<String>
+  let extConstraints: (sameType: [String: VerificationType], equatable: Set<String>, hashable: Set<String>)
   let selfType: VerificationType
   if isModeledNominal, let id = rawOwnerTypeID, let decl = ownerDecl {
     ownerTypeID = id
     rawGenerics = decl.genericParameters
     ownerEquatableBase = decl.equatableGenerics
+    ownerHashableBase = decl.hashableGenerics
     extConstraints = try enclosingExtensionConstraints(syntax, ownerGenerics: rawGenerics,
       session: session, nominals: nominals)
     selfType = try nominals.reference(ownerTypeID, arguments: rawGenerics.map { extConstraints.sameType[$0] ?? .parameter($0) })
@@ -659,13 +672,16 @@ func initializerSignature(_ raw: RawInitializer, owner: Int, specifications: Spe
     ownerTypeID = ext.id
     rawGenerics = []
     ownerEquatableBase = []
-    extConstraints = (sameType: [:], equatable: [])
+    ownerHashableBase = []
+    extConstraints = (sameType: [:], equatable: [], hashable: [])
     selfType = .data
   } else {
     throw TranslationError("Verified initializers require a modeled struct, enum, or Foundation.Data owner")
   }
   let generics = rawGenerics.filter { extConstraints.sameType[$0] == nil }
   let equatableGenerics = ownerEquatableBase.union(extConstraints.equatable)
+    .filter { extConstraints.sameType[$0] == nil }
+  let hashableGenerics = ownerHashableBase.union(extConstraints.hashable)
     .filter { extConstraints.sameType[$0] == nil }
   let scope = Set(generics)
   let isFailable = syntax.optionalMark != nil
@@ -682,7 +698,7 @@ func initializerSignature(_ raw: RawInitializer, owner: Int, specifications: Spe
       DefaultArgSpec(label: param.firstName.text == "_" ? nil : param.firstName.text, defaultExpr: param.defaultValue?.value)
     }
     return FunctionSignature(raw: nil, rawProperty: nil, rawInitializer: raw, id: initSym.usr, sourceName: "init",
-      generics: generics, equatableGenerics: equatableGenerics, parameters: parameters, resultType: resultType,
+      generics: generics, equatableGenerics: equatableGenerics, hashableGenerics: hashableGenerics, parameters: parameters, resultType: resultType,
       errorType: nil, ownerTypeID: ownerTypeID, isStatic: true, isMutating: false,
       isComputedProperty: false, isInitializer: true, isFailableInit: isFailable, paramDefaults: defaults,
       declSession: session, sameTypeSubst: extConstraints.sameType, receiverID: receiverID, contracts: raw.contracts)
@@ -1398,7 +1414,21 @@ private func translateModuleCore(
     sessions[index] = try CompilerSession(sourcePath: paths[index], moduleName: moduleName,
       sourcePaths: paths, context: compilerContext)
   }
-  let nominals = try NominalModels(sessions: inputs.indices.compactMap { sessions[$0] })
+  let witnessLoader: (() throws -> WitnessTableEvidence)? = inputs.isEmpty ? nil : {
+    let silDir = directory.appendingPathComponent("__LemmaSwiftSILGen")
+    try FileManager.default.createDirectory(at: silDir, withIntermediateDirectories: true)
+    let silPaths = try inputs.map { input -> String in
+      let file = silDir.appendingPathComponent(input.path)
+      try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try input.source.write(to: file, atomically: true, encoding: .utf8)
+      return file.path
+    }
+    let silArgs = try SwiftCompiler.arguments(sourcePath: silPaths[0], moduleName: moduleName,
+      sourcePaths: silPaths, context: compilerContext)
+    return try SwiftCompiler.emitWitnessTableEvidence(arguments: silArgs)
+  }
+  let nominals = try NominalModels(sessions: inputs.indices.compactMap { sessions[$0] },
+    witnessLoader: witnessLoader)
   for index in inputs.indices {
     guard let session = sessions[index], let specification = specifications[index] else { continue }
     try registerOpaqueTypes(specifications: specification, session: session, nominals: nominals, file: displayPath(inputs[index]))

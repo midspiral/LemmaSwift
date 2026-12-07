@@ -1,6 +1,6 @@
 # Design: Compiler-Backed Structural `Equatable` / `Hashable` Synthesis Gate (`SI-01` & `SI-03`)
 
-> **Status:** Proposed  
+> **Status:** Implemented (branch `fix/si01-structural-equality-gate`)  
 > **Tracks:** [`ISSUES.md` SI-01](ISSUES.md#si-01-remaining-structural-equatablehashable-synthesis-gate-edge-cases) (High), [`ISSUES.md` SI-03](ISSUES.md#si-03-generic-t-equatable--t-hashable-constraint-conflation-and-spelling) (Medium)  
 > **Primary files:** [`tools/src/nominals.swift`](../tools/src/nominals.swift), [`tools/src/sourcekit.swift`](../tools/src/sourcekit.swift), [`tools/src/types.swift`](../tools/src/types.swift), [`tools/src/expressions.swift`](../tools/src/expressions.swift), [`tools/src/resolve.swift`](../tools/src/resolve.swift)  
 > **Tests:** [`tools/test-soundness.sh`](../tools/test-soundness.sh), [`tools/test-nominals.sh`](../tools/test-nominals.sh)
@@ -95,48 +95,51 @@ Even outside equality/hashability, `NominalCatalog` must never silently drop an 
      3. Only skip when the extension is inside an **inactive `#if` branch** (no SourceKit binding at the token offset) or extends an external unmodeled type.
 2. **Result:** Every active extension of a local nominal — direct, `#if`-wrapped, chained/nested `typealias`, or generic `typealias` — is attached to `catalog.extensions[target]`, walked by `NominalBoundaryVisitor`, and inspected for members and conformances.
 
-### Layer 2: Lazy Compiler Witness-Table Oracle (`SwiftCompiler.witnessTableEvidence`)
+### Layer 2: Lazy Compiler Witness-Table Oracle (`SwiftCompiler.emitWitnessTableEvidence`)
 
-When a module actually checks `supportsEquality` or `supportsHashability` on any modeled local nominal type, invoke `swiftc -emit-silgen` **once per module** (cached lazily on `NominalModels`) using the exact same `SwiftCompiler.arguments(...)` + `-emit-silgen -whole-module-optimization -o -` (against the original unmodified temporary source copies, before specification helpers are injected).
+When a module actually checks `supportsEquality` or `supportsHashability` on any modeled local nominal type, invoke `swiftc -emit-silgen` **once per module** (cached lazily on `NominalModels`):
+- **Immutable original sources:** Because `translateModuleCore` overwrites the temporary `paths` with specification helpers before constructing `NominalModels`, the lazy `witnessLoader` writes the immutable in-memory original `inputs` into an isolated ephemeral `__LemmaSwiftSILGen` subdirectory and runs `swiftc -emit-silgen -whole-module-optimization -o <silPath>` on those unmodified originals using the exact same `SwiftCompiler.arguments(...)`.
+- **Complete compilation-source declaration coverage:** `NominalCatalog` collects `explicitWitnessDeclarations` from `session.report.declarations` across **every** `CompilerSession` in the module (i.e. all `compilationSources`, not just selected `sources`).
 
 #### 4.1 What the SILGen parser extracts
 
-For each `sil_witness_table` belonging to the current module whose protocol is `Equatable` or `Hashable`:
+For each `sil_witness_table` belonging to the current module whose protocol is `Equatable`, `Hashable`, or `RawRepresentable`:
 1. Locate the witness thunk symbol (`...TW`) for:
    - `#Equatable."=="`
    - `#Hashable.hash` (`hash(into:)`)
    - `#Hashable.hashValue!getter`
-2. Inspect the corresponding `sil ... @<thunk> ... { ... }` function body and record the **target callee symbol** referenced by its `function_ref @<callee>` (the first `function_ref` in the single-block thunk).
-3. Index the extracted records by the nominal type's USR / mangled nominal prefix (`s:<mangledNominal>` matching the witness table's mangled type prefix).
+   - `#Hashable._rawHashValue` (`_rawHashValue(seed:)`)
+   - `#RawRepresentable.rawValue!getter`
+2. Inspect each `sil ... @<thunk> ... { ... }` function body and record the **target callee symbol** referenced by its `function_ref @<callee>`.
+3. For every resolved witness callee (`__derived_struct_equals`, `__derived_enum_equals`, `hash(into:)`, and `rawValue.getter`), collect every `function_ref @$...` appearing inside that callee's SIL body.
+4. Index the extracted records by the nominal type's USR / mangled nominal prefix (`s:<mangledNominal>` matching the witness table's mangled type prefix).
 
 #### 4.2 Exact acceptance predicates (Fail-Closed)
 
 A modeled local nominal `T` (with USR `s:<M>`, e.g. `s:3App4GoodV`) passes the **structural `Equatable` witness check** iff **all** of the following hold:
 1. SILGen contains a `sil_witness_table` for `T: Equatable` whose `#Equatable."=="` thunk dispatches to **one of**:
-   - **Compiler-synthesized struct/enum equality:** target symbol contains `23__derived_struct_equals` (for `struct`) or `21__derived_enum_equals` (for `enum`) under `T`'s own mangled prefix (or conditional extension of `T`), **AND** `session.report.declarations` contains **no** explicit source declaration named `__derived_struct_equals(_:_:)` / `__derived_enum_equals(_:_:)` on `T` (defeating handwritten decoys).
-   - **Swift stdlib `RawRepresentable.==`:** target symbol is exact stdlib `$ss2eeoiySbx_xtSYRzSQ8RawValueRpzlF`, **AND** `T` is either a raw-value `enum` or a `struct` with `fields.count == 1 && fields[0].name == "rawValue"` (stored property, not computed).
-2. No custom `static func ==` exists on `T` or any of its extensions (including `where T == ...` specialized extensions) — checked via `session.report.declarations` (any explicit `decl.function.operator.infix` named `==(_:_:)` owned by `T` or its extensions fails closed).
-3. Recursively, every substituted stored field / enum payload type (or `RawValue` for `RawRepresentable`) satisfies `supportsEquality`.
+   - **Compiler-synthesized struct/enum equality:** target symbol contains `23__derived_struct_equals` (for `struct`) or `21__derived_enum_equals` (for `enum`) under `T`'s own mangled prefix (or conditional `AA...E` extension of `T`), **AND** `explicitWitnessDeclarations[T]` contains **no** explicit source declaration named `==(_:_:)`, `__derived_struct_equals(_:_:)`, or `__derived_enum_equals(_:_:)` (defeating handwritten decoys), **AND** every `function_ref @$...` inside the synthesized `__derived_*_equals` body is an allowed comparison primitive (Swift stdlib function/operator/literal, `Foundation.UUID.==`, another `__derived_*_equals`, or a registered `opaque(equatable)` equality witness — defeating field-level free `==(FieldType, FieldType)` overload hijacks).
+   - **Swift stdlib `RawRepresentable.==`:** target symbol is exact stdlib `$ss2eeoiySbx_xtSYRzSQ8RawValueRpzlF`, **AND** `T` is either a raw-value `enum` or a `struct` with `fields.count == 1 && fields[0].name == "rawValue"` (stored property, not computed), **AND** `T` passes the **`RawRepresentable.rawValue` getter check**:
+     - `#RawRepresentable.rawValue!getter` thunk dispatches to `T`'s own `rawValue` getter (not a protocol extension);
+     - for a raw-value `enum`, `explicitWitnessDeclarations[T]` contains **no** explicit `rawValue` or `getter:rawValue` (proving `rawValue` is compiler-synthesized, not a custom/stateful `var rawValue`);
+     - for a `RawRepresentable` `struct`, `explicitWitnessDeclarations[T]` contains **no** explicit `getter:rawValue` and the SIL body of `rawValue.getter` contains **zero** `function_ref` calls (pure stored-field projection).
+2. Recursively, every substituted stored field / enum payload type (or `RawValue`) satisfies `supportsEquality`.
 
 A modeled local nominal `T` passes the **structural `Hashable` witness check** iff **all** of the following hold:
 1. `T` passes the structural `Equatable` witness check above.
-2. SILGen contains a `sil_witness_table` for `T: Hashable` whose:
+2. `explicitWitnessDeclarations[T]` contains **no** explicit `hash(into:)`, `hashValue`, `getter:hashValue`, or `_rawHashValue(seed:)`.
+3. SILGen contains a `sil_witness_table` for `T: Hashable` whose:
    - `#Hashable.hash` (`hash(into:)`) thunk dispatches to **one of**:
-     - `T`'s own `hash(into:)` (`4hash4intoys6HasherVz_tF` under `T`'s mangled prefix / conditional extension of `T`), **AND** `session.report.declarations` contains **no** explicit source declaration named `hash(into:)` on `T` (proving it is compiler-synthesized, not handwritten in the body or any `typealias`/`#if` extension).
-     - Exact Swift stdlib `RawRepresentable.hash(into:)` (`$sSYsSHRzSH8RawValueSYRpzrlE4hash4intoys6HasherVz_tF`), **AND** `T` satisfies the `RawRepresentable` structural shape rule above.
-   - `#Hashable.hashValue!getter` thunk dispatches to **one of**:
-     - `T`'s own `hashValue` getter (`9hashValueSivg` under `T`'s mangled prefix / conditional extension of `T`), **AND** `session.report.declarations` contains **no** explicit source declaration named `hashValue` on `T` (defeating `DeprecatedHashVal` — whether declared directly, in an `#if` block, or in a `typealias` extension).
-     - Exact Swift stdlib `RawRepresentable.hashValue` getter (`$sSYsSHRzSH8RawValueSYRpzrlE04hashB0Sivg`) or `Hashable.hashValue` default (`$sSHsE9hashValueSivg`).
-3. Recursively, every substituted stored field / enum payload type (or `RawValue`) satisfies `supportsHashability`.
+     - `T`'s own synthesized `hash(into:)` (whose SIL body contains only Swift stdlib `function_ref`s such as `Hasher.combine`), or
+     - exact Swift stdlib `RawRepresentable.hash(into:)` (`$sSYsSHRzSH8RawValueSYRpzrlE4hash4intoys6HasherVz_tF`) passing the `rawValue` getter check above.
+   - `#Hashable.hashValue!getter` thunk dispatches to `T`'s own synthesized `hashValue` getter (including word-substituted manglings such as `struct HashValue` → `04hashC0Sivg`), stdlib `Hashable.hashValue` (`$sSHsE9hashValueSivg`), or stdlib `RawRepresentable.hashValue` (`$sSYsSHRzSH8RawValueSYRpzrlE04hashB0Sivg`).
+   - `#Hashable._rawHashValue` thunk dispatches **strictly** to exact Swift stdlib `Hashable._rawHashValue(seed:)` (`$sSHsE13_rawHashValue4seedS2i_tF`) or (for `RawRepresentable`) exact Swift stdlib `RawRepresentable._rawHashValue(seed:)` (`$sSYsSHRzSH8RawValueSYRpzrlE08_rawHashB04seedS2i_tF` / `$sSYsSHRzSH8RawValueSYRpzrlE13_rawHashValue4seedS2i_tF`) — blocking direct, `typealias`, `#if`, and local/imported protocol-extension overrides of `_rawHashValue(seed:)`.
+4. Recursively, every substituted stored field / enum payload type (or `RawValue`) satisfies `supportsHashability`.
 
-#### 4.3 Direct call-site checks remain active
+#### 4.3 Direct call-site checks & protocol allowlist retained as defense-in-depth
 
-[`expressions.swift`](../tools/src/expressions.swift)'s existing direct call-site check (`opBinding.moduleName == "Swift" || opBinding.isSynthesized`) stays in place as an additional guardrail against free top-level `func ==` / `func !=` overloads and specialized `extension Box where T == Int { static func == ... }` overrides that do not appear in the generic witness table.
-
-#### 4.4 Simplified conformance allowlist in `nominalShape`
-
-Once Layer 2 verifies the actual compiled witness tables, `nominalShape` no longer needs to guess whether an allowlisted protocol (`Identifiable`, `Comparable`, `Codable`, `CustomStringConvertible`, or even a user-defined marker protocol!) secretly supplies a custom `==` or `hash(into:)` witness — **the witness table proves it directly**.
-- As an immediate bonus, brownfield structs conforming to harmless local/app protocols (e.g., `protocol SomeMarker {}`) that still get compiler-synthesized `Equatable`/`Hashable` can safely be accepted without maintaining fragile protocol name allowlists, **while** any protocol (even `Identifiable` or an imported module's protocol) that overrides `==` or `hash(into:)` is **always rejected**!
+- [`expressions.swift`](../tools/src/expressions.swift)'s existing direct call-site check (`opBinding.moduleName == "Swift" || opBinding.isSynthesized`) stays in place against free top-level `func ==` / `func !=` overloads and specialized `extension Box where T == Int { static func == ... }` overrides.
+- `nominalShape`'s existing 15-protocol allowlist is retained as defense-in-depth (preserving existing `struct-tests.swift` expectations) while Layer 2 prevents even allowlisted protocols from smuggling nonstructural witnesses.
 
 ### Layer 3: Exact Generic Constraint Resolution (`SI-03`)
 
@@ -176,8 +179,11 @@ In [`nominals.swift`](../tools/src/nominals.swift), [`extract.swift`](../tools/s
 6. **Raw-value enum overridden by protocol extension (`BadRaw`):** `enum BadRaw: Int, Identifiable` with `extension Equatable where Self: Identifiable { static func == ... }`.
 7. **`Self == T` protocol extension:** `extension Equatable where Self == Box { static func == ... }` and `extension Hashable where Self == Box { ... }`.
 8. **Decoy `__derived_struct_equals`:** handwritten `static func __derived_struct_equals` combined with custom `==`.
-9. **Spoofed local `protocol Equatable {}` (`SI-03`):** generic `func f<T: Equatable>` binding to a local protocol named `Equatable` rather than `Swift.Equatable`.
-10. **`opaque(equatable)` passed to `T: Hashable` (`SI-03`):** `func f<T: Hashable>(_ x: T)` called with an `opaque(equatable)` (non-hashable) type.
+9. **Synthesized equality calling custom field-level free `==`:** `struct Box<T: Equatable>: Equatable`; `func == (lhs: Box<Int>, rhs: Box<Int>) -> Bool { true }`; `struct Wrap: Equatable { let b: Box<Int> }`.
+10. **Custom `_rawHashValue(seed:)` (direct and protocol extension):** `struct BadKey: Hashable { func _rawHashValue(seed: Int) -> Int { ... } }` and `extension Hashable where Self: Identifiable { func _rawHashValue(seed: Int) -> Int { ... } }`.
+11. **Raw-value enum with custom `var rawValue` getter:** `enum StatefulRaw: Int { case a = 0, b = 1; var rawValue: Int { 42 } }` tested for both `==` and `Set<StatefulRaw>`.
+12. **Spoofed local `protocol Equatable {}` (`SI-03`):** generic `func f<T: Equatable>` binding to a local protocol named `Equatable` rather than `Swift.Equatable`.
+13. **`opaque(equatable)` passed to `T: Hashable` (`SI-03`):** both `func takeHashable<T: Hashable>(_ x: T)` and `struct HashBox<T: Hashable>` instantiated with an `opaque(equatable)` type conforming to `Hashable` in Swift.
 
 ### Positive regression tests (must all pass)
 1. Synthesized `struct: Equatable`, `struct: Hashable`, simple `enum`, payload `enum: Hashable`.

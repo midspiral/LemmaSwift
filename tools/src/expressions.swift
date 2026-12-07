@@ -24,6 +24,7 @@ struct TranslationModuleContext {
 struct TranslationFunctionContext {
   var generics: Set<String> = []
   var equatableGenerics: Set<String> = []
+  var hashableGenerics: Set<String> = []
   var proofs: ProofContext? = nil
   var initialParameterIDs: Set<String> = []
 }
@@ -80,7 +81,8 @@ struct ExpressionTranslator {
     generics: Set<String>? = nil
   ) -> ExpressionTranslator {
     let fn = generics.map {
-      TranslationFunctionContext(generics: $0, equatableGenerics: function.equatableGenerics)
+      TranslationFunctionContext(generics: $0, equatableGenerics: function.equatableGenerics,
+        hashableGenerics: function.hashableGenerics)
     } ?? function
     return ExpressionTranslator(session: session ?? self.session, module: module, function: fn)
   }
@@ -98,6 +100,7 @@ struct ExpressionTranslator {
   var specLengthUSRs: Set<String> { module.specLengthUSRs }
   var generics: Set<String> { function.generics }
   var equatableGenerics: Set<String> { function.equatableGenerics }
+  var hashableGenerics: Set<String> { function.hashableGenerics }
   var proofs: ProofContext? { function.proofs }
   var initialParameterIDs: Set<String> { function.initialParameterIDs }
 
@@ -249,7 +252,7 @@ struct ExpressionTranslator {
         return .array(values, type)
       }
       if case .set(let element) = type {
-        guard element == .data || supportsHashability(element, nominals: nominals, equatableGenerics: equatableGenerics) else {
+        guard element == .data || supportsHashability(element, nominals: nominals, hashableGenerics: hashableGenerics) else {
           throw TranslationError("Set requires a Hashable element type")
         }
         let values = try array.elements.map { try expression($0.expression, expected: element) }
@@ -661,7 +664,7 @@ struct ExpressionTranslator {
     argument: LabeledExprSyntax, type: VerificationType) throws -> VerificationExpression {
     let base = try memberReceiver(subscriptCall.calledExpression)
     if case .dictionary(let keyType, let valType) = base.type {
-      guard keyType == .data || supportsHashability(keyType, nominals: nominals, equatableGenerics: equatableGenerics) else {
+      guard keyType == .data || supportsHashability(keyType, nominals: nominals, hashableGenerics: hashableGenerics) else {
         throw TranslationError("Dictionary lookup requires a Hashable key type")
       }
       let key = try expression(argument.expression, expected: keyType)
@@ -795,7 +798,7 @@ struct ExpressionTranslator {
 
   private func translateDictionaryLiteral(_ dict: DictionaryExprSyntax,
     keyType: VerificationType, valType: VerificationType, type: VerificationType) throws -> VerificationExpression {
-    guard keyType == .data || supportsHashability(keyType, nominals: nominals, equatableGenerics: equatableGenerics) else {
+    guard keyType == .data || supportsHashability(keyType, nominals: nominals, hashableGenerics: hashableGenerics) else {
       throw TranslationError("Dictionary requires a Hashable key type")
     }
     var pairs: [VerificationExpression] = []
@@ -1697,9 +1700,14 @@ extension ExpressionTranslator {
       unify(param.type, arg.type)
     }
     for gp in sig.equatableGenerics.sorted() {
-      if let concrete = bindings[gp],
-        !supportsEquality(concrete, nominals: nominals, equatableGenerics: equatableGenerics) {
-        throw TranslationError("Generic type argument for Equatable/Hashable parameter '\(gp)' does not support modeled structural equality")
+      if let concrete = bindings[gp] {
+        if sig.hashableGenerics.contains(gp) {
+          if concrete != .data && !supportsHashability(concrete, nominals: nominals, hashableGenerics: hashableGenerics) {
+            throw TranslationError("Generic type argument for Hashable parameter '\(gp)' does not support modeled structural Hashable")
+          }
+        } else if !supportsEquality(concrete, nominals: nominals, equatableGenerics: equatableGenerics) {
+          throw TranslationError("Generic type argument for Equatable parameter '\(gp)' does not support modeled structural equality")
+        }
       }
     }
   }

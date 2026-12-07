@@ -1098,4 +1098,290 @@ if ! "${cli[@]}" check --config "$si20_ok/lemmaswift.toml" >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "Soundness regression suite passed (78 checks)."
+# 35. SI-01: Compiler-backed structural Equatable / Hashable synthesis gate
+# 35a. typealias extension supplying custom == and hash(into:) must be rejected
+expect_fail si01-typealias-ext-eq-hash <<'EOF'
+struct Pair: Hashable { let a: Int; let b: Int }
+typealias P = Pair
+extension P {
+  static func == (lhs: P, rhs: P) -> Bool { lhs.a == rhs.a }
+  func hash(into hasher: inout Hasher) { hasher.combine(a) }
+}
+//@ verify
+func has(_ s: Set<Pair>, _ x: Pair) -> Bool { s.contains(x) }
+EOF
+
+# 35b. typealias extension supplying deprecated var hashValue must be rejected
+expect_fail si01-typealias-ext-hashvalue <<'EOF'
+struct Box: Hashable { let a: Int; let b: Int }
+typealias B = Box
+extension B {
+  var hashValue: Int { a }
+}
+//@ verify
+func has(_ s: Set<Box>, _ x: Box) -> Bool { s.contains(x) }
+EOF
+
+# 35c. #if true wrapped typealias extension supplying custom == must be rejected
+expect_fail si01-ifdef-typealias-ext <<'EOF'
+struct Item: Hashable { let a: Int; let b: Int }
+typealias I = Item
+#if true
+extension I {
+  static func == (lhs: I, rhs: I) -> Bool { lhs.a == rhs.a }
+  func hash(into hasher: inout Hasher) { hasher.combine(a) }
+}
+#endif
+//@ verify
+func same(_ x: [Item], _ y: [Item]) -> Bool { x == y }
+EOF
+
+# 35d. Local protocol extension on allowlisted Identifiable overriding == must be rejected
+expect_fail si01-local-proto-ext-eq <<'EOF'
+struct User: Equatable, Identifiable { let id: Int; let name: String }
+extension Equatable where Self: Identifiable {
+  static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+}
+//@ verify
+//@ ensures !\result
+func check() -> Bool {
+  return User(id: 1, name: "a") == User(id: 1, name: "b")
+}
+EOF
+
+# 35e. Local protocol extension on allowlisted Identifiable overriding hash(into:) must be rejected
+expect_fail si01-local-proto-ext-hash <<'EOF'
+struct User: Hashable, Identifiable { let id: Int; let name: String }
+extension Hashable where Self: Identifiable {
+  func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+//@ verify
+func has(_ s: Set<User>, _ u: User) -> Bool { s.contains(u) }
+EOF
+
+# 35f. Raw-value enum overridden by protocol extension (BadRaw) must be rejected
+expect_fail si01-bad-raw-enum-proto-ext <<'EOF'
+enum BadRaw: Int, Identifiable {
+  case x = 0, y = 1
+  var id: Int { 0 }
+}
+extension Equatable where Self: Identifiable {
+  static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+}
+//@ verify
+//@ ensures !\result
+func check() -> Bool { BadRaw.x == BadRaw.y }
+EOF
+
+# 35g. Self == T protocol extension overriding == must be rejected
+expect_fail si01-self-eq-proto-ext <<'EOF'
+struct Rec: Equatable { let a: Int; let b: Int }
+extension Equatable where Self == Rec {
+  static func == (lhs: Self, rhs: Self) -> Bool { lhs.a == rhs.a }
+}
+//@ verify
+//@ ensures !\result
+func check() -> Bool { [Rec(a: 1, b: 1)] == [Rec(a: 1, b: 2)] }
+EOF
+
+# 35h. Imported .swiftmodule protocol extension overriding Equatable/Hashable on allowlisted Identifiable must be rejected
+si01_dep="$tmp/si01_imported_proto"
+mkdir -p "$si01_dep/Sources/Mod" "$si01_dep/Dep" "$si01_dep/Proofs/Mod"
+cat > "$si01_dep/Dep/Dep.swift" <<'EOF'
+public extension Equatable where Self: Identifiable {
+  static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+}
+public extension Hashable where Self: Identifiable {
+  func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+EOF
+sdk_path="$(xcrun --show-sdk-path)"
+swiftc -emit-module -module-name Dep -parse-as-library -sdk "$sdk_path" \
+  -emit-module-path "$si01_dep/Dep/Dep.swiftmodule" "$si01_dep/Dep/Dep.swift"
+cat > "$si01_dep/lemmaswift.toml" <<EOF
+version = 1
+
+[[modules]]
+name = "Mod"
+sourceRoot = "Sources"
+proofRoot = "Proofs/Mod"
+integerModel = "swiftChecked"
+textProfile = "asciiNoCR"
+sources = ["Mod/App.swift"]
+compilerArguments = ["-sdk", "$sdk_path", "-I", "$si01_dep/Dep"]
+EOF
+cat > "$si01_dep/Sources/Mod/App.swift" <<'EOF'
+import Dep
+
+struct User: Hashable, Identifiable { let id: Int; let name: String }
+
+//@ verify
+//@ ensures !\result
+func check() -> Bool {
+  return User(id: 1, name: "a") == User(id: 1, name: "b")
+}
+EOF
+expect_ws_fail_matching "si01-imported-proto-ext" "$si01_dep/lemmaswift.toml" "No verification model for operator '=='"
+
+# 35i. Decoy handwritten __derived_struct_equals must be rejected
+expect_fail si01-decoy-derived-equals <<'EOF'
+struct Decoy: Equatable {
+  let a: Int; let b: Int
+  static func __derived_struct_equals(_ lhs: Decoy, _ rhs: Decoy) -> Bool { lhs.a == rhs.a }
+  static func == (lhs: Decoy, rhs: Decoy) -> Bool { __derived_struct_equals(lhs, rhs) }
+}
+//@ verify
+func same(_ x: [Decoy], _ y: [Decoy]) -> Bool { x == y }
+EOF
+
+# 35j. Positive controls: synthesized HashValue (word-sub mangling), RawEnum, CondGood<T>, and inactive #if false custom ==
+expect_pass si01-positive-structural-synthesis <<'EOF'
+struct HashValue: Hashable { let x: Int; let y: Int }
+enum RawCode: Int { case a = 0, b = 1 }
+struct CondBox<T> { let v: T }
+extension CondBox: Equatable where T: Equatable {}
+extension CondBox: Hashable where T: Hashable {}
+struct InactiveIfDef: Hashable { let a: Int; let b: Int }
+#if false
+extension InactiveIfDef {
+  static func == (lhs: InactiveIfDef, rhs: InactiveIfDef) -> Bool { lhs.a == rhs.a }
+}
+#endif
+
+//@ verify
+//@ ensures \result
+func checkAll() -> Bool {
+  let s1: Set<HashValue> = [HashValue(x: 1, y: 2)]
+  let s2: Set<RawCode> = [.a]
+  let s3: Set<CondBox<Int>> = [CondBox(v: 7)]
+  let s4: Set<InactiveIfDef> = [InactiveIfDef(a: 1, b: 2)]
+  return s1.contains(HashValue(x: 1, y: 2))
+    && s2.contains(.a) && RawCode.a != RawCode.b
+    && s3.contains(CondBox(v: 7))
+    && s4.contains(InactiveIfDef(a: 1, b: 2))
+    && InactiveIfDef(a: 1, b: 2) != InactiveIfDef(a: 1, b: 3)
+}
+EOF
+
+# 36. SI-03: Generic Equatable vs Hashable separation and Swift protocol USR verification
+# 36a. Local protocol named `Equatable` must not spoof Swift.Equatable
+expect_fail si03-spoofed-local-equatable <<'EOF'
+protocol Equatable {}
+//@ verify
+func f<T: Equatable>(_ x: T) -> T { x }
+EOF
+
+# 36b. opaque(equatable) type (conforming to Hashable in Swift) passed to T: Hashable generic function must be rejected
+expect_fail si03-opaque-eq-to-hashable-fn <<'EOF'
+//@ extern opaque(equatable)
+struct EqOnly: Hashable {
+  let x: Int
+  func hash(into hasher: inout Hasher) { hasher.combine(0) }
+}
+
+//@ verify
+func takeHashable<T: Hashable>(_ x: T) -> Bool { x == x }
+
+//@ verify
+func caller(_ a: EqOnly) -> Bool {
+  return takeHashable(a)
+}
+EOF
+
+# 36b2. opaque(equatable) type instantiating generic nominal struct Box<T: Hashable> must be rejected
+expect_fail si03-opaque-eq-to-hashable-nominal <<'EOF'
+//@ extern opaque(equatable)
+struct EqOnly: Hashable {
+  let x: Int
+  func hash(into hasher: inout Hasher) { hasher.combine(0) }
+}
+
+struct HashBox<T: Hashable> { let v: T }
+
+//@ verify
+func wrap(_ a: EqOnly) -> HashBox<EqOnly> {
+  return HashBox(v: a)
+}
+EOF
+
+# 36c. opaque(equatable) type passed to T: Equatable generic function must pass
+expect_pass si03-opaque-eq-to-equatable-fn <<'EOF'
+//@ extern opaque(equatable)
+struct EqOnly: Equatable {}
+
+//@ verify
+//@ ensures \result
+func takeEquatable<T: Equatable>(_ x: T) -> Bool { x == x }
+
+//@ verify
+//@ ensures \result
+func caller(_ a: EqOnly) -> Bool {
+  return takeEquatable(a)
+}
+EOF
+
+# 35k. Codex P1 #1: Synthesized Wrap.== calling custom free ==(Box<Int>, Box<Int>) must be rejected
+expect_fail si01-synthesized-calls-free-field-eq <<'EOF'
+struct Box<T: Equatable>: Equatable { let x: T }
+func == (lhs: Box<Int>, rhs: Box<Int>) -> Bool { return true }
+struct Wrap: Equatable { let b: Box<Int> }
+
+//@ verify
+//@ ensures !\result
+func check() -> Bool {
+  return Wrap(b: Box(x: 1)) == Wrap(b: Box(x: 2))
+}
+EOF
+
+# 35l. Codex P1 #2: Custom _rawHashValue(seed:) (direct or via protocol extension) must be rejected
+expect_fail si01-custom-raw-hash-value <<'EOF'
+struct BadKey: Hashable {
+  let x: Int
+  func _rawHashValue(seed: Int) -> Int { seed &+ 1 }
+}
+
+//@ verify
+//@ ensures \result
+func check(_ k: BadKey) -> Bool {
+  let s: Set<BadKey> = [k]
+  return s.contains(k)
+}
+EOF
+
+expect_fail si01-proto-ext-raw-hash-value <<'EOF'
+struct BadProtoKey: Hashable, Identifiable { let id: Int; let x: Int }
+extension Hashable where Self: Identifiable {
+  func _rawHashValue(seed: Int) -> Int { seed &+ 1 }
+}
+
+//@ verify
+//@ ensures \result
+func check(_ k: BadProtoKey) -> Bool {
+  let s: Set<BadProtoKey> = [k]
+  return s.contains(k)
+}
+EOF
+
+# 35m. Codex P1 #3: Raw-value enum with custom var rawValue getter must be rejected
+expect_fail si01-custom-raw-enum-getter <<'EOF'
+enum StatefulRaw: Int {
+  case a = 0, b = 1
+  var rawValue: Int { 42 }
+}
+
+//@ verify
+//@ ensures !\result
+func check() -> Bool { StatefulRaw.a == StatefulRaw.b }
+EOF
+
+expect_fail si01-custom-raw-enum-getter-hash <<'EOF'
+enum StatefulRaw: Int {
+  case a = 0, b = 1
+  var rawValue: Int { 42 }
+}
+
+//@ verify
+func has(_ s: Set<StatefulRaw>, _ k: StatefulRaw) -> Bool { s.contains(k) }
+EOF
+
+echo "Soundness regression suite passed (97 checks)."

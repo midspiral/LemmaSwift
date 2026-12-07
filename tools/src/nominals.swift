@@ -5,6 +5,7 @@ enum NominalKind { case structure, enumeration }
 
 struct NominalDeclaration {
   let id: String
+  let mangledNominal: String?
   let name: String
   let canonicalName: String
   let kind: NominalKind
@@ -14,6 +15,7 @@ struct NominalDeclaration {
   let generic: Bool
   let genericParameters: [String]
   let equatableGenerics: Set<String>
+  let hashableGenerics: Set<String>
   let members: MemberBlockItemListSyntax
   let inheritance: InheritanceClauseSyntax?
 }
@@ -67,6 +69,57 @@ struct NominalConstruction {
   let typeID: String
   let initializerID: String
   let argumentFieldIDs: [String]
+}
+
+/// Resolve a generic constraint protocol type via SourceKit and require `Swift.Equatable` (`s:SQ`)
+/// or `Swift.Hashable` (`s:SH`), rejecting shadowed local protocols with the same name.
+func resolvedSwiftEqualityConstraint(_ type: TypeSyntax, session: CompilerSession) -> (isEquatable: Bool, isHashable: Bool)? {
+  let leaf: TokenSyntax?
+  if let ident = type.as(IdentifierTypeSyntax.self) { leaf = ident.name }
+  else if let member = type.as(MemberTypeSyntax.self) { leaf = member.name }
+  else { leaf = nil }
+  guard let leaf,
+    let sym = try? session.symbol(at: leaf.positionAfterSkippingLeadingTrivia.utf8Offset),
+    sym.moduleName == "Swift" else {
+    return nil
+  }
+  if sym.usr == "s:SH" { return (true, true) }
+  if sym.usr == "s:SQ" { return (true, false) }
+  return nil
+}
+
+func resolvedGenericConstraints(
+  _ clause: GenericParameterClauseSyntax?,
+  whereClause: GenericWhereClauseSyntax?,
+  session: CompilerSession,
+  requireKnownSwiftProtocol: Bool = false
+) throws -> (equatable: Set<String>, hashable: Set<String>) {
+  var equatable = Set<String>()
+  var hashable = Set<String>()
+  let syntacticAllowed: Set<String> = ["Equatable", "Swift.Equatable", "Hashable", "Swift.Hashable"]
+  for p in clause?.parameters ?? [] {
+    guard let inherited = p.inheritedType, let name = try? swiftIdentifier(p.name) else { continue }
+    if let resolved = resolvedSwiftEqualityConstraint(inherited, session: session) {
+      if resolved.isEquatable { equatable.insert(name) }
+      if resolved.isHashable { hashable.insert(name) }
+    } else if requireKnownSwiftProtocol && syntacticAllowed.contains(inherited.trimmedDescription) {
+      throw TranslationError("Generic constraint '\(inherited.trimmedDescription)' on '\(name)' must resolve to Swift.Equatable or Swift.Hashable")
+    }
+  }
+  for req in whereClause?.requirements ?? [] {
+    if let conformance = req.requirement.as(ConformanceRequirementSyntax.self),
+      let left = conformance.leftType.as(IdentifierTypeSyntax.self),
+      left.genericArgumentClause == nil,
+      let name = try? swiftIdentifier(left.name) {
+      if let resolved = resolvedSwiftEqualityConstraint(conformance.rightType, session: session) {
+        if resolved.isEquatable { equatable.insert(name) }
+        if resolved.isHashable { hashable.insert(name) }
+      } else if requireKnownSwiftProtocol && syntacticAllowed.contains(conformance.rightType.trimmedDescription) {
+        throw TranslationError("Generic constraint '\(conformance.rightType.trimmedDescription)' on '\(name)' must resolve to Swift.Equatable or Swift.Hashable")
+      }
+    }
+  }
+  return (equatable, hashable)
 }
 
 func equatableGenericParameters(
@@ -146,6 +199,9 @@ final class NominalCatalog {
   private(set) var unsupportedOwners: [String: String] = [:]
   private var nonGenericUnsupportedOwners: Set<String> = []
   var extensions: [String: [(ExtensionDeclSyntax, CompilerSession)]] = [:]
+  /// Explicit (non-synthesized) SourceKit `indexsource` witness declarations owned by each nominal USR
+  /// (e.g. `==(_:_:)`, `hash(into:)`, `hashValue`, `getter:hashValue`, `__derived_struct_equals(_:_:)`, `__derived_enum_equals(_:_:)`).
+  private(set) var explicitWitnessDeclarations: [String: Set<String>] = [:]
   var equalityBoundaryReason: String?
   var shapeBoundaryReason: String?
   private var canonicalIdentities: [String: Set<String>] = [:]
@@ -153,6 +209,86 @@ final class NominalCatalog {
   private(set) var typeAliases: [String: (target: String, module: String)] = [:]
   private(set) var ambiguousTypeAliases: Set<String> = []
   private var cachedShapes: [String: NominalShape] = [:]
+
+  /// Resolve `ext.extendedType` to the canonical nominal USR, including active extensions
+  /// written through `typealias` (direct, chained, nested, generic, or `#if`-wrapped).
+  private func extensionTargetIdentity(
+    _ ext: ExtensionDeclSyntax,
+    session: CompilerSession,
+    converter: SourceLocationConverter,
+    knownIdentities: Set<String>
+  ) -> String? {
+    if let direct = try? typeIdentity(ext.extendedType, session: session) {
+      return direct
+    }
+    let token: TokenSyntax?
+    if let identifier = ext.extendedType.as(IdentifierTypeSyntax.self) { token = identifier.name }
+    else if let member = ext.extendedType.as(MemberTypeSyntax.self) { token = member.name }
+    else { token = nil }
+    guard let token,
+      let symbol = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset),
+      symbol.kind.hasSuffix(".typealias") else {
+      return nil
+    }
+    let extLine = converter.location(for: token.positionAfterSkippingLeadingTrivia).line
+    // 1. Prefer SourceKit `indexsource` `decl.extension.*` USR on the extension's line.
+    let sortedKnown = knownIdentities.sorted { $0.count > $1.count }
+    for decl in session.report.declarations
+      where decl.kind.hasPrefix("source.lang.swift.decl.extension.") && decl.line == extLine {
+      guard decl.usr.hasPrefix("s:e:") else { continue }
+      let body = decl.usr.dropFirst("s:e:".count)
+      for candidate in sortedKnown where body.hasPrefix(candidate) {
+        let after = body.dropFirst(candidate.count)
+        // Reject nested nominal matches where a digit follows the outer nominal USR.
+        if let first = after.first, first.isASCII && first.isNumber { continue }
+        return candidate
+      }
+    }
+    // 2. Fallback for empty extensions `{}` with no conformances or members: use `cursorinfo` `typeUSR`.
+    if let typeUSR = symbol.typeUSR, typeUSR.hasPrefix("$s") {
+      let normalized = "s:" + typeUSR.dropFirst(2)
+      for candidate in sortedKnown where normalized.hasPrefix(candidate) {
+        let after = normalized.dropFirst(candidate.count)
+        if let first = after.first, first == "m" || first == "y" {
+          return candidate
+        }
+      }
+    }
+    return nil
+  }
+
+  private func collectExplicitWitnessDeclarations(sessions: [CompilerSession], knownIdentities: Set<String>) {
+    let witnessNames: Set<String> = [
+      "==(_:_:)",
+      "__derived_struct_equals(_:_:)",
+      "__derived_enum_equals(_:_:)",
+      "hash(into:)",
+      "hashValue",
+      "getter:hashValue",
+      "_rawHashValue(seed:)",
+      "rawValue",
+      "getter:rawValue",
+    ]
+    var prefixToID: [(prefix: String, id: String)] = knownIdentities.map { ($0, $0) }
+    for (id, decl) in types {
+      if let mangled = decl.mangledNominal {
+        let swiftUSR = "s:" + mangled
+        if swiftUSR != id { prefixToID.append((swiftUSR, id)) }
+      }
+    }
+    prefixToID.sort { $0.prefix.count > $1.prefix.count }
+    for session in sessions {
+      for decl in session.report.declarations where witnessNames.contains(decl.name) {
+        if let owner = owners[decl.usr] {
+          explicitWitnessDeclarations[owner, default: []].insert(decl.name)
+          continue
+        }
+        if let match = prefixToID.first(where: { decl.usr.hasPrefix($0.prefix) && decl.usr.count > $0.prefix.count }) {
+          explicitWitnessDeclarations[match.id, default: []].insert(decl.name)
+        }
+      }
+    }
+  }
 
   private static func topLevelDeclarations(in statements: CodeBlockItemListSyntax, inIfConfig: Bool = false) -> [(DeclSyntax, Bool)] {
     var result: [(DeclSyntax, Bool)] = []
@@ -172,8 +308,11 @@ final class NominalCatalog {
   }
 
   init(sessions: [CompilerSession]) throws {
-    let files = try sessions.map { ($0, Self.topLevelDeclarations(in: try parseSwiftSyntax($0.sourceText).statements)) }
-    for (session, decls) in files {
+    let parsedFiles = try sessions.map { session -> (CompilerSession, SourceFileSyntax, [(DeclSyntax, Bool)]) in
+      let tree = try parseSwiftSyntax(session.sourceText)
+      return (session, tree, Self.topLevelDeclarations(in: tree.statements))
+    }
+    for (session, _, decls) in parsedFiles {
       for (declaration, inIfConfig) in decls where !declaration.is(ExtensionDeclSyntax.self) {
         if inIfConfig {
           do {
@@ -187,10 +326,13 @@ final class NominalCatalog {
         }
       }
     }
-    for (session, decls) in files {
+    let knownIdentities = Set(types.keys).union(unsupportedOwners.keys)
+    for (session, tree, decls) in parsedFiles {
+      let converter = SourceLocationConverter(fileName: session.sourcePath, tree: tree)
       for (declaration, _) in decls {
         guard let ext = declaration.as(ExtensionDeclSyntax.self) else { continue }
-        guard let target = try? typeIdentity(ext.extendedType, session: session) else {
+        guard let target = extensionTargetIdentity(ext, session: session, converter: converter,
+          knownIdentities: knownIdentities) else {
           continue
         }
         extensions[target, default: []].append((ext, session))
@@ -213,6 +355,7 @@ final class NominalCatalog {
         }
       }
     }
+    collectExplicitWitnessDeclarations(sessions: sessions, knownIdentities: Set(types.keys).union(unsupportedOwners.keys))
   }
 
   func identity(forCompilerSpelling spelling: String) throws -> String? {
@@ -237,17 +380,21 @@ final class NominalCatalog {
     externalParentModule: String? = nil) throws {
     if let structure = syntax.as(StructDeclSyntax.self) {
       let gp = try structure.genericParameterClause?.parameters.map { try swiftIdentifier($0.name) } ?? []
-      let eqGp = equatableGenericParameters(structure.genericParameterClause, whereClause: structure.genericWhereClause)
+      let constraints = try resolvedGenericConstraints(structure.genericParameterClause,
+        whereClause: structure.genericWhereClause, session: session)
       try add(syntax, name: structure.name, kind: .structure, members: structure.memberBlock.members,
         inherited: structure.inheritanceClause, generic: genericParent || !gp.isEmpty,
-        genericParameters: gp, equatableGenerics: eqGp, session: session, parent: parent,
+        genericParameters: gp, equatableGenerics: constraints.equatable,
+        hashableGenerics: constraints.hashable, session: session, parent: parent,
         externalParentModule: externalParentModule)
     } else if let enumeration = syntax.as(EnumDeclSyntax.self) {
       let gp = try enumeration.genericParameterClause?.parameters.map { try swiftIdentifier($0.name) } ?? []
-      let eqGp = equatableGenericParameters(enumeration.genericParameterClause, whereClause: enumeration.genericWhereClause)
+      let constraints = try resolvedGenericConstraints(enumeration.genericParameterClause,
+        whereClause: enumeration.genericWhereClause, session: session)
       try add(syntax, name: enumeration.name, kind: .enumeration, members: enumeration.memberBlock.members,
         inherited: enumeration.inheritanceClause, generic: genericParent || !gp.isEmpty,
-        genericParameters: gp, equatableGenerics: eqGp, session: session, parent: parent,
+        genericParameters: gp, equatableGenerics: constraints.equatable,
+        hashableGenerics: constraints.hashable, session: session, parent: parent,
         externalParentModule: externalParentModule)
     } else if let owner = syntax.as(ClassDeclSyntax.self) {
       try unsupported(syntax, name: owner.name, members: owner.memberBlock.members,
@@ -280,7 +427,8 @@ final class NominalCatalog {
 
   private func add(_ syntax: DeclSyntax, name: TokenSyntax, kind: NominalKind, members: MemberBlockItemListSyntax,
     inherited: InheritanceClauseSyntax?, generic: Bool, genericParameters: [String] = [],
-    equatableGenerics: Set<String> = [], session: CompilerSession, parent: String?,
+    equatableGenerics: Set<String> = [], hashableGenerics: Set<String> = [],
+    session: CompilerSession, parent: String?,
     externalParentModule: String? = nil) throws {
     let symbol = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
     let parsed = Parser.parse(source: "typealias __Nominal = \(symbol.type)")
@@ -296,9 +444,22 @@ final class NominalCatalog {
     let ownerModule = externalParentModule ?? module
     let canonical = (baseSpelling.hasPrefix("Foundation.") || baseSpelling.hasPrefix("Swift.") || baseSpelling.hasPrefix(ownerModule + "."))
       ? baseSpelling : (ownerModule + "." + baseSpelling)
-    types[symbol.usr] = NominalDeclaration(id: symbol.usr, name: symbol.name, canonicalName: canonical, kind: kind,
+    let mangledNominal: String?
+    if symbol.usr.hasPrefix("s:") {
+      mangledNominal = String(symbol.usr.dropFirst(2))
+    } else if let typeUSR = symbol.typeUSR, typeUSR.hasPrefix("$s"), typeUSR.hasSuffix("mD") {
+      // `@objc enum` has a `c:@E@...` USR but still has a Swift mangled `typeUSR` (`$s<mangled>mD`).
+      var inner = String(typeUSR.dropFirst(2).dropLast(2))
+      if let yIdx = inner.firstIndex(of: "y"), inner.hasSuffix("G") {
+        inner = String(inner[..<yIdx])
+      }
+      mangledNominal = inner.isEmpty ? nil : inner
+    } else {
+      mangledNominal = nil
+    }
+    types[symbol.usr] = NominalDeclaration(id: symbol.usr, mangledNominal: mangledNominal, name: symbol.name, canonicalName: canonical, kind: kind,
       syntax: syntax, session: session, parent: parent, generic: generic, genericParameters: genericParameters,
-      equatableGenerics: equatableGenerics, members: members, inheritance: inherited)
+      equatableGenerics: equatableGenerics, hashableGenerics: hashableGenerics, members: members, inheritance: inherited)
     canonicalIdentities[canonical, default: []].insert(symbol.usr)
     ownerCanonicalNames[symbol.usr] = canonical
     for member in members { try collect(member.decl, session: session, parent: symbol.usr, genericParent: generic, externalParentModule: externalParentModule) }
