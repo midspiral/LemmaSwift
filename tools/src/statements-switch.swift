@@ -338,15 +338,86 @@ extension ExpressionTranslator {
     return root
   }
 
+  private enum ScalarSwitchPattern {
+    case equal(VerificationExpression)
+    case halfOpen(VerificationExpression, VerificationExpression)
+    case closed(VerificationExpression, VerificationExpression)
+    case partialUpTo(VerificationExpression)
+    case partialThrough(VerificationExpression)
+    case partialFrom(VerificationExpression)
+  }
+
   private struct ScalarSwitchArmSpec {
     let armIndex: Int
     let arm: SwitchCaseSyntax
     let isCatchAll: Bool
-    let literals: [VerificationExpression]
+    let patterns: [ScalarSwitchPattern]
   }
 
   private func isScalarSwitchType(_ type: VerificationType) -> Bool {
     type.isIntegerLike || type == .character || type == .bool || type == .text
+  }
+
+  private func scalarSwitchBound(_ expr: ExprSyntax,
+    type: VerificationType) throws -> VerificationExpression {
+    if let lit = expr.as(IntegerLiteralExprSyntax.self) {
+      guard let digits = parseIntegerLiteralDigits(lit.literal.text) else {
+        throw TranslationError("Only decimal, hex, or binary integer literals are supported")
+      }
+      return type == .int ? .integer(digits) : .typedInteger(digits, type)
+    }
+    if let prefix = expr.as(PrefixOperatorExprSyntax.self),
+      prefix.operator.text == "-",
+      (type == .int || type.fixedBounds?.isSigned == true),
+      let lit = prefix.expression.as(IntegerLiteralExprSyntax.self) {
+      guard let digits = parseIntegerLiteralDigits(lit.literal.text) else {
+        throw TranslationError("Only decimal, hex, or binary signed integer literals are supported")
+      }
+      return .unary("-", type == .int ? .integer(digits) : .typedInteger(digits, type), type)
+    }
+    if let ref = expr.as(DeclReferenceExprSyntax.self) {
+      let binding = try session.symbol(at: ref.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      if variables[binding.usr] == type {
+        return .variable(aliases[binding.usr] ?? binding.usr, type)
+      }
+      if let constant = try staticLetConstant(binding: binding, expected: type) {
+        return constant
+      }
+    }
+    if let member = expr.as(MemberAccessExprSyntax.self) {
+      let off = member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset
+      if member.base == nil || isStaticTypeQualifier(member.base!) {
+        let binding = try session.symbol(at: off)
+        if let constant = try staticLetConstant(binding: binding, expected: type) {
+          return constant
+        }
+      }
+    }
+    return try expression(expr, expected: type)
+  }
+
+  private func scalarSwitchPattern(_ expr: ExprSyntax,
+    type: VerificationType) throws -> ScalarSwitchPattern {
+    if type.isIntegerLike {
+      if let infix = expr.as(InfixOperatorExprSyntax.self),
+        let op = infix.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
+        op == "..<" || op == "..." {
+        let lo = try scalarSwitchBound(infix.leftOperand, type: type)
+        let hi = try scalarSwitchBound(infix.rightOperand, type: type)
+        return op == "..<" ? .halfOpen(lo, hi) : .closed(lo, hi)
+      }
+      if let prefix = expr.as(PrefixOperatorExprSyntax.self),
+        prefix.operator.text == "..<" || prefix.operator.text == "..." {
+        let hi = try scalarSwitchBound(prefix.expression, type: type)
+        return prefix.operator.text == "..<" ? .partialUpTo(hi) : .partialThrough(hi)
+      }
+      if let postfix = expr.as(PostfixOperatorExprSyntax.self),
+        postfix.operator.text == "..." {
+        let lo = try scalarSwitchBound(postfix.expression, type: type)
+        return .partialFrom(lo)
+      }
+    }
+    return .equal(try scalarSwitchLiteral(expr, type: type))
   }
 
   private func scalarSwitchLiteral(_ expr: ExprSyntax,
@@ -406,14 +477,32 @@ extension ExpressionTranslator {
     return .binary("==", lhs, rhs, .bool)
   }
 
-  private func scalarSwitchCondition(subject: VerificationExpression,
-    literals: [VerificationExpression]) throws -> VerificationExpression {
-    guard let first = literals.first else {
-      throw TranslationError("Scalar switch case requires at least one literal pattern")
+  private func scalarSwitchPatternCondition(subject: VerificationExpression,
+    pattern: ScalarSwitchPattern) throws -> VerificationExpression {
+    switch pattern {
+    case .equal(let lit):
+      return try scalarSwitchEqual(subject, lit)
+    case .halfOpen(let lo, let hi):
+      return .builtin(.rangeContains, [.builtin(.rangeMake, [lo, hi], .range(subject.type)), subject], .bool)
+    case .closed(let lo, let hi):
+      return .builtin(.closedRangeContains, [.builtin(.closedRangeMake, [lo, hi], .closedRange(subject.type)), subject], .bool)
+    case .partialUpTo(let hi):
+      return .binary("<", subject, hi, .bool)
+    case .partialThrough(let hi):
+      return .binary("<=", subject, hi, .bool)
+    case .partialFrom(let lo):
+      return .binary("<=", lo, subject, .bool)
     }
-    var cond = try scalarSwitchEqual(subject, first)
-    for lit in literals.dropFirst() {
-      let next = try scalarSwitchEqual(subject, lit)
+  }
+
+  private func scalarSwitchCondition(subject: VerificationExpression,
+    patterns: [ScalarSwitchPattern]) throws -> VerificationExpression {
+    guard let first = patterns.first else {
+      throw TranslationError("Scalar switch case requires at least one pattern")
+    }
+    var cond = try scalarSwitchPatternCondition(subject: subject, pattern: first)
+    for pat in patterns.dropFirst() {
+      let next = try scalarSwitchPatternCondition(subject: subject, pattern: pat)
       cond = .binary("||", cond, next, .bool)
     }
     return cond
@@ -432,13 +521,13 @@ extension ExpressionTranslator {
       armIdx += 1
       if arm.label.is(SwitchDefaultLabelSyntax.self) {
         sawCatchAll = true
-        specs.append(ScalarSwitchArmSpec(armIndex: currentIdx, arm: arm, isCatchAll: true, literals: []))
+        specs.append(ScalarSwitchArmSpec(armIndex: currentIdx, arm: arm, isCatchAll: true, patterns: []))
         continue
       }
       guard let label = arm.label.as(SwitchCaseLabelSyntax.self), !label.caseItems.isEmpty else {
         throw TranslationError("Unsupported switch case label")
       }
-      var literals: [VerificationExpression] = []
+      var patterns: [ScalarSwitchPattern] = []
       var armIsCatchAll = false
       for caseItem in label.caseItems {
         guard caseItem.whereClause == nil else {
@@ -456,13 +545,13 @@ extension ExpressionTranslator {
           armIsCatchAll = true
           continue
         }
-        literals.append(try scalarSwitchLiteral(exprPat.expression, type: subjectType))
+        patterns.append(try scalarSwitchPattern(exprPat.expression, type: subjectType))
       }
       if armIsCatchAll {
         sawCatchAll = true
-        specs.append(ScalarSwitchArmSpec(armIndex: currentIdx, arm: arm, isCatchAll: true, literals: []))
+        specs.append(ScalarSwitchArmSpec(armIndex: currentIdx, arm: arm, isCatchAll: true, patterns: []))
       } else {
-        specs.append(ScalarSwitchArmSpec(armIndex: currentIdx, arm: arm, isCatchAll: false, literals: literals))
+        specs.append(ScalarSwitchArmSpec(armIndex: currentIdx, arm: arm, isCatchAll: false, patterns: patterns))
       }
     }
     guard !specs.isEmpty else {
@@ -473,9 +562,9 @@ extension ExpressionTranslator {
         var sawTrue = false
         var sawFalse = false
         for spec in specs {
-          for lit in spec.literals {
-            if case .boolean(true) = lit { sawTrue = true }
-            if case .boolean(false) = lit { sawFalse = true }
+          for pat in spec.patterns {
+            if case .equal(.boolean(true)) = pat { sawTrue = true }
+            if case .equal(.boolean(false)) = pat { sawFalse = true }
           }
         }
         guard sawTrue && sawFalse else {
@@ -512,7 +601,7 @@ extension ExpressionTranslator {
     var current = loweredBodies[specs.count - 1]
     if specs.count >= 2 {
       for idx in stride(from: specs.count - 2, through: 0, by: -1) {
-        let cond = try scalarSwitchCondition(subject: subjectRef, literals: specs[idx].literals)
+        let cond = try scalarSwitchCondition(subject: subjectRef, patterns: specs[idx].patterns)
         current = target.branch(cond, loweredBodies[idx], current)
       }
     }

@@ -979,7 +979,7 @@ struct ExpressionTranslator {
     return text
   }
 
-  private func staticLetConstant(binding: CompilerSymbol, expected: VerificationType) throws -> VerificationExpression? {
+  func staticLetConstant(binding: CompilerSymbol, expected: VerificationType) throws -> VerificationExpression? {
     guard let memberDecl = nominals.catalog.members[binding.usr], memberDecl.isStatic,
       let varDecl = memberDecl.syntax.as(VariableDeclSyntax.self),
       varDecl.bindingSpecifier.tokenKind == .keyword(.let),

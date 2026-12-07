@@ -303,3 +303,42 @@ func multiCaseBoundPayload(_ value: MultiCaseBound) -> Int {
   case .empty: return 0
   }
 }
+
+//@ verify
+//@ pure
+//@ ensures x < 10 ==> \result == 1
+//@ ensures x >= 10 && x < 20 ==> \result == 2
+//@ ensures x >= 20 && x <= 30 ==> \result == 3
+//@ ensures x > 30 ==> \result == 4
+func rangeSwitchClassify(_ x: Int) -> Int {
+  switch x {
+  case ..<10: return 1
+  case 10..<20: return 2
+  case 20...30: return 3
+  default: return 4
+  }
+}
+
+//@ verify
+//@ requires xs.count <= 100
+//@ ensures \result.count <= xs.count
+//@ ensures forall(i: int, 0 <= i && i < \result.count ==> \result[i] > 0)
+func filterPositiveForWhere(_ xs: [Int]) -> [Int] {
+  var out: [Int] = []
+  for x in xs where x > 0 {
+    //@ invariant out.count <= \index
+    //@ invariant forall(k: int, 0 <= k && k < out.count ==> out[k] > 0)
+    out.append(x)
+  }
+  return out
+}
+
+//@ verify
+//@ requires a.count <= 50 && b.count <= 50
+//@ ensures \result.count == b.count
+func appendAndDrop(_ a: [UInt8], _ b: [UInt8]) -> [UInt8] {
+  var buf = a
+  buf.append(contentsOf: b)
+  buf.removeFirst(a.count)
+  return buf
+}

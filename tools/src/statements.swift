@@ -379,8 +379,13 @@ extension ExpressionTranslator {
   }
 
   private func forStatement(_ syntax: ForStmtSyntax, resultType: VerificationType) throws -> VerificationStatement {
-    guard syntax.tryKeyword == nil, syntax.awaitKeyword == nil, syntax.whereClause == nil else {
-      throw TranslationError("for loops do not support try, await, or where clauses")
+    guard syntax.tryKeyword == nil, syntax.awaitKeyword == nil else {
+      throw TranslationError("for loops do not support try or await")
+    }
+    func wrapWhere(_ body: [VerificationStatement], in ctx: ExpressionTranslator) throws -> [VerificationStatement] {
+      guard let whereClause = syntax.whereClause else { return body }
+      let cond = try ctx.expression(whereClause.condition, expected: .bool)
+      return [.branch(cond, body, [])]
     }
     let iterID: String
     if let ident = syntax.pattern.as(IdentifierPatternSyntax.self) {
@@ -401,8 +406,9 @@ extension ExpressionTranslator {
       context.variables[iterID] = .int
       context.activeForIndexID = indexID
       let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
+      let body = try wrapWhere(try context.blockStatements(syntax.body, resultType: resultType), in: context)
       return .forRange(iterID, indexID: indexID, lower: lo, upper: hi, inclusive: op == "...",
-        invariants: invariants, body: try context.blockStatements(syntax.body, resultType: resultType))
+        invariants: invariants, body: body)
     }
     let seq: VerificationExpression
     if let call = syntax.sequence.as(FunctionCallExprSyntax.self),
@@ -445,23 +451,26 @@ extension ExpressionTranslator {
     if seq.type == .data {
       context.variables[iterID] = .uint8
       let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
+      let body = try wrapWhere(try context.blockStatements(syntax.body, resultType: resultType), in: context)
       return .forSequence(iterID, indexID: indexID, type: .uint8, sequence: .builtin(.dataBytes, [seq], .sequence(.uint8)),
-        invariants: invariants, body: try context.blockStatements(syntax.body, resultType: resultType))
+        invariants: invariants, body: body)
     }
     if seq.type == .text {
       try TextProfile(validating: textProfile).require("text.chars")
       context.variables[iterID] = .character
       let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
+      let body = try wrapWhere(try context.blockStatements(syntax.body, resultType: resultType), in: context)
       return .forSequence(iterID, indexID: indexID, type: .character, sequence: .builtin(.textChars, [seq], .sequence(.character)),
-        invariants: invariants, body: try context.blockStatements(syntax.body, resultType: resultType))
+        invariants: invariants, body: body)
     }
     guard case .sequence(let elemType) = seq.type else {
       throw TranslationError("for loops support only integer ranges (..< / ...), arrays, Data, and asciiNoCR String")
     }
     context.variables[iterID] = elemType
     let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
+    let body = try wrapWhere(try context.blockStatements(syntax.body, resultType: resultType), in: context)
     return .forSequence(iterID, indexID: indexID, type: elemType, sequence: seq,
-      invariants: invariants, body: try context.blockStatements(syntax.body, resultType: resultType))
+      invariants: invariants, body: body)
   }
 
   private func doCatchStatement(_ syntax: DoStmtSyntax, resultType: VerificationType) throws -> VerificationStatement {
@@ -1298,12 +1307,28 @@ extension ExpressionTranslator {
     guard binding.usr.hasPrefix("s:Sa") || binding.moduleName == "Swift" else { return nil }
     let noClosures = call.trailingClosure == nil && call.additionalTrailingClosures.isEmpty
     if name == "append", noClosures, call.arguments.count == 1,
+      let argument = call.arguments.first {
+      if argument.label == nil {
+        let elem = try expression(argument.expression, expected: element)
+        let stmt: VerificationStatement = target.resolvedSteps.isEmpty
+          ? .append(target.rootID, elem)
+          : .pathUpdate(target.rootID, target.resolvedSteps, .builtin(.arrayConcat, [target.curExpr, .array([elem], target.type)], target.type))
+        return (target.pathPrelude + [stmt], .builtin(.voidUnit, [], .void))
+      }
+      if argument.label?.identifier?.name == "contentsOf" {
+        let other = try expression(argument.expression)
+        if other.type == target.type {
+          return target.voidUpdate(.builtin(.arrayConcat, [target.curExpr, other], target.type))
+        }
+        if case .arraySlice(let sliceElem) = other.type, sliceElem == element {
+          return target.voidUpdate(.builtin(.arrayConcat, [target.curExpr, .builtin(.arrayFromSlice, [other], target.type)], target.type))
+        }
+      }
+    }
+    if name == "removeFirst", noClosures, call.arguments.count == 1,
       let argument = call.arguments.first, argument.label == nil {
-      let elem = try expression(argument.expression, expected: element)
-      let stmt: VerificationStatement = target.resolvedSteps.isEmpty
-        ? .append(target.rootID, elem)
-        : .pathUpdate(target.rootID, target.resolvedSteps, .builtin(.arrayConcat, [target.curExpr, .array([elem], target.type)], target.type))
-      return (target.pathPrelude + [stmt], .builtin(.voidUnit, [], .void))
+      let n = try expression(argument.expression, expected: .int)
+      return target.voidUpdate(.slice(target.curExpr, n, nil, target.type))
     }
     if name == "insert", noClosures, call.arguments.count == 2 {
       let args = Array(call.arguments)
