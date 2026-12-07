@@ -988,40 +988,129 @@ private let forbiddenStubExtensionTypes: Set<String> = [
   "Codable", "Encodable", "Decodable",
 ]
 
-private func validateStubModuleExtensions(_ stub: StubModuleInput) throws {
-  let parsed = try parseSwiftSyntax(stub.source)
-  final class ExtChecker: SyntaxVisitor {
-    var violation: String?
+private func isForbiddenSwiftOrFoundationExtension(usr: String, name: String) -> Bool {
+  guard usr.hasPrefix("s:e:s:") else { return false }
+  let tail = usr.dropFirst("s:e:s:".count)
+  if tail.hasPrefix("s7UnicodeO6ScalarV") { return true }
+  if tail.hasPrefix("10Foundation4DataV") || tail.hasPrefix("10Foundation4UUIDV") { return true }
+  if tail.hasPrefix("10Foundation") {
+    return forbiddenStubExtensionTypes.contains(name)
+  }
+  let isSwiftStdlib: Bool
+  if tail.hasPrefix("S") {
+    isSwiftStdlib = true
+  } else if tail.hasPrefix("s"), let second = tail.dropFirst().first, second.isASCII && second.isNumber {
+    isSwiftStdlib = true
+  } else {
+    isSwiftStdlib = false
+  }
+  return isSwiftStdlib && forbiddenStubExtensionTypes.contains(name)
+}
+
+private func isForbiddenStubExtensionCursorSymbol(_ sym: CompilerSymbol) -> String? {
+  guard let typeUSR = sym.typeUSR else { return nil }
+  if typeUSR.hasPrefix("$s10Foundation4DataV") { return "Foundation.Data" }
+  if typeUSR.hasPrefix("$s10Foundation4UUIDV") { return "Foundation.UUID" }
+  if typeUSR.hasPrefix("$ss7UnicodeO6ScalarV") { return "Swift.Unicode.Scalar" }
+  // Generic Optional typealias like `typealias Opt<T> = T?` has typeUSR `$sxSgmD` and type `T?.Type`.
+  let baseType = sym.type.hasSuffix(".Type") ? String(sym.type.dropLast(".Type".count)) : sym.type
+  if baseType.hasSuffix("?") && (typeUSR.hasSuffix("SgmD") || typeUSR.hasPrefix("$sSq")) {
+    return "Swift.Optional"
+  }
+  if baseType.hasPrefix("[") && baseType.hasSuffix("]") {
+    if typeUSR.hasPrefix("$sSay") { return "Swift.Array" }
+    if typeUSR.hasPrefix("$sSD") { return "Swift.Dictionary" }
+  }
+  let isSwiftStdlib: Bool
+  if typeUSR.hasPrefix("$sS") {
+    isSwiftStdlib = true
+  } else if typeUSR.hasPrefix("$ss"), let ch = typeUSR.dropFirst(3).first, ch.isASCII && ch.isNumber {
+    isSwiftStdlib = true
+  } else {
+    isSwiftStdlib = false
+  }
+  guard isSwiftStdlib else { return nil }
+  let stripped = baseType.split(separator: "<", maxSplits: 1).first.map(String.init) ?? baseType
+  if forbiddenStubExtensionTypes.contains(stripped) { return "Swift.\(stripped)" }
+  return nil
+}
+
+private func rightmostTypeIdentifierOffset(in type: TypeSyntax) -> Int? {
+  if let member = type.as(MemberTypeSyntax.self) {
+    return member.name.positionAfterSkippingLeadingTrivia.utf8Offset
+  }
+  if let ident = type.as(IdentifierTypeSyntax.self) {
+    return ident.name.positionAfterSkippingLeadingTrivia.utf8Offset
+  }
+  return nil
+}
+
+private func collectStubExtensions(in source: String) throws -> [ExtensionDeclSyntax] {
+  let parsed = try parseSwiftSyntax(source)
+  final class ExtCollector: SyntaxVisitor {
+    var extensions: [ExtensionDeclSyntax] = []
     init() { super.init(viewMode: .sourceAccurate) }
     override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind {
-      if violation != nil { return .skipChildren }
-      let raw = node.extendedType.trimmedDescription
-      let baseName: String
-      if node.extendedType.is(ArrayTypeSyntax.self) {
-        baseName = "Array"
-      } else if node.extendedType.is(DictionaryTypeSyntax.self) {
-        baseName = "Dictionary"
-      } else if node.extendedType.is(OptionalTypeSyntax.self) {
-        baseName = "Optional"
-      } else if let ident = node.extendedType.as(IdentifierTypeSyntax.self) {
-        baseName = ident.name.text
-      } else if let member = node.extendedType.as(MemberTypeSyntax.self),
-        ["Swift", "Foundation"].contains(member.baseType.trimmedDescription) {
-        baseName = member.name.text
-      } else {
-        baseName = raw
-      }
-      if forbiddenStubExtensionTypes.contains(baseName) {
-        violation = raw
-        return .skipChildren
-      }
+      extensions.append(node)
       return .skipChildren
     }
   }
-  let checker = ExtChecker()
-  checker.walk(parsed)
-  if let bad = checker.violation {
-    throw TranslationError("Stub module '\(stub.name)' (\(stub.path)) may not extend modeled stdlib/Foundation type '\(bad)'")
+  let collector = ExtCollector()
+  collector.walk(parsed)
+  return collector.extensions
+}
+
+private func validateStubModuleExtensionsSyntactic(_ stub: StubModuleInput, extensions: [ExtensionDeclSyntax]) throws {
+  for node in extensions {
+    let raw = node.extendedType.trimmedDescription
+    let baseName: String
+    if node.extendedType.is(ArrayTypeSyntax.self) {
+      baseName = "Array"
+    } else if node.extendedType.is(DictionaryTypeSyntax.self) {
+      baseName = "Dictionary"
+    } else if node.extendedType.is(OptionalTypeSyntax.self) {
+      baseName = "Optional"
+    } else if let ident = node.extendedType.as(IdentifierTypeSyntax.self) {
+      baseName = ident.name.text
+    } else if let member = node.extendedType.as(MemberTypeSyntax.self),
+      ["Swift", "Foundation"].contains(member.baseType.trimmedDescription) {
+      baseName = member.name.text
+    } else {
+      baseName = raw
+    }
+    if forbiddenStubExtensionTypes.contains(baseName) {
+      throw TranslationError("Stub module '\(stub.name)' (\(stub.path)) may not extend modeled stdlib/Foundation type '\(raw)'")
+    }
+  }
+}
+
+private func validateStubModuleExtensionsSemantic(
+  _ stub: StubModuleInput,
+  extensions: [ExtensionDeclSyntax],
+  stubSourcePath: String,
+  stubDirectory: String,
+  baseContext: SwiftCompilationContext
+) throws {
+  guard !extensions.isEmpty else { return }
+  let stubArgs = SwiftCompiler.stubCompilerArguments(from: baseContext.arguments, outputDirectory: stubDirectory)
+  let stubContext = SwiftCompilationContext(arguments: stubArgs, workingDirectory: baseContext.workingDirectory)
+  let session = try CompilerSession(sourcePath: stubSourcePath, moduleName: stub.name, context: stubContext)
+  // Check compiler-resolved extension declarations (covers direct, chained, nested,
+  // generic, cross-stub, and `#if`-wrapped typealias extensions with members or conformances).
+  for decl in session.report.declarations where decl.kind.hasPrefix("source.lang.swift.decl.extension.") {
+    if isForbiddenSwiftOrFoundationExtension(usr: decl.usr, name: decl.name) {
+      throw TranslationError("Stub module '\(stub.name)' (\(stub.path)) may not extend modeled stdlib/Foundation type '\(decl.name)' (resolved from extension at line \(decl.line))")
+    }
+  }
+  // Also check empty extensions `{}` with no conformances via cursorinfo on each extendedType.
+  for node in extensions {
+    guard let offset = rightmostTypeIdentifierOffset(in: node.extendedType),
+      let sym = try? session.symbol(at: offset),
+      let forbidden = isForbiddenStubExtensionCursorSymbol(sym) else {
+      continue
+    }
+    let raw = node.extendedType.trimmedDescription
+    throw TranslationError("Stub module '\(stub.name)' (\(stub.path)) may not extend modeled stdlib/Foundation type '\(raw)' (resolves to '\(forbidden)')")
   }
 }
 
@@ -1220,11 +1309,15 @@ private func translateModuleCore(
     try FileManager.default.createDirectory(at: stubDir, withIntermediateDirectories: true)
     let resolvedArgs = try SwiftCompiler.resolvedContextArguments(baseContext)
     for stub in stubModules {
-      try validateStubModuleExtensions(stub)
+      let stubExtensions = try collectStubExtensions(in: stub.source)
+      try validateStubModuleExtensionsSyntactic(stub, extensions: stubExtensions)
       let stubSourceURL = stubDir.appendingPathComponent("\(stub.name).swift")
       try stub.source.write(to: stubSourceURL, atomically: true, encoding: .utf8)
       try SwiftCompiler.emitStubModule(name: stub.name, sourcePath: stubSourceURL.path,
         outputDirectory: stubDir.path, contextArguments: resolvedArgs)
+      try validateStubModuleExtensionsSemantic(stub, extensions: stubExtensions,
+        stubSourcePath: stubSourceURL.path, stubDirectory: stubDir.path,
+        baseContext: baseContext)
     }
     compilerContext = SwiftCompilationContext(
       arguments: ["-I", stubDir.path] + baseContext.arguments,

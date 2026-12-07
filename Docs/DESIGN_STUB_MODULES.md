@@ -3,7 +3,7 @@
 > **Status:** Implemented  
 > **Reference:** [SUBSET.md §Contracts, ghost state, and workspaces](SUBSET.md#contracts-ghost-state-and-workspaces)  
 > **Implementation:** [`tools/src/config.swift`](../tools/src/config.swift), [`tools/src/sourcekit.swift`](../tools/src/sourcekit.swift), [`tools/src/workspace.swift`](../tools/src/workspace.swift), [`tools/src/resolve.swift`](../tools/src/resolve.swift)  
-> **Tests:** [`tools/test-compiler-context.sh`](../tools/test-compiler-context.sh), [`tools/test-workspace.sh`](../tools/test-workspace.sh)
+> **Tests:** [`tools/test-compiler-context.sh`](../tools/test-compiler-context.sh), [`tools/test-workspace.sh`](../tools/test-workspace.sh), [`tools/test-opaque-types.sh`](../tools/test-opaque-types.sh), [`tools/test-soundness.sh`](../tools/test-soundness.sh)
 
 ## 1. Motivation
 
@@ -78,18 +78,23 @@ Before invoking `swiftc -typecheck` and `sourcekitd` for a configured module ([w
 
 A naive `.swiftmodule` stub would be dangerous if a verified declaration accidentally called into it or relied on a stubbed type. Because SourceKit already reports `symbol.moduleName` and `symbol.typeUSR` on every resolved symbol ([sourcekit.swift](../tools/src/sourcekit.swift)), LemmaSwift can enforce **mechanical isolation**:
 
-1. **Rule 1 — Zero verified references to `stubModules`**
+1. **Rule 1 — Zero verified references to `stubModules` (except explicit `//@ extern opaque` types)**
    - For every `//@ verify` declaration (parameter/return types, generic constraints, body expressions/statements, and `//@` contract expressions), inspect every resolved `CompilerSymbol` (including `secondarySymbols` and modeled nominal/type references).
-   - If **any** symbol has `moduleName ∈ stubModules`, or any `typeUSR` / canonical type originates from a stubbed module, **fail closed** with a source-located `TranslationError` naming the symbol and stub module.
-   - Result: a stub module can *only* satisfy unverified sibling declarations in the file — never any code or type inside a verified declaration.
+   - If **any** symbol has `moduleName ∈ stubModules`, or any `typeUSR` / canonical type originates from a stubbed module, **fail closed** with a source-located `TranslationError` naming the symbol and stub module — unless the symbol is an explicitly declared `//@ extern opaque(...)` type (or `==`/`!=` on an `opaque(equatable)` type; see [DESIGN_OPAQUE_TYPES.md](DESIGN_OPAQUE_TYPES.md)).
+   - Result: a stub module can *only* satisfy unverified sibling declarations (and explicitly audited opaque type identities) — never arbitrary code or types inside a verified declaration.
 
 2. **Rule 2 — Symmetric guardrail for `compilationSources`**
    - Today `compilationSources` lets unverified sibling stubs satisfy same-module references, and also holds `//@ extern` declarations (e.g., `owsPrecondition`, `Logger.warn`).
    - Enforce explicitly: if a `//@ verify` declaration references any function, method, property, or initializer declared in `compilationSources`, it is **rejected unless that declaration is explicitly `//@ extern`** (so `dafny audit` always reports 100% of the trust boundary).
 
-3. **Rule 3 — No retroactive extensions on stdlib / modeled types in stub modules**
-   - Before compiling a stub file with `swiftc -emit-module`, reject any top-level `extension` inside the stub that extends a standard/modeled type (`Swift.*`, `Int*`, `UInt*`, `Bool`, `String`, `Character`, `Array`, `Set`, `Dictionary`, `Optional`, `Result`, `Data`, `Range`, `ClosedRange`).
-   - This prevents a stub module from introducing overloaded members that could alter name lookup inside verified code.
+3. **Rule 3 — No retroactive extensions on modeled stdlib / Foundation types or protocols in stub modules**
+   - Because a stub only runs at compile time (the real upstream module executes at runtime), an `extension` on a modeled stdlib/Foundation type or protocol in a stub can silently diverge from runtime without necessarily tripping Rule 1:
+     - **Shadowing / overload hijacking:** adding operators or members to `Int`, `Array`, `Data`, `String`, etc. can alter overload resolution or hide standard semantics that LemmaSwift hardcodes in Dafny.
+     - **Witness / conformance interference:** extending `Equatable`, `Hashable`, `Comparable`, `Sequence`, `Collection`, `BinaryInteger`, `Error`, `Codable`, etc. — or adding retroactive conformances (`extension Int: SomeProto`) — can inject default `==`/`hash(into:)` witnesses or change conditional conformances across the verified module.
+   - **Enforcement (syntactic + compiler-backed semantic):**
+     1. *Fast pre-check:* before `swiftc -emit-module`, reject direct/sugared extensions of modeled types and protocols (`Int*`, `UInt*`, `Bool`, `String`, `Substring`, `Character`, `UnicodeScalar`, `Array`, `ArraySlice`, `Set`, `Dictionary`, `Optional`, `Result`, `Data`, `UUID`, `Range`, `ClosedRange`, `Sequence`/`Collection` hierarchy, `BinaryInteger`/`Numeric` hierarchy, `Equatable`, `Hashable`, `Comparable`, `Error`, `Custom*StringConvertible`, `Codable`/`Encodable`/`Decodable`).
+     2. *Compiler-backed semantic check:* whenever a stub declares any `extension`, open a `CompilerSession` on the compiled stub and inspect both `indexsource` `decl.extension.*` USRs and `cursorinfo` `typeUSR`s. This closes `typealias` bypasses (`public typealias MyInt = Int; extension MyInt { ... }`), including chained, nested (`NS.MyArr`), generic (`MyOpt<T>`), protocol (`MyEq`), `Unicode.Scalar`, `Foundation.Data`/`UUID`, conformance-only, empty, `#if`-wrapped, and cross-stub (`StubA` → `StubB`) aliases.
+   - **Settled boundary for unmodeled types:** extensions on **unmodeled** external types (such as `Foundation.URL`, `NSObject`, or `UIView`) and on types declared by the stub itself remain permitted so unverified sibling code in brownfield files can typecheck cleanly. If unverified siblings rely on an upstream retroactive conformance on a modeled type (e.g., `extension Bool: DERImplicitlyTaggable`), keep the stub helper unconstrained (e.g., generic `<T>`) rather than extending `Bool`.
 
 ### 3.4 Manifest, Freshness, and Upgrade Path to Full CI
 
@@ -107,8 +112,8 @@ A naive `.swiftmodule` stub would be dangerous if a verified declaration acciden
 - **Residual assumption (retroactive stdlib shadowing)**:
   - Offline verification with `stubModules` assumes that the *real* upstream module (`LibSignalClient`, etc.) does not declare a retroactive extension that shadows a stdlib/Foundation method called by a verified declaration (for example, shadowing `Foundation.Data.removeFirst()`).
   - Running `lemmaswift check` against the real built modules via `-F` / `-I` in CI closes even this assumption.
-- **Explicit non-goal (opaque external types)**:
-  - `stubModules` is strictly for *unreached* imports. If a verified function intentionally accepts and compares an external `Equatable`/`Hashable` identity type (e.g., `LibSignalClient.Aci` or `Foundation.UUID`), that should be modeled via a separate, explicit, `dafny audit`-visible opaque-type annotation (`LS-B16`), never silently via `stubModules`.
+- **Opaque external types:**
+  - `stubModules` never silently models external types. If a verified function intentionally accepts and compares an external `Equatable`/`Hashable` identity type (e.g., `LibSignalClient.Aci` or `SwiftASN1.ASN1ObjectIdentifier`), it must be declared with an explicit, `dafny audit`-visible `//@ extern opaque(...)` annotation ([DESIGN_OPAQUE_TYPES.md](DESIGN_OPAQUE_TYPES.md)).
 
 ---
 
@@ -129,8 +134,8 @@ A naive `.swiftmodule` stub would be dangerous if a verified declaration acciden
 
 ---
 
-## 6. Open Questions for Review
+## 6. Settled Design Decisions
 
-1. **Config spelling**: Do we prefer inline `"ModuleName:path/to/Stub.swift"` strings (keeping our minimal single-line TOML parser untouched), or deriving `<ModuleName>` from the filename stem (`StubDir/LibSignalClient.swift` → `LibSignalClient`)?
-2. **Rule 3 strictness**: Should stub modules forbid *all* `extension` declarations on non-stub types, or allow them only when the extended type is unmodeled (e.g. `extension NSObject` or `extension UIView` needed by unverified UIKit sibling code)? Allowing extensions on *unmodeled* external types while forbidding extensions on *modeled* stdlib/Foundation types (`Swift.*`, `Data`, `Range`, etc.) is likely the right practical balance.
-3. **Audit reporting**: Should `stubModules` appear only in `lemmaswift check` output + `proof-manifest.json`, or should LemmaSwift also emit a comment header in generated `.dfy` files listing the stubbed modules used during compilation?
+1. **Config spelling:** Uses inline `"ModuleName:path/to/Stub.swift"` strings in `lemmaswift.toml`.
+2. **Rule 3 strictness:** Stub modules forbid extensions (direct or via `typealias`) on **modeled** stdlib/Foundation types and protocols, while permitting extensions on **unmodeled** external types (e.g., `Foundation.URL`) and stub-local types.
+3. **Audit reporting:** Active `stubModules` are recorded in `proof-manifest.json` (with SHA-256 content hashes) and printed in `lemmaswift check` output.

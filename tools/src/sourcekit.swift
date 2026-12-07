@@ -262,8 +262,7 @@ enum SwiftCompiler {
     }
   }
 
-  static func emitStubModule(name: String, sourcePath: String, outputDirectory: String,
-    contextArguments: [String]) throws {
+  static func stubCompilerArguments(from contextArguments: [String], outputDirectory: String) -> [String] {
     let forwardValueFlags: Set<String> = [
       "-target", "-target-variant", "-sdk", "-F", "-Fsystem", "-I", "-D",
       "-swift-version", "-module-cache-path", "-resource-dir", "-clang-target", "-working-directory",
@@ -292,11 +291,17 @@ enum SwiftCompiler {
         index += 2
       }
     }
+    return stubArgs + ["-I", outputDirectory]
+  }
+
+  static func emitStubModule(name: String, sourcePath: String, outputDirectory: String,
+    contextArguments: [String]) throws {
+    let stubArgs = stubCompilerArguments(from: contextArguments, outputDirectory: outputDirectory)
     let outputPath = URL(fileURLWithPath: outputDirectory).appendingPathComponent("\(name).swiftmodule").path
     let process = Process()
     process.executableURL = try executable()
     process.arguments = ["-emit-module", "-module-name", name, "-parse-as-library"]
-      + stubArgs + ["-I", outputDirectory, "-emit-module-path", outputPath, sourcePath]
+      + stubArgs + ["-emit-module-path", outputPath, sourcePath]
     let diagnostics = Pipe()
     process.standardOutput = FileHandle.nullDevice
     process.standardError = diagnostics

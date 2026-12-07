@@ -979,4 +979,123 @@ if ! "${cli[@]}" check --config "$si22_ok/lemmaswift.toml" >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "Soundness regression suite passed (69 checks)."
+# 34. SI-20 Rule 3: stubModules typealias extensions of modeled stdlib/Foundation types must be rejected
+si20_r3_case() {
+  local name="$1"
+  local stub_body="$2"
+  local dir="$tmp/si20_r3_$name"
+  mkdir -p "$dir/Sources/Mod" "$dir/Sources/Stubs" "$dir/Proofs/Mod"
+  cat > "$dir/lemmaswift.toml" <<'EOF'
+version = 1
+
+[[modules]]
+name = "Mod"
+sourceRoot = "Sources"
+proofRoot = "Proofs/Mod"
+integerModel = "swiftChecked"
+textProfile = "asciiNoCR"
+sources = ["Mod/App.swift"]
+stubModules = ["EvilStub:Stubs/EvilStub.swift"]
+EOF
+  printf '%s\n' "$stub_body" > "$dir/Sources/Stubs/EvilStub.swift"
+  cat > "$dir/Sources/Mod/App.swift" <<'EOF'
+import EvilStub
+
+//@ verify
+//@ ensures \result == x
+func id(_ x: Int) -> Int { x }
+EOF
+  expect_ws_fail_matching "si20-r3-$name" "$dir/lemmaswift.toml" "may not extend modeled stdlib/Foundation type"
+}
+
+si20_r3_case "direct-int" 'public typealias MyInt = Int
+extension MyInt { public func sneak() -> Int { 1 } }'
+
+si20_r3_case "nested-array" 'public enum NS { public typealias MyArr = [Int] }
+extension NS.MyArr { public func sneak() -> Int { 1 } }'
+
+si20_r3_case "generic-optional" 'public typealias MyOpt<T> = T?
+extension MyOpt { public func sneak() -> Int { 1 } }'
+
+si20_r3_case "protocol-equatable" 'public typealias MyEq = Equatable
+extension MyEq { public func sneak() -> Int { 1 } }'
+
+si20_r3_case "foundation-data" 'import Foundation
+public typealias MyData = Data
+extension MyData { public func sneak() -> Int { 1 } }'
+
+si20_r3_case "conformance-only" 'public protocol Marker {}
+public typealias MyInt = Int
+extension MyInt: Marker {}'
+
+si20_r3_case "empty-typealias" 'public typealias MyInt = Int
+extension MyInt {}'
+
+# 34b. Cross-stub typealias extension: StubA aliases Int, StubB extends it
+si20_xstub="$tmp/si20_r3_cross_stub"
+mkdir -p "$si20_xstub/Sources/Mod" "$si20_xstub/Sources/Stubs" "$si20_xstub/Proofs/Mod"
+cat > "$si20_xstub/lemmaswift.toml" <<'EOF'
+version = 1
+
+[[modules]]
+name = "Mod"
+sourceRoot = "Sources"
+proofRoot = "Proofs/Mod"
+integerModel = "swiftChecked"
+textProfile = "asciiNoCR"
+sources = ["Mod/App.swift"]
+stubModules = ["StubA:Stubs/StubA.swift", "StubB:Stubs/StubB.swift"]
+EOF
+cat > "$si20_xstub/Sources/Stubs/StubA.swift" <<'EOF'
+public typealias CrossInt = Int
+EOF
+cat > "$si20_xstub/Sources/Stubs/StubB.swift" <<'EOF'
+import StubA
+extension CrossInt { public func sneak() -> Int { 1 } }
+EOF
+cat > "$si20_xstub/Sources/Mod/App.swift" <<'EOF'
+import StubB
+
+//@ verify
+//@ ensures \result == x
+func id(_ x: Int) -> Int { x }
+EOF
+expect_ws_fail_matching "si20-r3-cross-stub" "$si20_xstub/lemmaswift.toml" "may not extend modeled stdlib/Foundation type"
+
+# 34c. Positive control: stub extending unmodeled Foundation.URL and its own aliased struct is allowed
+si20_ok="$tmp/si20_r3_ok"
+mkdir -p "$si20_ok/Sources/Mod" "$si20_ok/Sources/Stubs" "$si20_ok/Proofs/Mod"
+cat > "$si20_ok/lemmaswift.toml" <<'EOF'
+version = 1
+
+[[modules]]
+name = "Mod"
+sourceRoot = "Sources"
+proofRoot = "Proofs/Mod"
+integerModel = "swiftChecked"
+textProfile = "asciiNoCR"
+sources = ["Mod/App.swift"]
+stubModules = ["GoodStub:Stubs/GoodStub.swift"]
+EOF
+cat > "$si20_ok/Sources/Stubs/GoodStub.swift" <<'EOF'
+import Foundation
+public typealias MyURL = URL
+public extension MyURL { func ok() -> Int { 1 } }
+public struct OwnBox {}
+public typealias OwnAlias = OwnBox
+public extension OwnAlias { func ok() -> Int { 2 } }
+EOF
+cat > "$si20_ok/Sources/Mod/App.swift" <<'EOF'
+import GoodStub
+
+//@ verify
+//@ ensures \result == x
+func id(_ x: Int) -> Int { x }
+EOF
+if ! "${cli[@]}" check --config "$si20_ok/lemmaswift.toml" >/dev/null 2>&1; then
+  echo "ERROR: valid SI-20 stub extending unmodeled URL and own aliased struct failed!" >&2
+  "${cli[@]}" check --config "$si20_ok/lemmaswift.toml" || true
+  exit 1
+fi
+
+echo "Soundness regression suite passed (78 checks)."
