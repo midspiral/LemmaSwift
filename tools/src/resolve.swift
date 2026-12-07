@@ -572,12 +572,30 @@ func propertySignature(_ raw: RawComputedProperty, owner: Int, specifications: S
   }
   return try nominals.withSameTypeSubst(extConstraints.sameType) {
     let resultSymbol = try session.symbol(at: resultToken.positionAfterSkippingLeadingTrivia.utf8Offset)
-    let resultType = try verificationType(resultSymbol.type, generics: scope, nominals: nominals)
+    let mappedType = try verificationType(resultSymbol.type, generics: scope, nominals: nominals)
+    let resultType: VerificationType
+    let errorType: VerificationType?
+    if propertyThrowsClause(raw.binding) != nil, case .result(let ok, let err) = mappedType {
+      resultType = ok
+      errorType = err
+    } else {
+      resultType = mappedType
+      errorType = nil
+    }
     return FunctionSignature(raw: nil, rawProperty: raw, id: property.usr, sourceName: raw.name.text,
       generics: ownerGenerics, equatableGenerics: ownerEquatableGenerics, parameters: parameters, resultType: resultType,
-      errorType: nil, ownerTypeID: effectiveOwnerID, isStatic: isStatic, isMutating: false,
+      errorType: errorType, ownerTypeID: effectiveOwnerID, isStatic: isStatic, isMutating: false,
       isComputedProperty: true, sameTypeSubst: extConstraints.sameType, receiverID: receiverID, contracts: raw.contracts)
   }
+}
+
+func propertyThrowsClause(_ binding: PatternBindingSyntax) -> ThrowsClauseSyntax? {
+  guard let accessors = binding.accessorBlock,
+    let decls = accessors.accessors.as(AccessorDeclListSyntax.self),
+    decls.count == 1, let only = decls.first, only.accessorSpecifier.text == "get" else {
+    return nil
+  }
+  return only.effectSpecifiers?.throwsClause
 }
 
 func initializerSignature(_ raw: RawInitializer, owner: Int, specifications: SpecificationSource,

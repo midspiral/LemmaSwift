@@ -345,9 +345,19 @@ struct SpecificationSource {
           throw TranslationError(error.message, span: span)
         }
         let expectedType = annotation.kind == "decreases" ? "Swift.Int" : "Swift.Bool"
+        let throwsClause = propertyThrowsClause(property.binding)
         let text: String
         if annotation.kind == "ensures" {
-          text = "\(staticPrefix)func \(name)() -> \(expectedType) { let \(resultName) = \(accessPrefix)\(property.name.text); _ = \(resultName); return \(expression.trimmedDescription) }"
+          if let throwsClause {
+            let errType = throwsClause.type.map { nestedTypes.qualifyTypeSyntax($0, ownerName: ownerName, file: file) }
+              ?? "any Swift.Error"
+            let rawPropType = property.binding.typeAnnotation.map {
+              nestedTypes.qualifyTypeSyntax($0.type, ownerName: ownerName, file: file)
+            } ?? "Swift.Never"
+            text = "\(staticPrefix)func \(name)(\(resultName): Swift.Result<\(rawPropType), \(errType)>) -> \(expectedType) { return \(expression.trimmedDescription) }"
+          } else {
+            text = "\(staticPrefix)func \(name)() -> \(expectedType) { let \(resultName) = \(accessPrefix)\(property.name.text); _ = \(resultName); return \(expression.trimmedDescription) }"
+          }
         } else {
           text = "\(staticPrefix)func \(name)() -> \(expectedType) { return \(expression.trimmedDescription) }"
         }
