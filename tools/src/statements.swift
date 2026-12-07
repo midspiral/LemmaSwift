@@ -431,7 +431,8 @@ extension ExpressionTranslator {
           return (.builtin(.textChars, [e], .sequence(.character)), .character)
         }
         if case .sequence(let elem) = e.type { return (e, elem) }
-        throw TranslationError("for-in zip supports only arrays, Data, and asciiNoCR String")
+        if case .arraySlice(let elem) = e.type { return (.builtin(.arrayFromSlice, [e], .sequence(elem)), elem) }
+        throw TranslationError("for-in zip supports only arrays, ArraySlice, Data, and asciiNoCR String")
       }
       let lhs = try asSequence(zipArgs[0].expression)
       let rhs = try asSequence(zipArgs[1].expression)
@@ -520,6 +521,31 @@ extension ExpressionTranslator {
         revBase = nil
       }
       if let revBase {
+        if revBase.type == .range(.int) || revBase.type == .closedRange(.int) {
+          let inclusive = revBase.type == .closedRange(.int)
+          let off = syntax.positionAfterSkippingLeadingTrivia.utf8Offset
+          let rangeID = "#for_rev_range:\(off)"
+          let idxID = "#for_index:\(off)"
+          let rangeVar = VerificationExpression.variable(rangeID, revBase.type)
+          let lo = VerificationExpression.builtin(.rangeLowerBound, [rangeVar], .int)
+          let hi = VerificationExpression.builtin(.rangeUpperBound, [rangeVar], .int)
+          let countExpr: VerificationExpression = inclusive
+            ? .binary("+", .binary("-", hi, lo, .int), .integer("1"), .int)
+            : .binary("-", hi, lo, .int)
+          let topExpr: VerificationExpression = inclusive
+            ? hi
+            : .binary("-", hi, .integer("1"), .int)
+          let iterValue = VerificationExpression.binary("-", topExpr, .variable(idxID, .int), .int)
+          context.variables[iterID] = .int
+          context.activeForIndexID = idxID
+          let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
+          let body = try wrapWhere(try context.blockStatements(syntax.body, resultType: resultType), in: context)
+          return [
+            .bind(rangeID, revBase.type, revBase),
+            .forRange(idxID, indexID: idxID, lower: .integer("0"), upper: countExpr, inclusive: false,
+              invariants: invariants, body: [.bind(iterID, .int, iterValue)] + body),
+          ]
+        }
         if revBase.type == .text {
           try TextProfile(validating: textProfile).require("text.chars")
           seq = .builtin(.seqReversed, [.builtin(.textChars, [revBase], .sequence(.character))], .sequence(.character))

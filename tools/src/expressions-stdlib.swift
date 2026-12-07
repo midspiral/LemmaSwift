@@ -509,6 +509,19 @@ extension ExpressionTranslator {
       try TextProfile(validating: textProfile).require("text.uppercased")
       return .builtin(.textUppercased, [receiver], .text)
     }
+    if op == "distance", type == .int, call.arguments.count == 2 {
+      let args = Array(call.arguments)
+      if args[0].label?.text == "from", args[1].label?.text == "to" {
+        let receiver = try memberReceiver(base)
+        if case .sequence = receiver.type {
+          let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+          guard binding.moduleName == "Swift" else { return nil }
+          let fromIdx = try expression(args[0].expression, expected: .int)
+          let toIdx = try expression(args[1].expression, expected: .int)
+          return .binary("-", toIdx, fromIdx, .int)
+        }
+      }
+    }
     if op == "index", type == .int, call.arguments.count == 2 {
       let args = Array(call.arguments)
       if args[0].label == nil, args[1].label?.text == "offsetBy" {
@@ -1082,6 +1095,10 @@ extension ExpressionTranslator {
     let elementType: VerificationType
     if case .sequence(let elem) = receiver.type {
       sequence = receiver
+      elementType = elem
+    } else if case .arraySlice(let elem) = receiver.type,
+      [.map, .compactMap, .filter, .allSatisfy, .containsWhere, .firstWhere].contains(op) {
+      sequence = .builtin(.arrayFromSlice, [receiver], .sequence(elem))
       elementType = elem
     } else if receiver.type == .text, [.map, .compactMap, .filter, .allSatisfy, .containsWhere].contains(op) {
       try TextProfile(validating: textProfile).require("text.chars")

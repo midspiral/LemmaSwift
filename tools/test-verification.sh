@@ -71,6 +71,7 @@ verified private-nested-inlinable-old
 verified throwing-property
 verified top-level-ifdef
 verified pure-unreachable-fatalerror
+verified arrayslice-zip-range-reversed
 
 rejected bad-postcondition postcondition
 rejected overflow assertion

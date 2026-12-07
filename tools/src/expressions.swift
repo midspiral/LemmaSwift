@@ -499,6 +499,10 @@ struct ExpressionTranslator {
       case .range(let elem), .closedRange(let elem):
         if propName == "lowerBound", type == elem { return .builtin(.rangeLowerBound, [value], elem) }
         if propName == "upperBound", type == elem { return .builtin(.rangeUpperBound, [value], elem) }
+        if case .range = value.type {
+          if propName == "startIndex", type == elem { return .builtin(.rangeLowerBound, [value], elem) }
+          if propName == "endIndex", type == elem { return .builtin(.rangeUpperBound, [value], elem) }
+        }
         if propName == "isEmpty", type == .bool {
           if case .range = value.type { return .builtin(.rangeIsEmpty, [value], .bool) }
           let crID = "#cr_empty:\(member.positionAfterSkippingLeadingTrivia.utf8Offset)"
