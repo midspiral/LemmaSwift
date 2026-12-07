@@ -468,187 +468,166 @@ struct ExpressionTranslator {
     if type.isIntegerLike, let boundExpr = try integerStaticBound(member, type: type) {
       return boundExpr
     }
-    if member.base == nil {
-      if let binding = try? session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset) {
-        if let sig = signaturesByID[binding.usr], sig.isComputedProperty, sig.isStatic {
-          guard !inSpecification || pureFunctions.contains(sig.id) else {
-            throw TranslationError("Only verified pure properties are callable in specifications")
-          }
-          return .call(sig.id, [], type)
-        }
-        if let constant = try staticLetConstant(binding: binding, expected: type) {
-          return constant
-        }
-      }
+    let memberOffset = member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset
+    guard let base = member.base else {
+      guard let binding = try? session.symbol(at: memberOffset) else { return nil }
+      return try staticMemberAccess(binding: binding, type: type)
     }
-    guard let base = member.base else { return nil }
     if isStaticTypeQualifier(base) {
-      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-      if let sig = signaturesByID[binding.usr], sig.isComputedProperty, sig.isStatic {
-        guard !inSpecification || pureFunctions.contains(sig.id) else {
-          throw TranslationError("Only verified pure properties are callable in specifications")
-        }
-        return .call(sig.id, [], type)
-      }
-      if let constant = try staticLetConstant(binding: binding, expected: type) {
-        return constant
+      let binding = try session.symbol(at: memberOffset)
+      if let expr = try staticMemberAccess(binding: binding, type: type) {
+        return expr
       }
     }
     let value = try memberReceiver(base)
-    if case .range(let elem) = value.type {
-      let propName = member.declName.baseName.text
-      if propName == "lowerBound", type == elem { return .builtin(.rangeLowerBound, [value], elem) }
-      if propName == "upperBound", type == elem { return .builtin(.rangeUpperBound, [value], elem) }
-      if propName == "isEmpty", type == .bool { return .builtin(.rangeIsEmpty, [value], .bool) }
-    }
-    if case .closedRange(let elem) = value.type {
-      let propName = member.declName.baseName.text
-      if propName == "lowerBound", type == elem { return .builtin(.rangeLowerBound, [value], elem) }
-      if propName == "upperBound", type == elem { return .builtin(.rangeUpperBound, [value], elem) }
-      if propName == "isEmpty", type == .bool {
-        let crID = "#cr_empty:\(member.positionAfterSkippingLeadingTrivia.utf8Offset)"
-        return .letIn(VerificationParameter(id: crID, type: value.type), value, .boolean(false))
-      }
-    }
-    if case .tuple(let elementTypes) = value.type,
-      let index = try tupleSlotIndex(of: member.declName.baseName.text, on: base, count: elementTypes.count) {
-      return .project(value, "tuple#\(index)", elementTypes[index])
-    }
-    if case .nominal(let typeID, let typeArgs) = value.type {
-      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-      let constructors = try nominals.substitutedConstructors(for: typeID, arguments: typeArgs)
-      if nominals.catalog.types[typeID]?.kind == .structure,
-        let field = constructors[0].fields.first(where: { $0.id == binding.usr }) {
-        return .project(value, field.id, field.type)
-      }
-      if let sig = signaturesByID[binding.usr], sig.isComputedProperty, !sig.isStatic {
-        guard !inSpecification || pureFunctions.contains(sig.id) else {
-          throw TranslationError("Only verified pure properties are callable in specifications")
-        }
-        return .call(sig.id, [value], type)
-      }
-      if member.declName.baseName.text == "rawValue",
-        nominals.catalog.members[binding.usr] == nil,
-        let rawExpr = try enumRawValueAccess(receiver: value, typeID: typeID, expectedType: type) {
-        return rawExpr
-      }
-      throw TranslationError("Record access requires a compiler-bound stored field; computed properties must be annotated //@ verify")
-    }
     let propName = member.declName.baseName.text
-    if case .sequence = value.type {
-      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-      if propName == "count" {
-        guard binding.moduleName == "Swift", binding.usr.hasPrefix("s:Sa") else {
-          throw TranslationError("count is not Swift.Array.count")
+    switch value.type {
+      case .range(let elem), .closedRange(let elem):
+        if propName == "lowerBound", type == elem { return .builtin(.rangeLowerBound, [value], elem) }
+        if propName == "upperBound", type == elem { return .builtin(.rangeUpperBound, [value], elem) }
+        if propName == "isEmpty", type == .bool {
+          if case .range = value.type { return .builtin(.rangeIsEmpty, [value], .bool) }
+          let crID = "#cr_empty:\(member.positionAfterSkippingLeadingTrivia.utf8Offset)"
+          return .letIn(VerificationParameter(id: crID, type: value.type), value, .boolean(false))
         }
-        return .count(value)
-      }
-      if propName == "length", inSpecification, specLengthUSRs.contains(binding.usr) {
-        return .count(value)
-      }
-      if propName == "isEmpty" {
-        guard binding.moduleName == "Swift" else { throw TranslationError("isEmpty is not Swift.Array.isEmpty") }
-        return .builtin(.collectionIsEmpty, [value], .bool)
-      }
-      if propName == "first" {
-        guard binding.moduleName == "Swift" else { throw TranslationError("first is not Swift.Array.first") }
-        return .builtin(.arrayFirst, [value], type)
-      }
-      if propName == "last" {
-        guard binding.moduleName == "Swift" else { throw TranslationError("last is not Swift.Array.last") }
-        return .builtin(.arrayLast, [value], type)
-      }
+        return nil
+      case .tuple(let elementTypes):
+        guard let index = try tupleSlotIndex(of: propName, on: base, count: elementTypes.count) else { return nil }
+        return .project(value, "tuple#\(index)", elementTypes[index])
+      case .nominal(let typeID, let typeArgs):
+        return try nominalMemberAccess(propName, binding: try session.symbol(at: memberOffset),
+          value: value, typeID: typeID, typeArgs: typeArgs, type: type)
+      case .sequence, .arraySlice, .set, .dictionary:
+        return try collectionMemberAccess(propName, binding: try session.symbol(at: memberOffset),
+          value: value, type: type)
+      case .uuid, .opaque:
+        return try verifiedComputedProperty(binding: try session.symbol(at: memberOffset), receiver: value, type: type)
+      case .data:
+        return try dataMemberAccess(propName, binding: try session.symbol(at: memberOffset), value: value, type: type)
+      case .text:
+        return try textMemberAccess(propName, binding: try session.symbol(at: memberOffset), value: value, type: type)
+      default:
+        return nil
     }
-    if case .arraySlice = value.type {
-      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-      guard binding.moduleName == "Swift" else { throw TranslationError("\(propName) is not a Swift.ArraySlice property") }
-      if propName == "count" { return .count(value) }
-      if propName == "isEmpty" { return .builtin(.collectionIsEmpty, [value], .bool) }
+  }
+
+  private func staticMemberAccess(binding: CompilerSymbol, type: VerificationType) throws -> VerificationExpression? {
+    try verifiedComputedProperty(binding: binding, receiver: nil, type: type)
+      ?? staticLetConstant(binding: binding, expected: type)
+  }
+
+  private func verifiedComputedProperty(binding: CompilerSymbol, receiver: VerificationExpression?,
+    type: VerificationType) throws -> VerificationExpression? {
+    guard let sig = signaturesByID[binding.usr], sig.isComputedProperty, sig.isStatic == (receiver == nil) else {
+      return nil
     }
-    if case .set = value.type {
-      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-      if propName == "length", inSpecification, specLengthUSRs.contains(binding.usr) {
-        return .builtin(.collectionCount, [value], .int)
-      }
-      guard binding.moduleName == "Swift" else { throw TranslationError("\(propName) is not a Swift.Set property") }
-      if propName == "count" { return .builtin(.collectionCount, [value], .int) }
-      if propName == "isEmpty" { return .builtin(.collectionIsEmpty, [value], .bool) }
+    guard !inSpecification || pureFunctions.contains(sig.id) else {
+      throw TranslationError("Only verified pure properties are callable in specifications")
     }
-    if case .dictionary = value.type {
-      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-      if propName == "length", inSpecification, specLengthUSRs.contains(binding.usr) {
-        return .builtin(.collectionCount, [value], .int)
-      }
-      guard binding.moduleName == "Swift" else { throw TranslationError("\(propName) is not a Swift.Dictionary property") }
-      if propName == "count" { return .builtin(.collectionCount, [value], .int) }
-      if propName == "isEmpty" { return .builtin(.collectionIsEmpty, [value], .bool) }
+    return .call(sig.id, receiver.map { [$0] } ?? [], type)
+  }
+
+  private func nominalMemberAccess(_ propName: String, binding: CompilerSymbol, value: VerificationExpression,
+    typeID: String, typeArgs: [VerificationType], type: VerificationType) throws -> VerificationExpression {
+    let constructors = try nominals.substitutedConstructors(for: typeID, arguments: typeArgs)
+    if nominals.catalog.types[typeID]?.kind == .structure,
+      let field = constructors[0].fields.first(where: { $0.id == binding.usr }) {
+      return .project(value, field.id, field.type)
     }
-    if value.type == .uuid {
-      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-      if let sig = signaturesByID[binding.usr], sig.isComputedProperty, !sig.isStatic {
-        guard !inSpecification || pureFunctions.contains(sig.id) else {
-          throw TranslationError("Only verified pure properties are callable in specifications")
+    if let computed = try verifiedComputedProperty(binding: binding, receiver: value, type: type) {
+      return computed
+    }
+    if propName == "rawValue",
+      nominals.catalog.members[binding.usr] == nil,
+      let rawExpr = try enumRawValueAccess(receiver: value, typeID: typeID, expectedType: type) {
+      return rawExpr
+    }
+    throw TranslationError("Record access requires a compiler-bound stored field; computed properties must be annotated //@ verify")
+  }
+
+  private func collectionMemberAccess(_ propName: String, binding: CompilerSymbol,
+    value: VerificationExpression, type: VerificationType) throws -> VerificationExpression? {
+    switch value.type {
+      case .sequence:
+        if propName == "count" {
+          guard binding.moduleName == "Swift", binding.usr.hasPrefix("s:Sa") else {
+            throw TranslationError("count is not Swift.Array.count")
+          }
+          return .count(value)
         }
-        return .call(sig.id, [value], type)
-      }
-    }
-    if case .opaque = value.type {
-      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-      if let sig = signaturesByID[binding.usr], sig.isComputedProperty, !sig.isStatic {
-        guard !inSpecification || pureFunctions.contains(sig.id) else {
-          throw TranslationError("Only verified pure properties are callable in specifications")
+        if propName == "length", inSpecification, specLengthUSRs.contains(binding.usr) {
+          return .count(value)
         }
-        return .call(sig.id, [value], type)
-      }
-    }
-    if value.type == .data {
-      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-      if let sig = signaturesByID[binding.usr], sig.isComputedProperty, !sig.isStatic {
-        guard !inSpecification || pureFunctions.contains(sig.id) else {
-          throw TranslationError("Only verified pure properties are callable in specifications")
+        guard binding.moduleName == "Swift" else {
+          if ["isEmpty", "first", "last"].contains(propName) {
+            throw TranslationError("\(propName) is not Swift.Array.\(propName)")
+          }
+          return nil
         }
-        return .call(sig.id, [value], type)
-      }
-      if propName == "count" { return .builtin(.dataCount, [value], .int) }
-      if propName == "isEmpty" { return .builtin(.dataIsEmpty, [value], .bool) }
-      if propName == "startIndex" { return .builtin(.dataStartIndex, [value], .int) }
-      if propName == "endIndex" { return .builtin(.dataEndIndex, [value], .int) }
-    }
-    if value.type == .text {
-      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-      if let sig = signaturesByID[binding.usr], sig.isComputedProperty, !sig.isStatic {
-        guard !inSpecification || pureFunctions.contains(sig.id) else {
-          throw TranslationError("Only verified pure properties are callable in specifications")
+        return switch propName {
+          case "isEmpty": .builtin(.collectionIsEmpty, [value], .bool)
+          case "first": .builtin(.arrayFirst, [value], type)
+          case "last": .builtin(.arrayLast, [value], type)
+          default: nil
         }
-        return .call(sig.id, [value], type)
-      }
-      if propName == "length", inSpecification, specLengthUSRs.contains(binding.usr) {
-        try TextProfile(validating: textProfile).require(.textCount)
-        return .builtin(.textCount, [value], .int)
-      }
-      guard binding.moduleName == "Swift" else { throw TranslationError("\(propName) is not a Swift.String property") }
-      if propName == "count" {
-        try TextProfile(validating: textProfile).require(.textCount)
-        return .builtin(.textCount, [value], .int)
-      }
-      if propName == "isEmpty" {
-        try TextProfile(validating: textProfile).require(.textIsEmpty)
-        return .builtin(.textIsEmpty, [value], .bool)
-      }
-      if propName == "first", type == .optional(.character) {
-        try TextProfile(validating: textProfile).require(.textFirst)
-        return .builtin(.textFirst, [value], .optional(.character))
-      }
-      if propName == "startIndex", type == .textIndex {
-        try TextProfile(validating: textProfile).require(.textStartIndex)
-        return .builtin(.textStartIndex, [value], .textIndex)
-      }
-      if propName == "endIndex", type == .textIndex {
-        try TextProfile(validating: textProfile).require(.textEndIndex)
-        return .builtin(.textEndIndex, [value], .textIndex)
-      }
+      case .arraySlice:
+        guard binding.moduleName == "Swift" else { throw TranslationError("\(propName) is not a Swift.ArraySlice property") }
+        return switch propName {
+          case "count": .count(value)
+          case "isEmpty": .builtin(.collectionIsEmpty, [value], .bool)
+          default: nil
+        }
+      case .set, .dictionary:
+        if propName == "length", inSpecification, specLengthUSRs.contains(binding.usr) {
+          return .builtin(.collectionCount, [value], .int)
+        }
+        let typeName = if case .set = value.type { "Set" } else { "Dictionary" }
+        guard binding.moduleName == "Swift" else { throw TranslationError("\(propName) is not a Swift.\(typeName) property") }
+        return switch propName {
+          case "count": .builtin(.collectionCount, [value], .int)
+          case "isEmpty": .builtin(.collectionIsEmpty, [value], .bool)
+          default: nil
+        }
+      default:
+        return nil
     }
-    return nil
+  }
+
+  private func dataMemberAccess(_ propName: String, binding: CompilerSymbol,
+    value: VerificationExpression, type: VerificationType) throws -> VerificationExpression? {
+    if let computed = try verifiedComputedProperty(binding: binding, receiver: value, type: type) {
+      return computed
+    }
+    return switch propName {
+      case "count": .builtin(.dataCount, [value], .int)
+      case "isEmpty": .builtin(.dataIsEmpty, [value], .bool)
+      case "startIndex": .builtin(.dataStartIndex, [value], .int)
+      case "endIndex": .builtin(.dataEndIndex, [value], .int)
+      default: nil
+    }
+  }
+
+  private func textMemberAccess(_ propName: String, binding: CompilerSymbol,
+    value: VerificationExpression, type: VerificationType) throws -> VerificationExpression? {
+    if let computed = try verifiedComputedProperty(binding: binding, receiver: value, type: type) {
+      return computed
+    }
+    if propName == "length", inSpecification, specLengthUSRs.contains(binding.usr) {
+      try TextProfile(validating: textProfile).require(.textCount)
+      return .builtin(.textCount, [value], .int)
+    }
+    guard binding.moduleName == "Swift" else { throw TranslationError("\(propName) is not a Swift.String property") }
+    let matched: (BuiltinOp, VerificationType)? = switch propName {
+      case "count": (.textCount, .int)
+      case "isEmpty": (.textIsEmpty, .bool)
+      case "first" where type == .optional(.character): (.textFirst, .optional(.character))
+      case "startIndex" where type == .textIndex: (.textStartIndex, .textIndex)
+      case "endIndex" where type == .textIndex: (.textEndIndex, .textIndex)
+      default: nil
+    }
+    guard let (op, resultType) = matched else { return nil }
+    try TextProfile(validating: textProfile).require(op)
+    return .builtin(op, [value], resultType)
   }
 
   private func translateSubscript(_ subscriptCall: SubscriptCallExprSyntax,
