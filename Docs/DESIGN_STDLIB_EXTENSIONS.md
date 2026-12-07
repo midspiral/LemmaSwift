@@ -1,6 +1,9 @@
-# Design: Verified Extensions on Standard-Library and External Modeled Types
+# [Proposal] Design: Verified Extensions on Standard-Library and External Modeled Types
 
-> **Status:** Proposed (not yet implemented — requires review before implementation)  
+> [!NOTE]
+> ***Proposal* — Intentionally Not Yet Implemented:** This document is a forward-looking design proposal for a capability that is **not yet implemented** in `tools/` on purpose. It is staged here for design review before any implementation begins; see [SUBSET.md](SUBSET.md) for what `lemmaswift` accepts today.
+
+> **Status:** *Proposal* (intentionally not yet implemented — requires review before implementation)  
 > **Motivating Case Studies:** `swift-asn1` (`extension Array where Element == UInt8`, `extension Int`, `extension UInt`, `extension FixedWidthInteger`, `extension ArraySlice where Element == UInt8`), `swift-http-types`, `swift-certificates`  
 > **Related Docs:** [DESIGN_PROTOCOLS.md](DESIGN_PROTOCOLS.md), [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md), [DESIGN_OPAQUE_TYPES.md](DESIGN_OPAQUE_TYPES.md), [DESIGN_VALUE_SEMANTICS.md](DESIGN_VALUE_SEMANTICS.md), [SUBSET.md](SUBSET.md)
 

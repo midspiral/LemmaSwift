@@ -1,6 +1,9 @@
-# Design: Value-Type `inout` Parameters and Wrapping/Truncating Integer Arithmetic
+# [Proposal] Design: Value-Type `inout` Parameters and Wrapping/Truncating Integer Arithmetic
 
-> **Status:** Proposed (not yet implemented — requires review before implementation)  
+> [!NOTE]
+> ***Proposal* — Intentionally Not Yet Implemented:** This document is a forward-looking design proposal for a capability that is **not yet implemented** in `tools/` on purpose. It is staged here for design review before any implementation begins; see [SUBSET.md](SUBSET.md) for what `lemmaswift` accepts today.
+
+> **Status:** *Proposal* (intentionally not yet implemented — requires review before implementation)  
 > **Motivating Case Studies:** `duckduckgo-apple-browsers` (`SharedPackages/DuckWireGuard/Sources/DuckWireGuard/HChaCha20.swift` and `BLAKE2s.swift`, explicitly marked *"experimental and have not undergone a security audit"*), `KeePassium` (Argon2/Salsa20/ChaCha20), `swift-asn1`  
 > **Related Docs:** [DESIGN_SWIFT_CHECKED.md](DESIGN_SWIFT_CHECKED.md), [DESIGN_VALUE_SEMANTICS.md](DESIGN_VALUE_SEMANTICS.md), [DESIGN_BROWNFIELD_IOS.md](DESIGN_BROWNFIELD_IOS.md)
 

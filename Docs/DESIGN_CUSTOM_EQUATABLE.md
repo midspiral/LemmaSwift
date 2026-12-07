@@ -1,6 +1,9 @@
-# Design: Verified Custom `Equatable` (`static func ==`) and `Equatable`/`Hashable` Law Checking
+# [Proposal] Design: Verified Custom `Equatable` (`static func ==`) and `Equatable`/`Hashable` Law Checking
 
-> **Status:** Proposed (not yet implemented — requires review before implementation)  
+> [!NOTE]
+> ***Proposal* — Intentionally Not Yet Implemented:** This document is a forward-looking design proposal for a capability that is **not yet implemented** in `tools/` on purpose. It is staged here for design review before any implementation begins; see [SUBSET.md](SUBSET.md) for what `lemmaswift` accepts today.
+
+> **Status:** *Proposal* (intentionally not yet implemented — requires review before implementation)  
 > **Motivating Case Studies:** `swift-http-types` (`HTTPFields.==` transitivity & `Hashable` bug, `HTTPField.Name.==`, `HTTPField.Value.==`, `HTTPResponse.Status.==`, `HTTPParsedFields.add(field:)`), `swift-certificates`, `wireguard-apple`, `swift-package-manager`  
 > **Related Docs:** [DESIGN_SWIFT_HASHABLE.md](DESIGN_SWIFT_HASHABLE.md), [DESIGN_VALUE_SEMANTICS.md](DESIGN_VALUE_SEMANTICS.md), [SUBSET.md](SUBSET.md)
 

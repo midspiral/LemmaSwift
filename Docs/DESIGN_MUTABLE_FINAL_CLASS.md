@@ -1,6 +1,9 @@
-# Design: Verifying Mutable `final class` Types in LemmaSwift
+# [Proposal] Design: Verifying Mutable `final class` Types in LemmaSwift
 
-> **Status:** Proposed (not yet implemented — requires review before implementation)  
+> [!NOTE]
+> ***Proposal* — Intentionally Not Yet Implemented:** This document is a forward-looking design proposal for a capability that is **not yet implemented** in `tools/` on purpose. It is staged here for design review before any implementation begins; see [SUBSET.md](SUBSET.md) for what `lemmaswift` accepts today.
+
+> **Status:** *Proposal* (intentionally not yet implemented — requires review before implementation)  
 > **Motivating Case Studies:** `duckduckgo-apple-browsers` (`WireGuardPeer.ReplayWindow` RFC 6479 8128-packet sliding-window anti-replay bitmap; `SegmentSkipPrefixList.PrefixList`), `Signal-iOS` (`SignalServiceAddress` / stateful coordinators), `KeePassium` & `Bitwarden` vault managers  
 > **Related Docs:** [DESIGN_VALUE_SEMANTICS.md](DESIGN_VALUE_SEMANTICS.md), [DESIGN_BROWNFIELD_IOS.md](DESIGN_BROWNFIELD_IOS.md), [SUBSET.md](SUBSET.md)
 

@@ -1,6 +1,6 @@
 # LemmaSwift Documentation Index
 
-All repository documentation lives in `Docs/`. Documents are grouped by role: **Reference** docs describe what `tools/` accepts and does today; **Design** docs explain *why* each subsystem is modeled the way it is, with an explicit `Status` header at the top of every file; and **Archive** holds frozen pre-migration documents from the removed `toolchain/` verifier.
+All repository documentation lives in `Docs/`. Documents are grouped by role: **Reference** docs describe what `tools/` accepts and does today; **Design** docs explain *why* each subsystem is modeled the way it is (with **Proposals** that are intentionally not yet implemented clearly marked with *Proposal*); and **Archive** holds frozen pre-migration documents from the removed `toolchain/` verifier.
 
 ---
 
@@ -22,6 +22,8 @@ All repository documentation lives in `Docs/`. Documents are grouped by role: **
 
 ## Design Docs
 
+### Implemented & Partially Implemented
+
 | Document | Status | Scope |
 | --- | --- | --- |
 | [DESIGN_ARCHITECTURE.md](DESIGN_ARCHITECTURE.md) | **Implemented** | Flat `tools/` pipeline, `dladdr`-paired `swiftc` + `sourcekitdInProc`, immutable source snapshots, compiler-checked `SpecificationSource`, and typed `BuiltinOp` IR. |
@@ -29,13 +31,26 @@ All repository documentation lives in `Docs/`. Documents are grouped by role: **
 | [DESIGN_VALUE_SEMANTICS.md](DESIGN_VALUE_SEMANTICS.md) | **Implemented** | Struct/enum datatype lowering, `init`/`init?`, raw-value enums, `mutating` + `\old(...)`, single-eval `.optionalMatch`, `switch`, custom `<`/`-`/`+`, and `//@ extern` + `IgnoredExternArgValidator`. |
 | [DESIGN_SWIFT_CHECKED.md](DESIGN_SWIFT_CHECKED.md) | **Implemented** | `swiftChecked` vs `mathematical`, fixed-width integers, zero-axiom pure-arithmetic bitwise, recursive validity invariants, `Foundation.Data` `startIndex`, `ArraySlice`, and `T.random(in:)`. |
 | [DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md) | **Partially Implemented** | Named text profiles: implemented `opaque` (canonical NFC Unicode, zero axioms) and `asciiNoCR` (`String.Index`, `Character`, `<`, radix parsing); deferred `utf8Bytes`/`unicodeNFC`/`grapheme`. |
-| [DESIGN_SWIFT_HASHABLE.md](DESIGN_SWIFT_HASHABLE.md) | **Partially Implemented** | Synthesized `Equatable`/`Hashable` gate, `Set`/`Dictionary`/`MapFromSeq`, pure inline collection closures, `for-in` `\index`; deferred witnessed lane for custom `==`/`hash(into:)`. |
-| [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md) | **Partially Implemented** | Stages 0–3 implemented (generic free functions/calls, `Equatable`/`Hashable` bounds, `where` clauses, generic nominals, constrained extensions); Stage 4 protocols proposed below. |
+| [DESIGN_SWIFT_HASHABLE.md](DESIGN_SWIFT_HASHABLE.md) | **Partially Implemented** | Synthesized `Equatable`/`Hashable` gate, `Set`/`Dictionary`/`MapFromSeq`, pure inline collection closures, `for-in` `\index`; custom `==`/`hash(into:)` proposed in [DESIGN_CUSTOM_EQUATABLE.md](DESIGN_CUSTOM_EQUATABLE.md). |
+| [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md) | **Partially Implemented** | Stages 0–3 implemented (generic free functions/calls, `Equatable`/`Hashable` bounds, `where` clauses, generic nominals, constrained extensions); Stage 4 protocols proposed in [DESIGN_PROTOCOLS.md](DESIGN_PROTOCOLS.md). |
 | [DESIGN_THROWS.md](DESIGN_THROWS.md) | **Implemented** | Typed `throws(E)` / `Result<T, E>` and untyped `throws` (`any Error` via zero-axiom `SwiftAnyError`). |
 | [DESIGN_OPAQUE_TYPES.md](DESIGN_OPAQUE_TYPES.md) | **Implemented** | Built-in `Foundation.UUID` and audited `//@ extern opaque(...)` types (`LS-B16`). |
 | [DESIGN_STUB_MODULES.md](DESIGN_STUB_MODULES.md) | **Implemented** | `stubModules` and fail-closed compilation-boundary isolation (`D1`). |
 | [DESIGN_BROWNFIELD_IOS.md](DESIGN_BROWNFIELD_IOS.md) | **Implemented** | Cross-cutting summary of comments-only in-place iOS verification invariants and features. |
-| [DESIGN_PROTOCOLS.md](DESIGN_PROTOCOLS.md) | **Proposal** | Static-dispatch value protocols, associated types, and zero-axiom Dafny witness-passing (Generics Stage 4; not yet implemented). |
+
+### Proposals (Intentionally Not Yet Implemented)
+
+These documents are forward-looking design proposals staged for review before implementation; none of them are implemented in `tools/` yet.
+
+| Document | Status | Scope |
+| --- | --- | --- |
+| [DESIGN_PROTOCOLS.md](DESIGN_PROTOCOLS.md) | ***Proposal*** | Static-dispatch value protocols, associated types, and zero-axiom Dafny witness-passing (Generics Stage 4). |
+| [DESIGN_COW_STORAGE.md](DESIGN_COW_STORAGE.md) | ***Proposal*** | Copy-on-Write (`_Storage` + `isKnownUniquelyReferenced`) structs lowered to value datatypes. |
+| [DESIGN_CUSTOM_EQUATABLE.md](DESIGN_CUSTOM_EQUATABLE.md) | ***Proposal*** | Verified custom `Equatable` (`static func ==`), expression-pattern `switch`, and `Equatable`/`Hashable` law checking. |
+| [DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md](DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md) | ***Proposal*** | Value-type `inout` parameters, wrapping modular arithmetic (`&+`, `&-`, `&*`), truncating conversions, and bit rotations. |
+| [DESIGN_MUTABLE_FINAL_CLASS.md](DESIGN_MUTABLE_FINAL_CLASS.md) | ***Proposal*** | Mutable value-field `final class` types under exclusive-ownership / value-state lowering. |
+| [DESIGN_SPAN_AND_BYTE_BUFFERS.md](DESIGN_SPAN_AND_BYTE_BUFFERS.md) | ***Proposal*** | `borrowing Span<UInt8>`, `String.utf8` byte views, and bounded scratch-buffer initializers. |
+| [DESIGN_STDLIB_EXTENSIONS.md](DESIGN_STDLIB_EXTENSIONS.md) | ***Proposal*** | Verified extensions on standard-library and external modeled types (`Array`, `Int`, `Data`, `String`, etc.). |
 
 ---
 

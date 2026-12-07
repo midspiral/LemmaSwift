@@ -1,6 +1,6 @@
 # Design: `Equatable`, `Hashable`, Keyed Collections, and Pure Collection Closures
 
-> **Status:** Partially Implemented (synthesized `Equatable`/`Hashable`, `Set`/`Dictionary`/`MapFromSeq`, `opaque(equatable)`/`opaque(hashable)`, pure inline collection closures, and `for-in` `\index` implemented; custom `==`/`hash(into:)` witnessed lane deferred)  
+> **Status:** Partially Implemented (synthesized `Equatable`/`Hashable`, `Set`/`Dictionary`/`MapFromSeq`, `opaque(equatable)`/`opaque(hashable)`, pure inline collection closures, and `for-in` `\index` implemented; custom `==`/`hash(into:)` proposed in [DESIGN_CUSTOM_EQUATABLE.md](DESIGN_CUSTOM_EQUATABLE.md))  
 > **Reference:** [SUBSET.md §Types](SUBSET.md#types), [SUBSET.md §Expressions and statements](SUBSET.md#expressions-and-statements), [SUBSET.md §Pure inline collection closures](SUBSET.md#pure-inline-collection-closures)  
 > **Implementation:** [`tools/src/nominals.swift`](../tools/src/nominals.swift), [`tools/src/types.swift`](../tools/src/types.swift), [`tools/src/expressions.swift`](../tools/src/expressions.swift), [`tools/src/expressions-stdlib.swift`](../tools/src/expressions-stdlib.swift), [`tools/src/statements.swift`](../tools/src/statements.swift), [`tools/src/dafny-support.swift`](../tools/src/dafny-support.swift)  
 > **Tests:** [`tools/test-nominals.sh`](../tools/test-nominals.sh), [`tools/test-structs.sh`](../tools/test-structs.sh), [`tools/test-contains.sh`](../tools/test-contains.sh), [`tools/test-all-satisfy.sh`](../tools/test-all-satisfy.sh), [`tools/test-verification.sh`](../tools/test-verification.sh)
@@ -107,7 +107,7 @@ The frontend rejects fail-closed:
 
 ## 5. Deferred Work: Witnessed Equality Lane for Custom `Equatable` / `Hashable`
 
-Supporting custom `static func ==` and `hash(into:)` (such as `UserKey` in §1) remains future work and builds on [DESIGN_PROTOCOLS.md](DESIGN_PROTOCOLS.md):
+Supporting custom `static func ==` and `hash(into:)` (such as `UserKey` in §1) remains future work — see the proposals in [DESIGN_CUSTOM_EQUATABLE.md](DESIGN_CUSTOM_EQUATABLE.md) and [DESIGN_PROTOCOLS.md](DESIGN_PROTOCOLS.md):
 
 1. **Witnessed equality proof:** Verify that custom `eq_K(a, b)` is reflexive, symmetric, and transitive (an equivalence relation).
 2. **Hash-compatibility proof:** Model `Hasher.combine` as an ordered trace and prove `eq_K(a, b) ==> HashTrace(a) == HashTrace(b)` (or record an explicit trust boundary).

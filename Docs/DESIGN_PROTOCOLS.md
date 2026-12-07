@@ -1,6 +1,9 @@
-# Design: Swift Protocols and Witness-Passing Lowering to Dafny
+# [Proposal] Design: Swift Protocols and Witness-Passing Lowering to Dafny
 
-> **Status:** Proposal (not yet implemented; extends [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md) Stage 4 and addresses [SUBSET_TSPL.md](SUBSET_TSPL.md) §23–25)  
+> [!NOTE]
+> ***Proposal* — Intentionally Not Yet Implemented:** This document is a forward-looking design proposal for a capability that is **not yet implemented** in `tools/` on purpose. It is staged here for design review before any implementation begins; see [SUBSET.md](SUBSET.md) for what `lemmaswift` accepts today.
+
+> **Status:** *Proposal* (intentionally not yet implemented — extends [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md) Stage 4 and addresses [SUBSET_TSPL.md](SUBSET_TSPL.md) §23–25)  
 > **Validation:** All Dafny 4.11 lowering prototypes in this document were verified directly against `dafny 4.11.0` (`dafny verify` and `dafny audit`).
 
 ---
