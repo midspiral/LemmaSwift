@@ -261,6 +261,9 @@ extension ExpressionTranslator {
           if arg.label == nil {
             let inner = try expression(arg.expression)
             if inner.type == .sequence(.uint8) { return .builtin(.dataFromBytes, [inner], .data) }
+            if inner.type == .arraySlice(.uint8) {
+              return .builtin(.dataFromBytes, [.builtin(.arrayFromSlice, [inner], .sequence(.uint8))], .data)
+            }
             if inner.type == .data { return .builtin(.dataFromBytes, [.builtin(.dataBytes, [inner], .sequence(.uint8))], .data) }
           }
         }
@@ -338,6 +341,36 @@ extension ExpressionTranslator {
 
   func arraySliceExpression(_ call: FunctionCallExprSyntax,
     type: VerificationType) throws -> VerificationExpression? {
+    // ArraySlice.dropFirst / prefix / suffix returning ArraySlice<T>
+    if case .arraySlice(let element) = type,
+      call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base {
+      let op = member.declName.baseName.text
+      let arraySliceOp: BuiltinOp? = switch op {
+      case "dropFirst": .arrayDropFirst
+      case "prefix": .arrayPrefix
+      case "suffix": .arraySuffix
+      default: nil
+      }
+      if let arraySliceOp {
+        let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+        guard binding.moduleName == "Swift" else { return nil }
+        let seq = try memberReceiver(base)
+        let matchesElem: Bool
+        switch seq.type {
+        case .sequence(let e), .arraySlice(let e): matchesElem = (e == element)
+        default: matchesElem = false
+        }
+        guard matchesElem else { return nil }
+        let countExpr: VerificationExpression
+        if op == "dropFirst", call.arguments.isEmpty {
+          countExpr = .integer("1")
+        } else if call.arguments.count == 1, let nArg = call.arguments.first, nArg.label == nil {
+          countExpr = try expression(nArg.expression, expected: .int)
+        } else { return nil }
+        return .builtin(arraySliceOp, [seq, countExpr], type)
+      }
+    }
     // [T]() / Array<T>() / Array(repeating:count:) / Array(slice)
     if case .sequence = type, call.arguments.isEmpty,
       call.calledExpression.is(ArrayExprSyntax.self)

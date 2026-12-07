@@ -580,6 +580,7 @@ private func emitBitwiseSupport(needs: DafnySupportNeeds) -> String {
         ensures BitOrBounded(a, b, bound) < bound
         ensures BitOrBounded(a, b, bound) >= a && BitOrBounded(a, b, bound) >= b
         ensures BitOrBounded(a, b, bound) <= a + b
+        ensures (BitOrBounded(a, b, bound) == 0) <==> (a == 0 && b == 0)
         ensures bound % 256 == 0 && a % 256 == 0 && b < 256 ==> BitOrBounded(a, b, bound) == a + b
         ensures bound % 256 == 0 && a == 128 && b < 128 ==> BitOrBounded(a, b, bound) == 128 + b
         decreases bound
@@ -597,6 +598,7 @@ private func emitBitwiseSupport(needs: DafnySupportNeeds) -> String {
         requires bound > 0 && a < bound && b < bound
         ensures BitXorBounded(a, b, bound) < bound
         ensures BitXorBounded(a, b, bound) <= a + b
+        ensures (BitXorBounded(a, b, bound) == 0) <==> (a == b)
         decreases bound
       {
         if a == 0 then b
@@ -604,7 +606,8 @@ private func emitBitwiseSupport(needs: DafnySupportNeeds) -> String {
         else if bound == 1 then 0
         else if bound % 2 == 0 then
           (if (a % 2) != (b % 2) then 1 else 0) + 2 * BitXorBounded(a / 2, b / 2, bound / 2)
-        else a
+        else if a == b then 0
+        else if a > b then a else b
       }
 
       """
@@ -625,11 +628,13 @@ private func emitBitwiseSupport(needs: DafnySupportNeeds) -> String {
         function BitOr\(bits)(a: \(ty), b: \(ty)): \(ty)
           ensures BitOr\(bits)(a, b) >= a && BitOr\(bits)(a, b) >= b
           ensures BitOr\(bits)(a, b) <= a + b
+          ensures (BitOr\(bits)(a, b) == 0) <==> (a == 0 && b == 0)
           ensures a % 256 == 0 && b < 256 ==> BitOr\(bits)(a, b) == a + b
           ensures a == 128 && b < 128 ==> BitOr\(bits)(a, b) == 128 + b
         { BitOrBounded(a, b, \(bound)) }
         function BitXor\(bits)(a: \(ty), b: \(ty)): \(ty)
           ensures BitXor\(bits)(a, b) <= a + b
+          ensures (BitXor\(bits)(a, b) == 0) <==> (a == b)
         { BitXorBounded(a, b, \(bound)) }
         function BitShl\(bits)(a: \(ty), s: int): \(ty)
           requires 0 <= s < \(bits)

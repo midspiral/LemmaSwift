@@ -445,6 +445,21 @@ extension ExpressionTranslator {
         }
         return .unary("-", type == .int ? .integer(digits) : .typedInteger(digits, type), type)
       }
+      if let ref = expr.as(DeclReferenceExprSyntax.self) {
+        let binding = try session.symbol(at: ref.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+        if let constant = try staticLetConstant(binding: binding, expected: type) {
+          return constant
+        }
+      }
+      if let member = expr.as(MemberAccessExprSyntax.self) {
+        let off = member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset
+        if member.base == nil || isStaticTypeQualifier(member.base!) {
+          let binding = try session.symbol(at: off)
+          if let constant = try staticLetConstant(binding: binding, expected: type) {
+            return constant
+          }
+        }
+      }
       throw TranslationError("Scalar switch supports only literal case patterns without where clauses (and default)")
     }
     if type == .character {

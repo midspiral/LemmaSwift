@@ -578,6 +578,8 @@ struct ExpressionTranslator {
         return switch propName {
           case "count": .count(value)
           case "isEmpty": .builtin(.collectionIsEmpty, [value], .bool)
+          case "first": .builtin(.arrayFirst, [value], type)
+          case "last": .builtin(.arrayLast, [value], type)
           default: nil
         }
       case .set, .dictionary:
@@ -734,6 +736,9 @@ struct ExpressionTranslator {
       return .builtin(.dataIndex, [base, index], .uint8)
     }
     if case .sequence(let element) = base.type, case .arraySlice(let sliceElem) = type, sliceElem == element {
+      if argument.expression.trimmedDescription == "..." {
+        return .slice(base, nil, nil, type)
+      }
       if let rangeExpr = argument.expression.as(InfixOperatorExprSyntax.self),
         let rangeOp = rangeExpr.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
         rangeOp == "..<" || rangeOp == "..." {

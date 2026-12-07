@@ -48,7 +48,7 @@ extension ExpressionTranslator {
         } else if let loop = item.item.as(WhileStmtSyntax.self) {
           output.append(try whileStatement(loop, resultType: resultType))
         } else if let forLoop = item.item.as(ForStmtSyntax.self) {
-          output.append(try forStatement(forLoop, resultType: resultType))
+          output += try forStatement(forLoop, resultType: resultType)
         } else if let statement = item.item.as(BreakStmtSyntax.self), statement.label == nil {
           guard !breakTargetsSwitch else { throw TranslationError("break from a switch is unsupported") }
           output.append(.broken)
@@ -325,6 +325,13 @@ extension ExpressionTranslator {
     }
     if implicitReturn {
       let retOff = syntax.positionAfterSkippingLeadingTrivia.utf8Offset
+      if let reduceStmts = try reduceCallStatements(syntax, targetID: "#impret_red:\(retOff)", targetType: resultType) {
+        let resRef = VerificationExpression.variable("#impret_red:\(retOff)", resultType)
+        if let iife = iifeTarget {
+          return reduceStmts + [.assign(iife.varID, resRef), .breakLabel(iife.label)]
+        }
+        return reduceStmts + [.returned(resRef)]
+      }
       if let tryExpr = syntax.as(TryExprSyntax.self),
         let tryMut = try tryMutatingMethodCall(ExprSyntax(tryExpr),
           bindResult: VerificationParameter(id: "#impret:\(retOff)", type: resultType)) {
@@ -364,6 +371,7 @@ extension ExpressionTranslator {
       if let externStmt = try externVoidOrNeverStatement(call) { return [externStmt] }
       if let mutatingStmt = try mutatingMethodStatement(call, bindResult: nil) { return [mutatingStmt] }
       if let (prelude, _) = try collectionMutationCall(call) { return prelude }
+      if let forEachStmts = try forEachCallStatements(call, resultType: resultType) { return forEachStmts }
       if let lowered = try? expression(ExprSyntax(call)), lowered.type == .void { return [.discard(lowered)] }
     }
     throw TranslationError("Unsupported expression statement: \(syntax.trimmedDescription)")
@@ -397,7 +405,7 @@ extension ExpressionTranslator {
     return .loop(.boolean(true), invariants: invariants, decreases: decreases, body: body)
   }
 
-  private func forStatement(_ syntax: ForStmtSyntax, resultType: VerificationType) throws -> VerificationStatement {
+  private func forStatement(_ syntax: ForStmtSyntax, resultType: VerificationType) throws -> [VerificationStatement] {
     guard syntax.tryKeyword == nil, syntax.awaitKeyword == nil else {
       throw TranslationError("for loops do not support try or await")
     }
@@ -405,6 +413,69 @@ extension ExpressionTranslator {
       guard let whereClause = syntax.whereClause else { return body }
       let cond = try ctx.expression(whereClause.condition, expected: .bool)
       return [.branch(cond, body, [])]
+    }
+    if let tuplePat = syntax.pattern.as(TuplePatternSyntax.self), tuplePat.elements.count == 2,
+      let zipCall = syntax.sequence.as(FunctionCallExprSyntax.self),
+      let callee = zipCall.calledExpression.as(DeclReferenceExprSyntax.self), callee.baseName.text == "zip",
+      zipCall.arguments.count == 2, zipCall.trailingClosure == nil, zipCall.additionalTrailingClosures.isEmpty {
+      let zipSym = try session.symbol(at: callee.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard zipSym.moduleName == "Swift" else {
+        throw TranslationError("for-in zip loop requires Swift.zip")
+      }
+      let zipArgs = Array(zipCall.arguments)
+      func asSequence(_ exprSyntax: ExprSyntax) throws -> (seq: VerificationExpression, elem: VerificationType) {
+        let e = try expression(exprSyntax)
+        if e.type == .data { return (.builtin(.dataBytes, [e], .sequence(.uint8)), .uint8) }
+        if e.type == .text {
+          try TextProfile(validating: textProfile).require("text.chars")
+          return (.builtin(.textChars, [e], .sequence(.character)), .character)
+        }
+        if case .sequence(let elem) = e.type { return (e, elem) }
+        throw TranslationError("for-in zip supports only arrays, Data, and asciiNoCR String")
+      }
+      let lhs = try asSequence(zipArgs[0].expression)
+      let rhs = try asSequence(zipArgs[1].expression)
+      let off = syntax.positionAfterSkippingLeadingTrivia.utf8Offset
+      let lhsSnapID = "#zip_lhs:\(off)"
+      let rhsSnapID = "#zip_rhs:\(off)"
+      let idxID = "#zip_idx:\(off)"
+      let lhsVar = VerificationExpression.variable(lhsSnapID, lhs.seq.type)
+      let rhsVar = VerificationExpression.variable(rhsSnapID, rhs.seq.type)
+      let idxVar = VerificationExpression.variable(idxID, .int)
+      let patElems = Array(tuplePat.elements)
+      func extractPat(_ pat: PatternSyntax, elemType: VerificationType, fallback: String) throws -> String? {
+        let inner = pat.as(ValueBindingPatternSyntax.self)?.pattern ?? pat
+        if inner.is(WildcardPatternSyntax.self) { return nil }
+        guard let ident = inner.as(IdentifierPatternSyntax.self) else {
+          throw TranslationError("for-in zip supports only identifier or wildcard tuple patterns")
+        }
+        return try session.symbol(at: ident.identifier.positionAfterSkippingLeadingTrivia.utf8Offset).usr
+      }
+      let leftID = try extractPat(patElems[0].pattern, elemType: lhs.elem, fallback: "#zip_l:\(off)")
+      let rightID = try extractPat(patElems[1].pattern, elemType: rhs.elem, fallback: "#zip_r:\(off)")
+      var context = self
+      context.breakTargetsSwitch = false
+      context.activeForIndexID = idxID
+      var bindStmts: [VerificationStatement] = []
+      if let leftID {
+        context.variables[leftID] = lhs.elem
+        bindStmts.append(.bind(leftID, lhs.elem, .index(lhsVar, idxVar, lhs.elem)))
+      }
+      if let rightID {
+        context.variables[rightID] = rhs.elem
+        bindStmts.append(.bind(rightID, rhs.elem, .index(rhsVar, idxVar, rhs.elem)))
+      }
+      let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
+      let innerBody = try wrapWhere(try context.blockStatements(syntax.body, resultType: resultType), in: context)
+      let lenExpr = VerificationExpression.conditional(
+        .binary("<=", .count(lhsVar), .count(rhsVar), .bool),
+        .count(lhsVar), .count(rhsVar), .int)
+      return [
+        .bind(lhsSnapID, lhs.seq.type, lhs.seq),
+        .bind(rhsSnapID, rhs.seq.type, rhs.seq),
+        .forRange(idxID, indexID: idxID, lower: .integer("0"), upper: lenExpr, inclusive: false,
+          invariants: invariants, body: bindStmts + innerBody),
+      ]
     }
     let iterID: String
     if let ident = syntax.pattern.as(IdentifierPatternSyntax.self) {
@@ -426,8 +497,8 @@ extension ExpressionTranslator {
       context.activeForIndexID = indexID
       let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
       let body = try wrapWhere(try context.blockStatements(syntax.body, resultType: resultType), in: context)
-      return .forRange(iterID, indexID: indexID, lower: lo, upper: hi, inclusive: op == "...",
-        invariants: invariants, body: body)
+      return [.forRange(iterID, indexID: indexID, lower: lo, upper: hi, inclusive: op == "...",
+        invariants: invariants, body: body)]
     }
     let seq: VerificationExpression
     if let call = syntax.sequence.as(FunctionCallExprSyntax.self),
@@ -471,16 +542,16 @@ extension ExpressionTranslator {
       context.variables[iterID] = .uint8
       let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
       let body = try wrapWhere(try context.blockStatements(syntax.body, resultType: resultType), in: context)
-      return .forSequence(iterID, indexID: indexID, type: .uint8, sequence: .builtin(.dataBytes, [seq], .sequence(.uint8)),
-        invariants: invariants, body: body)
+      return [.forSequence(iterID, indexID: indexID, type: .uint8, sequence: .builtin(.dataBytes, [seq], .sequence(.uint8)),
+        invariants: invariants, body: body)]
     }
     if seq.type == .text {
       try TextProfile(validating: textProfile).require("text.chars")
       context.variables[iterID] = .character
       let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
       let body = try wrapWhere(try context.blockStatements(syntax.body, resultType: resultType), in: context)
-      return .forSequence(iterID, indexID: indexID, type: .character, sequence: .builtin(.textChars, [seq], .sequence(.character)),
-        invariants: invariants, body: body)
+      return [.forSequence(iterID, indexID: indexID, type: .character, sequence: .builtin(.textChars, [seq], .sequence(.character)),
+        invariants: invariants, body: body)]
     }
     guard case .sequence(let elemType) = seq.type else {
       throw TranslationError("for loops support only integer ranges (..< / ...), arrays, Data, and asciiNoCR String")
@@ -488,8 +559,8 @@ extension ExpressionTranslator {
     context.variables[iterID] = elemType
     let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
     let body = try wrapWhere(try context.blockStatements(syntax.body, resultType: resultType), in: context)
-    return .forSequence(iterID, indexID: indexID, type: elemType, sequence: seq,
-      invariants: invariants, body: body)
+    return [.forSequence(iterID, indexID: indexID, type: elemType, sequence: seq,
+      invariants: invariants, body: body)]
   }
 
   private func doCatchStatement(_ syntax: DoStmtSyntax, resultType: VerificationType) throws -> VerificationStatement {
@@ -1322,6 +1393,17 @@ extension ExpressionTranslator {
         if arg.type == .sequence(.uint8) { return target.voidUpdate(.builtin(.dataConcatSeq, [target.curExpr, arg], .data)) }
       }
     }
+    if name == "insert", call.arguments.count == 2 {
+      let args = Array(call.arguments)
+      if args[0].label == nil, args[1].label?.identifier?.name == "at" {
+        let byte = try expression(args[0].expression, expected: .uint8)
+        let idx = try expression(args[1].expression, expected: .int)
+        let relIdx = VerificationExpression.binary("-", idx, .builtin(.dataStartIndex, [target.curExpr], .int), .int)
+        let updatedBytes = VerificationExpression.builtin(.arrayInsertAt,
+          [.builtin(.dataBytes, [target.curExpr], .sequence(.uint8)), byte, relIdx], .sequence(.uint8))
+        return target.voidUpdate(.builtin(.dataFromBytes, [updatedBytes], .data))
+      }
+    }
     if name == "removeFirst", call.arguments.isEmpty {
       let resID = "#mut_res:\(target.offset)"
       let firstExpr = VerificationExpression.builtin(.dataFirstByte, [target.curExpr], .uint8)
@@ -1577,6 +1659,67 @@ extension ExpressionTranslator {
       return nil
     }
     let receiver = try memberReceiver(base)
+    if case .range(.int) = receiver.type {
+      let off = call.positionAfterSkippingLeadingTrivia.utf8Offset
+      let initVal = try expression(initialSyntax, expected: targetType)
+      if case .builtin(.rangeMake, let bounds, _) = receiver, bounds.count == 2,
+        case .integer(let loStr) = bounds[0], case .integer(let hiStr) = bounds[1],
+        let lo = Int(loStr), let hi = Int(hiStr), lo <= hi, hi - lo <= 16 {
+        var stmts: [VerificationStatement] = [.bind(targetID, targetType, initVal)]
+        for k in lo..<hi {
+          let elemID = "#reduce_elem:\(off):\(k)"
+          var (inner, paramIDs) = try bindClosureParameters(
+            closure, types: [targetType, .int],
+            shorthandIDs: [targetID, elemID],
+            operation: "Collection.reduce")
+          if paramIDs[0] != targetID { inner.aliases[paramIDs[0]] = targetID }
+          let stepLabel = "reduce_step_\(off)_\(k)"
+          inner.iifeTarget = (targetID, stepLabel)
+          let stepBody = try inner.statements(closure.statements, resultType: targetType, implicitReturn: true)
+          stmts.append(.bind(paramIDs[1], .int, .integer(String(k))))
+          stmts.append(.labeledBlock(label: stepLabel, body: stepBody))
+        }
+        return stmts
+      }
+      let rangeID = "#reduce_range:\(off)"
+      let rangeVar = VerificationExpression.variable(rangeID, receiver.type)
+      var (inner, paramIDs) = try bindClosureParameters(
+        closure, types: [targetType, .int],
+        shorthandIDs: [targetID, "#reduce_elem:\(off)"],
+        operation: "Collection.reduce")
+      if paramIDs[0] != targetID { inner.aliases[paramIDs[0]] = targetID }
+      let stepLabel = "reduce_step_\(off)"
+      inner.iifeTarget = (targetID, stepLabel)
+      let stepBody = try inner.statements(closure.statements, resultType: targetType, implicitReturn: true)
+      return [
+        .bind(rangeID, receiver.type, receiver),
+        .bind(targetID, targetType, initVal),
+        .forRange(paramIDs[1], lower: .builtin(.rangeLowerBound, [rangeVar], .int),
+          upper: .builtin(.rangeUpperBound, [rangeVar], .int), inclusive: false, invariants: [],
+          body: [.labeledBlock(label: stepLabel, body: stepBody)]),
+      ]
+    }
+    if case .closedRange(.int) = receiver.type {
+      let off = call.positionAfterSkippingLeadingTrivia.utf8Offset
+      let rangeID = "#reduce_range:\(off)"
+      let rangeVar = VerificationExpression.variable(rangeID, receiver.type)
+      let initVal = try expression(initialSyntax, expected: targetType)
+      var (inner, paramIDs) = try bindClosureParameters(
+        closure, types: [targetType, .int],
+        shorthandIDs: [targetID, "#reduce_elem:\(off)"],
+        operation: "Collection.reduce")
+      if paramIDs[0] != targetID { inner.aliases[paramIDs[0]] = targetID }
+      let stepLabel = "reduce_step_\(off)"
+      inner.iifeTarget = (targetID, stepLabel)
+      let stepBody = try inner.statements(closure.statements, resultType: targetType, implicitReturn: true)
+      return [
+        .bind(rangeID, receiver.type, receiver),
+        .bind(targetID, targetType, initVal),
+        .forRange(paramIDs[1], lower: .builtin(.rangeLowerBound, [rangeVar], .int),
+          upper: .builtin(.rangeUpperBound, [rangeVar], .int), inclusive: true, invariants: [],
+          body: [.labeledBlock(label: stepLabel, body: stepBody)]),
+      ]
+    }
     let seqExpr: VerificationExpression
     let elemType: VerificationType
     if case .sequence(let elem) = receiver.type {
@@ -1619,6 +1762,35 @@ extension ExpressionTranslator {
       .forSequence(loopElemID, type: elemType, sequence: .variable(seqID, seqExpr.type), invariants: [],
         body: [.labeledBlock(label: stepLabel, body: stepBody)]),
     ]
+  }
+
+  private mutating func forEachCallStatements(_ call: FunctionCallExprSyntax,
+    resultType: VerificationType) throws -> [VerificationStatement]? {
+    guard let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.identifier?.name == "forEach",
+      let base = member.base else { return nil }
+    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift" else { return nil }
+    guard let (_, closure) = extractInlineClosure(call, leadingArgs: 0) else { return nil }
+    let receiver = try memberReceiver(base)
+    let seqExpr: VerificationExpression
+    let elemType: VerificationType
+    if case .sequence(let elem) = receiver.type {
+      seqExpr = receiver
+      elemType = elem
+    } else if receiver.type == .data {
+      seqExpr = .builtin(.dataBytes, [receiver], .sequence(.uint8))
+      elemType = .uint8
+    } else {
+      return nil
+    }
+    let off = call.positionAfterSkippingLeadingTrivia.utf8Offset
+    var (inner, paramIDs) = try bindClosureParameters(
+      closure, types: [elemType],
+      shorthandIDs: ["#foreach_elem:\(off)"],
+      operation: "Collection.forEach")
+    let bodyStmts = try inner.statements(closure.statements, resultType: .void, implicitReturn: false)
+    return [.forSequence(paramIDs[0], type: elemType, sequence: seqExpr, invariants: [], body: bodyStmts)]
   }
 }
 

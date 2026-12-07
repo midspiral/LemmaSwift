@@ -166,3 +166,43 @@ func alignUp4(_ n: Int) -> Int {
 func invertByte(_ x: UInt8) -> UInt8 {
   return ~x
 }
+
+//@ verify
+//@ ensures \result == (lhs == rhs)
+func ctEq(_ lhs: Data, _ rhs: Data) -> Bool {
+  guard lhs.count == rhs.count else { return false }
+  var diff: UInt8 = 0
+  for (l, r) in zip(lhs, rhs) {
+    //@ invariant (diff == 0) <==> forall(k: int, 0 <= k && k < \index ==> lhs[lhs.startIndex + k] == rhs[rhs.startIndex + k])
+    diff |= l ^ r
+  }
+  return diff == 0
+}
+
+//@ verify
+//@ requires d.startIndex == 0 && d.count <= 100
+//@ ensures \result.count == d.count + 1
+func insertLeadingZero(_ d: Data) -> Data {
+  var copy = d
+  copy.insert(0x00, at: 0)
+  return copy
+}
+
+//@ verify
+//@ ensures \result.count <= xs.count
+//@ ensures xs.count >= 1 ==> \result.count >= 1
+func stripLeadingZerosSlice(_ xs: [UInt8]) -> ArraySlice<UInt8> {
+  var s = xs[...]
+  while s.count > 1, s.first == 0x00 {
+    //@ invariant s.count <= xs.count && (xs.count >= 1 ==> s.count >= 1)
+    //@ decreases s.count
+    s = s.dropFirst()
+  }
+  return s
+}
+
+//@ verify
+//@ ensures \result == 6
+func rangeReduceSum() -> Int {
+  (0..<4).reduce(0) { $0 + $1 }
+}
