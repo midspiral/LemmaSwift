@@ -297,14 +297,49 @@ final class NominalModels {
     return false
   }
 
-  private func isAllowedSynthesizedEqualsRef(_ ref: String) -> Bool {
+  /// Match an exact member symbol owned directly by `mangledNominal` (`$s<M><memberPrefix>...`)
+  /// or by a same-module conditional extension on `mangledNominal` (`$s<M>AA<genericSig>lE<memberPrefix>...`),
+  /// without ever scanning into the function's parameter/argument type list.
+  private func hasNominalMember(_ sym: String, mangledNominal: String, memberPrefix: String) -> Bool {
+    let directPrefix = "$s\(mangledNominal)\(memberPrefix)"
+    if sym.hasPrefix(directPrefix) { return true }
+    let extPrefix = "$s\(mangledNominal)AA"
+    guard sym.hasPrefix(extPrefix) else { return false }
+    let rest = sym.dropFirst(extPrefix.count)
+    guard let endOfExt = rest.range(of: "lE") else { return false }
+    // Generic signature before `lE` cannot contain a function type operator `2eeoiy` or return marker `ySb`.
+    let genericSig = rest[..<endOfExt.lowerBound]
+    guard !genericSig.contains("2eeoiy"), !genericSig.contains("ySb") else { return false }
+    return rest[endOfExt.upperBound...].hasPrefix(memberPrefix)
+  }
+
+  /// Match an exact member symbol owned by `mangledNominal` whose un-substituted or word-substituted
+  /// member name starts with `memberPrefix` (or `0` for Swift word-substitution) and ends with `suffix`.
+  private func hasNominalMemberWithWordSub(_ sym: String, mangledNominal: String,
+    memberPrefix: String, suffix: String) -> Bool {
+    guard sym.hasSuffix(suffix) else { return false }
+    if hasNominalMember(sym, mangledNominal: mangledNominal, memberPrefix: memberPrefix) { return true }
+    if hasNominalMember(sym, mangledNominal: mangledNominal, memberPrefix: "0") { return true }
+    return false
+  }
+
+  private func isAllowedSynthesizedEqualsRef(_ ref: String, evidence: WitnessTableEvidence) -> Bool {
     if isSwiftStdlibSILFunction(ref) { return true }
     if ref == "$s10Foundation4UUIDV2eeoiySbAC_ACtFZ" { return true }
-    if ref.contains("23__derived_struct_equals") || ref.contains("21__derived_enum_equals") { return true }
+    // Allow exact synthesized `__derived_*_equals` witnesses belonging to known local nominals
+    // (never substring matching, which could match an argument type named `__derived_struct_equals`).
+    for (_, decl) in catalog.types {
+      guard let otherMangled = decl.mangledNominal else { continue }
+      let derivedPrefix = decl.kind == .structure ? "23__derived_struct_equalsySb" : "21__derived_enum_equalsySb"
+      if hasNominalMember(ref, mangledNominal: otherMangled, memberPrefix: derivedPrefix),
+        evidence.targets(forNominalUSR: "s:" + otherMangled).equalsCallee == ref {
+        return true
+      }
+    }
     // Allow calls to registered `//@ extern opaque(equatable)` equality witnesses.
     for (opaqueID, opaque) in opaqueTypesByID where opaque.capability.supportsEquatable && opaqueID.hasPrefix("s:") {
       let mangled = String(opaqueID.dropFirst(2))
-      if ref.hasPrefix("$s\(mangled)2eeoiy") || (ref.hasPrefix("$s\(mangled)AA") && ref.contains("E2eeoiy")) {
+      if hasNominalMember(ref, mangledNominal: mangled, memberPrefix: "2eeoiy") {
         return true
       }
     }
@@ -333,15 +368,8 @@ final class NominalModels {
     guard let eqCallee = targets.equalsCallee else { return false }
     let isRawRepStructural = (shape.declaration.kind == .enumeration && shape.rawType != nil)
       || (shape.declaration.kind == .structure && shape.fields.count == 1 && shape.fields[0].name == "rawValue")
-    let eqSynthesized: Bool
-    switch shape.declaration.kind {
-    case .structure:
-      eqSynthesized = eqCallee.hasPrefix("$s\(mangled)23__derived_struct_equals")
-        || (eqCallee.hasPrefix("$s\(mangled)AA") && eqCallee.contains("E23__derived_struct_equals"))
-    case .enumeration:
-      eqSynthesized = eqCallee.hasPrefix("$s\(mangled)21__derived_enum_equals")
-        || (eqCallee.hasPrefix("$s\(mangled)AA") && eqCallee.contains("E21__derived_enum_equals"))
-    }
+    let derivedPrefix = shape.declaration.kind == .structure ? "23__derived_struct_equalsySb" : "21__derived_enum_equalsySb"
+    let eqSynthesized = hasNominalMember(eqCallee, mangledNominal: mangled, memberPrefix: derivedPrefix)
     let eqRawRep = isRawRepStructural && eqCallee == "$ss2eeoiySbx_xtSYRzSQ8RawValueRpzlF"
     guard eqSynthesized || eqRawRep else { return false }
 
@@ -349,15 +377,14 @@ final class NominalModels {
     //     so field-level custom free `==(Field, Field)` overloads cannot hijack synthesized equality.
     if eqSynthesized {
       guard let refs = evidence.functionRefs(in: eqCallee) else { return false }
-      guard refs.allSatisfy({ isAllowedSynthesizedEqualsRef($0) }) else { return false }
+      guard refs.allSatisfy({ isAllowedSynthesizedEqualsRef($0, evidence: evidence) }) else { return false }
     }
 
     // 1c. P1 #3: When using RawRepresentable equality/hashing, validate the `rawValue` getter witness.
     func verifyRawValueGetter() -> Bool {
       guard let rawValCallee = targets.rawValueGetterCallee else { return false }
-      let ownedByNominal = rawValCallee.hasPrefix("$s\(mangled)8rawValue")
-        || (rawValCallee.hasPrefix("$s\(mangled)0") && rawValCallee.hasSuffix("vg"))
-        || (rawValCallee.hasPrefix("$s\(mangled)AA") && rawValCallee.contains("E8rawValue"))
+      let ownedByNominal = hasNominalMemberWithWordSub(rawValCallee, mangledNominal: mangled,
+        memberPrefix: "8rawValue", suffix: "vg")
       guard ownedByNominal else { return false }
       switch shape.declaration.kind {
       case .enumeration:
@@ -387,8 +414,8 @@ final class NominalModels {
       let rawHashCallee = targets.rawHashValueCallee else {
       return false
     }
-    let hashSynthesized = hashCallee == "$s\(mangled)4hash4intoys6HasherVz_tF"
-      || (hashCallee.hasPrefix("$s\(mangled)AA") && hashCallee.hasSuffix("E4hash4intoys6HasherVz_tF"))
+    let hashSynthesized = hasNominalMember(hashCallee, mangledNominal: mangled, memberPrefix: "4hash4intoys6HasherVz_tF")
+      && hashCallee.hasSuffix("4hash4intoys6HasherVz_tF")
     let hashRawRep = isRawRepStructural && hashCallee == "$sSYsSHRzSH8RawValueSYRpzrlE4hash4intoys6HasherVz_tF"
     guard hashSynthesized || hashRawRep else { return false }
     if hashRawRep && !verifyRawValueGetter() { return false }
@@ -400,10 +427,8 @@ final class NominalModels {
       }
     }
 
-    let hashValSynthesized = hashValCallee == "$s\(mangled)9hashValueSivg"
-      || (hashValCallee.hasPrefix("$s\(mangled)0") && hashValCallee.hasSuffix("Sivg"))
-      || (hashValCallee.hasPrefix("$s\(mangled)AA") && (hashValCallee.hasSuffix("E9hashValueSivg")
-        || (hashValCallee.contains("E0") && hashValCallee.hasSuffix("Sivg"))))
+    let hashValSynthesized = hasNominalMemberWithWordSub(hashValCallee, mangledNominal: mangled,
+        memberPrefix: "9hashValue", suffix: "Sivg")
       || hashValCallee == "$sSHsE9hashValueSivg"
     let hashValRawRep = isRawRepStructural && hashValCallee == "$sSYsSHRzSH8RawValueSYRpzrlE04hashB0Sivg"
     guard hashValSynthesized || hashValRawRep else { return false }
@@ -490,7 +515,7 @@ final class NominalModels {
       }
       for (gp, arg) in zip(decl.genericParameters, arguments) {
         if decl.hashableGenerics.contains(gp) {
-          if !arg.containsTypeParameter && arg != .data && !supportsHashability(arg, nominals: self) {
+          if !arg.containsTypeParameter && !supportsHashability(arg, nominals: self) {
             throw TranslationError("Generic argument for Hashable parameter '\(gp)' of \(decl.name) does not support modeled structural Hashable")
           }
         } else if decl.equatableGenerics.contains(gp) {

@@ -1702,7 +1702,7 @@ extension ExpressionTranslator {
     for gp in sig.equatableGenerics.sorted() {
       if let concrete = bindings[gp] {
         if sig.hashableGenerics.contains(gp) {
-          if concrete != .data && !supportsHashability(concrete, nominals: nominals, hashableGenerics: hashableGenerics) {
+          if !supportsHashability(concrete, nominals: nominals, hashableGenerics: hashableGenerics) {
             throw TranslationError("Generic type argument for Hashable parameter '\(gp)' does not support modeled structural Hashable")
           }
         } else if !supportsEquality(concrete, nominals: nominals, equatableGenerics: equatableGenerics) {

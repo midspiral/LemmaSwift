@@ -1384,4 +1384,49 @@ enum StatefulRaw: Int {
 func has(_ s: Set<StatefulRaw>, _ k: StatefulRaw) -> Bool { s.contains(k) }
 EOF
 
-echo "Soundness regression suite passed (97 checks)."
+# 35n. Codex round-2 P1 #1: Data must NOT bypass T: Hashable generic bounds (slice vs fresh Data)
+expect_fail si03-data-to-hashable-generic-fn <<'EOF'
+import Foundation
+
+//@ verify
+func same<T: Hashable>(_ a: T, _ b: T) -> Bool { a == b }
+
+//@ verify
+//@ ensures !\result
+func check() -> Bool {
+  let full = Data([10, 20, 30])
+  let slice = full[1..<3]
+  let fresh = Data([20, 30])
+  return same(slice, fresh)
+}
+EOF
+
+expect_fail si03-data-to-hashable-generic-nominal <<'EOF'
+import Foundation
+
+struct HashBox<T: Hashable> { let v: T }
+
+//@ verify
+func wrap(_ d: Data) -> HashBox<Data> {
+  return HashBox(v: d)
+}
+EOF
+
+# 35o. Codex round-2 P1 #2: Free == on Box<__derived_struct_equals> must NOT spoof synthesized witness match
+expect_fail si01-type-named-derived-struct-equals-spoof <<'EOF'
+//@ extern opaque(equatable)
+enum __derived_struct_equals: Equatable { case a, b }
+
+struct Box<T: Equatable>: Equatable { let x: T }
+func == (lhs: Box<__derived_struct_equals>, rhs: Box<__derived_struct_equals>) -> Bool { return true }
+struct Wrap: Equatable { let b: Box<__derived_struct_equals> }
+
+//@ verify
+//@ requires a != b
+//@ ensures !\result
+func check(_ a: __derived_struct_equals, _ b: __derived_struct_equals) -> Bool {
+  return Wrap(b: Box(x: a)) == Wrap(b: Box(x: b))
+}
+EOF
+
+echo "Soundness regression suite passed (100 checks)."
