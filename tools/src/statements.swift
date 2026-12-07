@@ -1188,6 +1188,23 @@ extension ExpressionTranslator {
     return nil
   }
 
+  private struct CollectionMutationTarget {
+    let rootID: String
+    let resolvedSteps: [VerificationPathStep]
+    let curExpr: VerificationExpression
+    let pathPrelude: [VerificationStatement]
+    let type: VerificationType
+    let offset: Int
+
+    func update(_ newExpr: VerificationExpression) -> VerificationStatement {
+      resolvedSteps.isEmpty ? .assign(rootID, newExpr) : .pathUpdate(rootID, resolvedSteps, newExpr)
+    }
+
+    func voidUpdate(_ newExpr: VerificationExpression) -> (prelude: [VerificationStatement], result: VerificationExpression) {
+      (pathPrelude + [update(newExpr)], .builtin(.voidUnit, [], .void))
+    }
+  }
+
   private func collectionMutationCall(_ call: FunctionCallExprSyntax) throws -> (prelude: [VerificationStatement], result: VerificationExpression)? {
     guard let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base,
       let name = member.declName.baseName.identifier?.name,
@@ -1204,206 +1221,206 @@ extension ExpressionTranslator {
       let (pathPrelude, _, readExpr) = materializePath(
         rootID: rootID, rootType: rootType, steps: steps, targetType: type, offset: off)
       var prelude = pathPrelude
-      if !steps.isEmpty {
-        prelude.append(.discard(readExpr))
-      }
-      let cap = try expression(argument.expression, expected: .int)
-      prelude.append(.discard(cap))
+      if !steps.isEmpty { prelude.append(.discard(readExpr)) }
+      prelude.append(.discard(try expression(argument.expression, expected: .int)))
       return (prelude, .builtin(.voidUnit, [], .void))
     }
     let (pathPrelude, resolvedSteps, curExpr) = materializePath(
       rootID: rootID, rootType: rootType, steps: steps, targetType: type,
       offset: off, bindIndexedTarget: true)
-
-    func updatePath(_ newExpr: VerificationExpression) -> VerificationStatement {
-      resolvedSteps.isEmpty ? .assign(rootID, newExpr) : .pathUpdate(rootID, resolvedSteps, newExpr)
+    let target = CollectionMutationTarget(
+      rootID: rootID, resolvedSteps: resolvedSteps, curExpr: curExpr,
+      pathPrelude: pathPrelude, type: type, offset: off)
+    switch type {
+    case .text: return try textMutationCall(call, name: name, binding: binding, target: target)
+    case .data: return try dataMutationCall(call, name: name, target: target)
+    case .sequence(let element): return try arrayMutationCall(call, name: name, binding: binding, element: element, target: target)
+    case .set(let element): return try setMutationCall(call, name: name, binding: binding, element: element, target: target)
+    case .dictionary(let keyType, let valType):
+      return try dictionaryMutationCall(call, name: name, binding: binding, keyType: keyType, valType: valType, target: target)
+    default: return nil
     }
+  }
 
-    if type == .text {
-      guard binding.moduleName == "Swift", name == "append",
-        call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
-        call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil else { return nil }
-      let arg = try expression(argument.expression)
-      if arg.type == .character {
-        try TextProfile(validating: textProfile).require("text.appendChar")
-        return (pathPrelude + [updatePath(.builtin(.textAppendChar, [curExpr, arg], .text))], .builtin(.voidUnit, [], .void))
-      }
-      if arg.type == .text {
-        try TextProfile(validating: textProfile).require("text.concat")
-        return (pathPrelude + [updatePath(.builtin(.textConcat, [curExpr, arg], .text))], .builtin(.voidUnit, [], .void))
-      }
-      return nil
+  private func textMutationCall(_ call: FunctionCallExprSyntax, name: String, binding: CompilerSymbol,
+    target: CollectionMutationTarget) throws -> (prelude: [VerificationStatement], result: VerificationExpression)? {
+    guard binding.moduleName == "Swift", name == "append",
+      call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil else { return nil }
+    let arg = try expression(argument.expression)
+    if arg.type == .character {
+      try TextProfile(validating: textProfile).require("text.appendChar")
+      return target.voidUpdate(.builtin(.textAppendChar, [target.curExpr, arg], .text))
     }
-
-    if type == .data {
-      guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
-      if name == "append", call.arguments.count == 1, let argument = call.arguments.first {
-        if argument.label == nil {
-          let arg = try expression(argument.expression)
-          if arg.type == .uint8 {
-            return (pathPrelude + [updatePath(.builtin(.dataAppendByte, [curExpr, arg], .data))], .builtin(.voidUnit, [], .void))
-          }
-          if arg.type == .data {
-            return (pathPrelude + [updatePath(.builtin(.dataAppendData, [curExpr, arg], .data))], .builtin(.voidUnit, [], .void))
-          }
-        } else if argument.label?.text == "contentsOf" {
-          let arg = try expression(argument.expression)
-          if arg.type == .data {
-            return (pathPrelude + [updatePath(.builtin(.dataAppendData, [curExpr, arg], .data))], .builtin(.voidUnit, [], .void))
-          }
-          if arg.type == .sequence(.uint8) {
-            return (pathPrelude + [updatePath(.builtin(.dataConcatSeq, [curExpr, arg], .data))], .builtin(.voidUnit, [], .void))
-          }
-        }
-      }
-      if name == "removeFirst", call.arguments.isEmpty {
-        let resID = "#mut_res:\(off)"
-        let firstExpr = VerificationExpression.builtin(.dataFirstByte, [curExpr], .uint8)
-        let remStmt = updatePath(.builtin(.dataRemoveFirst, [curExpr], .data))
-        return (pathPrelude + [.bind(resID, .uint8, firstExpr), remStmt], .variable(resID, .uint8))
-      }
-      if name == "removeFirst", call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil {
-        let n = try expression(arg.expression, expected: .int)
-        return (pathPrelude + [updatePath(.builtin(.dataRemoveFirstN, [curExpr, n], .data))], .builtin(.voidUnit, [], .void))
-      }
-      return nil
+    if arg.type == .text {
+      try TextProfile(validating: textProfile).require("text.concat")
+      return target.voidUpdate(.builtin(.textConcat, [target.curExpr, arg], .text))
     }
+    return nil
+  }
 
-    if case .sequence(let element) = type {
-      guard binding.usr.hasPrefix("s:Sa") || binding.moduleName == "Swift" else { return nil }
-      if name == "append", call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
-        call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil {
-        let elem = try expression(argument.expression, expected: element)
-        let stmt: VerificationStatement = resolvedSteps.isEmpty
-          ? .append(rootID, elem)
-          : .pathUpdate(rootID, resolvedSteps, .builtin(.arrayConcat, [curExpr, .array([elem], type)], type))
-        return (pathPrelude + [stmt], .builtin(.voidUnit, [], .void))
+  private func dataMutationCall(_ call: FunctionCallExprSyntax, name: String,
+    target: CollectionMutationTarget) throws -> (prelude: [VerificationStatement], result: VerificationExpression)? {
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+    if name == "append", call.arguments.count == 1, let argument = call.arguments.first {
+      if argument.label == nil {
+        let arg = try expression(argument.expression)
+        if arg.type == .uint8 { return target.voidUpdate(.builtin(.dataAppendByte, [target.curExpr, arg], .data)) }
+        if arg.type == .data { return target.voidUpdate(.builtin(.dataAppendData, [target.curExpr, arg], .data)) }
+      } else if argument.label?.text == "contentsOf" {
+        let arg = try expression(argument.expression)
+        if arg.type == .data { return target.voidUpdate(.builtin(.dataAppendData, [target.curExpr, arg], .data)) }
+        if arg.type == .sequence(.uint8) { return target.voidUpdate(.builtin(.dataConcatSeq, [target.curExpr, arg], .data)) }
       }
-      if name == "insert", call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
-        call.arguments.count == 2 {
-        let args = Array(call.arguments)
-        guard args[0].label == nil, args[1].label?.identifier?.name == "at" else {
-          throw TranslationError("Unsupported Swift.Array.insert signature")
-        }
-        let elem = try expression(args[0].expression, expected: element)
-        let idx = try expression(args[1].expression, expected: .int)
-        let stmt: VerificationStatement = resolvedSteps.isEmpty
-          ? .insert(rootID, elem, idx)
-          : .pathUpdate(rootID, resolvedSteps, .builtin(.arrayInsertAt, [curExpr, elem, idx], type))
-        return (pathPrelude + [stmt], .builtin(.voidUnit, [], .void))
-      }
-      if name == "remove", call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
-        call.arguments.count == 1, let argument = call.arguments.first,
-        argument.label?.identifier?.name == "at" {
-        let idx = try expression(argument.expression, expected: .int)
-        let idxID = "#mut_idx:\(off)"
-        let resID = "#mut_res:\(off)"
-        let idxRef = VerificationExpression.variable(idxID, .int)
-        let resExpr = VerificationExpression.index(curExpr, idxRef, element)
-        let removeStmt: VerificationStatement = resolvedSteps.isEmpty
-          ? .remove(rootID, idxRef)
-          : .pathUpdate(rootID, resolvedSteps, .builtin(.arrayRemoveAt, [curExpr, idxRef], type))
-        return (pathPrelude + [.bind(idxID, .int, idx), .bind(resID, element, resExpr), removeStmt], .variable(resID, element))
-      }
-      if name == "removeAll", call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
-        call.arguments.isEmpty {
-        return (pathPrelude + [updatePath(.array([], type))], .builtin(.voidUnit, [], .void))
-      }
-      if name == "removeAll" {
-        // Array.removeAll(where: { ... }) lowers to filtering by the negated predicate.
-        guard let filtered = try removeAllWhereExpression(call, sequence: curExpr, elementType: element, resultType: type) else {
-          throw TranslationError("Unsupported Swift.Array.removeAll signature")
-        }
-        return (pathPrelude + [updatePath(filtered)], .builtin(.voidUnit, [], .void))
-      }
-      return nil
     }
+    if name == "removeFirst", call.arguments.isEmpty {
+      let resID = "#mut_res:\(target.offset)"
+      let firstExpr = VerificationExpression.builtin(.dataFirstByte, [target.curExpr], .uint8)
+      let remStmt = target.update(.builtin(.dataRemoveFirst, [target.curExpr], .data))
+      return (target.pathPrelude + [.bind(resID, .uint8, firstExpr), remStmt], .variable(resID, .uint8))
+    }
+    if name == "removeFirst", call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil {
+      let n = try expression(arg.expression, expected: .int)
+      return target.voidUpdate(.builtin(.dataRemoveFirstN, [target.curExpr, n], .data))
+    }
+    return nil
+  }
 
-    if case .set(let element) = type {
-      guard binding.moduleName == "Swift", call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
-      if name == "removeAll", call.arguments.isEmpty {
-        return (pathPrelude + [updatePath(.builtin(.setLiteral, [], type))], .builtin(.voidUnit, [], .void))
-      }
-      if name == "formUnion", call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil {
-        let other = try expression(argument.expression)
-        let otherSet: VerificationExpression
-        if other.type == type {
-          otherSet = other
-        } else if case .sequence(let otherElem) = other.type, otherElem == element {
-          otherSet = .builtin(.setFromSeq, [other], type)
-        } else {
-          throw TranslationError("Swift.Set.formUnion requires a matching Set or Array argument")
-        }
-        return (pathPrelude + [updatePath(.builtin(.setUnion, [curExpr, otherSet], type))], .builtin(.voidUnit, [], .void))
-      }
-      guard call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil else {
-        throw TranslationError("Unsupported Swift.Set mutation")
-      }
+  private func arrayMutationCall(_ call: FunctionCallExprSyntax, name: String, binding: CompilerSymbol,
+    element: VerificationType, target: CollectionMutationTarget) throws -> (prelude: [VerificationStatement], result: VerificationExpression)? {
+    guard binding.usr.hasPrefix("s:Sa") || binding.moduleName == "Swift" else { return nil }
+    let noClosures = call.trailingClosure == nil && call.additionalTrailingClosures.isEmpty
+    if name == "append", noClosures, call.arguments.count == 1,
+      let argument = call.arguments.first, argument.label == nil {
       let elem = try expression(argument.expression, expected: element)
-      let argID = "#mut_arg:\(off)"
-      let resID = "#mut_res:\(off)"
-      let argRef = VerificationExpression.variable(argID, element)
-      if name == "insert" {
-        let tupleType = VerificationType.tuple([.bool, element])
-        let wasInserted = VerificationExpression.unary("!", .builtin(.setContains, [curExpr, argRef], .bool), .bool)
-        let resExpr = VerificationExpression.builtin(.tupleMake, [wasInserted, argRef], tupleType)
-        let update: VerificationStatement = resolvedSteps.isEmpty
-          ? .setInsert(rootID, argRef)
-          : .pathUpdate(rootID, resolvedSteps, .builtin(.setUnion, [curExpr, .builtin(.setLiteral, [argRef], type)], type))
-        return (pathPrelude + [.bind(argID, element, elem), .bind(resID, tupleType, resExpr), update], .variable(resID, tupleType))
-      }
-      if name == "remove" {
-        let optType = VerificationType.optional(element)
-        let present = VerificationExpression.builtin(.setContains, [curExpr, argRef], .bool)
-        let resExpr = VerificationExpression.conditional(present,
-          .builtin(.optionalSome, [argRef], optType),
-          .builtin(.optionalNone, [], optType), optType)
-        let update: VerificationStatement = resolvedSteps.isEmpty
-          ? .setRemove(rootID, argRef)
-          : .pathUpdate(rootID, resolvedSteps, .builtin(.setSubtracting, [curExpr, .builtin(.setLiteral, [argRef], type)], type))
-        return (pathPrelude + [.bind(argID, element, elem), .bind(resID, optType, resExpr), update], .variable(resID, optType))
-      }
-      return nil
+      let stmt: VerificationStatement = target.resolvedSteps.isEmpty
+        ? .append(target.rootID, elem)
+        : .pathUpdate(target.rootID, target.resolvedSteps, .builtin(.arrayConcat, [target.curExpr, .array([elem], target.type)], target.type))
+      return (target.pathPrelude + [stmt], .builtin(.voidUnit, [], .void))
     }
+    if name == "insert", noClosures, call.arguments.count == 2 {
+      let args = Array(call.arguments)
+      guard args[0].label == nil, args[1].label?.identifier?.name == "at" else {
+        throw TranslationError("Unsupported Swift.Array.insert signature")
+      }
+      let elem = try expression(args[0].expression, expected: element)
+      let idx = try expression(args[1].expression, expected: .int)
+      let stmt: VerificationStatement = target.resolvedSteps.isEmpty
+        ? .insert(target.rootID, elem, idx)
+        : .pathUpdate(target.rootID, target.resolvedSteps, .builtin(.arrayInsertAt, [target.curExpr, elem, idx], target.type))
+      return (target.pathPrelude + [stmt], .builtin(.voidUnit, [], .void))
+    }
+    if name == "remove", noClosures, call.arguments.count == 1,
+      let argument = call.arguments.first, argument.label?.identifier?.name == "at" {
+      let idx = try expression(argument.expression, expected: .int)
+      let idxID = "#mut_idx:\(target.offset)"
+      let resID = "#mut_res:\(target.offset)"
+      let idxRef = VerificationExpression.variable(idxID, .int)
+      let resExpr = VerificationExpression.index(target.curExpr, idxRef, element)
+      let removeStmt: VerificationStatement = target.resolvedSteps.isEmpty
+        ? .remove(target.rootID, idxRef)
+        : .pathUpdate(target.rootID, target.resolvedSteps, .builtin(.arrayRemoveAt, [target.curExpr, idxRef], target.type))
+      return (target.pathPrelude + [.bind(idxID, .int, idx), .bind(resID, element, resExpr), removeStmt], .variable(resID, element))
+    }
+    if name == "removeAll", noClosures, call.arguments.isEmpty {
+      return target.voidUpdate(.array([], target.type))
+    }
+    if name == "removeAll" {
+      // Array.removeAll(where: { ... }) lowers to filtering by the negated predicate.
+      guard let filtered = try removeAllWhereExpression(call, sequence: target.curExpr, elementType: element, resultType: target.type) else {
+        throw TranslationError("Unsupported Swift.Array.removeAll signature")
+      }
+      return target.voidUpdate(filtered)
+    }
+    return nil
+  }
 
-    if case .dictionary(let keyType, let valType) = type {
-      guard binding.moduleName == "Swift", call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
-      if name == "removeAll", call.arguments.isEmpty {
-        return (pathPrelude + [updatePath(.builtin(.dictionaryLiteral, [], type))], .builtin(.voidUnit, [], .void))
+  private func setMutationCall(_ call: FunctionCallExprSyntax, name: String, binding: CompilerSymbol,
+    element: VerificationType, target: CollectionMutationTarget) throws -> (prelude: [VerificationStatement], result: VerificationExpression)? {
+    guard binding.moduleName == "Swift", call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+    if name == "removeAll", call.arguments.isEmpty {
+      return target.voidUpdate(.builtin(.setLiteral, [], target.type))
+    }
+    if name == "formUnion", call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil {
+      let other = try expression(argument.expression)
+      let otherSet: VerificationExpression
+      if other.type == target.type {
+        otherSet = other
+      } else if case .sequence(let otherElem) = other.type, otherElem == element {
+        otherSet = .builtin(.setFromSeq, [other], target.type)
+      } else {
+        throw TranslationError("Swift.Set.formUnion requires a matching Set or Array argument")
       }
-      if name == "removeValue", call.arguments.count == 1,
-        let argument = call.arguments.first, argument.label?.identifier?.name == "forKey" {
-        let key = try expression(argument.expression, expected: keyType)
-        let keyID = "#mut_key:\(off)"
-        let resID = "#mut_res:\(off)"
-        let keyRef = VerificationExpression.variable(keyID, keyType)
-        let optType = VerificationType.optional(valType)
-        let resExpr = VerificationExpression.builtin(.dictionaryLookup, [curExpr, keyRef], optType)
-        let update: VerificationStatement = resolvedSteps.isEmpty
-          ? .dictionaryRemove(rootID, keyRef)
-          : .pathUpdate(rootID, resolvedSteps, .builtin(.dictionaryRemoveKey, [curExpr, keyRef], type))
-        return (pathPrelude + [.bind(keyID, keyType, key), .bind(resID, optType, resExpr), update], .variable(resID, optType))
+      return target.voidUpdate(.builtin(.setUnion, [target.curExpr, otherSet], target.type))
+    }
+    guard call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil else {
+      throw TranslationError("Unsupported Swift.Set mutation")
+    }
+    let elem = try expression(argument.expression, expected: element)
+    let argID = "#mut_arg:\(target.offset)"
+    let resID = "#mut_res:\(target.offset)"
+    let argRef = VerificationExpression.variable(argID, element)
+    if name == "insert" {
+      let tupleType = VerificationType.tuple([.bool, element])
+      let wasInserted = VerificationExpression.unary("!", .builtin(.setContains, [target.curExpr, argRef], .bool), .bool)
+      let resExpr = VerificationExpression.builtin(.tupleMake, [wasInserted, argRef], tupleType)
+      let update: VerificationStatement = target.resolvedSteps.isEmpty
+        ? .setInsert(target.rootID, argRef)
+        : .pathUpdate(target.rootID, target.resolvedSteps, .builtin(.setUnion, [target.curExpr, .builtin(.setLiteral, [argRef], target.type)], target.type))
+      return (target.pathPrelude + [.bind(argID, element, elem), .bind(resID, tupleType, resExpr), update], .variable(resID, tupleType))
+    }
+    if name == "remove" {
+      let optType = VerificationType.optional(element)
+      let present = VerificationExpression.builtin(.setContains, [target.curExpr, argRef], .bool)
+      let resExpr = VerificationExpression.conditional(present,
+        .builtin(.optionalSome, [argRef], optType),
+        .builtin(.optionalNone, [], optType), optType)
+      let update: VerificationStatement = target.resolvedSteps.isEmpty
+        ? .setRemove(target.rootID, argRef)
+        : .pathUpdate(target.rootID, target.resolvedSteps, .builtin(.setSubtracting, [target.curExpr, .builtin(.setLiteral, [argRef], target.type)], target.type))
+      return (target.pathPrelude + [.bind(argID, element, elem), .bind(resID, optType, resExpr), update], .variable(resID, optType))
+    }
+    return nil
+  }
+
+  private func dictionaryMutationCall(_ call: FunctionCallExprSyntax, name: String, binding: CompilerSymbol,
+    keyType: VerificationType, valType: VerificationType,
+    target: CollectionMutationTarget) throws -> (prelude: [VerificationStatement], result: VerificationExpression)? {
+    guard binding.moduleName == "Swift", call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+    if name == "removeAll", call.arguments.isEmpty {
+      return target.voidUpdate(.builtin(.dictionaryLiteral, [], target.type))
+    }
+    if name == "removeValue", call.arguments.count == 1,
+      let argument = call.arguments.first, argument.label?.identifier?.name == "forKey" {
+      let key = try expression(argument.expression, expected: keyType)
+      let keyID = "#mut_key:\(target.offset)"
+      let resID = "#mut_res:\(target.offset)"
+      let keyRef = VerificationExpression.variable(keyID, keyType)
+      let optType = VerificationType.optional(valType)
+      let resExpr = VerificationExpression.builtin(.dictionaryLookup, [target.curExpr, keyRef], optType)
+      let update: VerificationStatement = target.resolvedSteps.isEmpty
+        ? .dictionaryRemove(target.rootID, keyRef)
+        : .pathUpdate(target.rootID, target.resolvedSteps, .builtin(.dictionaryRemoveKey, [target.curExpr, keyRef], target.type))
+      return (target.pathPrelude + [.bind(keyID, keyType, key), .bind(resID, optType, resExpr), update], .variable(resID, optType))
+    }
+    if name == "updateValue", call.arguments.count == 2 {
+      let args = Array(call.arguments)
+      guard args[0].label == nil, args[1].label?.identifier?.name == "forKey" else {
+        throw TranslationError("Unsupported Swift.Dictionary.updateValue signature")
       }
-      if name == "updateValue", call.arguments.count == 2 {
-        let args = Array(call.arguments)
-        guard args[0].label == nil, args[1].label?.identifier?.name == "forKey" else {
-          throw TranslationError("Unsupported Swift.Dictionary.updateValue signature")
-        }
-        let val = try expression(args[0].expression, expected: valType)
-        let key = try expression(args[1].expression, expected: keyType)
-        let valID = "#mut_val:\(off)"
-        let keyID = "#mut_key:\(off)"
-        let resID = "#mut_res:\(off)"
-        let valRef = VerificationExpression.variable(valID, valType)
-        let keyRef = VerificationExpression.variable(keyID, keyType)
-        let optType = VerificationType.optional(valType)
-        let resExpr = VerificationExpression.builtin(.dictionaryLookup, [curExpr, keyRef], optType)
-        let update: VerificationStatement = resolvedSteps.isEmpty
-          ? .dictionaryUpdate(rootID, keyRef, valRef)
-          : .pathUpdate(rootID, resolvedSteps, .builtin(.dictionaryUpdateKey, [curExpr, keyRef, valRef], type))
-        return (pathPrelude + [.bind(valID, valType, val), .bind(keyID, keyType, key), .bind(resID, optType, resExpr), update], .variable(resID, optType))
-      }
-      return nil
+      let val = try expression(args[0].expression, expected: valType)
+      let key = try expression(args[1].expression, expected: keyType)
+      let valID = "#mut_val:\(target.offset)"
+      let keyID = "#mut_key:\(target.offset)"
+      let resID = "#mut_res:\(target.offset)"
+      let valRef = VerificationExpression.variable(valID, valType)
+      let keyRef = VerificationExpression.variable(keyID, keyType)
+      let optType = VerificationType.optional(valType)
+      let resExpr = VerificationExpression.builtin(.dictionaryLookup, [target.curExpr, keyRef], optType)
+      let update: VerificationStatement = target.resolvedSteps.isEmpty
+        ? .dictionaryUpdate(target.rootID, keyRef, valRef)
+        : .pathUpdate(target.rootID, target.resolvedSteps, .builtin(.dictionaryUpdateKey, [target.curExpr, keyRef, valRef], target.type))
+      return (target.pathPrelude + [.bind(valID, valType, val), .bind(keyID, keyType, key), .bind(resID, optType, resExpr), update], .variable(resID, optType))
     }
     return nil
   }
