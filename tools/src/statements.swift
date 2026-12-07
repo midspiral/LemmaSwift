@@ -768,10 +768,36 @@ extension ExpressionTranslator {
     // Shorthand `if let x` has two identities at the same token. SourceKit's
     // secondary symbol identifies the original optional, not a name search.
     let originals = binding.secondarySymbols.filter { variables[$0.usr] != nil }
-    guard originals.count == 1, let original = originals.first, let type = variables[original.usr] else {
-      throw TranslationError("Missing compiler binding for shorthand optional input")
+    if originals.count == 1, let original = originals.first, let type = variables[original.usr] {
+      return .variable(aliases[original.usr] ?? original.usr, type)
     }
-    return .variable(aliases[original.usr] ?? original.usr, type)
+    if let selfParam {
+      let selfExpr = VerificationExpression.variable(selfParam.id, selfParam.type)
+      if case .nominal(let ownerID, let ownerArgs) = selfParam.type,
+        nominals.catalog.types[ownerID]?.kind == .structure,
+        let constructors = try? nominals.substitutedConstructors(for: ownerID, arguments: ownerArgs) {
+        let matchedFields = binding.secondarySymbols.compactMap { sym in
+          constructors[0].fields.first(where: { $0.id == sym.usr })
+        }
+        if matchedFields.count == 1, let field = matchedFields.first {
+          if let localID = initFieldLocals[field.id] {
+            return .variable(localID, field.type)
+          }
+          return .project(selfExpr, field.id, field.type)
+        }
+      }
+      let matchedProps = binding.secondarySymbols.compactMap { sym -> FunctionSignature? in
+        guard let sig = signaturesByID[sym.usr], sig.isComputedProperty, sig.ownerTypeID == selfParam.ownerTypeID else { return nil }
+        return sig
+      }
+      if matchedProps.count == 1, let sig = matchedProps.first {
+        guard !inSpecification || pureFunctions.contains(sig.id) else {
+          throw TranslationError("Only verified pure properties are callable in specifications")
+        }
+        return .call(sig.id, sig.isStatic ? [] : [selfExpr], sig.resultType)
+      }
+    }
+    throw TranslationError("Missing compiler binding for shorthand optional input")
   }
 
   private func local(_ syntax: ExprSyntax) throws -> (String, VerificationType) {
