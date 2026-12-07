@@ -23,7 +23,7 @@ or modularity gate.
 | src/transform.swift | Lower executable bodies and proof obligations |
 | src/dafny.swift, src/dafny-support.swift | Emit Dafny declarations, pure bodies, on-demand support library, and run the verifier |
 | src/text.swift | Text profiles (`asciiNoCR`, `opaque`) and Dafny text-model emission |
-| src/config.swift, src/workspace.swift | Project configuration, proof merging, freshness, and file writes |
+| src/config.swift, src/proof_additions.swift, src/workspace.swift | Project configuration, proof-addition validation, proof merging, `dafny audit`, freshness, and file writes |
 
 All these files are directly inside `tools/src`; they are not separate modules.
 `tools/sourcekit` contains only the C interoperability header and module map.

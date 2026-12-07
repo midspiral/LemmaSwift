@@ -865,4 +865,118 @@ func f(_ xs: [Int]) -> [[Int: Int]] {
 }
 EOF
 
-echo "Soundness regression suite passed (62 checks)."
+# 33. SI-22: Authored .dfy proof additions, proofFiles, and dafny audit integrity
+si22_dir="$tmp/si22-ws"
+mkdir -p "$si22_dir/Sources" "$si22_dir/Proofs/Mod"
+cat > "$si22_dir/lemmaswift.toml" <<'TOML'
+version = 1
+[[modules]]
+name = "Mod"
+sourceRoot = "Sources"
+proofRoot = "Proofs/Mod"
+sources = ["Bad.swift"]
+TOML
+cat > "$si22_dir/Sources/Bad.swift" <<'SWIFT'
+//@ verify
+//@ ensures \result == 42
+func alwaysZero(_ x: Int) -> Int {
+  return 0
+}
+SWIFT
+# Generate baseline .dfy and .dfy.gen via regen (without verifying the false spec)
+"${cli[@]}" regen --config "$si22_dir/lemmaswift.toml" >/dev/null 2>&1
+cp "$si22_dir/Proofs/Mod/Bad.dfy.gen" "$si22_dir/Bad.dfy.orig"
+
+# 33a. Injecting `assume false;` in generated body must be rejected
+python3 -c '
+p = open("'"$si22_dir"'/Bad.dfy.orig").read()
+open("'"$si22_dir"'/Proofs/Mod/Bad.dfy", "w").write(p.replace("{\n", "{\n  assume false;\n", 1))
+'
+expect_ws_fail_matching si22-assume-in-body "$si22_dir/lemmaswift.toml" "assume"
+
+# 33b. Injecting `requires false` in generated header must be rejected
+python3 -c '
+p = open("'"$si22_dir"'/Bad.dfy.orig").read()
+open("'"$si22_dir"'/Proofs/Mod/Bad.dfy", "w").write(p.replace("  ensures", "  requires false\n  ensures", 1))
+'
+expect_ws_fail_matching si22-requires-false "$si22_dir/lemmaswift.toml" "requires"
+
+# 33c. Injecting bodyless `lemma Cheat() ensures false` must be rejected
+cat "$si22_dir/Bad.dfy.orig" > "$si22_dir/Proofs/Mod/Bad.dfy"
+cat >> "$si22_dir/Proofs/Mod/Bad.dfy" <<'DAFNY'
+lemma Cheat()
+  ensures false
+DAFNY
+expect_ws_fail_matching si22-bodyless-lemma "$si22_dir/lemmaswift.toml" "bodyless"
+
+# 33d. Wrapping generated body in `if false { ... }` must be rejected
+python3 -c '
+p = open("'"$si22_dir"'/Bad.dfy.orig").read()
+i = p.index("{\n") + 2
+j = p.rindex("}\n")
+open("'"$si22_dir"'/Proofs/Mod/Bad.dfy", "w").write(p[:i] + "  if false {\n" + p[i:j] + "  }\n" + p[j:])
+'
+expect_ws_fail_matching si22-if-false-wrap "$si22_dir/lemmaswift.toml" "balanced braces"
+
+# 33e. Forging result via bare assignment `res := 42;` in generated method body must be rejected
+python3 -c '
+p = open("'"$si22_dir"'/Bad.dfy.orig").read()
+j = p.rindex("}\n")
+open("'"$si22_dir"'/Proofs/Mod/Bad.dfy", "w").write(p[:j] + "  res := 42;\n" + p[j:])
+'
+expect_ws_fail_matching si22-forged-assign "$si22_dir/lemmaswift.toml" "assignments to existing variables"
+
+# 33f. Standalone proofFiles with `{:axiom}` or `include` must be rejected
+cp "$si22_dir/Bad.dfy.orig" "$si22_dir/Proofs/Mod/Bad.dfy"
+cat > "$si22_dir/Proofs/Mod/Extra.dfy" <<'DAFNY'
+lemma {:axiom} Sneaky()
+  ensures false
+DAFNY
+cat > "$si22_dir/lemmaswift-pf.toml" <<'TOML'
+version = 1
+[[modules]]
+name = "Mod"
+sourceRoot = "Sources"
+proofRoot = "Proofs/Mod"
+sources = ["Bad.swift"]
+proofFiles = ["Extra.dfy"]
+TOML
+expect_ws_fail_matching si22-prooffiles-axiom "$si22_dir/lemmaswift-pf.toml" "{:axiom}"
+
+# 33g. Valid workspace with //@ extern opaque + authored helper lemma passes both verify and dafny audit
+si22_ok="$tmp/si22-ok"
+mkdir -p "$si22_ok/Sources" "$si22_ok/Proofs/Ok"
+cat > "$si22_ok/lemmaswift.toml" <<'TOML'
+version = 1
+[[modules]]
+name = "Ok"
+sourceRoot = "Sources"
+proofRoot = "Proofs/Ok"
+sources = ["Good.swift"]
+TOML
+cat > "$si22_ok/Sources/Good.swift" <<'SWIFT'
+//@ extern opaque(equatable)
+struct OpaqueToken: Equatable {}
+
+//@ verify
+//@ pure
+//@ ensures \result == x
+func keep(_ x: OpaqueToken) -> OpaqueToken {
+  return x
+}
+SWIFT
+"${cli[@]}" regen --config "$si22_ok/lemmaswift.toml" >/dev/null 2>&1
+cat >> "$si22_ok/Proofs/Ok/Good.dfy" <<'DAFNY'
+
+lemma KeepIdempotent(t: OpaqueToken)
+  ensures keep(keep(t)) == t
+{
+}
+DAFNY
+if ! "${cli[@]}" check --config "$si22_ok/lemmaswift.toml" >/dev/null 2>&1; then
+  echo "ERROR: valid SI-22 workspace with opaque type + authored lemma failed!" >&2
+  "${cli[@]}" check --config "$si22_ok/lemmaswift.toml" || true
+  exit 1
+fi
+
+echo "Soundness regression suite passed (69 checks)."

@@ -111,12 +111,11 @@ extension WorkspaceConfiguration {
 // A changed or ambiguous anchor is a conflict, never permission to drop a proof.
 enum ProofMerge {
   static func lines(_ text: String) -> [String] {
-    var value = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-    if value.hasSuffix("\n") { value.removeLast() }
-    return value.components(separatedBy: "\n")
+    ProofAdditions.splitLines(text)
   }
 
-  static func additions(generated: String, proof: String) throws -> [[String]] {
+  static func additions(generated: String, proof: String, proofName: String = "proof.dfy") throws -> [[String]] {
+    try ProofAdditions.validate(generated: generated, proof: proof, proofName: proofName)
     let baseline = lines(generated)
     var blocks = Array(repeating: [String](), count: baseline.count + 1)
     var index = 0
@@ -127,14 +126,11 @@ enum ProofMerge {
     guard index == baseline.count else {
       throw TranslationError("Proof is not additions-only: generated lines were edited, deleted, or reordered")
     }
-    guard !blocks.joined().contains(where: { $0.contains("/*") || $0.contains("*/") }) else {
-      throw TranslationError("Proof additions cannot use block comments that may hide generated obligations")
-    }
     return blocks
   }
 
-  static func merge(generated old: String, proof: String, replacing new: String) throws -> String {
-    let blocks = try additions(generated: old, proof: proof)
+  static func merge(generated old: String, proof: String, replacing new: String, proofName: String = "proof.dfy") throws -> String {
+    let blocks = try additions(generated: old, proof: proof, proofName: proofName)
     if old == new { return proof }
     let oldLines = lines(old), newLines = lines(new)
     let mapping = matches(old: oldLines, new: newLines)
@@ -163,7 +159,9 @@ enum ProofMerge {
       result += insertions[gap]
       if gap < newLines.count { result.append(newLines[gap]) }
     }
-    return result.joined(separator: "\n") + "\n"
+    let merged = result.joined(separator: "\n") + "\n"
+    try ProofAdditions.validate(generated: new, proof: merged, proofName: proofName)
+    return merged
   }
 
   private static func matches(old: [String], new: [String]) -> [Int: Int] {
@@ -397,6 +395,7 @@ private func validateDependencies(_ snapshots: [URL: String]) throws {
 struct WorkspaceModulePlan {
   let module: ModuleConfiguration
   let artifacts: [String: String]
+  let generatedArtifacts: [String: String]
   let project: String
   let record: WorkspaceModuleRecord
   let writes: [WorkspaceWrite]
@@ -500,6 +499,7 @@ private func planModule(_ module: ModuleConfiguration, rendered: [String: String
   let root = config.absolute(module.proofRoot).resolvingSymlinksInPath()
   var writes: [WorkspaceWrite] = []
   var artifacts: [String: String] = [:]
+  var generatedArtifacts: [String: String] = [:]
   var generatedHashes: [String: String] = [:]
   var proofHashes: [String: String] = [:]
   for path in rendered.keys.sorted() {
@@ -517,11 +517,20 @@ private func planModule(_ module: ModuleConfiguration, rendered: [String: String
     let proof: String
     if let oldProof {
       let previous = String(decoding: oldProof, as: UTF8.self)
-      if let oldGenerated {
-        proof = try ProofMerge.merge(generated: String(decoding: oldGenerated, as: UTF8.self), proof: previous, replacing: generated)
-      } else if path == "__LemmaSwiftSupport.dfy",
-        previous == generated || legacyManagedHash(oldManifestData, module: module.name, key: "supportHash") == workspaceHash(oldProof) {
-        proof = generated
+      if path == "__LemmaSwiftSupport.dfy" {
+        if let oldGenerated {
+          let previousGenerated = String(decoding: oldGenerated, as: UTF8.self)
+          guard previous == previousGenerated else {
+            throw TranslationError("Generated support file __LemmaSwiftSupport.dfy cannot be modified by hand; place helper declarations in a module proof file or proofFiles")
+          }
+          proof = generated
+        } else if previous == generated || legacyManagedHash(oldManifestData, module: module.name, key: "supportHash") == workspaceHash(oldProof) {
+          proof = generated
+        } else {
+          throw TranslationError("Missing generated baseline for existing proof: \(generatedURL.path)")
+        }
+      } else if let oldGenerated {
+        proof = try ProofMerge.merge(generated: String(decoding: oldGenerated, as: UTF8.self), proof: previous, replacing: generated, proofName: path)
       } else {
         throw TranslationError("Missing generated baseline for existing proof: \(generatedURL.path)")
       }
@@ -529,6 +538,7 @@ private func planModule(_ module: ModuleConfiguration, rendered: [String: String
     generatedHashes[path] = workspaceHash(Data(generated.utf8))
     proofHashes[path] = workspaceHash(Data(proof.utf8))
     artifacts[path] = proof
+    generatedArtifacts[path] = generated
     writes += [WorkspaceWrite(url: generatedURL, old: oldGenerated, data: Data(generated.utf8)),
       WorkspaceWrite(url: proofURL, old: oldProof, data: Data(proof.utf8))]
   }
@@ -547,6 +557,7 @@ private func planModule(_ module: ModuleConfiguration, rendered: [String: String
       let extraText = String(data: extraData, encoding: .utf8) else {
       throw TranslationError("Module '\(module.name)' proofFiles entry not found or not UTF-8: \(extraURL.path)")
     }
+    try ProofAdditions.validate(generated: "", proof: extraText, proofName: extra)
     snapshots[extraURL] = extraData
     artifacts[extra] = extraText
     proofHashes[extra] = workspaceHash(extraData)
@@ -557,7 +568,8 @@ private func planModule(_ module: ModuleConfiguration, rendered: [String: String
   let record = WorkspaceModuleRecord(configuration: module, sourceHashes: hashes, generatedHashes: generatedHashes,
     proofHashes: proofHashes, projectHash: workspaceHash(Data(project.utf8)), compilation: compilation,
     verified: verified)
-  return WorkspaceModulePlan(module: module, artifacts: artifacts, project: project, record: record, writes: writes)
+  return WorkspaceModulePlan(module: module, artifacts: artifacts, generatedArtifacts: generatedArtifacts,
+    project: project, record: record, writes: writes)
 }
 
 private func legacyManagedHash(_ manifest: Data?, module: String, key: String) -> String? {
@@ -626,6 +638,7 @@ func verifyWorkspaceModules(_ modules: [WorkspaceModulePlan], timeout: Int,
     let moduleName = plan.module.name
     let proofRoot = plan.module.proofRoot
     let artifacts = plan.artifacts
+    let generatedArtifacts = plan.generatedArtifacts
     let project = plan.project
     semaphore.wait()
     group.enter()
@@ -639,6 +652,7 @@ func verifyWorkspaceModules(_ modules: [WorkspaceModulePlan], timeout: Int,
           moduleName: moduleName,
           proofRoot: proofRoot,
           artifacts: artifacts,
+          generatedArtifacts: generatedArtifacts,
           project: project,
           timeout: timeout
         )
@@ -657,13 +671,147 @@ func verifyWorkspaceModule(_ plan: WorkspaceModulePlan, timeout: Int) throws -> 
     moduleName: plan.module.name,
     proofRoot: plan.module.proofRoot,
     artifacts: plan.artifacts,
+    generatedArtifacts: plan.generatedArtifacts,
     project: plan.project,
     timeout: timeout
   )
 }
 
+private func runDafnyProcess(arguments: [String], directory: URL) throws -> (exitCode: Int32, terminatedNormally: Bool, output: String) {
+  let process = Process()
+  let binary = ProcessInfo.processInfo.environment["LEMMASWIFT_DAFNY"]
+  process.executableURL = URL(fileURLWithPath: binary ?? "/usr/bin/env")
+  process.arguments = (binary == nil ? ["dafny"] : []) + arguments
+  process.currentDirectoryURL = directory
+  let output = Pipe()
+  process.standardOutput = output
+  process.standardError = output
+  try process.run()
+  let data = output.fileHandleForReading.readDataToEndOfFile()
+  process.waitUntilExit()
+  let transcript = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+  return (process.terminationStatus, process.terminationReason == .exit, transcript)
+}
+
+private struct DafnyAuditFinding {
+  let filePath: String
+  let line: Int
+  let message: String
+  let rawLine: String
+}
+
+private func parseDafnyAuditReport(_ transcript: String) -> (expectedCount: Int, findings: [DafnyAuditFinding])? {
+  var expectedCount: Int? = nil
+  var findings: [DafnyAuditFinding] = []
+  for rawLine in transcript.components(separatedBy: .newlines) {
+    let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+    if trimmed.hasPrefix("Dafny auditor completed with "), trimmed.hasSuffix(" findings") {
+      let middle = trimmed
+        .dropFirst("Dafny auditor completed with ".count)
+        .dropLast(" findings".count)
+      if let count = Int(middle) { expectedCount = count }
+      continue
+    }
+    if trimmed.hasPrefix("Dafny auditor completed with 1 finding") {
+      expectedCount = 1
+      continue
+    }
+    guard rawLine.contains(": Warning: "), rawLine.contains("Possible mitigation:") else { continue }
+    guard let warnRange = rawLine.range(of: ": Warning: "),
+      let openParen = rawLine[..<warnRange.lowerBound].lastIndex(of: "("),
+      let closeParen = rawLine[openParen..<warnRange.lowerBound].lastIndex(of: ")") else {
+      continue
+    }
+    let filePath = String(rawLine[..<openParen])
+    let coords = rawLine[rawLine.index(after: openParen)..<closeParen]
+    guard let lineStr = coords.split(separator: ",").first, let lineNum = Int(lineStr) else { continue }
+    let message = String(rawLine[warnRange.upperBound...])
+    findings.append(DafnyAuditFinding(filePath: filePath, line: lineNum, message: message, rawLine: rawLine))
+  }
+  guard let count = expectedCount, findings.count == count else { return nil }
+  return (count, findings)
+}
+
+private func auditStagedModule(
+  moduleName: String,
+  directory: URL,
+  proofRoot: String,
+  artifacts: [String: String],
+  generatedArtifacts: [String: String],
+  project: URL
+) throws {
+  let auditResult = try runDafnyProcess(arguments: ["audit", project.path], directory: directory)
+  guard auditResult.terminatedNormally, auditResult.exitCode == 0 else {
+    let rewritten = annotateDafnyFailure(auditResult.output, stagingDirectory: directory.path,
+      proofRoot: proofRoot, artifacts: artifacts)
+    throw TranslationError("Dafny audit failed for module '\(moduleName)':\n\(rewritten)")
+  }
+  guard let parsed = parseDafnyAuditReport(auditResult.output) else {
+    throw TranslationError("Dafny audit produced unexpected output for module '\(moduleName)':\n\(auditResult.output)")
+  }
+  guard !parsed.findings.isEmpty else { return }
+
+  let rawPrefix = directory.path.hasSuffix("/") ? directory.path : directory.path + "/"
+  let resolvedPath = directory.resolvingSymlinksInPath().path
+  let resolvedPrefix = resolvedPath.hasSuffix("/") ? resolvedPath : resolvedPath + "/"
+  let displayPrefix = proofRoot.hasSuffix("/") ? proofRoot : proofRoot + "/"
+
+  var matchedByFile: [String: (genLines: [String], matched: [Int])] = [:]
+  var unauthorized: [String] = []
+
+  for finding in parsed.findings {
+    let relPath: String
+    if finding.filePath.hasPrefix(rawPrefix) {
+      relPath = String(finding.filePath.dropFirst(rawPrefix.count))
+    } else if finding.filePath.hasPrefix(resolvedPrefix) {
+      relPath = String(finding.filePath.dropFirst(resolvedPrefix.count))
+    } else {
+      relPath = finding.filePath
+    }
+
+    var authorized = false
+    if let generatedText = generatedArtifacts[relPath], let proofText = artifacts[relPath] {
+      let mapping: (genLines: [String], matched: [Int])?
+      if let cached = matchedByFile[relPath] {
+        mapping = cached
+      } else {
+        let genLines = ProofAdditions.splitLines(generatedText)
+        let proofLines = ProofAdditions.splitLines(proofText)
+        if let m = ProofAdditions.matchGeneratedLines(genLines: genLines, proofLines: proofLines) {
+          matchedByFile[relPath] = (genLines, m)
+          mapping = (genLines, m)
+        } else {
+          mapping = nil
+        }
+      }
+      if let mapping, finding.line >= 1, finding.line <= mapping.matched.count {
+        let g = mapping.matched[finding.line - 1]
+        if g >= 0 && g < mapping.genLines.count {
+          let genLine = mapping.genLines[g]
+          if finding.message.contains("Declaration has explicit `{:axiom}` attribute.") && genLine.contains("{:axiom}") {
+            authorized = true
+          } else if finding.message.contains("Definition has `assume {:axiom}` statement in body.") && genLine.contains("assume {:axiom}") {
+            authorized = true
+          }
+        }
+      }
+    }
+
+    if !authorized {
+      let displayLine = finding.rawLine
+        .replacingOccurrences(of: rawPrefix, with: displayPrefix)
+        .replacingOccurrences(of: resolvedPrefix, with: displayPrefix)
+      unauthorized.append(displayLine)
+    }
+  }
+
+  guard unauthorized.isEmpty else {
+    throw TranslationError("Dafny audit rejected module '\(moduleName)' with unauthorized trust assumption(s):\n" + unauthorized.joined(separator: "\n"))
+  }
+}
+
 private func verifyStagedModule(moduleName: String, proofRoot: String, artifacts: [String: String],
-  project projectText: String, timeout: Int) throws -> String {
+  generatedArtifacts: [String: String], project projectText: String, timeout: Int) throws -> String {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent("LemmaSwift-proof-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -674,25 +822,24 @@ private func verifyStagedModule(moduleName: String, proofRoot: String, artifacts
   }
   let project = directory.appendingPathComponent("dfyconfig.toml")
   try Data(projectText.utf8).write(to: project)
-  let process = Process()
-  let binary = ProcessInfo.processInfo.environment["LEMMASWIFT_DAFNY"]
-  process.executableURL = URL(fileURLWithPath: binary ?? "/usr/bin/env")
-  process.arguments = (binary == nil ? ["dafny"] : [])
-    + ["verify", "--verification-time-limit", String(timeout), project.path]
-  process.currentDirectoryURL = directory
-  let output = Pipe()
-  process.standardOutput = output
-  process.standardError = output
-  try process.run()
-  let data = output.fileHandleForReading.readDataToEndOfFile()
-  process.waitUntilExit()
-  let transcript = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-  guard process.terminationReason == .exit, process.terminationStatus == 0 else {
-    let rewritten = annotateDafnyFailure(transcript, stagingDirectory: directory.path,
+  let verifyResult = try runDafnyProcess(
+    arguments: ["verify", "--verification-time-limit", String(timeout), project.path],
+    directory: directory
+  )
+  guard verifyResult.terminatedNormally, verifyResult.exitCode == 0 else {
+    let rewritten = annotateDafnyFailure(verifyResult.output, stagingDirectory: directory.path,
       proofRoot: proofRoot, artifacts: artifacts)
     throw TranslationError("Dafny rejected module '\(moduleName)':\n\(rewritten)")
   }
-  return transcript
+  try auditStagedModule(
+    moduleName: moduleName,
+    directory: directory,
+    proofRoot: proofRoot,
+    artifacts: artifacts,
+    generatedArtifacts: generatedArtifacts,
+    project: project
+  )
+  return verifyResult.output
 }
 
 private func annotateDafnyFailure(_ transcript: String, stagingDirectory: String,

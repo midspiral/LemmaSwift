@@ -21,7 +21,6 @@ Every open entry below is backed by exact file/line citations in [`tools/src/`](
 | [SI-18](#si-18-specification-dialect-and-nested-local-function-edge-cases) | **Low** | Specifications | `undefined` unconditionally rewrites to `nil`; `requires`/`ensures` annotations on nested local `func` ignored (`\old(localVar)` and local-func trailing `assert` fixed) | Open (partial) |
 | [SI-19](#si-19-remaining-extern-ignored-argument-validation-gaps) | **Medium** | `//@ extern` | `IgnoredExternArgValidator` still permits `PostfixOperatorExprSyntax`, trapping `MemberAccessExprSyntax`, string interpolation, and trapping default args (`inout`, `//@ pure` dropped params, `as!`, prefix ops, dict literals, `..<`/`...`, and unmatched args fixed) | Open (partial) |
 | [SI-20](#si-20-stubmodules-rule-3-typealias-extension-bypass) | **High** | `stubModules` | Rule 3 (`validateStubModuleExtensions`) can still be bypassed in a stub via `typealias MyInt = Int; extension MyInt { ... }` (Rule 1 non-opaque `==`, `.` masking, and sugar/protocol extensions fixed) | Open (partial) |
-| [SI-22](#si-22-proofmerge-and-prooffiles-allow-authored-additions-to-neutralize-obligations) | **High** | Workspace / Proofs | Line-subsequence `ProofMerge` allows `requires false`, `if false { ... }` wrapping, `assume {:axiom} false`, and untracked `include`s; `check` does not run `dafny audit` | Open |
 
 ---
 
@@ -86,10 +85,7 @@ Every open entry below is backed by exact file/line citations in [`tools/src/`](
 
 ## 5. Workspaces, Proof Merging, and Manifest Freshness
 
-### SI-22: `ProofMerge` and `proofFiles` allow authored additions to neutralize obligations
-- **Severity:** High
-- **Code:** [`tools/src/workspace.swift:113-128, 506-523, 549-579`](../tools/src/workspace.swift)
-- **Cause:** `ProofMerge.additions` verifies only that `.dfy.gen` lines appear as an ordered subsequence of `.dfy` with no `/*`/`*/` comments, and `verifyWorkspaceModule` runs only `dafny verify` (not `dafny audit`). Authored additions can still inject `requires false`, wrap generated statements in `if false { ... }`, add `assume {:axiom} false;`, or add untracked `include` directives.
+*(All previously tracked workspace soundness issues — `SI-22` and `SI-23` — are resolved; see §8 below.)*
 
 ---
 
@@ -113,6 +109,7 @@ Major soundness issues already fixed in `tools/src/` (retained here as regressio
 
 | Commit | Issue Resolved |
 | --- | --- |
+| `main` (SI-22) | **Resolved SI-22 (69 checks in [`tools/test-soundness.sh`](../tools/test-soundness.sh) + unit tests in [`tools/fixtures/workspace-contract-tests.swift`](../tools/fixtures/workspace-contract-tests.swift)):** Added [`tools/src/proof_additions.swift`](../tools/src/proof_additions.swift) (modeled on `LemmaScript/tools/src/dafny-proof-additions.ts` and hardened for LemmaSwift) with a full Dafny lexer, per-line token-identity checks on kept generated lines, rejection of bypass constructs (`assume`, `expect`, `decreases *`, `{:axiom}`, `@Axiom`, `{:verify ...}` != `true`, `{:only}`, `@VerifyOnly`, `{:extern}`, `{:termination ...}` != `true`, `include`), generated-header integrity (no added `requires`, clause extensions, or splits), bodyless authored-callable rejection, generated-body integrity (balanced added blocks, no `return`/`break`/`continue`, no bare assignments `:=`/`:|`, no shadowing of generated identifiers at generated block level, no expression tampering in generated function bodies), non-`\n` line-break rejection, `__LemmaSwiftSupport.dfy` immutability, standalone `proofFiles` validation, and `dafny audit` reconciliation in `verifyStagedModule` against Swift-emitted `{:axiom}`/`assume {:axiom}` lines. |
 | `main` (closure checks) | **Resolved SI-05 (56 checks in [`tools/test-soundness.sh`](../tools/test-soundness.sh)):** Lowered `.collectionClosure`, `.zipMap`, and `.dictionaryMerge` bodies through `DafnyLowering.expression` inside quantified ghost check blocks (`forall ... ensures true { ... }`) in `transform.swift` before emitting the value expression, enforcing `swiftChecked`, fixed-width integer, bitwise, `MapAddUnique`, nested-closure, and short-circuit runtime safety checks while preserving `by method` equivalence. |
 | `29531f7` | **Resolved SI-23:** Snapshotted standalone `proofFiles` in `planModule` against mid-verification TOCTOU edits; prevented partial-selection `check`/`regen` from advancing top-level `configurationHash` when unselected modules diverge from `lemmaswift.toml`; tracked `-resource-dir` and Clang `-Xcc` path flags (`-include`, `-imacros`, `-iframework`, `-isystem`, `-iquote`, `-ivfsoverlay`) in `dependencyURLs`; recorded per-module `verified: Bool` in `proof-manifest.json` so `regen`/`--emit-only` manifests are flagged stale by `freshness`. |
 | `a317cdb` | **Resolved SI-12 (48 checks in [`tools/test-soundness.sh`](../tools/test-soundness.sh)):** Unified nested-path index materialization via shared `materializePath` in `statements.swift` (eliminating duplicate evaluation in nested dictionary subscript assignments `a[idx][k] = v`, nested collection mutations `a[idx].append`/`insert`/`remove`/`removeFirst`/`formUnion`/`removeValue`/`updateValue`, mutating RHS assignments, and compound assignments); bound `Data` receivers once in `Data.firstIndex(where:)`/`lastIndex(where:)`; evaluated receivers before arguments in `Collection.reduce` and `Data[range]`. |

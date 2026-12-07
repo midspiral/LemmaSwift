@@ -290,6 +290,146 @@ func translateModule(sources: [TranslationInput], moduleName: String,
     try commitWorkspace(verifiedPlan.writes, sourceSnapshots: verifiedPlan.snapshots)
     try expect(try planWorkspace(partConfig2, verified: true).stalePaths.isEmpty)
 
-    print("Workspace contract tests passed: selection, defaults, fresh rendering, merge, freshness, atomic planning, concurrent edit guards.")
+    // SI-22: Comprehensive ProofAdditions & proofFiles soundness unit tests.
+    func paAccepts(_ gen: String, _ proof: String, _ label: String = "") throws {
+      let v = ProofAdditions.violations(generated: gen, proof: proof, proofName: "file.dfy")
+      guard v.isEmpty else {
+        throw TranslationError("Expected proof additions to be accepted (\(label)), got:\n" + v.joined(separator: "\n"))
+      }
+    }
+    func paRejects(_ gen: String, _ proof: String, matching pattern: String, _ label: String = "") throws {
+      let v = ProofAdditions.violations(generated: gen, proof: proof, proofName: "file.dfy")
+      guard !v.isEmpty else {
+        throw TranslationError("Expected proof additions to be rejected (\(label))")
+      }
+      let joined = v.joined(separator: "\n")
+      guard joined.contains(pattern) else {
+        throw TranslationError("Expected rejection matching '\(pattern)' (\(label)), got:\n\(joined)")
+      }
+    }
+    func insertAfter(_ text: String, _ anchor: String, _ added: String) -> String {
+      let range = text.range(of: anchor)!
+      let lineEnd = text[range.upperBound...].firstIndex(of: "\n")!
+      let after = text.index(after: lineEnd)
+      return String(text[..<after]) + added + String(text[after...])
+    }
+
+    let sampleMethod = [
+      "method increment(c: int) returns (r: int)",
+      "  requires c >= 0",
+      "  ensures r > c",
+      "{",
+      "  r := c + 1;",
+      "}",
+      "",
+    ].joined(separator: "\n")
+    let sampleLemma = [
+      "lemma increment_ensures(c: int)",
+      "  requires c >= 0",
+      "  ensures c + 1 > c",
+      "{",
+      "}",
+      "",
+    ].joined(separator: "\n")
+    let sampleFn = [
+      "function double(x: int): int",
+      "  requires x >= 0",
+      "{",
+      "  x * 2",
+      "}",
+      "",
+    ].joined(separator: "\n")
+    let sampleByMethod = [
+      "function inc(x: int): int",
+      "  requires x >= 0",
+      "{",
+      "  x + 1",
+      "}",
+      "by method {",
+      "  return x + 1;",
+      "}",
+      "",
+    ].joined(separator: "\n")
+
+    // 1. Forbidden verification-bypass constructs
+    try paRejects(sampleMethod, insertAfter(sampleMethod, "r := c + 1;", "  assume r > 0;\n"), matching: "assume", "assume in body")
+    try paRejects(sampleLemma, insertAfter(sampleLemma, "ensures c + 1 > c\n{", "  assume {:axiom} false;\n"), matching: "assume", "assume axiom")
+    try paRejects(sampleLemma, sampleLemma + "lemma {:axiom} Cheat()\n  ensures false\n", matching: "{:axiom}", "axiom lemma")
+    try paRejects(sampleLemma, sampleLemma + "@Axiom\nlemma Cheat()\n  ensures false\n", matching: "@Axiom", "@Axiom")
+    try paRejects(sampleLemma, sampleLemma + "lemma {:verify false} Skip()\n  ensures false\n{ }\n", matching: "{:verify", "verify false")
+    try paRejects(sampleLemma, sampleLemma + "lemma {:verify (false)} Skip()\n  ensures false\n{ }\n", matching: "{:verify", "verify (false)")
+    try paRejects(sampleLemma, sampleLemma + "lemma {:only} Focus() { }\n", matching: "{:only}", "{:only}")
+    try paRejects(sampleLemma, "@VerifyOnly\n" + sampleLemma, matching: "@VerifyOnly", "@VerifyOnly")
+    try paRejects(sampleMethod, insertAfter(sampleMethod, "r := c + 1;", "  assert {:only} true;\n"), matching: "{:only}", "assert {:only}")
+    try paRejects(sampleLemma, sampleLemma + "method {:extern} Cheat()\n  ensures false\n", matching: "{:extern}", "{:extern}")
+    try paRejects(sampleMethod, insertAfter(sampleMethod, "r := c + 1;", "  expect false;\n"), matching: "expect", "expect")
+    try paRejects(sampleMethod, insertAfter(sampleMethod, "ensures r > c", "  decreases *\n"), matching: "decreases *", "decreases *")
+    try paRejects(sampleLemma, sampleLemma + "include \"cheat.dfy\"\n", matching: "include", "include directive")
+    try paRejects("", "include \"cheat.dfy\"\nlemma Helper() {}\n", matching: "include", "proofFiles include")
+    try paRejects("", "lemma Cheat()\n  ensures false\n{\n  assume false;\n}\n", matching: "assume", "proofFiles assume")
+    try paRejects("", "lemma BodylessCheat()\n  ensures false\n", matching: "bodyless", "proofFiles bodyless lemma")
+
+    // 2. Generated trusted lines stay allowed, but cannot be duplicated into shadowing scopes
+    let trustedGen = "function {:axiom} ext(x: int): int\n\nmethod M(t: string) returns (r: int)\n{\n  var c: string := *;\n  assume {:axiom} (|c| <= |t|);\n  return |c|;\n}\n"
+    try paAccepts(trustedGen, trustedGen, "generated axiom and assume allowed")
+    try paAccepts(trustedGen, insertAfter(trustedGen, "assume {:axiom}", "  assert |c| <= |t|;\n"), "assert after generated assume")
+    let shadowedTrusted = trustedGen.replacingOccurrences(
+      of: "  assume {:axiom} (|c| <= |t|);\n",
+      with: "  if true { var c: string := \"\";\n  assume {:axiom} (|c| <= |t|);\n  }\n  /*\n  assume {:axiom} (|c| <= |t|);\n  */\n"
+    )
+    try paRejects(trustedGen, shadowedTrusted, matching: "repeat a generated assume", "duplicate generated assume")
+
+    // 3. Lexical accuracy (comments, strings, verbatim strings, char literals, Dafny ?/' identifiers)
+    try paAccepts(sampleMethod, insertAfter(sampleMethod, "r := c + 1;", "  // assume false; {:axiom} requires false {\n"), "line comment")
+    try paAccepts(sampleMethod, insertAfter(sampleMethod, "r := c + 1;", "  /* assume false; {:axiom} } */\n"), "block comment")
+    try paAccepts(sampleMethod, insertAfter(sampleMethod, "r := c + 1;", "  /* outer /* assume false; */ still {:axiom} comment } */\n"), "nested block comment")
+    try paAccepts(sampleMethod, insertAfter(sampleMethod, "r := c + 1;", "  ghost var s := \"assume false; {:axiom} } {\";\n"), "string literal")
+    try paAccepts(sampleMethod, insertAfter(sampleMethod, "r := c + 1;", "  ghost var s := @\"assume \"\"{:axiom}\"\" }\n  requires {\";\n"), "verbatim string")
+    try paAccepts(sampleMethod, insertAfter(sampleMethod, "r := c + 1;", "  ghost var a, b, d := '{', '}', '\\'';\n"), "char literals")
+    try paAccepts(sampleMethod, insertAfter(sampleMethod, "r := c + 1;", "  ghost var ?assume, 'assume := 1, 2;\n"), "dafny ?/' identifiers")
+    try expect(ProofAdditions.lex("?'a' ?x 'y ?'\"'").map(\.text) == ["?'a'", "?x", "'y", "?'", "\"\""])
+
+    // 4. Non-\n line breaks and comment/string hiding of generated lines
+    try paRejects(sampleMethod, insertAfter(sampleMethod, "r := c + 1;", "  // note\r  assume false;\n"), matching: "line breaks", "CR in comment")
+    try paRejects(sampleMethod, insertAfter(sampleMethod, "r := c + 1;", "  // note\u{2028}  assume false;\n"), matching: "line breaks", "U+2028")
+    try paRejects(sampleMethod, insertAfter(sampleMethod, "r := c + 1;", "  // note\u{2029}  assume false;\n"), matching: "line breaks", "U+2029")
+    try paRejects(sampleMethod, insertAfter(insertAfter(sampleMethod, "requires c >= 0", "/*\n"), "ensures r > c", "*/\n"), matching: "changes how this generated line is read", "block comment hiding")
+    try paRejects(sampleMethod, insertAfter(insertAfter(sampleMethod, "requires c >= 0", "  var s := @\"\n"), "ensures r > c", "\";\n"), matching: "changes how this generated line is read", "verbatim string hiding")
+
+    // 5. Generated header integrity
+    try paRejects(sampleMethod, insertAfter(sampleMethod, "requires c >= 0", "  requires c < 100\n"), matching: "requires", "added requires")
+    try paRejects(sampleMethod, insertAfter(sampleMethod, "ensures r > c", "  requires false\n"), matching: "requires", "added requires after ensures")
+    try paRejects(sampleMethod, insertAfter(sampleMethod, "ensures r > c", "  modifies {}\n  requires false\n"), matching: "requires", "requires after modifies {}")
+    try paRejects(sampleMethod, insertAfter(sampleMethod, "requires c >= 0", "  && false\n"), matching: "extend a generated", "extend requires")
+    try paRejects(sampleMethod, insertAfter(sampleMethod, "ensures r > c", "  || true\n"), matching: "extend a generated", "extend ensures")
+    let multiClause = "method M(x: int) returns (r: int)\n  ensures x > 0\n  ==> r > 0\n{\n  r := x;\n}\n"
+    try paRejects(multiClause, insertAfter(multiClause, "ensures x > 0", "  ensures true\n"), matching: "splits a generated", "split clause")
+
+    // 6. SI-22 extra hardening: bodyless authored callables, body wrapping, early exit, bare assignment, shadowing, function body tampering
+    try paRejects(sampleLemma, sampleLemma + "lemma Cheat()\n  ensures false\n", matching: "bodyless", "bodyless authored lemma")
+    try paRejects(sampleLemma, sampleLemma + "lemma Cheat()\n  ensures false\nlemma Ok() {}\n", matching: "bodyless", "bodyless authored lemma before next decl")
+    try paRejects(sampleMethod, insertAfter(insertAfter(sampleMethod, "{", "  if false {\n"), "r := c + 1;", "  }\n"), matching: "balanced braces", "if false wrapping")
+    try paRejects(sampleMethod, insertAfter(sampleMethod, "{", "  return;\n"), matching: "return", "early return in method")
+    try paRejects(sampleMethod, insertAfter(sampleMethod, "{", "  if true { return; }\n"), matching: "return", "nested early return in method")
+    try paRejects(sampleByMethod, insertAfter(sampleByMethod, "by method {", "  return 0;\n"), matching: "return", "early return in by method")
+    try paRejects(sampleMethod, insertAfter(sampleMethod, "r := c + 1;", "  r := 999;\n"), matching: "assignments to existing variables", "forged result assignment")
+    try paRejects(sampleMethod, insertAfter(sampleMethod, "r := c + 1;", "  if true { r := 999; }\n"), matching: "assignments to existing variables", "nested forged result assignment")
+    try paRejects(sampleMethod, insertAfter(sampleMethod, "r := c + 1;", "  r :| r > c;\n"), matching: "assignments to existing variables", "assign-such-that result")
+    try paRejects(sampleMethod, insertAfter(sampleMethod, "{", "  ghost var c := 0;\n"), matching: "shadows a generated identifier", "shadowing generated variable")
+    try paRejects(sampleFn, insertAfter(sampleFn, "{", "  if false then 0 else\n"), matching: "complete statements", "prefix generated function expr")
+    try paRejects(sampleFn, insertAfter(sampleFn, "x * 2", "  + 1\n"), matching: "after or modify the generated expression", "suffix generated function expr")
+
+    // 7. Legitimate proof additions stay accepted
+    try paAccepts(sampleMethod, insertAfter(sampleMethod, "ensures r > c", "  modifies {}\n  ensures r == c + 1\n  decreases c\n"), "allowed header clauses")
+    try paAccepts(sampleMethod, insertAfter(sampleMethod, "r := c + 1;", "  assert r == c + 1 by {\n    var c := 0;\n    assert c == 0;\n  }\n  ghost var step: map<int, int> := map[];\n  calc { r; == c + 1; > c; }\n"), "assert by block with inner var and generic ghost var")
+    try paAccepts(sampleFn, insertAfter(sampleFn, "{", "  assert x >= 0;\n"), "assert prefix in generated function body")
+    try paAccepts(sampleLemma, sampleLemma + "lemma {:verify true} Helper(x: int)\n  requires x >= 0\n  ensures x >= 0\n{\n  if x > 0 { Helper(x - 1); }\n}\n", "helper lemma with requires and {:verify true}")
+    try paAccepts(pureSlot, pureSupplied, "supplied body for generated bodyless _pure")
+
+    // 8. __LemmaSwiftSupport.dfy hand edits are rejected by planWorkspace
+    try write("Proofs/Core/__LemmaSwiftSupport.dfy", "// deterministic support\nlemma {:axiom} Sneaky() ensures false\n")
+    try fails { _ = try planWorkspace(config) }
+
+    print("Workspace contract tests passed: selection, defaults, fresh rendering, merge, freshness, atomic planning, concurrent edit guards, proof addition soundness.")
   }
 }
