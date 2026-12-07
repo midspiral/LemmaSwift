@@ -534,10 +534,12 @@ private func emitBitwiseSupport(needs: DafnySupportNeeds) -> String {
       function Pow2(n: nat): nat
         ensures Pow2(n) >= 1
         ensures n > 0 ==> Pow2(n) >= 2
+        ensures n == 4 ==> Pow2(n) == 16
         ensures n == 7 ==> Pow2(n) == 128
         ensures n == 8 ==> Pow2(n) == 256
       {
         if n == 0 then 1
+        else if n == 4 then 16
         else if n == 7 then 128
         else if n == 8 then 256
         else 2 * Pow2(n - 1)
@@ -545,20 +547,30 @@ private func emitBitwiseSupport(needs: DafnySupportNeeds) -> String {
       function BitShrNat(a: nat, s: nat): nat
         ensures BitShrNat(a, s) <= a
         ensures s > 0 && a > 0 ==> BitShrNat(a, s) < a
+        ensures s == 4 ==> BitShrNat(a, s) == a / 16
         ensures s == 7 ==> BitShrNat(a, s) == a / 128
         ensures s == 8 ==> BitShrNat(a, s) == a / 256
         decreases s
       {
         if s == 0 then a
+        else if s == 4 then a / 16
         else if s == 7 then a / 128
         else if s == 8 then a / 256
         else BitShrNat(a / 2, s - 1)
       }
       function BitAndNat(a: nat, b: nat): nat
         ensures BitAndNat(a, b) <= a && BitAndNat(a, b) <= b
+        ensures b == 15 ==> BitAndNat(a, b) == a % 16
+        ensures b == 127 ==> BitAndNat(a, b) == a % 128
+        ensures b == 128 ==> BitAndNat(a, b) == (if (a / 128) % 2 == 1 then 128 else 0)
+        ensures b == 255 ==> BitAndNat(a, b) == a % 256
         decreases a
       {
         if a == 0 || b == 0 then 0
+        else if b == 15 then a % 16
+        else if b == 127 then a % 128
+        else if b == 128 then (if (a / 128) % 2 == 1 then 128 else 0)
+        else if b == 255 then a % 256
         else (if a % 2 == 1 && b % 2 == 1 then 1 else 0) + 2 * BitAndNat(a / 2, b / 2)
       }
       function BitOrBounded(a: nat, b: nat, bound: nat): nat
@@ -566,11 +578,15 @@ private func emitBitwiseSupport(needs: DafnySupportNeeds) -> String {
         ensures BitOrBounded(a, b, bound) < bound
         ensures BitOrBounded(a, b, bound) >= a && BitOrBounded(a, b, bound) >= b
         ensures BitOrBounded(a, b, bound) <= a + b
+        ensures bound % 256 == 0 && a % 256 == 0 && b < 256 ==> BitOrBounded(a, b, bound) == a + b
+        ensures bound % 256 == 0 && a == 128 && b < 128 ==> BitOrBounded(a, b, bound) == 128 + b
         decreases bound
       {
         if a == 0 then b
         else if b == 0 then a
         else if bound == 1 then 0
+        else if bound % 256 == 0 && a % 256 == 0 && b < 256 then a + b
+        else if bound % 256 == 0 && a == 128 && b < 128 then 128 + b
         else if bound % 2 == 0 then
           (if a % 2 == 1 || b % 2 == 1 then 1 else 0) + 2 * BitOrBounded(a / 2, b / 2, bound / 2)
         else if a >= b then a else b
@@ -599,10 +615,16 @@ private func emitBitwiseSupport(needs: DafnySupportNeeds) -> String {
       result += """
         function BitAnd\(bits)(a: \(ty), b: \(ty)): \(ty)
           ensures BitAnd\(bits)(a, b) <= a && BitAnd\(bits)(a, b) <= b
+          ensures b == 15 ==> BitAnd\(bits)(a, b) == a % 16
+          ensures b == 127 ==> BitAnd\(bits)(a, b) == a % 128
+          ensures b == 128 ==> BitAnd\(bits)(a, b) == (if (a / 128) % 2 == 1 then 128 else 0)
+          ensures b == 255 ==> BitAnd\(bits)(a, b) == a % 256
         { BitAndNat(a, b) }
         function BitOr\(bits)(a: \(ty), b: \(ty)): \(ty)
           ensures BitOr\(bits)(a, b) >= a && BitOr\(bits)(a, b) >= b
           ensures BitOr\(bits)(a, b) <= a + b
+          ensures a % 256 == 0 && b < 256 ==> BitOr\(bits)(a, b) == a + b
+          ensures a == 128 && b < 128 ==> BitOr\(bits)(a, b) == 128 + b
         { BitOrBounded(a, b, \(bound)) }
         function BitXor\(bits)(a: \(ty), b: \(ty)): \(ty)
           ensures BitXor\(bits)(a, b) <= a + b
@@ -614,6 +636,9 @@ private func emitBitwiseSupport(needs: DafnySupportNeeds) -> String {
           requires 0 <= s < \(bits)
           ensures BitShr\(bits)(a, s) <= a
           ensures s > 0 && a > 0 ==> BitShr\(bits)(a, s) < a
+          ensures s == 4 ==> BitShr\(bits)(a, s) == a / 16
+          ensures s == 7 ==> BitShr\(bits)(a, s) == a / 128
+          ensures s == 8 ==> BitShr\(bits)(a, s) == a / 256
         { BitShrNat(a, s) }
 
         """
@@ -623,12 +648,18 @@ private func emitBitwiseSupport(needs: DafnySupportNeeds) -> String {
         function BitAndInt(a: int, b: int): int
           requires 0 <= a <= \(swiftIntMaximum) && 0 <= b <= \(swiftIntMaximum)
           ensures 0 <= BitAndInt(a, b) <= a && BitAndInt(a, b) <= b
+          ensures b == 15 ==> BitAndInt(a, b) == a % 16
+          ensures b == 127 ==> BitAndInt(a, b) == a % 128
+          ensures b == 128 ==> BitAndInt(a, b) == (if (a / 128) % 2 == 1 then 128 else 0)
+          ensures b == 255 ==> BitAndInt(a, b) == a % 256
         { BitAndNat(a, b) }
         function BitOrInt(a: int, b: int): int
           requires 0 <= a <= \(swiftIntMaximum) && 0 <= b <= \(swiftIntMaximum)
           ensures 0 <= BitOrInt(a, b) <= \(swiftIntMaximum)
           ensures BitOrInt(a, b) >= a && BitOrInt(a, b) >= b
           ensures BitOrInt(a, b) <= a + b
+          ensures a % 256 == 0 && b < 256 ==> BitOrInt(a, b) == a + b
+          ensures a == 128 && b < 128 ==> BitOrInt(a, b) == 128 + b
         { BitOrBounded(a, b, 9223372036854775808) }
         function BitXorInt(a: int, b: int): int
           requires 0 <= a <= \(swiftIntMaximum) && 0 <= b <= \(swiftIntMaximum)
@@ -645,6 +676,9 @@ private func emitBitwiseSupport(needs: DafnySupportNeeds) -> String {
           requires 0 <= a <= \(swiftIntMaximum) && 0 <= s < 63
           ensures 0 <= BitShrInt(a, s) <= a
           ensures s > 0 && a > 0 ==> BitShrInt(a, s) < a
+          ensures s == 4 ==> BitShrInt(a, s) == a / 16
+          ensures s == 7 ==> BitShrInt(a, s) == a / 128
+          ensures s == 8 ==> BitShrInt(a, s) == a / 256
         { BitShrNat(a, s) }
 
         """
