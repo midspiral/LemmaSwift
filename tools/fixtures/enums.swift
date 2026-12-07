@@ -286,3 +286,20 @@ func extractTopLevelAlias(_ action: TopLevelScopedAction) -> Int {
   case .reset: return 0
   }
 }
+
+
+enum MultiCaseBound: Equatable {
+  case first(Int)
+  case second(Int)
+  case empty
+}
+
+//@ verify
+//@ pure
+//@ ensures switch value { case .first(let n): \result == n; case .second(let n): \result == n; case .empty: \result == 0 }
+func multiCaseBoundPayload(_ value: MultiCaseBound) -> Int {
+  switch value {
+  case .first(let n), .second(let n): return n
+  case .empty: return 0
+  }
+}

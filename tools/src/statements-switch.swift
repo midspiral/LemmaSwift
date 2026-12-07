@@ -546,20 +546,61 @@ extension ExpressionTranslator {
         continue
       }
       if let label = arm.label.as(SwitchCaseLabelSyntax.self), label.caseItems.count > 1 {
-        let armBody = try translate(&branch, arm)
+        var parsedItems: [(constructor: VerificationConstructor, payloads: [ExprSyntax])] = []
         for item in label.caseItems {
           guard item.whereClause == nil else {
             throw TranslationError("Switch case where clauses are unsupported")
           }
-          let pattern = try switchPatternItem(item, type: subject.type, constructors: constructors)
-          guard pattern.payloads.allSatisfy(isWildcardPayload) else {
-            throw TranslationError("Multi-case switch arms cannot bind associated-value payloads")
+          parsedItems.append(try switchPatternItem(item, type: subject.type, constructors: constructors))
+        }
+        if parsedItems.allSatisfy({ $0.payloads.allSatisfy(isWildcardPayload) }) {
+          let armBody = try translate(&branch, arm)
+          for pattern in parsedItems {
+            guard covered.insert(pattern.constructor.id).inserted else {
+              throw TranslationError("Repeated enum cases are unsupported")
+            }
+            cases.append(VerificationMatchCase(constructorID: pattern.constructor.id,
+              bindings: pattern.constructor.fields.map { _ in nil }, body: armBody))
           }
+          continue
+        }
+        var canonicalByName: [String: (id: String, type: VerificationType)] = [:]
+        var itemBindingsList: [[VerificationParameter?]] = []
+        for (idx, pattern) in parsedItems.enumerated() {
           guard covered.insert(pattern.constructor.id).inserted else {
             throw TranslationError("Repeated enum cases are unsupported")
           }
+          let namedBindings = try branch.switchNamedBindings(pattern.payloads, fields: pattern.constructor.fields)
+          if idx == 0 {
+            for entry in namedBindings.compactMap({ $0 }) {
+              canonicalByName[entry.name] = (entry.param.id, entry.fieldType)
+            }
+            itemBindingsList.append(namedBindings.map { $0?.param })
+          } else {
+            var seenNames: Set<String> = []
+            var remapped: [VerificationParameter?] = []
+            for entry in namedBindings {
+              guard let entry else {
+                remapped.append(nil)
+                continue
+              }
+              guard let canonical = canonicalByName[entry.name], canonical.type == entry.fieldType else {
+                throw TranslationError("Multi-case switch arm bindings must match in name and type across all patterns")
+              }
+              seenNames.insert(entry.name)
+              branch.aliases[entry.param.id] = canonical.id
+              remapped.append(VerificationParameter(id: canonical.id, type: entry.param.type))
+            }
+            guard seenNames == Set(canonicalByName.keys) else {
+              throw TranslationError("Multi-case switch arm bindings must match in name and type across all patterns")
+            }
+            itemBindingsList.append(remapped)
+          }
+        }
+        let armBody = try translate(&branch, arm)
+        for (pattern, bindings) in zip(parsedItems, itemBindingsList) {
           cases.append(VerificationMatchCase(constructorID: pattern.constructor.id,
-            bindings: pattern.constructor.fields.map { _ in nil }, body: armBody))
+            bindings: bindings, body: armBody))
         }
         continue
       }
@@ -649,6 +690,11 @@ extension ExpressionTranslator {
 
   mutating func switchBindings(_ payloads: [ExprSyntax],
     fields: [VerificationParameter]) throws -> [VerificationParameter?] {
+    try switchNamedBindings(payloads, fields: fields).map { $0?.param }
+  }
+
+  private mutating func switchNamedBindings(_ payloads: [ExprSyntax],
+    fields: [VerificationParameter]) throws -> [(name: String, fieldType: VerificationType, param: VerificationParameter)?] {
     // A bare case name matches its constructor without binding any payloads.
     guard !payloads.isEmpty else { return fields.map { _ in nil } }
     return try zip(payloads, fields).map { expression, field in
@@ -667,7 +713,8 @@ extension ExpressionTranslator {
         throw TranslationError("Enum payload binding differs from its compiler-bound slot")
       }
       variables[binding.usr] = field.type
-      return VerificationParameter(id: binding.usr, type: refinements[binding.usr] ?? field.type)
+      let param = VerificationParameter(id: binding.usr, type: refinements[binding.usr] ?? field.type)
+      return (identifier.identifier.text, field.type, param)
     }
   }
 
