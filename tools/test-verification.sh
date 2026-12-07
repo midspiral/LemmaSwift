@@ -70,6 +70,7 @@ verified array-indices-removelast-swap
 verified private-nested-inlinable-old
 verified throwing-property
 verified top-level-ifdef
+verified pure-unreachable-fatalerror
 
 rejected bad-postcondition postcondition
 rejected overflow assertion
@@ -116,6 +117,7 @@ rejected custom-operators-false assertion
 rejected array-removelast-empty-fail assertion
 rejected array-swapat-oob-fail assertion
 rejected top-level-ifdef-inactive-fail "no complete symbol"
+rejected pure-reachable-fatalerror-fail assertion
 
 export VERIFY_TOOLS_DIR="$tools_dir"
 export VERIFY_TEST_DIR="$test_dir"

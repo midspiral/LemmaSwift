@@ -1125,9 +1125,18 @@ func derivedLogicalBody(_ body: [VerificationStatement], context: DafnyContext,
     return try bindValue(id, rhs: "(\(scope.variable(id)) - {\(nk)})", inScope: scope)
   case .branch(let condition, let yes, let no):
     return try lowerPureExpression(condition, context: scope) { condStr, ctx in
-      guard let positive = try derivedLogicalBody(yes + rest, context: ctx, wrappingOk: wrappingOk, voidDefaultOk: voidDefaultOk),
-        let negative = try derivedLogicalBody(no + rest, context: ctx, wrappingOk: wrappingOk, voidDefaultOk: voidDefaultOk) else { return nil }
-      return "(if \(condStr) then \(positive) else \(negative))"
+      let positive = try derivedLogicalBody(yes + rest, context: ctx, wrappingOk: wrappingOk, voidDefaultOk: voidDefaultOk)
+      let negative = try derivedLogicalBody(no + rest, context: ctx, wrappingOk: wrappingOk, voidDefaultOk: voidDefaultOk)
+      if let positive, let negative {
+        return "(if \(condStr) then \(positive) else \(negative))"
+      }
+      if let positive, isUnreachableBranch(no) {
+        return "(assert \(condStr); \(positive))"
+      }
+      if let negative, isUnreachableBranch(yes) {
+        return "(assert !(\(condStr)); \(negative))"
+      }
+      return nil
     }
   case .matched(let match):
     return try lowerPureExpression(match.input, context: scope) { inputStr, ctx in
@@ -1153,10 +1162,23 @@ func derivedLogicalBody(_ body: [VerificationStatement], context: DafnyContext,
       guard let present = try derivedLogicalBody(match.present + rest, context: inner, wrappingOk: wrappingOk, voidDefaultOk: voidDefaultOk) else { return nil }
       return "(var \(value) := \(inputStr); if \(value).Some? then \(present) else \(absent))"
     }
+  case .runtimeAssert(.boolean(false)):
+    return nil
   case .asserted, .runtimeAssert, .assumed, .ghostBind, .ghostAssign: break
   case .loop, .forRange, .forSequence, .broken, .continued, .labeledBlock, .breakLabel: return nil
   }
   return try derivedLogicalBody(rest, context: scope, wrappingOk: wrappingOk, voidDefaultOk: voidDefaultOk)
+}
+
+private func isUnreachableBranch(_ statements: [VerificationStatement]) -> Bool {
+  for stmt in statements {
+    switch stmt {
+    case .runtimeAssert(.boolean(false)): return true
+    case .returned, .thrown: return false
+    default: continue
+    }
+  }
+  return false
 }
 
 func functionalPathUpdate(root: String, steps: [VerificationPathStep], rhs: String, context: DafnyContext) throws -> String {
