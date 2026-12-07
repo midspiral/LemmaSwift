@@ -542,11 +542,12 @@ extension DafnyContext {
 extension DafnyContext {
   func builtin(_ operation: BuiltinOp, arguments a: [String], argumentTypes: [VerificationType] = [], type: VerificationType,
     execution: Bool = false, evaluatedArgs: Bool = false) throws -> String {
-    func normKey(_ expr: String, _ idx: Int, forcedData: Bool = false) -> String {
-      let isData = forcedData || (idx < argumentTypes.count && argumentTypes[idx] == .data)
-      return isData ? "MakeSwiftData((\(expr)).bytes, 0)" : expr
-    }
     if let text = try dafnyTextOperation(operation, a, profile: options.textProfile) { return text }
+    if let fixed = try fixedIntBuiltin(operation, arguments: a, type: type, execution: execution) { return fixed }
+    if let data = dataBuiltin(operation, arguments: a, execution: execution) { return data }
+    if let collection = try collectionBuiltin(operation, arguments: a, argumentTypes: argumentTypes,
+      type: type, execution: execution) { return collection }
+    if let parsed = try parseIntBuiltin(operation, arguments: a, type: type) { return parsed }
     switch operation {
     case .voidUnit where a.isEmpty: return "()"
     case .optionalNone where a.isEmpty: return "None"
@@ -560,6 +561,23 @@ extension DafnyContext {
     case .resultIsSuccess where a.count == 1: return "(\(a[0])).Ok?"
     case .resultValue where a.count == 1: return "(\(a[0])).value"
     case .resultError where a.count == 1: return "(\(a[0])).error"
+    case .rangeMake where a.count == 2: return "MakeRange(\(a[0]), \(a[1]))"
+    case .closedRangeMake where a.count == 2: return "MakeClosedRange(\(a[0]), \(a[1]))"
+    case .rangeLowerBound where a.count == 1: return "(\(a[0])).lowerBound"
+    case .rangeUpperBound where a.count == 1: return "(\(a[0])).upperBound"
+    case .rangeContains where a.count == 2: return "((\(a[0])).lowerBound <= \(a[1]) && \(a[1]) < (\(a[0])).upperBound)"
+    case .closedRangeContains where a.count == 2: return "((\(a[0])).lowerBound <= \(a[1]) && \(a[1]) <= (\(a[0])).upperBound)"
+    case .rangeIsEmpty where a.count == 1: return "((\(a[0])).lowerBound == (\(a[0])).upperBound)"
+    case .charLiteral where a.count == 1: return "((\(a[0]))[0] as SwiftCharacter)"
+    case .tupleMake: return "(\(a.joined(separator: ", ")))"
+    case .seqPerm where a.count == 2: return "Perm(\(a[0]), \(a[1]))"
+    default: throw TranslationError("unsupported modeled operation '\(operation.rawValue)'")
+    }
+  }
+
+  private func fixedIntBuiltin(_ operation: BuiltinOp, arguments a: [String],
+    type: VerificationType, execution: Bool) throws -> String? {
+    switch operation {
     case .uint8Convert where a.count == 1: return "AsUInt8(\(a[0]))"
     case .intConvert where a.count == 1: return execution && checked ? "AsInt64(\(a[0]))" : "(\(a[0]) as int)"
     case .fixedConvert where a.count == 1:
@@ -569,9 +587,8 @@ extension DafnyContext {
       if let bounds = type.fixedBounds {
         if bounds.isSigned {
           return "\(bounds.asHelper)(var bpVal := (\(a[0]) as int); if bpVal <= \(bounds.max) then bpVal else bpVal - \(bounds.mod))"
-        } else {
-          return "\(bounds.asHelper)(var bpVal := (\(a[0]) as int); if bpVal >= 0 then bpVal else bpVal + \(bounds.mod))"
         }
+        return "\(bounds.asHelper)(var bpVal := (\(a[0]) as int); if bpVal >= 0 then bpVal else bpVal + \(bounds.mod))"
       }
       if type == .int {
         let expr = "(var bpVal := (\(a[0]) as int); if bpVal <= \(swiftIntMaximum) then bpVal else bpVal - 18446744073709551616)"
@@ -590,18 +607,14 @@ extension DafnyContext {
         }
       }
       throw TranslationError("unsupported fixed.exactly target type")
-    case .fixedAddOverflow where a.count == 2:
-      if case .tuple(let elems) = type, elems.count == 2 {
-        let (minL, maxL, modL) = intBoundsOrInt64(elems[0])
-        return "(var rawVal := (\(a[0]) as int) + (\(a[1]) as int); if \(minL) <= rawVal <= \(maxL) then (rawVal, false) else if rawVal > \(maxL) then (rawVal - \(modL), true) else (rawVal + \(modL), true))"
+    case .fixedAddOverflow, .fixedSubOverflow:
+      guard a.count == 2 else { return nil }
+      guard case .tuple(let elems) = type, elems.count == 2 else {
+        throw TranslationError("unsupported \(operation.rawValue) type")
       }
-      throw TranslationError("unsupported fixed.addOverflow type")
-    case .fixedSubOverflow where a.count == 2:
-      if case .tuple(let elems) = type, elems.count == 2 {
-        let (minL, maxL, modL) = intBoundsOrInt64(elems[0])
-        return "(var rawVal := (\(a[0]) as int) - (\(a[1]) as int); if \(minL) <= rawVal <= \(maxL) then (rawVal, false) else if rawVal > \(maxL) then (rawVal - \(modL), true) else (rawVal + \(modL), true))"
-      }
-      throw TranslationError("unsupported fixed.subOverflow type")
+      let op = operation == .fixedAddOverflow ? "+" : "-"
+      let (minL, maxL, modL) = intBoundsOrInt64(elems[0])
+      return "(var rawVal := (\(a[0]) as int) \(op) (\(a[1]) as int); if \(minL) <= rawVal <= \(maxL) then (rawVal, false) else if rawVal > \(maxL) then (rawVal - \(modL), true) else (rawVal + \(modL), true))"
     case .fixedAdvanced where a.count == 2:
       if let bounds = type.fixedBounds {
         return "\(bounds.asHelper)((\(a[0]) as int) + (\(a[1]) as int))"
@@ -609,13 +622,12 @@ extension DafnyContext {
       return execution && checked ? "AsInt64((\(a[0]) as int) + (\(a[1]) as int))" : "((\(a[0]) as int) + (\(a[1]) as int))"
     case .intIsMultiple where a.count == 2:
       return "(if \(a[1]) == 0 then \(a[0]) == 0 else JSRem(\(a[0]), \(a[1])) == 0)"
-    case .rangeMake where a.count == 2: return "MakeRange(\(a[0]), \(a[1]))"
-    case .closedRangeMake where a.count == 2: return "MakeClosedRange(\(a[0]), \(a[1]))"
-    case .rangeLowerBound where a.count == 1: return "(\(a[0])).lowerBound"
-    case .rangeUpperBound where a.count == 1: return "(\(a[0])).upperBound"
-    case .rangeContains where a.count == 2: return "((\(a[0])).lowerBound <= \(a[1]) && \(a[1]) < (\(a[0])).upperBound)"
-    case .closedRangeContains where a.count == 2: return "((\(a[0])).lowerBound <= \(a[1]) && \(a[1]) <= (\(a[0])).upperBound)"
-    case .rangeIsEmpty where a.count == 1: return "((\(a[0])).lowerBound == (\(a[0])).upperBound)"
+    default: return nil
+    }
+  }
+
+  private func dataBuiltin(_ operation: BuiltinOp, arguments a: [String], execution: Bool) -> String? {
+    switch operation {
     case .dataEmpty where a.isEmpty: return "MakeSwiftData([], 0)"
     case .dataZeroFilled where a.count == 1: return "MakeSwiftData(seq(\(a[0]), _ => 0), 0)"
     case .dataFromBytes where a.count == 1: return "MakeSwiftData(\(a[0]), 0)"
@@ -632,10 +644,11 @@ extension DafnyContext {
       return "MakeSwiftData((\(a[0])).bytes[.. (\(a[1])) - (\(a[0])).startIndex], (\(a[0])).startIndex)"
     case .dataSliceFrom where a.count == 2:
       return "MakeSwiftData((\(a[0])).bytes[(\(a[1])) - (\(a[0])).startIndex ..], \(a[1]))"
-    case .dataConcat where a.count == 2: return "MakeSwiftData((\(a[0])).bytes + (\(a[1])).bytes, (\(a[0])).startIndex)"
+    case .dataConcat, .dataAppendData:
+      guard a.count == 2 else { return nil }
+      return "MakeSwiftData((\(a[0])).bytes + (\(a[1])).bytes, (\(a[0])).startIndex)"
     case .dataConcatSeq where a.count == 2: return "MakeSwiftData((\(a[0])).bytes + (\(a[1])), (\(a[0])).startIndex)"
     case .dataAppendByte where a.count == 2: return "MakeSwiftData((\(a[0])).bytes + [\(a[1])], (\(a[0])).startIndex)"
-    case .dataAppendData where a.count == 2: return "MakeSwiftData((\(a[0])).bytes + (\(a[1])).bytes, (\(a[0])).startIndex)"
     case .dataRemoveFirst where a.count == 1: return "MakeSwiftData((\(a[0])).bytes[1..], (\(a[0])).startIndex + 1)"
     case .dataRemoveFirstN where a.count == 2: return "MakeSwiftData((\(a[0])).bytes[\(a[1])..], (\(a[0])).startIndex + (\(a[1])))"
     case .dataFirstByte where a.count == 1: return "(\(a[0])).bytes[0]"
@@ -644,6 +657,17 @@ extension DafnyContext {
     case .dataEqual where a.count == 2: return "((\(a[0])).bytes == (\(a[1])).bytes)"
     case .dataShiftOptionalIndex where a.count == 2:
       return "(if (\(a[1])).Some? then Some((\(a[0])).startIndex + (\(a[1])).value) else None)"
+    default: return nil
+    }
+  }
+
+  private func collectionBuiltin(_ operation: BuiltinOp, arguments a: [String],
+    argumentTypes: [VerificationType], type: VerificationType, execution: Bool) throws -> String? {
+    func normKey(_ expr: String, _ idx: Int, forcedData: Bool = false) -> String {
+      let isData = forcedData || (idx < argumentTypes.count && argumentTypes[idx] == .data)
+      return isData ? "MakeSwiftData((\(expr)).bytes, 0)" : expr
+    }
+    switch operation {
     case .setLiteral:
       let isDataSet = (type == .set(.data))
       let items = a.enumerated().map { normKey($1, $0, forcedData: isDataSet) }
@@ -673,10 +697,8 @@ extension DafnyContext {
         return "map[\(entries.joined(separator: ", "))]"
       }
       let pairs = stride(from: 0, to: a.count, by: 2).map { "(\(normKey(a[$0], $0, forcedData: isDataKey)), \(a[$0 + 1]))" }
-      var chunks: [String] = []
-      for start in stride(from: 0, to: pairs.count, by: 8) {
-        let end = min(start + 8, pairs.count)
-        chunks.append("[\(pairs[start..<end].joined(separator: ", "))]")
+      let chunks = stride(from: 0, to: pairs.count, by: 8).map { start in
+        "[\(pairs[start..<min(start + 8, pairs.count)].joined(separator: ", "))]"
       }
       func concatBalanced(_ slice: ArraySlice<String>) -> String {
         if slice.count == 1 { return slice.first! }
@@ -720,47 +742,44 @@ extension DafnyContext {
     case .arrayLast where a.count == 1: return "(if |\(a[0])| > 0 then Some(\(a[0])[|\(a[0])| - 1]) else None)"
     case .arrayContains where a.count == 2: return "(\(a[1]) in \(a[0]))"
     case .arrayDropFirst where a.count == 2: return "DropFirst(\(a[0]), \(a[1]))"
-    case .seqReversed where a.count == 1: return "ReverseSeq(\(a[0]))"
-    case .charLiteral where a.count == 1:
-      return "((\(a[0]))[0] as SwiftCharacter)"
-    case .textParseInt where a.count == 1:
-      guard case .optional(let target) = type else {
-        throw TranslationError("text.parseInt requires an Optional integer result type")
-      }
-      if target == .int {
-        if !checked { return "ParseAsciiSigned(\(a[0]))" }
-        return "(var parsedVal := ParseAsciiSigned(\(a[0])); if parsedVal.Some? && \(swiftIntMinimum) <= parsedVal.value <= \(swiftIntMaximum) then Some(AsInt64(parsedVal.value)) else None)"
-      } else if target == .uint8 {
-        return "(var parsedVal := ParseAsciiUnsigned(\(a[0])); if parsedVal.Some? && parsedVal.value <= 255 then Some(AsUInt8(parsedVal.value)) else None)"
-      } else if case .fixedInt(let kind) = target {
-        if kind.isSigned {
-          return "(var parsedVal := ParseAsciiSigned(\(a[0])); if parsedVal.Some? && \(kind.minLiteral) <= parsedVal.value <= \(kind.maxLiteral) then Some(\(kind.asHelperName)(parsedVal.value)) else None)"
-        }
-        return "(var parsedVal := ParseAsciiUnsigned(\(a[0])); if parsedVal.Some? && parsedVal.value <= \(kind.maxLiteral) then Some(\(kind.asHelperName)(parsedVal.value)) else None)"
-      }
-      throw TranslationError("Unsupported text.parseInt target type")
-    case .textParseIntRadix where a.count == 2:
-      guard case .optional(let target) = type else {
-        throw TranslationError("text.parseIntRadix requires an Optional integer result type")
-      }
-      if target == .int {
-        if !checked { return "ParseAsciiRadixSigned(\(a[0]), \(a[1]))" }
-        return "(var parsedVal := ParseAsciiRadixSigned(\(a[0]), \(a[1])); if parsedVal.Some? && \(swiftIntMinimum) <= parsedVal.value <= \(swiftIntMaximum) then Some(AsInt64(parsedVal.value)) else None)"
-      } else if target == .uint8 {
-        return "(var parsedVal := ParseAsciiRadixUnsigned(\(a[0]), \(a[1])); if parsedVal.Some? && parsedVal.value <= 255 then Some(AsUInt8(parsedVal.value)) else None)"
-      } else if case .fixedInt(let kind) = target {
-        if kind.isSigned {
-          return "(var parsedVal := ParseAsciiRadixSigned(\(a[0]), \(a[1])); if parsedVal.Some? && \(kind.minLiteral) <= parsedVal.value <= \(kind.maxLiteral) then Some(\(kind.asHelperName)(parsedVal.value)) else None)"
-        }
-        return "(var parsedVal := ParseAsciiRadixUnsigned(\(a[0]), \(a[1])); if parsedVal.Some? && parsedVal.value <= \(kind.maxLiteral) then Some(\(kind.asHelperName)(parsedVal.value)) else None)"
-      }
-      throw TranslationError("Unsupported text.parseIntRadix target type")
     case .arrayPrefix where a.count == 2: return "PrefixSeq(\(a[0]), \(a[1]))"
     case .arraySuffix where a.count == 2: return "SuffixSeq(\(a[0]), \(a[1]))"
-    case .tupleMake: return "(\(a.joined(separator: ", ")))"
-    case .seqPerm where a.count == 2: return "Perm(\(a[0]), \(a[1]))"
-    default: throw TranslationError("unsupported modeled operation '\(operation.rawValue)'")
+    case .seqReversed where a.count == 1: return "ReverseSeq(\(a[0]))"
+    default: return nil
     }
+  }
+
+  private func parseIntBuiltin(_ operation: BuiltinOp, arguments a: [String],
+    type: VerificationType) throws -> String? {
+    let signedCall: String
+    let unsignedCall: String
+    switch operation {
+    case .textParseInt where a.count == 1:
+      signedCall = "ParseAsciiSigned(\(a[0]))"
+      unsignedCall = "ParseAsciiUnsigned(\(a[0]))"
+    case .textParseIntRadix where a.count == 2:
+      signedCall = "ParseAsciiRadixSigned(\(a[0]), \(a[1]))"
+      unsignedCall = "ParseAsciiRadixUnsigned(\(a[0]), \(a[1]))"
+    default:
+      return nil
+    }
+    guard case .optional(let target) = type else {
+      throw TranslationError("\(operation.rawValue) requires an Optional integer result type")
+    }
+    if target == .int {
+      if !checked { return signedCall }
+      return "(var parsedVal := \(signedCall); if parsedVal.Some? && \(swiftIntMinimum) <= parsedVal.value <= \(swiftIntMaximum) then Some(AsInt64(parsedVal.value)) else None)"
+    }
+    if target == .uint8 {
+      return "(var parsedVal := \(unsignedCall); if parsedVal.Some? && parsedVal.value <= 255 then Some(AsUInt8(parsedVal.value)) else None)"
+    }
+    if case .fixedInt(let kind) = target {
+      if kind.isSigned {
+        return "(var parsedVal := \(signedCall); if parsedVal.Some? && \(kind.minLiteral) <= parsedVal.value <= \(kind.maxLiteral) then Some(\(kind.asHelperName)(parsedVal.value)) else None)"
+      }
+      return "(var parsedVal := \(unsignedCall); if parsedVal.Some? && parsedVal.value <= \(kind.maxLiteral) then Some(\(kind.asHelperName)(parsedVal.value)) else None)"
+    }
+    throw TranslationError("Unsupported \(operation.rawValue) target type")
   }
 }
 
