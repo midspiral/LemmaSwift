@@ -663,7 +663,7 @@ private func initReturnExpression(receiverID: String, selfType: VerificationType
   return isFailable ? .builtin(.optionalSome, [selfRef], .optional(selfType)) : selfRef
 }
 
-private func isSelfInitCall(_ expr: ExprSyntax?) -> (call: FunctionCallExprSyntax, token: TokenSyntax)? {
+func isSelfInitCall(_ expr: ExprSyntax?) -> (call: FunctionCallExprSyntax, token: TokenSyntax)? {
   guard let call = expr?.as(FunctionCallExprSyntax.self),
     let member = call.calledExpression.as(MemberAccessExprSyntax.self),
     member.declName.baseName.text == "init",

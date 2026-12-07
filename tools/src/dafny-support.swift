@@ -44,18 +44,13 @@ private struct DafnySupportNeeds {
     case .data: data = true
     case .uuid: uuid = true
     case .anyError: anyError = true
-    case .range(let inner), .closedRange(let inner): ranges = true; visit(type: inner)
+    case .range, .closedRange: ranges = true
     case .character: characters = true
     case .textIndex: textIndex = true
     case .fixedInt(let kind): fixedInts.insert(kind)
-    case .optional(let inner), .sequence(let inner), .arraySlice(let inner), .set(let inner):
-      visit(type: inner)
-    case .result(let s, let f): visit(type: s); visit(type: f)
-    case .dictionary(let k, let v): visit(type: k); visit(type: v)
-    case .nominal(_, let args): for arg in args { visit(type: arg) }
-    case .tuple(let elems): for elem in elems { visit(type: elem) }
-    case .int, .natural, .bool, .void, .uint8, .text, .parameter, .opaque: break
+    default: break
     }
+    for child in type.children { visit(type: child) }
   }
 
   private mutating func visit(statements: [VerificationStatement]) {

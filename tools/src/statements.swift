@@ -249,12 +249,8 @@ extension ExpressionTranslator {
 
   private mutating func dataSelfInitStatements(_ call: FunctionCallExprSyntax,
     dataInit: (receiverID: String, isFailable: Bool)) throws -> [VerificationStatement]? {
-    guard let member = call.calledExpression.as(MemberAccessExprSyntax.self),
-      member.declName.baseName.text == "init",
-      let baseRef = member.base?.as(DeclReferenceExprSyntax.self), baseRef.baseName.text == "self" else {
-      return nil
-    }
-    let offset = member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset
+    guard let (_, initToken) = isSelfInitCall(ExprSyntax(call)) else { return nil }
+    let offset = initToken.positionAfterSkippingLeadingTrivia.utf8Offset
     let binding = try session.symbol(at: offset)
     if let sig = signaturesByID[binding.usr], sig.isInitializer {
       let fnType = try compilerFunctionType(call.calledExpression)

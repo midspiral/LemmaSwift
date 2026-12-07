@@ -102,6 +102,18 @@ indirect enum VerificationType: Equatable {
     }
   }
 
+  var children: [VerificationType] {
+    switch self {
+    case .sequence(let e), .arraySlice(let e), .optional(let e), .set(let e),
+      .range(let e), .closedRange(let e): [e]
+    case .dictionary(let k, let v): [k, v]
+    case .result(let s, let f): [s, f]
+    case .tuple(let es), .nominal(_, let es): es
+    case .int, .natural, .bool, .void, .uint8, .fixedInt, .data, .uuid,
+      .text, .textIndex, .character, .parameter, .opaque, .anyError: []
+    }
+  }
+
   var fixedBounds: (min: String, max: String, mod: String, isSigned: Bool, bitWidth: Int, asHelper: String)? {
     switch self {
     case .uint8: ("0", "255", "256", false, 8, "AsUInt8")

@@ -432,75 +432,44 @@ final class NominalModels {
 func supportsEquality(_ type: VerificationType, nominals: NominalModels? = nil,
   equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
   switch type {
-  case .int, .natural, .bool, .uint8, .fixedInt, .uuid, .text, .textIndex, .character: true
   case .void, .anyError, .data: false
   case .opaque(_, let capability): capability.supportsEquatable
-  case .sequence(let element), .arraySlice(let element), .optional(let element),
-    .range(let element), .closedRange(let element):
-    supportsEquality(element, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
   case .set(let element):
     element == .data || supportsEquality(element, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
   case .dictionary(let key, let value):
     (key == .data || supportsEquality(key, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting))
       && supportsEquality(value, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
-  case .result(let success, let failure):
-    supportsEquality(success, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
-      && supportsEquality(failure, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
-  case .tuple(let elements):
-    elements.allSatisfy { supportsEquality($0, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting) }
   case .nominal(let id, let args):
     nominals?.supportsStructuralEquality(id, arguments: args, equatableGenerics: equatableGenerics, visiting: visiting) == true
   case .parameter(let name):
     equatableGenerics.contains(name)
+  default:
+    type.children.allSatisfy { supportsEquality($0, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting) }
   }
 }
 
 func supportsHashability(_ type: VerificationType, nominals: NominalModels? = nil,
   equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
   switch type {
-  case .int, .natural, .bool, .uint8, .fixedInt, .uuid, .text, .textIndex, .character: true
   case .void, .anyError, .data: false
   case .opaque(_, let capability): capability.supportsHashable
   case .parameter(let name): equatableGenerics.contains(name)
-  case .sequence(let element), .arraySlice(let element), .optional(let element), .set(let element),
-    .range(let element), .closedRange(let element):
-    supportsHashability(element, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
-  case .dictionary(let key, let value):
-    supportsHashability(key, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
-      && supportsHashability(value, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
-  case .result(let success, let failure):
-    supportsHashability(success, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
-      && supportsHashability(failure, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
-  case .tuple(let elements):
-    elements.allSatisfy { supportsHashability($0, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting) }
   case .nominal(let id, let args):
     nominals?.supportsStructuralHashability(id, arguments: args, equatableGenerics: equatableGenerics, visiting: visiting) == true
+  default:
+    type.children.allSatisfy { supportsHashability($0, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting) }
   }
 }
 
 private func containsNonHashableOpaque(_ type: VerificationType, nominals: NominalModels, visiting: Set<String> = []) -> Bool {
-  switch type {
-  case .opaque(_, let capability): return !capability.supportsHashable
-  case .sequence(let e), .arraySlice(let e), .optional(let e), .set(let e), .range(let e), .closedRange(let e):
-    return containsNonHashableOpaque(e, nominals: nominals, visiting: visiting)
-  case .dictionary(let k, let v):
-    return containsNonHashableOpaque(k, nominals: nominals, visiting: visiting)
-      || containsNonHashableOpaque(v, nominals: nominals, visiting: visiting)
-  case .result(let s, let f):
-    return containsNonHashableOpaque(s, nominals: nominals, visiting: visiting)
-      || containsNonHashableOpaque(f, nominals: nominals, visiting: visiting)
-  case .tuple(let es):
-    return es.contains { containsNonHashableOpaque($0, nominals: nominals, visiting: visiting) }
-  case .nominal(let id, let args):
-    if args.contains(where: { containsNonHashableOpaque($0, nominals: nominals, visiting: visiting) }) { return true }
-    if visiting.contains(id) { return false }
-    guard let constructors = try? nominals.substitutedConstructors(for: id, arguments: args) else { return false }
+  if case .opaque(_, let capability) = type { return !capability.supportsHashable }
+  if type.children.contains(where: { containsNonHashableOpaque($0, nominals: nominals, visiting: visiting) }) { return true }
+  if case .nominal(let id, let args) = type, !visiting.contains(id),
+    let constructors = try? nominals.substitutedConstructors(for: id, arguments: args) {
     let next = visiting.union([id])
-    return constructors.contains { c in
-      c.fields.contains { containsNonHashableOpaque($0.type, nominals: nominals, visiting: next) }
-    }
-  default: return false
+    return constructors.contains { $0.fields.contains { containsNonHashableOpaque($0.type, nominals: nominals, visiting: next) } }
   }
+  return false
 }
 
 private func validateHashableKeyType(_ type: VerificationType, context: String,
@@ -516,18 +485,7 @@ private func validateHashableKeyType(_ type: VerificationType, context: String,
 
 extension VerificationType {
   var containsTypeParameter: Bool {
-    switch self {
-    case .parameter: return true
-    case .sequence(let e), .arraySlice(let e), .optional(let e), .set(let e),
-      .range(let e), .closedRange(let e):
-      return e.containsTypeParameter
-    case .dictionary(let k, let v):
-      return k.containsTypeParameter || v.containsTypeParameter
-    case .result(let s, let f):
-      return s.containsTypeParameter || f.containsTypeParameter
-    case .tuple(let es), .nominal(_, let es):
-      return es.contains(where: \.containsTypeParameter)
-    default: return false
-    }
+    if case .parameter = self { return true }
+    return children.contains(where: \.containsTypeParameter)
   }
 }
