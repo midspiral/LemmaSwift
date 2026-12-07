@@ -94,11 +94,23 @@ private func dafnyEscapedString(_ value: String) -> String {
 }
 
 func dafnyTextLiteral(_ value: String, profile: String = "asciiNoCR") -> String {
-  let escaped = dafnyEscapedString(value)
   if profile == TextProfile.opaque.rawValue {
-    return "OpaqueText(\(escaped))"
+    return "OpaqueText(\(dafnyEscapedString(value)))"
   }
-  return escaped
+  let scalars = Array(value.unicodeScalars)
+  let chunkSize = 16
+  guard scalars.count > chunkSize else {
+    return dafnyEscapedString(value)
+  }
+  var chunks: [String] = []
+  var index = 0
+  while index < scalars.count {
+    let end = min(index + chunkSize, scalars.count)
+    let piece = String(String.UnicodeScalarView(scalars[index..<end]))
+    chunks.append(dafnyEscapedString(piece))
+    index = end
+  }
+  return chunks.dropFirst().reduce(chunks[0]) { "ConcatString(\($0), \($1))" }
 }
 
 func dafnyTextOperation(_ operation: BuiltinOp, _ arguments: [String], profile: String) throws -> String? {

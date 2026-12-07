@@ -94,3 +94,14 @@ EOF
   }
 done
 echo "End-to-end opaque text profile checks passed (Unicode NFC, emoji, Set/Array, 0 audit findings, fail-closed .count/+/.hasPrefix/.hasSuffix)."
+
+cat > "$scratch/long_ascii_literal.swift" <<'EOF'
+//@ verify
+//@ pure
+//@ ensures \result.count == 79
+func longAsciiMessage() -> String {
+  return "Pairing V2 native joiner currently supports only native or 3party recovery code"
+}
+EOF
+"${cli[@]}" check "$scratch/long_ascii_literal.swift"
+echo "Long asciiNoCR string literal check passed."
