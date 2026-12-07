@@ -392,9 +392,11 @@ extension ExpressionTranslator {
       op == "..<" || op == "..." {
       let lo = try expression(range.leftOperand, expected: .int)
       let hi = try expression(range.rightOperand, expected: .int)
+      let indexID = "#for_index:\(syntax.positionAfterSkippingLeadingTrivia.utf8Offset)"
       context.variables[iterID] = .int
+      context.activeForIndexID = indexID
       let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
-      return .forRange(iterID, lower: lo, upper: hi, inclusive: op == "...",
+      return .forRange(iterID, indexID: indexID, lower: lo, upper: hi, inclusive: op == "...",
         invariants: invariants, body: try context.blockStatements(syntax.body, resultType: resultType))
     }
     let seq: VerificationExpression

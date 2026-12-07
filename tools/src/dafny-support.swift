@@ -101,7 +101,7 @@ private struct DafnySupportNeeds {
         for inv in invs { visit(expr: inv) }
         for dec in decs { visit(expr: dec) }
         visit(statements: body)
-      case .forRange(_, let lo, let hi, _, let invs, let body):
+      case .forRange(_, _, let lo, let hi, _, let invs, let body):
         visit(expr: lo); visit(expr: hi)
         for inv in invs { visit(expr: inv) }
         visit(statements: body)

@@ -454,7 +454,7 @@ fizr_audit="$(audit_findings "$test_dir/for_index_zip_range.dfy")"
 [[ "$fizr_audit" == "0" ]] || fail "for_index_zip_range expected 0 dafny audit findings, got $fizr_audit"
 
 # ---------------------------------------------------------------------------
-# 14. Negative (fail-closed): \index outside for-in sequence loop rejected
+# 14. Negative (fail-closed): \index outside for-in loop rejected
 # ---------------------------------------------------------------------------
 cat >"$test_dir/neg_index_outside_for.swift" <<'SWIFT'
 //@ verify
@@ -463,6 +463,43 @@ func badIndex(_ x: Int) -> Int {
   return x
 }
 SWIFT
-expect_rejected "neg_index_outside_for" "$test_dir/neg_index_outside_for.swift" "\\index is only valid inside 'for ... in ...' sequence loop"
+expect_rejected "neg_index_outside_for" "$test_dir/neg_index_outside_for.swift" "\\index is only valid inside 'for ... in ...' loop"
 
-echo "untyped-throws tests passed (14/14)"
+# ---------------------------------------------------------------------------
+# 15. Positive: \index in wildcard for-in range loops (0..<n and lo...hi)
+# ---------------------------------------------------------------------------
+cat >"$test_dir/pos_range_for_index.swift" <<'SWIFT'
+//@ verify
+//@ requires n >= 0 && n <= 100
+//@ ensures \result == n
+func countWildcardRange(_ n: Int) -> Int {
+  var c = 0
+  //@ invariant c == \index
+  for _ in 0..<n {
+    c += 1
+  }
+  return c
+}
+
+//@ verify
+//@ requires lo >= 0 && lo <= hi && hi <= 100
+//@ ensures \result == hi - lo + 1
+func countOffsetClosedRange(_ lo: Int, _ hi: Int) -> Int {
+  var c = 0
+  //@ invariant c == \index
+  for _ in lo...hi {
+    c += 1
+  }
+  return c
+}
+SWIFT
+"${cli[@]}" check "$test_dir/pos_range_for_index.swift" --output "$test_dir/pos_range_for_index.dfy" \
+  >"$test_dir/rfi.stdout" 2>"$test_dir/rfi.stderr" || {
+  cat "$test_dir/rfi.stderr" >&2
+  fail "pos_range_for_index verification failed"
+}
+rg -Fq "0 errors" "$test_dir/rfi.stdout" || fail "pos_range_for_index did not report 0 errors"
+rfi_audit="$(audit_findings "$test_dir/pos_range_for_index.dfy")"
+[[ "$rfi_audit" == "0" ]] || fail "pos_range_for_index expected 0 dafny audit findings, got $rfi_audit"
+
+echo "untyped-throws tests passed (15/15)"

@@ -167,7 +167,7 @@ struct DafnyContext {
         if let binding = match.binding { bind(binding.id) }
         bind(match.present); bind(match.absent)
       case .loop(_, _, _, let body): bind(body)
-      case .forRange(let id, _, _, _, _, let body), .forSequence(let id, _, _, _, _, let body):
+      case .forRange(let id, _, _, _, _, _, let body), .forSequence(let id, _, _, _, _, let body):
         bind(id); bind(body)
       case .doCatch(let body, let errorParam, let catchBody):
         bind(body); bind(errorParam.id); bind(catchBody)

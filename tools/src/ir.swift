@@ -510,7 +510,7 @@ indirect enum VerificationStatement {
   case ghostBind(String, VerificationType, VerificationExpression)
   case ghostAssign(String, VerificationExpression)
   case broken, continued
-  case forRange(String, lower: VerificationExpression, upper: VerificationExpression,
+  case forRange(String, indexID: String? = nil, lower: VerificationExpression, upper: VerificationExpression,
     inclusive: Bool, invariants: [VerificationExpression], body: [VerificationStatement])
   case forSequence(String, indexID: String? = nil, type: VerificationType, sequence: VerificationExpression,
     invariants: [VerificationExpression], body: [VerificationStatement])

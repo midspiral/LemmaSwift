@@ -281,7 +281,7 @@ struct ExpressionTranslator {
     let binding = try session.symbol(at: name.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
     if inSpecification, binding.usr == indexHelperUSR {
       guard let activeForIndexID else {
-        throw TranslationError("\\index is only valid inside 'for ... in ...' sequence loop invariants and assertions")
+        throw TranslationError("\\index is only valid inside 'for ... in ...' loop invariants and assertions")
       }
       return .variable(activeForIndexID, .int)
     }

@@ -198,8 +198,8 @@ struct DafnyLowering {
       case .continued: write("continue;")
       case .loop(let condition, let invariants, let decreases, let body):
         try loop(condition, invariants: invariants, decreases: decreases, body: body)
-      case .forRange(let id, let lower, let upper, let inclusive, let invariants, let body):
-        try forRange(id, lower: lower, upper: upper, inclusive: inclusive, invariants: invariants, body: body)
+      case .forRange(let id, let indexID, let lower, let upper, let inclusive, let invariants, let body):
+        try forRange(id, indexID: indexID, lower: lower, upper: upper, inclusive: inclusive, invariants: invariants, body: body)
       case .forSequence(let id, let indexID, let type, let sequence, let invariants, let body):
         try forSequence(id, indexID: indexID, type: type, sequence: sequence, invariants: invariants, body: body)
       }
@@ -661,17 +661,26 @@ struct DafnyLowering {
 }
 
 extension DafnyLowering {
-  mutating func forRange(_ id: String, lower: VerificationExpression, upper: VerificationExpression,
+  mutating func forRange(_ id: String, indexID: String? = nil, lower: VerificationExpression, upper: VerificationExpression,
     inclusive: Bool, invariants: [VerificationExpression], body: [VerificationStatement]) throws {
-    let start = try expression(lower)
+    let startVal = try expression(lower)
     let finish = try expression(upper)
-    write("assert \(start) <= \(finish);")
+    write("assert \(startVal) <= \(finish);")
+    let start: String
+    if indexID != nil {
+      start = temporary()
+      write("var \(start): int := \(startVal);")
+    } else {
+      start = startVal
+    }
     let end = temporary()
     // Swift's ClosedRange does not compute an Int upper + 1. This is an
     // unbounded mathematical iterator limit, including when upper is Int.max.
     write("var \(end): int := \(finish)\(inclusive ? " + 1" : "");")
     let savedTypes = localTypes
     let iterator = context.variable(id)
+    let prevIndexSub = indexID.flatMap { context.substitutions[$0] }
+    if let indexID { context.substitutions[indexID] = "(\(iterator) - \(start))" }
     write("for \(iterator): int := \(start) to \(end)")
     for invariant in invariants { write("  invariant \(try context.expression(invariant))") }
     write("{")
@@ -681,6 +690,10 @@ extension DafnyLowering {
     try statements(body)
     indentation -= 1
     write("}")
+    if let indexID {
+      if let prevIndexSub { context.substitutions[indexID] = prevIndexSub }
+      else { context.substitutions.removeValue(forKey: indexID) }
+    }
     localTypes = savedTypes
   }
 
