@@ -819,6 +819,10 @@ struct ExpressionTranslator {
     if let branch = syntax.as(IfExprSyntax.self) {
       return try ifExpression(branch, resultType: expected)
     }
+    if let call = syntax.as(FunctionCallExprSyntax.self),
+      let converted = try integerConversionCall(call, type: expected) {
+      return converted
+    }
     let value = try expression(syntax)
     if value.type != expected, case .optional(let wrapped) = value.type,
       wrapped == expected, try allowsImplicitUnwrap(syntax) {

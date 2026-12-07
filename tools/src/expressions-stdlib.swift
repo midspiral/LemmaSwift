@@ -116,6 +116,10 @@ extension ExpressionTranslator {
     }
     let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
     guard binding.moduleName == "Swift" else { return nil }
+    if let lit = argument.expression.as(IntegerLiteralExprSyntax.self),
+      let digits = parseIntegerLiteralDigits(lit.literal.text) {
+      return type == .int ? .integer(digits) : .typedInteger(digits, type)
+    }
     let inner = try expression(argument.expression)
     guard inner.type.isIntegerLike else {
       throw TranslationError("\(targetName)(_:) conversion requires a modeled integer argument")
