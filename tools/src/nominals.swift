@@ -154,18 +154,42 @@ final class NominalCatalog {
   private(set) var ambiguousTypeAliases: Set<String> = []
   private var cachedShapes: [String: NominalShape] = [:]
 
+  private static func topLevelDeclarations(in statements: CodeBlockItemListSyntax, inIfConfig: Bool = false) -> [(DeclSyntax, Bool)] {
+    var result: [(DeclSyntax, Bool)] = []
+    for item in statements {
+      guard let decl = item.item.as(DeclSyntax.self) else { continue }
+      if let ifConfig = decl.as(IfConfigDeclSyntax.self) {
+        for clause in ifConfig.clauses {
+          if case .statements(let nested) = clause.elements {
+            result.append(contentsOf: topLevelDeclarations(in: nested, inIfConfig: true))
+          }
+        }
+      } else {
+        result.append((decl, inIfConfig))
+      }
+    }
+    return result
+  }
+
   init(sessions: [CompilerSession]) throws {
-    let files = try sessions.map { ($0, try parseSwiftSyntax($0.sourceText)) }
-    for (session, file) in files {
-      for item in file.statements {
-        if let declaration = item.item.as(DeclSyntax.self), !declaration.is(ExtensionDeclSyntax.self) {
+    let files = try sessions.map { ($0, Self.topLevelDeclarations(in: try parseSwiftSyntax($0.sourceText).statements)) }
+    for (session, decls) in files {
+      for (declaration, inIfConfig) in decls where !declaration.is(ExtensionDeclSyntax.self) {
+        if inIfConfig {
+          do {
+            try collect(declaration, session: session, parent: nil, genericParent: false)
+          } catch is SwiftCompilerError {
+            // Inactive #if branch has no SourceKit symbol; skip cleanly.
+            continue
+          }
+        } else {
           try collect(declaration, session: session, parent: nil, genericParent: false)
         }
       }
     }
-    for (session, file) in files {
-      for item in file.statements {
-        guard let ext = item.item.as(ExtensionDeclSyntax.self) else { continue }
+    for (session, decls) in files {
+      for (declaration, _) in decls {
+        guard let ext = declaration.as(ExtensionDeclSyntax.self) else { continue }
         guard let target = try? typeIdentity(ext.extendedType, session: session) else {
           continue
         }

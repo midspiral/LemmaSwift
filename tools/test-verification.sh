@@ -69,6 +69,7 @@ verified custom-operators-and-minmax
 verified array-indices-removelast-swap
 verified private-nested-inlinable-old
 verified throwing-property
+verified top-level-ifdef
 
 rejected bad-postcondition postcondition
 rejected overflow assertion
@@ -114,6 +115,7 @@ rejected verify-stored-static-let-rejected "verified computed properties require
 rejected custom-operators-false assertion
 rejected array-removelast-empty-fail assertion
 rejected array-swapat-oob-fail assertion
+rejected top-level-ifdef-inactive-fail "no complete symbol"
 
 export VERIFY_TOOLS_DIR="$tools_dir"
 export VERIFY_TEST_DIR="$test_dir"

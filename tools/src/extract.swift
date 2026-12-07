@@ -337,8 +337,17 @@ private func validateFunctionOwner(_ node: some SyntaxProtocol, allowStaticClass
       parent = node.parent
       continue
     }
+    if let ifConfig = node.as(IfConfigDeclSyntax.self) {
+      let isTopLevel = ifConfig.parent?.parent?.is(CodeBlockItemListSyntax.self) == true
+        && ifConfig.parent?.parent?.parent?.is(SourceFileSyntax.self) == true
+      if !isTopLevel {
+        throw TranslationError("Selected callable has an unsupported owner or conditional declaration")
+      }
+      parent = node.parent
+      continue
+    }
     if node.is(ActorDeclSyntax.self) || node.is(ProtocolDeclSyntax.self)
-      || node.is(FunctionDeclSyntax.self) || node.is(IfConfigDeclSyntax.self) {
+      || node.is(FunctionDeclSyntax.self) {
       throw TranslationError("Selected callable has an unsupported owner or conditional declaration")
     }
     if let ext = node.as(ExtensionDeclSyntax.self), let whereClause = ext.genericWhereClause {
