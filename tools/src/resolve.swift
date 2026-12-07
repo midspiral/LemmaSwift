@@ -1,6 +1,11 @@
 import Foundation
 import SwiftSyntax
 
+struct DefaultArgSpec {
+  let label: String?
+  let defaultExpr: ExprSyntax?
+}
+
 struct FunctionSignature {
   let raw: RawFunction?
   let rawProperty: RawComputedProperty?
@@ -20,6 +25,8 @@ struct FunctionSignature {
   var isFailableInit: Bool = false
   var isNever: Bool = false
   var externParamSpecs: [(label: String?, isModeled: Bool, type: VerificationType?)]? = nil
+  var paramDefaults: [DefaultArgSpec] = []
+  var declSession: CompilerSession? = nil
   var sameTypeSubst: [String: VerificationType] = [:]
   let receiverID: String?
   let contracts: [(kind: String, text: String)]
@@ -468,11 +475,14 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
   }
   let operatorNames: [String: String] = ["<": "op_lt", "-": "op_sub", "+": "op_add", "^": "op_xor"]
   let resolvedSourceName = operatorNames[syntax.name.text] ?? syntax.name.text
+  let defaults = syntax.signature.parameterClause.parameters.map { param in
+    DefaultArgSpec(label: param.firstName.text == "_" ? nil : param.firstName.text, defaultExpr: param.defaultValue?.value)
+  }
   return FunctionSignature(raw: raw, rawProperty: nil, id: function.usr, sourceName: resolvedSourceName,
     generics: generics, equatableGenerics: equatableGenerics, parameters: parameters,
     resultType: resultType, errorType: errorType, ownerTypeID: effectiveOwnerID, isStatic: isStatic, isMutating: isMutating,
-    isComputedProperty: false, isNever: isNeverExtern, externParamSpecs: externSpecs, sameTypeSubst: extSameType,
-    receiverID: receiverID, contracts: raw.contracts)
+    isComputedProperty: false, isNever: isNeverExtern, externParamSpecs: externSpecs, paramDefaults: defaults,
+    declSession: session, sameTypeSubst: extSameType, receiverID: receiverID, contracts: raw.contracts)
   }
 }
 
@@ -650,11 +660,14 @@ func initializerSignature(_ raw: RawInitializer, owner: Int, specifications: Spe
       let binding = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
       return VerificationParameter(id: binding.usr, type: try verificationType(binding.type, generics: scope, nominals: nominals))
     }
+    let defaults = syntax.signature.parameterClause.parameters.map { param in
+      DefaultArgSpec(label: param.firstName.text == "_" ? nil : param.firstName.text, defaultExpr: param.defaultValue?.value)
+    }
     return FunctionSignature(raw: nil, rawProperty: nil, rawInitializer: raw, id: initSym.usr, sourceName: "init",
       generics: generics, equatableGenerics: equatableGenerics, parameters: parameters, resultType: resultType,
       errorType: nil, ownerTypeID: ownerTypeID, isStatic: true, isMutating: false,
-      isComputedProperty: false, isInitializer: true, isFailableInit: isFailable, sameTypeSubst: extConstraints.sameType,
-      receiverID: receiverID, contracts: raw.contracts)
+      isComputedProperty: false, isInitializer: true, isFailableInit: isFailable, paramDefaults: defaults,
+      declSession: session, sameTypeSubst: extConstraints.sameType, receiverID: receiverID, contracts: raw.contracts)
   }
 }
 

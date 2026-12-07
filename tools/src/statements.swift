@@ -324,6 +324,25 @@ extension ExpressionTranslator {
       return try compoundAssignmentStatement(compound, op: String(op.dropLast()))
     }
     if implicitReturn {
+      let retOff = syntax.positionAfterSkippingLeadingTrivia.utf8Offset
+      if let tryExpr = syntax.as(TryExprSyntax.self),
+        let tryMut = try tryMutatingMethodCall(ExprSyntax(tryExpr),
+          bindResult: VerificationParameter(id: "#impret:\(retOff)", type: resultType)) {
+        let resRef = VerificationExpression.variable("#impret:\(retOff)", resultType)
+        if let iife = iifeTarget {
+          return tryMut + [.assign(iife.varID, resRef), .breakLabel(iife.label)]
+        }
+        return tryMut + [.returned(resRef)]
+      }
+      if let call = syntax.as(FunctionCallExprSyntax.self),
+        let mutatingStmt = try mutatingMethodStatement(call,
+          bindResult: VerificationParameter(id: "#impret:\(retOff)", type: resultType)) {
+        let resRef = VerificationExpression.variable("#impret:\(retOff)", resultType)
+        if let iife = iifeTarget {
+          return [mutatingStmt, .assign(iife.varID, resRef), .breakLabel(iife.label)]
+        }
+        return [mutatingStmt, .returned(resRef)]
+      }
       let value = try expression(syntax, expected: resultType)
       if let iife = iifeTarget {
         return [.assign(iife.varID, value), .breakLabel(iife.label)]
@@ -1113,13 +1132,7 @@ extension ExpressionTranslator {
       throw TranslationError("Thrown error type from '\(sig.sourceName)' does not match enclosing throws/do-catch error type")
     }
     let fnType = try compilerFunctionType(call.calledExpression)
-    guard fnType.parameters.count == call.arguments.count else {
-      throw TranslationError("Call argument count differs from compiler signature")
-    }
-    let args = try zip(call.arguments, fnType.parameters).map { argument, parameter in
-      try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
-        generics: generics, nominals: nominals))
-    }
+    let args = try matchCallArguments(call, sig: sig, fnType: fnType)
     let off = tryExpr.positionAfterSkippingLeadingTrivia.utf8Offset
     let rawResID = "#try_mut_res:\(off)"
     let rawResType = VerificationType.result(success: sig.resultType, failure: errType)
@@ -1173,13 +1186,7 @@ extension ExpressionTranslator {
       effectiveBind = VerificationParameter(id: "#discard:\(off)", type: sig.resultType)
     }
     let fnType = try compilerFunctionType(call.calledExpression)
-    guard fnType.parameters.count == call.arguments.count else {
-      throw TranslationError("Call argument count differs from compiler signature")
-    }
-    let args = try zip(call.arguments, fnType.parameters).map { argument, parameter in
-      try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
-        generics: generics, nominals: nominals))
-    }
+    let args = try matchCallArguments(call, sig: sig, fnType: fnType)
     return .mutatingCall(targetID: targetPath.rootID, path: targetPath.steps, calleeID: sig.id,
       arguments: args, bindResult: effectiveBind)
   }

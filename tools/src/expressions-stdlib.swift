@@ -245,13 +245,7 @@ extension ExpressionTranslator {
             throw TranslationError("Only verified pure initializers are callable in specifications")
           }
           let fnType = try compilerFunctionType(call.calledExpression)
-          guard fnType.parameters.count == call.arguments.count else {
-            throw TranslationError("Initializer call argument count differs from compiler signature")
-          }
-          let args = try zip(call.arguments, fnType.parameters).map { argument, parameter in
-            try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
-              generics: generics, nominals: nominals))
-          }
+          let args = try matchCallArguments(call, sig: sig, fnType: fnType)
           return .call(sig.id, args, .data)
         }
         if call.arguments.isEmpty { return .builtin(.dataEmpty, [], .data) }
@@ -536,13 +530,7 @@ extension ExpressionTranslator {
       args = try externCallArguments(call, specs: externSpecs)
     } else {
       guard let signature else { throw TranslationError("Missing compiler-specialized call parameter types") }
-      guard signature.parameters.count == call.arguments.count else {
-        throw TranslationError("Call argument count differs from compiler signature")
-      }
-      args = try zip(call.arguments, signature.parameters).map { argument, parameter in
-        try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
-          generics: generics, nominals: nominals))
-      }
+      args = try matchCallArguments(call, sig: sig, fnType: signature)
     }
     let allArgs: [VerificationExpression]
     if sig.isStatic {

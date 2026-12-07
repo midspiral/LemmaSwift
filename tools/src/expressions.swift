@@ -448,11 +448,7 @@ struct ExpressionTranslator {
       arguments = try externCallArguments(call, specs: externSpecs)
     } else {
       guard let signature else { throw TranslationError("Missing compiler-specialized call parameter types") }
-      guard signature.parameters.count == call.arguments.count else { throw TranslationError("Call argument count differs from compiler signature") }
-      arguments = try zip(call.arguments, signature.parameters).map { argument, parameter in
-        try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
-          generics: generics, nominals: nominals))
-      }
+      arguments = try matchCallArguments(call, sig: signaturesByID[binding.usr], fnType: signature)
     }
     let allArgs: [VerificationExpression]
     if let sig = signaturesByID[binding.usr], !sig.isStatic, !sig.isInitializer, sig.receiverID != nil, let selfParam {
@@ -1012,6 +1008,44 @@ struct ExpressionTranslator {
     return type == .int ? .integer(literal) : .typedInteger(literal, type)
   }
 
+  func matchCallArguments(
+    _ call: FunctionCallExprSyntax,
+    sig: FunctionSignature?,
+    fnType: FunctionTypeSyntax
+  ) throws -> [VerificationExpression] {
+    let callArgs = Array(call.arguments)
+    let fnParams = Array(fnType.parameters)
+    if callArgs.count == fnParams.count {
+      return try zip(callArgs, fnParams).map { argument, parameter in
+        try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
+          generics: generics, nominals: nominals))
+      }
+    }
+    guard let sig, sig.paramDefaults.count == fnParams.count, let declSession = sig.declSession else {
+      throw TranslationError("Call argument count differs from compiler signature")
+    }
+    var argIdx = 0
+    var result: [VerificationExpression] = []
+    for (paramTypeSyntax, defaultSpec) in zip(fnParams, sig.paramDefaults) {
+      let expectedType = try verificationType(paramTypeSyntax.type.trimmedDescription,
+        generics: generics, nominals: nominals)
+      if argIdx < callArgs.count, callArgs[argIdx].label?.text == defaultSpec.label {
+        result.append(try expression(callArgs[argIdx].expression, expected: expectedType))
+        argIdx += 1
+      } else if let defaultExpr = defaultSpec.defaultExpr {
+        var defTranslator = subtranslator(session: declSession, generics: [])
+        defTranslator.inSpecification = inSpecification
+        result.append(try defTranslator.expression(defaultExpr, expected: expectedType))
+      } else {
+        throw TranslationError("Call argument count differs from compiler signature")
+      }
+    }
+    guard argIdx == callArgs.count else {
+      throw TranslationError("Call argument count differs from compiler signature")
+    }
+    return result
+  }
+
   func compilerFunctionType(_ syntax: some SyntaxProtocol) throws -> FunctionTypeSyntax {
     let start = syntax.positionAfterSkippingLeadingTrivia.utf8Offset
     let length = syntax.endPositionBeforeTrailingTrivia.utf8Offset - start
@@ -1154,13 +1188,7 @@ struct ExpressionTranslator {
         throw TranslationError("Only verified pure initializers are callable in specifications")
       }
       let fnType = try compilerFunctionType(call.calledExpression)
-      guard fnType.parameters.count == call.arguments.count else {
-        throw TranslationError("Initializer argument count differs from compiler signature")
-      }
-      let args = try zip(call.arguments, fnType.parameters).map { argument, parameter in
-        try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
-          generics: generics, nominals: nominals))
-      }
+      let args = try matchCallArguments(call, sig: sig, fnType: fnType)
       return .call(sig.id, args, .nominal(typeID, typeArguments))
     }
     let construction = try nominals.catalog.construction(at: offset, session: session,
@@ -1317,13 +1345,7 @@ struct ExpressionTranslator {
       throw TranslationError("Only verified pure initializers are callable in specifications")
     }
     let fnType = try compilerFunctionType(call.calledExpression)
-    guard fnType.parameters.count == call.arguments.count else {
-      throw TranslationError("Initializer argument count differs from compiler signature")
-    }
-    let args = try zip(call.arguments, fnType.parameters).map { argument, parameter in
-      try expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
-        generics: generics, nominals: nominals))
-    }
+    let args = try matchCallArguments(call, sig: sig, fnType: fnType)
     let retType: VerificationType = typeID == "#ext:Foundation.Data" ? .optional(.data) : .optional(.nominal(typeID, typeArguments))
     return .call(sig.id, args, retType)
   }
