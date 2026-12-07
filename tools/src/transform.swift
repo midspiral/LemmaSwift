@@ -233,45 +233,7 @@ struct DafnyLowering {
       }
       return "(!\(lowered))"
     case .binary(let operation, let lhs, let rhs, let type):
-      let left = try expression(lhs)
-      if operation == "&&" || operation == "||" {
-        return try shortCircuit(operation, left, rhs)
-      }
-      let right = try expression(rhs)
-      if operation == "/" || operation == "%" {
-        write("assert \(right) != 0;")
-        if let bounds = type.fixedBounds, bounds.isSigned {
-          write("assert !(\(left) == \(bounds.min) && \(right) == -1);")
-        } else if context.checked && type == .int {
-          write("assert !(\(left) == \(swiftIntMinimum) && \(right) == -1);")
-        }
-        return checkedInteger("\(operation == "/" ? "JSTruncDiv" : "JSRem")(\(left), \(right))", type: type)
-      }
-      if ["&", "|", "^", "<<", ">>"].contains(operation) && type.isIntegerLike {
-        if operation == "<<" || operation == ">>" {
-          let limit: Int
-          switch type {
-          case .uint8: limit = 8
-          case .fixedInt(.uint16): limit = 16
-          case .fixedInt(.uint32), .fixedInt(.int32): limit = 32
-          case .fixedInt(.uint64), .fixedInt(.uint): limit = 64
-          case .int, .fixedInt(.int64): limit = 63
-          default: limit = 63
-          }
-          if type == .int || type == .fixedInt(.int64) || type == .fixedInt(.int32) {
-            write("assert 0 <= \(left) <= \(swiftIntMaximum);")
-          }
-          write("assert 0 <= \(right) < \(limit);")
-        } else if type == .int || type == .fixedInt(.int64) || type == .fixedInt(.int32) {
-          write("assert 0 <= \(left) <= \(swiftIntMaximum);")
-          write("assert 0 <= \(right) <= \(swiftIntMaximum);")
-        }
-        let call = try bitwiseHelperCall(operation: operation, left: left, right: right, type: type)
-        return checkedInteger(call, type: type)
-      }
-      let term = "(\(left) \(try dafnyOperator(operation)) \(right))"
-      if ["+", "-", "*"].contains(operation) && type.isIntegerLike { return checkedInteger(term, type: type) }
-      return term
+      return try binaryExpression(operation, lhs: lhs, rhs: rhs, type: type)
     case .call(let id, let arguments, let resultType):
       var lowered: [String] = []
       for argument in arguments { lowered.append(try expression(argument)) }
@@ -400,110 +362,7 @@ struct DafnyLowering {
           .dictionaryMerge(lhs: ph[0], rhs: ph[1], leftParam: leftParam, rightParam: rightParam, body: body, type: type)
       }
     case .builtin(let operation, let values, let type):
-      var arguments: [String] = []
-      for value in values { arguments.append(try expression(value)) }
-      if operation == .intRandomInRange, arguments.count == 1 {
-        let r = arguments[0]
-        write("assert (\(r)).lowerBound < (\(r)).upperBound;")
-        let result = temporary()
-        write("var \(result): \(context.type(type)) :| (\(r)).lowerBound <= \(result) < (\(r)).upperBound;")
-        return result
-      }
-      if operation == .intRandomInClosedRange, arguments.count == 1 {
-        let r = arguments[0]
-        write("assert (\(r)).lowerBound <= (\(r)).upperBound;")
-        let result = temporary()
-        write("var \(result): \(context.type(type)) :| (\(r)).lowerBound <= \(result) <= (\(r)).upperBound;")
-        return result
-      }
-      switch operation {
-      case .textAppendChar where arguments.count == 2:
-        write("assert |\(arguments[0])| < \(swiftIntMaximum);")
-      case .arrayConcat where context.checked && arguments.count == 2:
-        write("assert |\(arguments[0])| + |\(arguments[1])| <= \(swiftIntMaximum);")
-      case .arrayRepeating where arguments.count == 2:
-        write("assert \(arguments[1]) >= 0;")
-        if context.checked { write("assert \(arguments[1]) <= \(swiftIntMaximum);") }
-      case .arrayInsertAt where arguments.count == 3:
-        write("assert 0 <= \(arguments[2]) <= |\(arguments[0])|;")
-        if context.checked { write("assert |\(arguments[0])| < \(swiftIntMaximum);") }
-      case .arrayRemoveAt where arguments.count == 2:
-        write("assert 0 <= \(arguments[1]) < |\(arguments[0])|;")
-      case .setUnion where context.checked && arguments.count == 2:
-        write("assert |\(arguments[0]) + \(arguments[1])| <= \(swiftIntMaximum);")
-      case .dictionaryUpdateKey where context.checked && arguments.count == 3:
-        write("assert |\(arguments[0])[\(arguments[1]) := \(arguments[2])]| <= \(swiftIntMaximum);")
-      case .arrayDropFirst, .arrayPrefix, .arraySuffix, .textDropFirst, .textPrefix:
-        if arguments.count == 2 { write("assert \(arguments[1]) >= 0;") }
-      case .rangeMake, .closedRangeMake:
-        if arguments.count == 2 { write("assert \(arguments[0]) <= \(arguments[1]);") }
-      case .fixedConvert where arguments.count == 1:
-        if let bounds = type.fixedBounds {
-          write("assert \(bounds.min) <= \(arguments[0]) <= \(bounds.max);")
-        } else if type == .int && context.checked {
-          write("assert \(swiftIntMinimum) <= \(arguments[0]) <= \(swiftIntMaximum);")
-        }
-      case .fixedAdvanced where arguments.count == 2:
-        if let bounds = type.fixedBounds {
-          write("assert \(bounds.min) <= (\(arguments[0]) as int) + (\(arguments[1]) as int) <= \(bounds.max);")
-        } else if type == .int && context.checked {
-          write("assert \(swiftIntMinimum) <= (\(arguments[0]) as int) + (\(arguments[1]) as int) <= \(swiftIntMaximum);")
-        }
-      case .dataZeroFilled where arguments.count == 1:
-        write("assert \(arguments[0]) >= 0;")
-        if context.checked { write("assert \(arguments[0]) <= \(swiftIntMaximum);") }
-      case .dataIndex where arguments.count == 2:
-        write("assert (\(arguments[0])).startIndex <= \(arguments[1]) < (\(arguments[0])).startIndex + |(\(arguments[0])).bytes|;")
-      case .dataSlice where arguments.count == 3:
-        write("assert (\(arguments[0])).startIndex <= \(arguments[1]) && \(arguments[1]) <= \(arguments[2]) && \(arguments[2]) <= (\(arguments[0])).startIndex + |(\(arguments[0])).bytes|;")
-      case .dataSliceTo, .dataSliceFrom:
-        if arguments.count == 2 {
-          write("assert (\(arguments[0])).startIndex <= \(arguments[1]) && \(arguments[1]) <= (\(arguments[0])).startIndex + |(\(arguments[0])).bytes|;")
-        }
-      case .dataConcat where context.checked && arguments.count == 2:
-        write("assert |(\(arguments[0])).bytes| + |(\(arguments[1])).bytes| <= \(swiftIntMaximum);")
-        write("assert (\(arguments[0])).startIndex + |(\(arguments[0])).bytes| + |(\(arguments[1])).bytes| <= \(swiftIntMaximum);")
-      case .dataConcatSeq where context.checked && arguments.count == 2:
-        write("assert |(\(arguments[0])).bytes| + |\(arguments[1])| <= \(swiftIntMaximum);")
-        write("assert (\(arguments[0])).startIndex + |(\(arguments[0])).bytes| + |\(arguments[1])| <= \(swiftIntMaximum);")
-      case .dataAppendByte where context.checked && arguments.count == 2:
-        write("assert |(\(arguments[0])).bytes| < \(swiftIntMaximum);")
-        write("assert (\(arguments[0])).startIndex + |(\(arguments[0])).bytes| + 1 <= \(swiftIntMaximum);")
-      case .dataAppendData where context.checked && arguments.count == 2:
-        write("assert |(\(arguments[0])).bytes| + |(\(arguments[1])).bytes| <= \(swiftIntMaximum);")
-        write("assert (\(arguments[0])).startIndex + |(\(arguments[0])).bytes| + |(\(arguments[1])).bytes| <= \(swiftIntMaximum);")
-      case .dataRemoveFirst, .dataFirstByte:
-        if arguments.count == 1 { write("assert |(\(arguments[0])).bytes| > 0;") }
-      case .dataRemoveFirstN where arguments.count == 2:
-        write("assert 0 <= \(arguments[1]) <= |(\(arguments[0])).bytes|;")
-      case .dataPrefix, .dataDropFirst:
-        if arguments.count == 2 { write("assert \(arguments[1]) >= 0;") }
-      case .textConcat where arguments.count == 2:
-        write("assert |\(arguments[0])| + |\(arguments[1])| <= \(swiftIntMaximum);")
-      case .textParseIntRadix where arguments.count == 2:
-        write("assert 2 <= \(arguments[1]) <= 36;")
-      case .textIndexOffset where arguments.count == 3:
-        write("assert (\(arguments[1])).source == \(arguments[0]);")
-        write("assert 0 <= (\(arguments[1])).offset + \(arguments[2]) <= |\(arguments[0])|;")
-      case .textSlicePrefix, .textSliceSuffix:
-        if arguments.count == 2 {
-          write("assert (\(arguments[1])).source == \(arguments[0]);")
-          write("assert 0 <= (\(arguments[1])).offset <= |\(arguments[0])|;")
-        }
-      case .textSliceRange where arguments.count == 3:
-        write("assert (\(arguments[1])).source == \(arguments[0]) && (\(arguments[2])).source == \(arguments[0]);")
-        write("assert 0 <= (\(arguments[1])).offset <= (\(arguments[2])).offset <= |\(arguments[0])|;")
-      case .textCharAtIndex where arguments.count == 2:
-        write("assert (\(arguments[1])).source == \(arguments[0]);")
-        write("assert 0 <= (\(arguments[1])).offset < |\(arguments[0])|;")
-      default:
-        break
-      }
-      let result = temporary()
-      let term = try context.builtin(operation, arguments: arguments, argumentTypes: values.map(\.type), type: type,
-        execution: true, evaluatedArgs: true)
-      write("var \(result): \(context.type(type)) := \(term);")
-      return result
+      return try builtinExpression(operation, values: values, type: type)
     case .tryPropagate(let inner, let successType, let targetErrorType):
       let res = try expression(inner)
       write("if (\(res)).Err? {")
@@ -525,6 +384,151 @@ struct DafnyLowering {
       let okValue = flatten ? "(\(res)).value" : "Some((\(res)).value)"
       write("var \(out): \(context.type(resultType)) := if (\(res)).Ok? then \(okValue) else None;")
       return out
+    }
+  }
+
+  private mutating func binaryExpression(_ operation: String, lhs: VerificationExpression,
+    rhs: VerificationExpression, type: VerificationType) throws -> String {
+    let left = try expression(lhs)
+    if operation == "&&" || operation == "||" {
+      return try shortCircuit(operation, left, rhs)
+    }
+    let right = try expression(rhs)
+    if operation == "/" || operation == "%" {
+      write("assert \(right) != 0;")
+      if let bounds = type.fixedBounds, bounds.isSigned {
+        write("assert !(\(left) == \(bounds.min) && \(right) == -1);")
+      } else if context.checked && type == .int {
+        write("assert !(\(left) == \(swiftIntMinimum) && \(right) == -1);")
+      }
+      return checkedInteger("\(operation == "/" ? "JSTruncDiv" : "JSRem")(\(left), \(right))", type: type)
+    }
+    if ["&", "|", "^", "<<", ">>"].contains(operation) && type.isIntegerLike {
+      let isSigned = type == .int || type == .fixedInt(.int64) || type == .fixedInt(.int32)
+      if operation == "<<" || operation == ">>" {
+        let limit: Int
+        switch type {
+        case .uint8: limit = 8
+        case .fixedInt(.uint16): limit = 16
+        case .fixedInt(.uint32), .fixedInt(.int32): limit = 32
+        case .fixedInt(.uint64), .fixedInt(.uint): limit = 64
+        default: limit = 63
+        }
+        if isSigned { write("assert 0 <= \(left) <= \(swiftIntMaximum);") }
+        write("assert 0 <= \(right) < \(limit);")
+      } else if isSigned {
+        write("assert 0 <= \(left) <= \(swiftIntMaximum);")
+        write("assert 0 <= \(right) <= \(swiftIntMaximum);")
+      }
+      let call = try bitwiseHelperCall(operation: operation, left: left, right: right, type: type)
+      return checkedInteger(call, type: type)
+    }
+    let term = "(\(left) \(try dafnyOperator(operation)) \(right))"
+    if ["+", "-", "*"].contains(operation) && type.isIntegerLike { return checkedInteger(term, type: type) }
+    return term
+  }
+
+  private mutating func builtinExpression(_ operation: BuiltinOp,
+    values: [VerificationExpression], type: VerificationType) throws -> String {
+    var arguments: [String] = []
+    for value in values { arguments.append(try expression(value)) }
+    if (operation == .intRandomInRange || operation == .intRandomInClosedRange), arguments.count == 1 {
+      let r = arguments[0]
+      let cmp = operation == .intRandomInRange ? "<" : "<="
+      write("assert (\(r)).lowerBound \(cmp) (\(r)).upperBound;")
+      let result = temporary()
+      write("var \(result): \(context.type(type)) :| (\(r)).lowerBound <= \(result) \(cmp) (\(r)).upperBound;")
+      return result
+    }
+    emitBuiltinPreconditions(operation, arguments: arguments, type: type)
+    let result = temporary()
+    let term = try context.builtin(operation, arguments: arguments, argumentTypes: values.map(\.type), type: type,
+      execution: true, evaluatedArgs: true)
+    write("var \(result): \(context.type(type)) := \(term);")
+    return result
+  }
+
+  private mutating func emitBuiltinPreconditions(_ operation: BuiltinOp,
+    arguments: [String], type: VerificationType) {
+    switch operation {
+    case .textAppendChar where arguments.count == 2:
+      write("assert |\(arguments[0])| < \(swiftIntMaximum);")
+    case .arrayConcat where context.checked && arguments.count == 2:
+      write("assert |\(arguments[0])| + |\(arguments[1])| <= \(swiftIntMaximum);")
+    case .arrayRepeating where arguments.count == 2:
+      write("assert \(arguments[1]) >= 0;")
+      if context.checked { write("assert \(arguments[1]) <= \(swiftIntMaximum);") }
+    case .arrayInsertAt where arguments.count == 3:
+      write("assert 0 <= \(arguments[2]) <= |\(arguments[0])|;")
+      if context.checked { write("assert |\(arguments[0])| < \(swiftIntMaximum);") }
+    case .arrayRemoveAt where arguments.count == 2:
+      write("assert 0 <= \(arguments[1]) < |\(arguments[0])|;")
+    case .setUnion where context.checked && arguments.count == 2:
+      write("assert |\(arguments[0]) + \(arguments[1])| <= \(swiftIntMaximum);")
+    case .dictionaryUpdateKey where context.checked && arguments.count == 3:
+      write("assert |\(arguments[0])[\(arguments[1]) := \(arguments[2])]| <= \(swiftIntMaximum);")
+    case .arrayDropFirst, .arrayPrefix, .arraySuffix, .textDropFirst, .textPrefix, .dataPrefix, .dataDropFirst:
+      if arguments.count == 2 { write("assert \(arguments[1]) >= 0;") }
+    case .rangeMake, .closedRangeMake:
+      if arguments.count == 2 { write("assert \(arguments[0]) <= \(arguments[1]);") }
+    case .fixedConvert where arguments.count == 1:
+      if let bounds = type.fixedBounds {
+        write("assert \(bounds.min) <= \(arguments[0]) <= \(bounds.max);")
+      } else if type == .int && context.checked {
+        write("assert \(swiftIntMinimum) <= \(arguments[0]) <= \(swiftIntMaximum);")
+      }
+    case .fixedAdvanced where arguments.count == 2:
+      if let bounds = type.fixedBounds {
+        write("assert \(bounds.min) <= (\(arguments[0]) as int) + (\(arguments[1]) as int) <= \(bounds.max);")
+      } else if type == .int && context.checked {
+        write("assert \(swiftIntMinimum) <= (\(arguments[0]) as int) + (\(arguments[1]) as int) <= \(swiftIntMaximum);")
+      }
+    case .dataZeroFilled where arguments.count == 1:
+      write("assert \(arguments[0]) >= 0;")
+      if context.checked { write("assert \(arguments[0]) <= \(swiftIntMaximum);") }
+    case .dataIndex where arguments.count == 2:
+      write("assert (\(arguments[0])).startIndex <= \(arguments[1]) < (\(arguments[0])).startIndex + |(\(arguments[0])).bytes|;")
+    case .dataSlice where arguments.count == 3:
+      write("assert (\(arguments[0])).startIndex <= \(arguments[1]) && \(arguments[1]) <= \(arguments[2]) && \(arguments[2]) <= (\(arguments[0])).startIndex + |(\(arguments[0])).bytes|;")
+    case .dataSliceTo, .dataSliceFrom:
+      if arguments.count == 2 {
+        write("assert (\(arguments[0])).startIndex <= \(arguments[1]) && \(arguments[1]) <= (\(arguments[0])).startIndex + |(\(arguments[0])).bytes|;")
+      }
+    case .dataConcat, .dataAppendData:
+      if context.checked && arguments.count == 2 {
+        write("assert |(\(arguments[0])).bytes| + |(\(arguments[1])).bytes| <= \(swiftIntMaximum);")
+        write("assert (\(arguments[0])).startIndex + |(\(arguments[0])).bytes| + |(\(arguments[1])).bytes| <= \(swiftIntMaximum);")
+      }
+    case .dataConcatSeq where context.checked && arguments.count == 2:
+      write("assert |(\(arguments[0])).bytes| + |\(arguments[1])| <= \(swiftIntMaximum);")
+      write("assert (\(arguments[0])).startIndex + |(\(arguments[0])).bytes| + |\(arguments[1])| <= \(swiftIntMaximum);")
+    case .dataAppendByte where context.checked && arguments.count == 2:
+      write("assert |(\(arguments[0])).bytes| < \(swiftIntMaximum);")
+      write("assert (\(arguments[0])).startIndex + |(\(arguments[0])).bytes| + 1 <= \(swiftIntMaximum);")
+    case .dataRemoveFirst, .dataFirstByte:
+      if arguments.count == 1 { write("assert |(\(arguments[0])).bytes| > 0;") }
+    case .dataRemoveFirstN where arguments.count == 2:
+      write("assert 0 <= \(arguments[1]) <= |(\(arguments[0])).bytes|;")
+    case .textConcat where arguments.count == 2:
+      write("assert |\(arguments[0])| + |\(arguments[1])| <= \(swiftIntMaximum);")
+    case .textParseIntRadix where arguments.count == 2:
+      write("assert 2 <= \(arguments[1]) <= 36;")
+    case .textIndexOffset where arguments.count == 3:
+      write("assert (\(arguments[1])).source == \(arguments[0]);")
+      write("assert 0 <= (\(arguments[1])).offset + \(arguments[2]) <= |\(arguments[0])|;")
+    case .textSlicePrefix, .textSliceSuffix:
+      if arguments.count == 2 {
+        write("assert (\(arguments[1])).source == \(arguments[0]);")
+        write("assert 0 <= (\(arguments[1])).offset <= |\(arguments[0])|;")
+      }
+    case .textSliceRange where arguments.count == 3:
+      write("assert (\(arguments[1])).source == \(arguments[0]) && (\(arguments[2])).source == \(arguments[0]);")
+      write("assert 0 <= (\(arguments[1])).offset <= (\(arguments[2])).offset <= |\(arguments[0])|;")
+    case .textCharAtIndex where arguments.count == 2:
+      write("assert (\(arguments[1])).source == \(arguments[0]);")
+      write("assert 0 <= (\(arguments[1])).offset < |\(arguments[0])|;")
+    default:
+      break
     }
   }
 
