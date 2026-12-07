@@ -103,6 +103,29 @@ extension ExpressionTranslator {
       try TextProfile(validating: textProfile).require("text.parseInt")
       return .builtin(.textParseInt, [inner], type)
     }
+    // `UInt8(ascii: "x")` for constant single-scalar ASCII literals.
+    if type == .uint8, argument.label?.text == "ascii" {
+      let token: TokenSyntax?
+      if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == "UInt8" {
+        token = ref.baseName
+      } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+        member.declName.baseName.text == "UInt8",
+        let base = member.base, isStaticTypeQualifier(base) {
+        token = member.declName.baseName
+      } else {
+        token = nil
+      }
+      if let token {
+        let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+        if binding.moduleName == "Swift",
+          let lit = argument.expression.as(StringLiteralExprSyntax.self),
+          let value = lit.representedLiteralValue,
+          value.unicodeScalars.count == 1,
+          let scalar = value.unicodeScalars.first, scalar.isASCII {
+          return .typedInteger(String(scalar.value), .uint8)
+        }
+      }
+    }
     guard argument.label == nil, let targetName = integerSwiftName(type) else { return nil }
     let token: TokenSyntax
     if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == targetName {
@@ -485,6 +508,29 @@ extension ExpressionTranslator {
       guard binding.moduleName == "Swift" || binding.moduleName == "Foundation" else { return nil }
       try TextProfile(validating: textProfile).require("text.uppercased")
       return .builtin(.textUppercased, [receiver], .text)
+    }
+    if op == "index", type == .int, call.arguments.count == 2 {
+      let args = Array(call.arguments)
+      if args[0].label == nil, args[1].label?.text == "offsetBy" {
+        let receiver = try memberReceiver(base)
+        if case .sequence = receiver.type {
+          let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+          guard binding.moduleName == "Swift" else { return nil }
+          let startIdx = try expression(args[0].expression, expected: .int)
+          let offsetExpr = try expression(args[1].expression, expected: .int)
+          return .binary("+", startIdx, offsetExpr, .int)
+        }
+      }
+    }
+    if op == "index", type == .int, call.arguments.count == 1,
+      let arg = call.arguments.first, arg.label?.text == "after" {
+      let receiver = try memberReceiver(base)
+      if case .sequence = receiver.type {
+        let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+        guard binding.moduleName == "Swift" else { return nil }
+        let startIdx = try expression(arg.expression, expected: .int)
+        return .binary("+", startIdx, .integer("1"), .int)
+      }
     }
     if op == "index", type == .textIndex, call.arguments.count == 2 {
       let args = Array(call.arguments)

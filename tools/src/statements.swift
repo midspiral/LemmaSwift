@@ -538,6 +538,21 @@ extension ExpressionTranslator {
     }
     let indexID = "#for_index:\(syntax.positionAfterSkippingLeadingTrivia.utf8Offset)"
     context.activeForIndexID = indexID
+    if seq.type == .range(.int) || seq.type == .closedRange(.int) {
+      let inclusive = seq.type == .closedRange(.int)
+      let rangeID = "#for_range:\(syntax.positionAfterSkippingLeadingTrivia.utf8Offset)"
+      let rangeVar = VerificationExpression.variable(rangeID, seq.type)
+      context.variables[iterID] = .int
+      let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
+      let body = try wrapWhere(try context.blockStatements(syntax.body, resultType: resultType), in: context)
+      return [
+        .bind(rangeID, seq.type, seq),
+        .forRange(iterID, indexID: indexID,
+          lower: .builtin(.rangeLowerBound, [rangeVar], .int),
+          upper: .builtin(.rangeUpperBound, [rangeVar], .int),
+          inclusive: inclusive, invariants: invariants, body: body),
+      ]
+    }
     if seq.type == .data {
       context.variables[iterID] = .uint8
       let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
@@ -1326,13 +1341,31 @@ extension ExpressionTranslator {
   }
 
   private func collectionMutationCall(_ call: FunctionCallExprSyntax) throws -> (prelude: [VerificationStatement], result: VerificationExpression)? {
-    guard let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base,
-      let name = member.declName.baseName.identifier?.name,
-      ["append", "insert", "remove", "removeFirst", "removeValue", "updateValue", "removeAll", "formUnion", "reserveCapacity"].contains(name) else {
+    let mutationNames = ["append", "insert", "remove", "removeFirst", "removeLast", "swapAt", "removeValue", "updateValue", "removeAll", "formUnion", "reserveCapacity"]
+    let name: String
+    let tokenOffset: Int
+    let rootID: String
+    let rootType: VerificationType
+    let steps: [VerificationPathStep]
+    let type: VerificationType
+    if let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base,
+      let memberName = member.declName.baseName.identifier?.name,
+      mutationNames.contains(memberName) {
+      guard let path = try? mutablePath(base) else { return nil }
+      name = memberName
+      tokenOffset = member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset
+      (rootID, rootType, steps, type) = path
+    } else if let ident = call.calledExpression.as(DeclReferenceExprSyntax.self),
+      let identName = ident.baseName.identifier?.name,
+      mutationNames.contains(identName),
+      let selfParam {
+      name = identName
+      tokenOffset = ident.baseName.positionAfterSkippingLeadingTrivia.utf8Offset
+      (rootID, rootType, steps, type) = (selfParam.id, selfParam.type, [], selfParam.type)
+    } else {
       return nil
     }
-    guard let (rootID, rootType, steps, type) = try? mutablePath(base) else { return nil }
-    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    let binding = try session.symbol(at: tokenOffset)
     let off = call.positionAfterSkippingLeadingTrivia.utf8Offset
     if case .sequence = type, name == "reserveCapacity" {
       guard binding.moduleName == "Swift",
@@ -1444,6 +1477,54 @@ extension ExpressionTranslator {
       let argument = call.arguments.first, argument.label == nil {
       let n = try expression(argument.expression, expected: .int)
       return target.voidUpdate(.slice(target.curExpr, n, nil, target.type))
+    }
+    if name == "removeLast", noClosures, call.arguments.isEmpty {
+      let idxID = "#mut_idx:\(target.offset)"
+      let resID = "#mut_res:\(target.offset)"
+      let idxRef = VerificationExpression.variable(idxID, .int)
+      let idxExpr = VerificationExpression.binary("-", .count(target.curExpr), .integer("1"), .int)
+      let resExpr = VerificationExpression.index(target.curExpr, idxRef, element)
+      let removeStmt: VerificationStatement = target.resolvedSteps.isEmpty
+        ? .remove(target.rootID, idxRef)
+        : .pathUpdate(target.rootID, target.resolvedSteps, .builtin(.arrayRemoveAt, [target.curExpr, idxRef], target.type))
+      return (target.pathPrelude + [.bind(idxID, .int, idxExpr), .bind(resID, element, resExpr), removeStmt], .variable(resID, element))
+    }
+    if name == "removeLast", noClosures, call.arguments.count == 1,
+      let argument = call.arguments.first, argument.label == nil {
+      let n = try expression(argument.expression, expected: .int)
+      let endExpr = VerificationExpression.binary("-", .count(target.curExpr), n, .int)
+      return target.voidUpdate(.slice(target.curExpr, nil, endExpr, target.type))
+    }
+    if name == "swapAt", noClosures, call.arguments.count == 2 {
+      let args = Array(call.arguments)
+      guard args[0].label == nil, args[1].label == nil else {
+        throw TranslationError("Unsupported Swift.Array.swapAt signature")
+      }
+      let iExpr = try expression(args[0].expression, expected: .int)
+      let jExpr = try expression(args[1].expression, expected: .int)
+      let iID = "#swap_i:\(target.offset)"
+      let jID = "#swap_j:\(target.offset)"
+      let viID = "#swap_vi:\(target.offset)"
+      let vjID = "#swap_vj:\(target.offset)"
+      let iRef = VerificationExpression.variable(iID, .int)
+      let jRef = VerificationExpression.variable(jID, .int)
+      let viRef = VerificationExpression.variable(viID, element)
+      let vjRef = VerificationExpression.variable(vjID, element)
+      let updateStmts: [VerificationStatement] = target.resolvedSteps.isEmpty
+        ? [.update(target.rootID, iRef, vjRef), .update(target.rootID, jRef, viRef)]
+        : [
+            .pathUpdate(target.rootID, target.resolvedSteps + [.index(iRef, element)], vjRef),
+            .pathUpdate(target.rootID, target.resolvedSteps + [.index(jRef, element)], viRef),
+          ]
+      return (
+        target.pathPrelude + [
+          .bind(iID, .int, iExpr),
+          .bind(jID, .int, jExpr),
+          .bind(viID, element, .index(target.curExpr, iRef, element)),
+          .bind(vjID, element, .index(target.curExpr, jRef, element)),
+        ] + updateStmts,
+        .builtin(.voidUnit, [], .void)
+      )
     }
     if name == "insert", noClosures, call.arguments.count == 2 {
       let args = Array(call.arguments)

@@ -300,6 +300,17 @@ struct ExpressionTranslator {
         }
         return .project(selfExpr, field.id, field.type)
       }
+      if case .sequence(let elemType) = selfParam.type {
+        if name.baseName.text == "count", type == .int { return .count(selfExpr) }
+        if name.baseName.text == "isEmpty", type == .bool { return .builtin(.collectionIsEmpty, [selfExpr], .bool) }
+        if name.baseName.text == "startIndex", type == .int { return .integer("0") }
+        if name.baseName.text == "endIndex", type == .int { return .count(selfExpr) }
+        if name.baseName.text == "indices", type == .range(.int) {
+          return .builtin(.rangeMake, [.integer("0"), .count(selfExpr)], .range(.int))
+        }
+        if name.baseName.text == "first", type == .optional(elemType) { return .builtin(.arrayFirst, [selfExpr], type) }
+        if name.baseName.text == "last", type == .optional(elemType) { return .builtin(.arrayLast, [selfExpr], type) }
+      }
       if selfParam.type == .data {
         if name.baseName.text == "count", type == .int { return .builtin(.dataCount, [selfExpr], .int) }
         if name.baseName.text == "isEmpty", type == .bool { return .builtin(.dataIsEmpty, [selfExpr], .bool) }
@@ -562,7 +573,7 @@ struct ExpressionTranslator {
           return .count(value)
         }
         guard binding.moduleName == "Swift" else {
-          if ["isEmpty", "first", "last"].contains(propName) {
+          if ["isEmpty", "first", "last", "startIndex", "endIndex", "indices"].contains(propName) {
             throw TranslationError("\(propName) is not Swift.Array.\(propName)")
           }
           return nil
@@ -571,6 +582,9 @@ struct ExpressionTranslator {
           case "isEmpty": .builtin(.collectionIsEmpty, [value], .bool)
           case "first": .builtin(.arrayFirst, [value], type)
           case "last": .builtin(.arrayLast, [value], type)
+          case "startIndex": .integer("0")
+          case "endIndex": .count(value)
+          case "indices": .builtin(.rangeMake, [.integer("0"), .count(value)], .range(.int))
           default: nil
         }
       case .arraySlice:

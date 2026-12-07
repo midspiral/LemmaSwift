@@ -66,6 +66,7 @@ verified switch-fallthrough-and-class-nested
 verified string-dropfirst-and-branching-init
 verified extern-static-let-and-conformances
 verified custom-operators-and-minmax
+verified array-indices-removelast-swap
 
 rejected bad-postcondition postcondition
 rejected overflow assertion
@@ -109,6 +110,8 @@ rejected switch-fallthrough-false postcondition
 rejected string-dropfirst-negative-arg assertion
 rejected verify-stored-static-let-rejected "verified computed properties require a single typed getter"
 rejected custom-operators-false assertion
+rejected array-removelast-empty-fail assertion
+rejected array-swapat-oob-fail assertion
 
 export VERIFY_TOOLS_DIR="$tools_dir"
 export VERIFY_TEST_DIR="$test_dir"
