@@ -1,5 +1,12 @@
 import SwiftSyntax
 
+private struct NestedOuterSwitchArm<Body> {
+  let temp: VerificationParameter
+  let innerCtors: [VerificationConstructor]
+  var coveredInner: Set<String>
+  var innerCases: [VerificationMatchCase<Body>]
+}
+
 private struct SwitchTarget<Body> {
   let bindTemp: (VerificationParameter, VerificationExpression, Body) -> Body
   let branch: (VerificationExpression, Body, Body) -> Body
@@ -70,7 +77,7 @@ extension ExpressionTranslator {
     if let scalarResult = try scalarSwitch(syntax, target: target) { return scalarResult }
     let rawArms = syntax.cases.compactMap { $0.as(SwitchCaseSyntax.self) }
     var armIdx = 0
-    let match = try switchMatch(syntax) { branch, arm in
+    let match = try switchMatch(syntax, target: target) { branch, arm in
       while armIdx < rawArms.count && rawArms[armIdx].id != arm.id { armIdx += 1 }
       return try target.lowerArm(&branch, armIdx, arm)
     }
@@ -611,13 +618,15 @@ extension ExpressionTranslator {
     return current
   }
 
-  private func switchMatch<Body>(_ syntax: SwitchExprSyntax,
+  private func switchMatch<Body>(_ syntax: SwitchExprSyntax, target: SwitchTarget<Body>,
     translate: (inout ExpressionTranslator, SwitchCaseSyntax) throws -> Body) throws -> VerificationMatch<Body> {
     let subject = try expression(syntax.subject)
     let constructors = try switchConstructors(for: subject.type)
     var covered = Set<String>()
     var cases: [VerificationMatchCase<Body>] = []
     var sawDefault = false
+    var nestedArms: [String: NestedOuterSwitchArm<Body>] = [:]
+    var nestedOrder: [String] = []
     for item in syntax.cases {
       guard let arm = item.as(SwitchCaseSyntax.self), arm.attribute == nil, !sawDefault else {
         throw TranslationError("Conditional/attributed switch cases and cases after default are unsupported")
@@ -627,6 +636,20 @@ extension ExpressionTranslator {
       if arm.label.is(SwitchDefaultLabelSyntax.self) {
         sawDefault = true
         let body = try translate(&branch, arm)
+        for outerID in nestedOrder {
+          guard var entry = nestedArms[outerID] else { continue }
+          for innerCtor in entry.innerCtors where !entry.coveredInner.contains(innerCtor.id) {
+            entry.innerCases.append(VerificationMatchCase(constructorID: innerCtor.id,
+              bindings: innerCtor.fields.map { _ in nil }, body: body))
+            entry.coveredInner.insert(innerCtor.id)
+          }
+          let innerMatch = VerificationMatch(input: .variable(entry.temp.id, entry.temp.type), cases: entry.innerCases)
+          cases.append(VerificationMatchCase(constructorID: outerID, bindings: [entry.temp],
+            body: wrapSwitchMatch(innerMatch, target: target)))
+          covered.insert(outerID)
+        }
+        nestedArms.removeAll()
+        nestedOrder.removeAll()
         for constructor in constructors where !covered.contains(constructor.id) {
           cases.append(VerificationMatchCase(constructorID: constructor.id,
             bindings: constructor.fields.map { _ in nil }, body: body))
@@ -645,7 +668,7 @@ extension ExpressionTranslator {
         if parsedItems.allSatisfy({ $0.payloads.allSatisfy(isWildcardPayload) }) {
           let armBody = try translate(&branch, arm)
           for pattern in parsedItems {
-            guard covered.insert(pattern.constructor.id).inserted else {
+            guard nestedArms[pattern.constructor.id] == nil, covered.insert(pattern.constructor.id).inserted else {
               throw TranslationError("Repeated enum cases are unsupported")
             }
             cases.append(VerificationMatchCase(constructorID: pattern.constructor.id,
@@ -656,7 +679,7 @@ extension ExpressionTranslator {
         var canonicalByName: [String: (id: String, type: VerificationType)] = [:]
         var itemBindingsList: [[VerificationParameter?]] = []
         for (idx, pattern) in parsedItems.enumerated() {
-          guard covered.insert(pattern.constructor.id).inserted else {
+          guard nestedArms[pattern.constructor.id] == nil, covered.insert(pattern.constructor.id).inserted else {
             throw TranslationError("Repeated enum cases are unsupported")
           }
           let namedBindings = try branch.switchNamedBindings(pattern.payloads, fields: pattern.constructor.fields)
@@ -694,12 +717,48 @@ extension ExpressionTranslator {
         continue
       }
       let pattern = try switchPattern(arm, type: subject.type, constructors: constructors)
-      guard covered.insert(pattern.constructor.id).inserted else {
+      if pattern.payloads.count == 1, pattern.constructor.fields.count == 1,
+        !pattern.payloads[0].is(DiscardAssignmentExprSyntax.self),
+        !pattern.payloads[0].is(PatternExprSyntax.self),
+        let innerCtors = try? switchConstructors(for: pattern.constructor.fields[0].type),
+        let innerPat = try? switchPatternExpr(pattern.payloads[0], type: pattern.constructor.fields[0].type, constructors: innerCtors) {
+        guard !covered.contains(pattern.constructor.id) else {
+          throw TranslationError("Repeated enum cases are unsupported")
+        }
+        var entry: NestedOuterSwitchArm<Body>
+        if let existing = nestedArms[pattern.constructor.id] {
+          entry = existing
+        } else {
+          let field = pattern.constructor.fields[0]
+          let temp = VerificationParameter(id: "#nested_\(arm.positionAfterSkippingLeadingTrivia.utf8Offset)", type: field.type)
+          entry = NestedOuterSwitchArm(temp: temp, innerCtors: innerCtors, coveredInner: [], innerCases: [])
+          nestedOrder.append(pattern.constructor.id)
+        }
+        guard entry.coveredInner.insert(innerPat.constructor.id).inserted else {
+          throw TranslationError("Repeated enum cases are unsupported")
+        }
+        let innerBindings = try branch.switchBindings(innerPat.payloads, fields: innerPat.constructor.fields)
+        entry.innerCases.append(VerificationMatchCase(constructorID: innerPat.constructor.id,
+          bindings: innerBindings, body: try translate(&branch, arm)))
+        nestedArms[pattern.constructor.id] = entry
+        continue
+      }
+      guard nestedArms[pattern.constructor.id] == nil, covered.insert(pattern.constructor.id).inserted else {
         throw TranslationError("Repeated enum cases are unsupported")
       }
       let bindings = try branch.switchBindings(pattern.payloads, fields: pattern.constructor.fields)
       cases.append(VerificationMatchCase(constructorID: pattern.constructor.id, bindings: bindings,
         body: try translate(&branch, arm)))
+    }
+    for outerID in nestedOrder {
+      guard let entry = nestedArms[outerID] else { continue }
+      guard entry.coveredInner == Set(entry.innerCtors.map(\.id)) else {
+        throw TranslationError("Enum switch must cover every case or provide a default")
+      }
+      let innerMatch = VerificationMatch(input: .variable(entry.temp.id, entry.temp.type), cases: entry.innerCases)
+      cases.append(VerificationMatchCase(constructorID: outerID, bindings: [entry.temp],
+        body: wrapSwitchMatch(innerMatch, target: target)))
+      covered.insert(outerID)
     }
     guard covered == Set(constructors.map(\.id)) else {
       throw TranslationError("Enum switch must cover every case or provide a default")

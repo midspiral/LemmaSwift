@@ -114,12 +114,13 @@ import Foundation
           switch e { case .value(42): return 1; default: return 0 }
         }
         """),
-      ("nested payload pattern", "only bindings and wildcards", """
-        enum Inner { case value(Int); case end }
+      ("deeply nested payload pattern", "only bindings and wildcards", """
+        enum Leaf { case end; case other }
+        enum Inner { case leaf(Leaf); case end }
         enum E { case inner(Inner); case end }
         //@ verify
         func f(_ e: E) -> Int {
-          switch e { case .inner(.end): return 1; default: return 0 }
+          switch e { case .inner(.leaf(.end)): return 1; default: return 0 }
         }
         """),
       ("expression pattern", "compiler-bound enum case", """
