@@ -478,7 +478,7 @@ struct DafnyLowering {
       write("assert |\(arguments[0]) + \(arguments[1])| <= \(swiftIntMaximum);")
     case .dictionaryUpdateKey where context.checked && arguments.count == 3:
       write("assert |\(arguments[0])[\(arguments[1]) := \(arguments[2])]| <= \(swiftIntMaximum);")
-    case .arrayDropFirst, .arrayPrefix, .arraySuffix, .textDropFirst, .textPrefix, .dataPrefix, .dataDropFirst:
+    case .arrayDropFirst, .arrayPrefix, .arraySuffix, .textDropFirst, .textDropLast, .textPrefix, .dataPrefix, .dataDropFirst:
       if arguments.count == 2 { write("assert \(arguments[1]) >= 0;") }
     case .rangeMake, .closedRangeMake:
       if arguments.count == 2 { write("assert \(arguments[0]) <= \(arguments[1]);") }

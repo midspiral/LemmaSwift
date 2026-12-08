@@ -638,6 +638,13 @@ struct ExpressionTranslator {
         return try dataMemberAccess(propName, binding: try session.symbol(at: memberOffset), value: value, type: type)
       case .text:
         return try textMemberAccess(propName, binding: try session.symbol(at: memberOffset), value: value, type: type)
+      case .fixedInt(.uint16), .fixedInt(.uint32), .fixedInt(.uint64):
+        if propName == "bigEndian", type == value.type {
+          let binding = try session.symbol(at: memberOffset)
+          guard binding.moduleName == "Swift" else { return nil }
+          return .builtin(.intBigEndian, [value], type)
+        }
+        return nil
       default:
         return nil
     }

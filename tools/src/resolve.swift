@@ -962,7 +962,13 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
     let isBoolGuard = item.item.as(GuardStmtSyntax.self).map { g in
       g.conditions.allSatisfy { $0.condition.is(ExprSyntax.self) }
     } ?? false
-    if item.item.is(VariableDeclSyntax.self) || isBoolGuard || expr?.is(FunctionCallExprSyntax.self) == true {
+    let isPureControlPrelude: Bool = {
+      guard expr?.is(SwitchExprSyntax.self) == true || expr?.is(IfExprSyntax.self) == true else { return false }
+      let d = StructInitKindDetector()
+      d.walk(item)
+      return !d.assignsWholeSelf && !d.assignsStoredField && !d.callsSelfInit
+    }()
+    if item.item.is(VariableDeclSyntax.self) || isBoolGuard || expr?.is(FunctionCallExprSyntax.self) == true || isPureControlPrelude {
       output += try translator.statements([item],
         resultType: isFailable ? .optional(selfType) : selfType, implicitReturn: false)
       consumed += 1

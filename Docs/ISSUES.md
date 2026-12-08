@@ -23,7 +23,6 @@ Entries link to implementation or design evidence. Resolved soundness issues (wi
 | [SI-09](#si-09-substring-stringindex-aliasing-on-equal-content-strings) | **Medium** | Strings / `String.Index` | `SwiftTextIndex` tracks source by string value (`s1 == s2`) rather than identity/offset, allowing cross-string or stale `Substring` index reuse | Open |
 | [SI-18](#si-18-specification-dialect-and-nested-local-function-edge-cases) | **Low** | Specifications | `undefined` unconditionally rewrites to `nil`; `requires`/`ensures` annotations on nested local `func` ignored (`\old(localVar)` and local-func trailing `assert` fixed) | Open (partial) |
 | [SI-19](#si-19-remaining-extern-ignored-argument-validation-gaps) | **Medium** | `//@ extern` | `IgnoredExternArgValidator` still permits `PostfixOperatorExprSyntax`, trapping `MemberAccessExprSyntax`, string interpolation, and trapping default args (`inout`, `//@ pure` dropped params, `as!`, prefix ops, dict literals, `..<`/`...`, and unmatched args fixed) | Open (partial) |
-| [SI-26](#si-26-unchecked-syntactic-name-matching-on-data-string-and-set-builtins) | **High** | Stdlib / Foundation | Working-tree diff lowers `Data(base64Encoded:)`, `base64EncodedString()`, `starts(with:)`, `String(repeating:count:)`, and `Set` typealias constructors without verifying compiler module / underlying `Swift.Set` identity | Open (working tree) |
 
 ---
 
@@ -39,14 +38,6 @@ Entries link to implementation or design evidence. Resolved soundness issues (wi
 - **Severity:** Medium
 - **Code:** [`tools/src/dafny-support.swift`](../tools/src/dafny-support.swift), [`tools/src/expressions.swift`](../tools/src/expressions.swift)
 - **Cause:** `SwiftTextIndex` identifies its owning string by character content (`source: string`) rather than buffer identity/offset, so an index from a `Substring` (whose Swift offset is relative to the base `String`) can pass `idx.source == copy` against an equal-content `String` or reassigned `Substring`.
-
-### SI-26: Unchecked syntactic name matching on `Data`, `String`, and `Set` builtins (working-tree audit)
-- **Severity:** High (blocks committing the uncommitted `KeePassium` frontend diff)
-- **Code:** [`tools/src/expressions-stdlib.swift:285-296, 340-352, 543-552, 905-908`](../tools/src/expressions-stdlib.swift)
-- **Cause:**
-  1. `Data(base64Encoded:)`, `data.base64EncodedString()`, `data.starts(with:)`, and `String(repeating:count:)` match purely on syntactic identifier spelling without checking `session.symbol(...).moduleName` (`Foundation` or `Swift`), allowing shadowed local types or custom extensions with the same name to be silently mis-translated as Foundation/Swift stdlib operations.
-  2. The `Set` typealias constructor branch accepts `sym.kind.contains("typealias") || sym.moduleName == "Swift"`, which can mis-lower arbitrary Swift functions returning `Set<T>` or non-`Set` typealiases with custom initializers.
-- **Fix / acceptance:** Resolve the callee/member symbol via `session.symbol(at:)` and require `Foundation` (for `Data` operations) or `Swift` (for `String(repeating:count:)` and `Set` constructors / aliases resolved to `Swift.Set`). Add negative shadowing tests in `tools/test-soundness.sh`.
 
 ---
 
@@ -87,7 +78,7 @@ The following are **intentional, documented trust boundaries** rather than bugs 
 - **`stubModules` upstream fidelity:** assumes the real upstream module replaced by a stub does not add retroactive stdlib extensions that shadow modeled Swift/Foundation behavior ([DESIGN_STUB_MODULES.md](DESIGN_STUB_MODULES.md)).
 - **`textProfile = "asciiNoCR"` caller premise:** unverified callers entering verified functions must pass ASCII strings without `\r` ([DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md)).
 - **`integerModel = "mathematical"` opt-in unbounded-`Int` assumption:** `swiftChecked` is the default for both direct-file and configured workspaces and enforces 64-bit `Int` bounds (including on `Int(exactly:)`, `Int(str)`, `Int(str, radix:)`, and `Int(u)`). Explicitly configuring `integerModel = "mathematical"` deliberately models Swift `Int` as unbounded mathematical `int` (`ℤ`), omitting 64-bit overflow and range checks on `Int` operations and failable `Int` initializers.
-- **Host/toolchain trust:** assumes a 64-bit Swift runtime matching the verified compiler target (`SwiftCompiler.validateIntegerTarget`), no memory exhaustion/stack overflow, and sound `swiftc`/`sourcekitd`/Dafny/Z3 execution.
+- **Host/toolchain trust:** assumes a 64-bit little-endian Swift runtime matching the verified compiler target (`SwiftCompiler.validateIntegerTarget`, including `UInt16`/`UInt32`/`UInt64.bigEndian` modeled as byte swaps), no memory exhaustion/stack overflow, and sound `swiftc`/`sourcekitd`/Dafny/Z3 execution.
 
 ---
 
@@ -124,7 +115,7 @@ Major soundness issues already fixed in `tools/src/` (retained here as regressio
 | ID | Category | Area | Summary | Motivating Case Study / Design Doc |
 | --- | --- | --- | --- | --- |
 | [EN-07](#en-07-ignored-diagnostic-reason-string-on-extern-error-factory-static-funcs) | **Small Enhancement** | `//@ extern` | `//@ extern` error `init` ignores uncontracted `reason: String`, whereas `//@ extern` `static func` error factories require modeling interpolated `reason:` strings | `swift-certificates` (`CertificateError.duplicateOID`/`unsupportedSignatureAlgorithm`), `swift-asn1` (`ASN1Error.invalidASN1Object`) |
-| [EN-08](#en-08-missing-fixed-width-integer-and-collection-stdlib-primitives) | **Small Enhancement** | Stdlib Primitives | `bitWidth`, `leadingZeroBitCount`/`trailingZeroBitCount`, `quotientAndRemainder(dividingBy:)`, `Set(existingSet)`, `Array.enumerated()`, `String.lowercased()`/`firstIndex(of:)` (`T(truncatingIfNeeded:)` resolved) | `swift-asn1`, `swift-certificates`, `swift-package-manager`, `wireguard-apple`, `bitwarden-ios` |
+| [EN-08](#en-08-missing-fixed-width-integer-and-collection-stdlib-primitives) | **Small Enhancement** | Stdlib Primitives | `bitWidth`, `leadingZeroBitCount`/`trailingZeroBitCount`, `quotientAndRemainder(dividingBy:)`, `Set(existingSet)`, `Array.enumerated()`, `String.firstIndex(of:)`/`lastIndex(of:)` (`T(truncatingIfNeeded:)`, `String.lowercased()`, `String.dropLast(_:)` resolved) | `swift-asn1`, `swift-certificates`, `swift-package-manager`, `wireguard-apple`, `bitwarden-ios` |
 | [EN-10](#en-10-stdlib-and-external-modeled-type-extensions) | **Design Proposal** | Extensions | Generalizing `#ext:Foundation.Data` to concrete, constrained-generic (`extension Array where Element == UInt8`), unconstrained generic, and protocol extensions | [DESIGN_STDLIB_EXTENSIONS.md](DESIGN_STDLIB_EXTENSIONS.md) (`swift-asn1`, `swift-certificates`) |
 | [EN-11](#en-11-custom-equatable-and-hashable-law-checking) | **Design Proposal** | Equality / Hashable | Verified custom `static func ==`, expression-pattern `switch`, lifted container equality, and automatic equivalence-relation law checking | [DESIGN_CUSTOM_EQUATABLE.md](DESIGN_CUSTOM_EQUATABLE.md) (`swift-http-types`, `swift-package-manager`, `wireguard-apple`) |
 | [EN-12](#en-12-startindex-preserving-arrayslice-and-stringutf8view-byte-slices) | **Design Proposal** | Byte Slices | Sound `startIndex`-preserving `ArraySlice<T>` & `String.UTF8View` indexing, `popFirst()`, `prefix(while:)`, `firstIndex(where:)`, and range slicing (mirroring `SwiftData`) | `swift-asn1`, `swift-certificates`, `swift-http-structured-headers` (needs `DESIGN_ARRAY_SLICE.md`) |
@@ -132,10 +123,8 @@ Major soundness issues already fixed in `tools/src/` (retained here as regressio
 | [EN-16](#en-16-negative-soundness-tests-accept-unrelated-failures) | **Test Quality** | Regression harness | 70 negative cases use a helper that accepts any nonzero exit and discards diagnostics | `tools/test-soundness.sh` |
 | [EN-17](#en-17-add-swiftmodel-conformance-tests-for-modeled-operations) | **Test Coverage** | Semantic models | Check supported operations against compiled Swift, including observable indices and eager argument evaluation | SI-24, SI-25 |
 | [EN-18](#en-18-make-builtin-evaluation-and-representation-obligations-explicit) | **Maintainability** | Frontend / IR / backend | Make argument evaluation, safety checks, and representation invariants explicit when adding modeled operations | SI-24, SI-25; `BuiltinOp` lowering |
-| [EN-22](#en-22-byteswapuint163264-calls-nonexistent-asuint-helpers) | **Codegen Bug** | Fixed-width integers | Working-tree diff emits `AsUInt16`/`AsUInt32`/`AsUInt64` instead of `AsSwiftUInt16`/`AsSwiftUInt32`/`AsSwiftUInt64` in `ByteSwapUInt*` (and assumes little-endian host) | Working-tree audit (`KeePassium` batch) |
-| [EN-23](#en-23-stringrepeat--stringreplaceall-mathematical-mode-precondition-mismatch-and-missing-tests) | **Lowering / Test Bug** | Strings / `Data` | Working-tree diff requires `<= Int.max` unconditionally in `StringRepeat`/`StringReplaceAll` while only asserting under `swiftChecked`, and lacks unit/soundness tests for the new builtins | Working-tree audit (`KeePassium` batch) |
 
-*(Previously tracked `EN-01`–`EN-06` and `EN-09` were resolved in `feat/en01-en09-quick-wins`; `EN-14` was resolved in `7837dae`; `EN-15` was resolved in `92eb616`; `EN-19`, `EN-20`, and `EN-08`'s `T(truncatingIfNeeded:)` were resolved in `b3af91c`; `EN-21` is resolved on `main` with regression coverage in [`tools/test-soundness.sh`](../tools/test-soundness.sh) checks 42a–42c.)*
+*(Previously tracked `EN-01`–`EN-06` and `EN-09` were resolved in `feat/en01-en09-quick-wins`; `EN-14` was resolved in `7837dae`; `EN-15` was resolved in `92eb616`; `EN-19`, `EN-20`, and `EN-08`'s `T(truncatingIfNeeded:)` were resolved in `b3af91c`; `EN-21` was resolved in `47df070`; `SI-26` and `EN-22` were resolved when landing the hardened `Data.starts(with:)`, `Set` typealias constructor, and `.bigEndian` additions on `main`; the deferred `StringRepeat`/`StringReplaceAll`/`Data` Base64 work from `EN-23` remains off `main` on branch `wip/keepassium-broad-models`.)*
 
 ---
 
@@ -152,7 +141,7 @@ Major soundness issues already fixed in `tools/src/` (retained here as regressio
 - **Code:** [`tools/src/expressions-stdlib.swift`](../tools/src/expressions-stdlib.swift), [`tools/src/expressions.swift`](../tools/src/expressions.swift), [`tools/src/dafny.swift`](../tools/src/dafny.swift), [`tools/src/dafny-support.swift`](../tools/src/dafny-support.swift)
 - **Candidates (each small and 1-to-1 with existing builtins):**
   - Fixed-width integers: `T.bitWidth` / `x.bitWidth`, `x.leadingZeroBitCount` / `x.trailingZeroBitCount`, `x.quotientAndRemainder(dividingBy:)`, and `Int8`/`Int16` fixed-width kinds (`T(truncatingIfNeeded:)` resolved).
-  - Collections & Strings: `Set<T>(existingSet)` identity constructor (`wireguard-apple`), `Array.enumerated()` (`swift-package-manager`, `bitwarden-ios`), `String.lowercased()` / `firstIndex(of:)` / `lastIndex(of:)` / `dropLast()` (`bitwarden-ios`, `KeePassium`, `swift-package-manager`).
+  - Collections & Strings: `Set<T>(existingSet)` identity constructor (`wireguard-apple`), `Array.enumerated()` (`swift-package-manager`, `bitwarden-ios`), `String.firstIndex(of:)` / `lastIndex(of:)` (`String.lowercased()` and `String.dropLast(_:)` resolved).
 
 ---
 
@@ -204,17 +193,3 @@ These capabilities cross major semantic or architectural boundaries and should b
 - **Motivation:** `BuiltinOp` gives operations names, but frontend rewrites, positional argument arrays, executable checks, and mathematical value emission are maintained separately. SI-24 drops an eager argument before it reaches the IR; SI-25 reuses a constructor whose index-reset behavior is unsuitable for mutation. Both are local changes whose semantic obligations are easy to miss during review.
 - **Scope:** Introduce a focused operation contract or typed construction helper that states operand roles, evaluation policy, required safety checks, and preserved representation fields. Distinguish construction from mutation explicitly. Reuse the same value semantics in specification and executable paths while keeping executable checks in `DafnyLowering`; preserve the existing single executable lowering path.
 - **Acceptance:** Start with assertions and `Data` operations, backed by EN-17 fixtures. Adding an operation should require an explicit decision for every operand and representation invariant, rather than a permissive fallback or incidental constructor reuse. Review this small design before expanding it across the full frontend.
-
-### EN-22: `ByteSwapUInt16/32/64` calls nonexistent `AsUInt*` helpers (working-tree audit)
-
-- **Code:** [`tools/src/dafny-support.swift:660-698`](../tools/src/dafny-support.swift)
-- **Behavior:** The uncommitted `.bigEndian` support functions emit `AsUInt16(...)`, `AsUInt32(...)`, and `AsUInt64(...)`, which do not exist in `__LemmaSwiftSupport.dfy` (the defined helpers are `AsSwiftUInt16`, `AsSwiftUInt32`, `AsSwiftUInt64`), causing Dafny resolution errors on any verified `.bigEndian` usage. Additionally, modeling `.bigEndian` as unconditional byte-swap assumes a little-endian host (true on arm64/x86_64 Apple targets; should be documented alongside host/target assumptions).
-- **Acceptance:** Rename to `AsSwiftUInt16` / `AsSwiftUInt32` / `AsSwiftUInt64`, verify Dafny resolution and runtime conformance against compiled Swift for `UInt16`/`UInt32`/`UInt64`, and document the little-endian target premise.
-
-### EN-23: `StringRepeat` / `StringReplaceAll` `mathematical`-mode precondition mismatch and missing tests (working-tree audit)
-
-- **Code:** [`tools/src/transform.swift:483-489`](../tools/src/transform.swift), [`tools/src/dafny-support.swift:540-577`](../tools/src/dafny-support.swift)
-- **Behavior:**
-  1. `StringRepeat` (`requires n * |s| <= 9223372036854775807`) and `StringReplaceAll` (`requires |replacement| <= |target| || |s| * |replacement| <= 9223372036854775807`) require 64-bit length bounds unconditionally, whereas `transform.swift` only emits the corresponding `assert` obligations when `context.checked` is true — causing unexpected Dafny precondition failures in `integerModel = "mathematical"` modules.
-  2. None of the newly added working-tree builtins (`lowercased`, `dropLast`, `String(repeating:count:)`, `replacingOccurrences`, `Data.starts(with:)`, `Data` Base64 encode/decode, `.bigEndian`, `private` stateless class methods) have regression or runtime conformance tests yet.
-- **Acceptance:** Align `transform.swift` precondition emission with `dafny-support.swift` in both `swiftChecked` and `mathematical` modes (matching `ConcatString`), and add positive, negative, and compiled-Swift conformance tests before landing the batch on `main`.

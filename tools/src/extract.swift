@@ -131,7 +131,8 @@ func extractModule(source: String, file: String = "<input>") throws -> RawModule
         throw TranslationError("verified computed properties require a single typed getter")
       }
       let getter: CodeBlockItemListSyntax
-      if isExtern && binding.accessorBlock == nil && isStatic && property.bindingSpecifier.tokenKind == .keyword(.let) {
+      if isExtern && binding.accessorBlock == nil && isStatic &&
+        (property.bindingSpecifier.tokenKind == .keyword(.let) || property.bindingSpecifier.tokenKind == .keyword(.var)) {
         getter = CodeBlockItemListSyntax([])
       } else {
         guard binding.typeAnnotation != nil, let accessors = binding.accessorBlock else {
@@ -280,14 +281,17 @@ private func enclosingStatelessClass(_ function: FunctionDeclSyntax) -> ClassDec
     parent = current.parent
   }
   guard let cls = enclosingClass, cls.genericParameterClause == nil else { return nil }
-  for member in cls.memberBlock.members {
-    if let prop = member.decl.as(VariableDeclSyntax.self),
-      !prop.modifiers.contains(where: { $0.name.text == "static" || $0.name.text == "class" }),
-      prop.bindings.contains(where: { binding in
-        guard let block = binding.accessorBlock else { return true }
-        return !isComputedOnlyProperty(block)
-      }) {
-      return nil
+  let isPrivateMethod = function.modifiers.contains { $0.name.text == "private" }
+  if !isPrivateMethod {
+    for member in cls.memberBlock.members {
+      if let prop = member.decl.as(VariableDeclSyntax.self),
+        !prop.modifiers.contains(where: { $0.name.text == "static" || $0.name.text == "class" }),
+        prop.bindings.contains(where: { binding in
+          guard let block = binding.accessorBlock else { return true }
+          return !isComputedOnlyProperty(block)
+        }) {
+        return nil
+      }
     }
   }
   let selfChecker = SelfReferenceChecker()
@@ -425,9 +429,9 @@ final class PropertySyntaxCollector: SyntaxVisitor {
   var properties: [VariableDeclSyntax] = []
   init() { super.init(viewMode: .sourceAccurate) }
   override func visit(_ node: VariableDeclSyntax) -> SyntaxVisitorContinueKind {
-    let isStaticLet = node.modifiers.contains(where: { $0.name.text == "static" })
-      && node.bindingSpecifier.tokenKind == .keyword(.let)
-    if node.bindings.contains(where: { $0.accessorBlock != nil }) || isStaticLet {
+    let isStoredStatic = node.modifiers.contains(where: { $0.name.text == "static" })
+      && (node.bindingSpecifier.tokenKind == .keyword(.let) || node.bindingSpecifier.tokenKind == .keyword(.var))
+    if node.bindings.contains(where: { $0.accessorBlock != nil }) || isStoredStatic {
       properties.append(node)
     }
     return .visitChildren

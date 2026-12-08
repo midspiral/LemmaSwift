@@ -52,9 +52,9 @@ enum TextProfile: String, CaseIterable {
         "text.count", "text.isEmpty", "text.concat", "text.equal", "text.compare",
         "text.less", "text.greater", "text.lessOrEqual", "text.greaterOrEqual",
         "text.sequenceContains", "text.hasPrefix", "text.hasSuffix",
-        "text.chars", "text.appendChar", "text.dropFirst", "text.prefix",
+        "text.chars", "text.appendChar", "text.dropFirst", "text.dropLast", "text.prefix",
         "text.fromChar", "text.parseInt", "text.parseIntRadix",
-        "text.uppercased", "text.first",
+        "text.uppercased", "text.lowercased", "text.first",
         "text.startIndex", "text.endIndex", "text.indexOffset",
         "text.slicePrefix", "text.sliceSuffix", "text.sliceRange", "text.charAtIndex",
         "text.describeInt", "text.describeBool",
@@ -116,7 +116,8 @@ func dafnyTextLiteral(_ value: String, profile: String = "asciiNoCR") -> String 
 func dafnyTextOperation(_ operation: BuiltinOp, _ arguments: [String], profile: String) throws -> String? {
   switch operation {
   case .textCount, .textIsEmpty, .textConcat, .textAppendChar, .textFromChar,
-       .textDropFirst, .textPrefix, .textChars, .textUppercased, .textFirst,
+       .textDropFirst, .textDropLast, .textPrefix, .textChars, .textUppercased,
+       .textLowercased, .textFirst,
        .textStartIndex, .textEndIndex, .textIndexOffset, .textSlicePrefix,
        .textSliceSuffix, .textSliceRange, .textCharAtIndex, .textEqual,
        .textLess, .textGreater, .textLessOrEqual, .textGreaterOrEqual,
@@ -132,7 +133,7 @@ func dafnyTextOperation(_ operation: BuiltinOp, _ arguments: [String], profile: 
   let binary: Set<BuiltinOp> = [
     .textConcat, .textEqual, .textLess, .textGreater, .textLessOrEqual, .textGreaterOrEqual,
     .textSequenceContains, .textHasPrefix, .textHasSuffix,
-    .textAppendChar, .textDropFirst, .textPrefix,
+    .textAppendChar, .textDropFirst, .textDropLast, .textPrefix,
     .textSlicePrefix, .textSliceSuffix, .textCharAtIndex,
   ]
   let expectedArity = ternary.contains(operation) ? 3 : (binary.contains(operation) ? 2 : 1)
@@ -148,9 +149,11 @@ func dafnyTextOperation(_ operation: BuiltinOp, _ arguments: [String], profile: 
   case .textAppendChar: return "ConcatString(\(value), [\(other)])"
   case .textFromChar: return "[\(value)]"
   case .textDropFirst: return "DropFirst(\(value), \(other))"
+  case .textDropLast: return "DropLast(\(value), \(other))"
   case .textPrefix: return "PrefixSeq(\(value), \(other))"
   case .textChars: return "StringChars(\(value))"
   case .textUppercased: return "AsciiUppercased(\(value))"
+  case .textLowercased: return "AsciiLowercased(\(value))"
   case .textFirst: return "(if |\(value)| == 0 then None else Some(\(value)[0] as SwiftCharacter))"
   case .textStartIndex: return "SwiftTextIndex(\(value), 0)"
   case .textEndIndex: return "SwiftTextIndex(\(value), |\(value)|)"

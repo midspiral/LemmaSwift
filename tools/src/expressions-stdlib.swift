@@ -324,6 +324,16 @@ extension ExpressionTranslator {
     }
     guard let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base else { return nil }
     let op = member.declName.baseName.text
+    if op == "starts", type == .bool, call.arguments.count == 1,
+      let arg = call.arguments.first, arg.label?.text == "with" {
+      let receiver = try memberReceiver(base)
+      guard receiver.type == .data else { return nil }
+      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" || binding.moduleName == "Foundation" else { return nil }
+      let other = try expression(arg.expression)
+      guard other.type == .data else { return nil }
+      return .builtin(.dataStartsWith, [receiver, other], .bool)
+    }
     let dataOp: BuiltinOp
     switch op {
     case "prefix": dataOp = .dataPrefix
@@ -536,6 +546,14 @@ extension ExpressionTranslator {
       try TextProfile(validating: textProfile).require("text.uppercased")
       return .builtin(.textUppercased, [receiver], .text)
     }
+    if op == "lowercased", type == .text, call.arguments.isEmpty {
+      let receiver = try memberReceiver(base)
+      guard receiver.type == .text else { return nil }
+      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" || binding.moduleName == "Foundation" else { return nil }
+      try TextProfile(validating: textProfile).require("text.lowercased")
+      return .builtin(.textLowercased, [receiver], .text)
+    }
     if op == "distance", type == .int, call.arguments.count == 2 {
       let args = Array(call.arguments)
       if args[0].label?.text == "from", args[1].label?.text == "to" {
@@ -585,7 +603,7 @@ extension ExpressionTranslator {
         return .builtin(.textIndexOffset, [receiver, startIdx, offsetExpr], .textIndex)
       }
     }
-    if op == "dropFirst", type == .text {
+    if (op == "dropFirst" || op == "dropLast"), type == .text {
       let receiver = try memberReceiver(base)
       guard receiver.type == .text else { return nil }
       let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
@@ -596,8 +614,9 @@ extension ExpressionTranslator {
       } else if call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil {
         countExpr = try expression(arg.expression, expected: .int)
       } else { return nil }
-      try TextProfile(validating: textProfile).require("text.dropFirst")
-      return .builtin(.textDropFirst, [receiver, countExpr], .text)
+      let builtinOp: BuiltinOp = op == "dropFirst" ? .textDropFirst : .textDropLast
+      try TextProfile(validating: textProfile).require(builtinOp)
+      return .builtin(builtinOp, [receiver, countExpr], .text)
     }
     if op == "prefix", type == .text, call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil {
       let receiver = try memberReceiver(base)
@@ -836,11 +855,29 @@ extension ExpressionTranslator {
         return .builtin(.dictionaryLiteral, [], type)
       }
     }
-    // Set() / Set(seq) / Set(dict.keys)
+    // Set() / Set(seq) / Set(dict.keys) / SetAlias(...)
     if case .set(let element) = type {
-      let calleeName = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text
-        ?? call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text
-      if calleeName == "Set" {
+      let callee = call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression ?? call.calledExpression
+      let calleeToken = callee.as(DeclReferenceExprSyntax.self)?.baseName
+        ?? (callee.as(MemberAccessExprSyntax.self).flatMap { m -> TokenSyntax? in
+          guard let b = m.base, isStaticTypeQualifier(b), b.trimmedDescription == "Swift" else { return nil }
+          return m.declName.baseName
+        })
+      let isSetCtor: Bool
+      if let token = calleeToken,
+        let sym = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset) {
+        let allSyms = [sym] + sym.secondarySymbols
+        let ctors = allSyms.filter { $0.kind.hasSuffix(".function.constructor") }
+        if !ctors.isEmpty {
+          isSetCtor = ctors.allSatisfy { $0.moduleName == "Swift" }
+        } else {
+          isSetCtor = (sym.kind.hasSuffix(".struct") && sym.moduleName == "Swift" && sym.usr == "s:Sh")
+            || sym.kind.hasSuffix(".typealias")
+        }
+      } else {
+        isSetCtor = false
+      }
+      if isSetCtor {
         guard element == .data || supportsHashability(element, nominals: nominals, hashableGenerics: hashableGenerics) else {
           throw TranslationError("Set requires a Hashable element type")
         }

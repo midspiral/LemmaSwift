@@ -39,7 +39,7 @@ struct NestedTypeScopeTable {
     guard let ownerName else { return [:] }
     let parts = ownerName.split(separator: ".").map(String.init)
     guard parts.count > 1 else { return [:] }
-    var excluded = Set<String>([parts.last!])
+    var excluded = Set<String>()
     if let ownMembers = membersByOwner[ownerName] {
       for entry in ownMembers where !entry.isPrivate || entry.file == file {
         excluded.insert(entry.name)
@@ -356,7 +356,10 @@ struct SpecificationSource {
             } ?? "Swift.Never"
             text = "\(staticPrefix)func \(name)(\(resultName): Swift.Result<\(rawPropType), \(errType)>) -> \(expectedType) { return \(expression.trimmedDescription) }"
           } else {
-            text = "\(staticPrefix)func \(name)() -> \(expectedType) { let \(resultName) = \(accessPrefix)\(property.name.text); _ = \(resultName); return \(expression.trimmedDescription) }"
+            let typeSuffix = property.binding.typeAnnotation.map {
+              ": " + nestedTypes.qualifyTypeSyntax($0.type, ownerName: ownerName, file: file)
+            } ?? ""
+            text = "\(staticPrefix)func \(name)() -> \(expectedType) { let \(resultName)\(typeSuffix) = \(accessPrefix)\(property.name.text); _ = \(resultName); return \(expression.trimmedDescription) }"
           }
         } else {
           text = "\(staticPrefix)func \(name)() -> \(expectedType) { return \(expression.trimmedDescription) }"
@@ -639,9 +642,15 @@ struct SpecificationSource {
     }
     let finder = SelfInitFinder()
     finder.walk(body)
-    for member in finder.members {
+    for (idx, member) in finder.members.enumerated() {
       let r = (member.positionAfterSkippingLeadingTrivia.utf8Offset - start)..<(member.endPositionBeforeTrailingTrivia.utf8Offset - start)
-      edits.append(SourceEdit(range: r, replacement: "self = Self"))
+      if initializer.optionalMark != nil, let call = member.parent?.as(FunctionCallExprSyntax.self) {
+        let callEnd = call.endPositionBeforeTrailingTrivia.utf8Offset - start
+        edits.append(SourceEdit(range: r, replacement: "let _ls_opt\(idx): Self? = Self"))
+        edits.append(SourceEdit(range: callEnd..<callEnd, replacement: "; guard let _ls_val\(idx) = _ls_opt\(idx) else { return nil }; self = _ls_val\(idx)"))
+      } else {
+        edits.append(SourceEdit(range: r, replacement: "self = Self"))
+      }
     }
     if initializer.optionalMark != nil {
       let rbrace = body.rightBrace.positionAfterSkippingLeadingTrivia.utf8Offset - start

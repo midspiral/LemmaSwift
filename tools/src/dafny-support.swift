@@ -11,6 +11,9 @@ private struct DafnySupportNeeds {
   var characters = false
   var textIndex = false
   var asciiUppercased = false
+  var asciiLowercased = false
+  var dropLast = false
+  var byteSwapWidths: Set<Int> = []
   var asciiLexLess = false
   var reverseSeq = false
   var seqToSet = false
@@ -138,6 +141,17 @@ private struct DafnySupportNeeds {
         textIndex = true
       case .textUppercased:
         asciiUppercased = true
+      case .textLowercased:
+        asciiLowercased = true
+      case .textDropLast:
+        dropLast = true
+      case .intBigEndian:
+        switch expr.type {
+        case .fixedInt(.uint16): byteSwapWidths.insert(16); fixedInts.insert(.uint16)
+        case .fixedInt(.uint32): byteSwapWidths.insert(32); fixedInts.insert(.uint32)
+        case .fixedInt(.uint64): byteSwapWidths.insert(64); fixedInts.insert(.uint64)
+        default: break
+        }
       case .textLess, .textGreater, .textLessOrEqual, .textGreaterOrEqual:
         asciiLexLess = true
       case .textStartIndex, .textEndIndex, .textIndexOffset, .textSlicePrefix, .textSliceSuffix, .textSliceRange:
@@ -488,6 +502,31 @@ private func emitTextAndDataSupport(options: DafnyOptions, needs: DafnySupportNe
       }
       """ + "\n"
   }
+  if needs.asciiLowercased {
+    result += """
+      function AsciiLowerChar(c: char): char
+        requires c as int < 128 && c as int != 13
+        ensures AsciiLowerChar(c) as int < 128 && AsciiLowerChar(c) as int != 13
+      {
+        if 'A' <= c <= 'Z' then ((c as int) + 32) as char else c
+      }
+      function AsciiLowercased(s: SwiftText): SwiftText
+        ensures |AsciiLowercased(s)| == |s|
+        ensures forall i :: 0 <= i < |s| ==> AsciiLowercased(s)[i] == AsciiLowerChar(s[i])
+      {
+        seq(|s|, i requires 0 <= i < |s| => AsciiLowerChar(s[i]))
+      }
+      """ + "\n"
+  }
+  if needs.dropLast {
+    result += """
+      function DropLast<T>(s: seq<T>, n: int): seq<T>
+        requires n >= 0
+      {
+        if n >= |s| then [] else s[..|s| - n]
+      }
+      """ + "\n"
+  }
   if options.textProfile == "asciiNoCR" && needs.asciiLexLess {
     result += """
       function AsciiLexLess(a: SwiftText, b: SwiftText): bool
@@ -523,6 +562,46 @@ private func emitTextAndDataSupport(options: DafnyOptions, needs: DafnySupportNe
   for kind in FixedIntKind.allCases where needs.fixedInts.contains(kind) {
     result += "type \(kind.dafnyTypeName) = value: int | \(kind.minLiteral) <= value <= \(kind.maxLiteral) witness 0\n"
     result += "function \(kind.asHelperName)(value: int): \(kind.dafnyTypeName) requires \(kind.minLiteral) <= value <= \(kind.maxLiteral) { value }\n"
+  }
+  if needs.byteSwapWidths.contains(16) {
+    result += """
+      function ByteSwapUInt16(x: SwiftUInt16): SwiftUInt16
+      {
+        var b0 := (x as int) % 256;
+        var b1 := ((x as int) / 256) % 256;
+        AsSwiftUInt16(b0 * 256 + b1)
+      }
+      """ + "\n"
+  }
+  if needs.byteSwapWidths.contains(32) {
+    result += """
+      function ByteSwapUInt32(x: SwiftUInt32): SwiftUInt32
+      {
+        var v := x as int;
+        var b0 := v % 256;
+        var b1 := (v / 256) % 256;
+        var b2 := (v / 65536) % 256;
+        var b3 := (v / 16777216) % 256;
+        AsSwiftUInt32(b0 * 16777216 + b1 * 65536 + b2 * 256 + b3)
+      }
+      """ + "\n"
+  }
+  if needs.byteSwapWidths.contains(64) {
+    result += """
+      function ByteSwapUInt64(x: SwiftUInt64): SwiftUInt64
+      {
+        var v := x as int;
+        var b0 := v % 256;
+        var b1 := (v / 256) % 256;
+        var b2 := (v / 65536) % 256;
+        var b3 := (v / 16777216) % 256;
+        var b4 := (v / 4294967296) % 256;
+        var b5 := (v / 1099511627776) % 256;
+        var b6 := (v / 281474976710656) % 256;
+        var b7 := (v / 72057594037927936) % 256;
+        AsSwiftUInt64(b0 * 72057594037927936 + b1 * 281474976710656 + b2 * 1099511627776 + b3 * 4294967296 + b4 * 16777216 + b5 * 65536 + b6 * 256 + b7)
+      }
+      """ + "\n"
   }
   return result
 }

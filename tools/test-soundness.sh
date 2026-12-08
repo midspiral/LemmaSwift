@@ -2057,4 +2057,332 @@ func badRange(_ bytes: [UInt8]) -> Bool {
 }
 EOF
 
-echo "Soundness regression suite passed (125 checks)."
+# ---------------------------------------------------------------------------
+# 43. String.lowercased() and String.dropLast(_:)
+# ---------------------------------------------------------------------------
+
+# 43a. Positive: ASCII lowercased and dropLast(0/1/k/overflow)
+expect_pass string-lowercased-and-droplast-valid <<'EOF'
+//@ verify
+//@ ensures \result == "hello, 123!"
+func checkLowercased() -> String {
+  "Hello, 123!".lowercased()
+}
+
+//@ verify
+//@ ensures \result
+func checkDropLast() -> Bool {
+  String("hello".dropLast()) == "hell"
+    && String("hello".dropLast(0)) == "hello"
+    && String("hello".dropLast(2)) == "hel"
+    && String("hello".dropLast(5)) == ""
+    && String("hello".dropLast(99)) == ""
+}
+EOF
+
+# 43b. Negative: false postcondition on String.lowercased() must fail
+expect_fail_matching string-lowercased-false-post \
+  "postcondition could not be proved" <<'EOF'
+//@ verify
+//@ ensures \result == "ABC"
+func badLower() -> String {
+  "ABC".lowercased()
+}
+EOF
+
+# 43c. Negative: negative count on String.dropLast(_:) must fail precondition assertion
+expect_fail_matching string-droplast-negative-count \
+  "assertion might not hold" <<'EOF'
+//@ verify
+func badDropLast(_ s: String) -> String {
+  String(s.dropLast(-1))
+}
+EOF
+
+# ---------------------------------------------------------------------------
+# 44. Data.starts(with:) (SI-26 compiler-binding check)
+# ---------------------------------------------------------------------------
+
+# 44a. Positive: zero-origin and sliced Data.starts(with:)
+expect_pass data-starts-with-valid <<'EOF'
+import Foundation
+
+//@ verify
+//@ ensures \result
+func startsWithEmptyAndPrefix() -> Bool {
+  let d = Data([10, 20, 30, 40])
+  return d.starts(with: Data())
+    && d.starts(with: Data([10, 20]))
+    && !d.starts(with: Data([20, 30]))
+}
+
+//@ verify
+//@ ensures \result
+func startsWithSliceValid() -> Bool {
+  let d = Data([10, 20, 30, 40])
+  let s = d[1..<4]
+  //@ assert s[1] == 20
+  return s.starts(with: Data([20, 30]))
+    && !s.starts(with: Data([10]))
+    && !s.starts(with: Data([20, 30, 40, 50]))
+}
+EOF
+
+# 44b. Negative: false postcondition on Data.starts(with:)
+expect_fail_matching data-starts-with-false-post \
+  "postcondition could not be proved" <<'EOF'
+import Foundation
+
+//@ verify
+//@ ensures \result
+func badStartsWith() -> Bool {
+  let d = Data([10, 20, 30])
+  let s = d[1..<3]
+  return s.starts(with: Data([10]))
+}
+EOF
+
+# 44c. Negative (SI-26): shadowed extension Data.starts(with:) must be rejected
+expect_fail_matching si26-data-starts-with-shadowed \
+  "Only compiler-bound verified function and method calls are supported" <<'EOF'
+import Foundation
+
+extension Data {
+  func starts(with other: Data) -> Bool { false }
+}
+
+//@ verify
+//@ ensures \result
+func shadowedStartsWith() -> Bool {
+  Data([1, 2]).starts(with: Data([1]))
+}
+EOF
+
+# ---------------------------------------------------------------------------
+# 45. UInt16 / UInt32 / UInt64 .bigEndian (EN-22)
+# ---------------------------------------------------------------------------
+
+# 45a. Positive: UInt16/UInt32/UInt64 bigEndian values and involution
+expect_pass en22-fixed-int-big-endian-valid <<'EOF'
+//@ verify
+//@ ensures \result == 0x3412
+func swap16() -> UInt16 {
+  UInt16(0x1234).bigEndian
+}
+
+//@ verify
+//@ ensures \result == 0x78563412
+func swap32() -> UInt32 {
+  UInt32(0x12345678).bigEndian
+}
+
+//@ verify
+//@ ensures \result == 0x0807060504030201
+func swap64() -> UInt64 {
+  UInt64(0x0102030405060708).bigEndian
+}
+
+//@ verify
+//@ ensures \result == x
+func swap16Involution(_ x: UInt16) -> UInt16 {
+  x.bigEndian.bigEndian
+}
+EOF
+
+# 45b. Negative: false postcondition on .bigEndian must fail
+expect_fail_matching en22-fixed-int-big-endian-false-post \
+  "postcondition could not be proved" <<'EOF'
+//@ verify
+//@ ensures \result == 0x1234
+func badSwap16() -> UInt16 {
+  UInt16(0x1234).bigEndian
+}
+EOF
+
+# ---------------------------------------------------------------------------
+# 46. Set typealias constructor (SI-26 compiler-binding check)
+# ---------------------------------------------------------------------------
+
+# 46a. Positive: concrete Set typealias and qualified Swift.Set constructors
+expect_pass si26-set-typealias-valid <<'EOF'
+typealias IntSet = Set<Int>
+
+//@ verify
+//@ ensures \result
+func checkSetAliases() -> Bool {
+  let empty = IntSet()
+  let s1 = IntSet([1, 2])
+  let s2 = Swift.Set([3])
+  return empty.isEmpty && s1.contains(1) && s2.contains(3)
+}
+EOF
+
+# 46b. Negative (SI-26): local free function named Set must not be lowered as Swift.Set.init
+expect_fail_matching si26-set-free-func-shadowed \
+  "Call target must be a selected verified function: Set" <<'EOF'
+func Set(_ xs: [Int]) -> Swift.Set<Int> { [] }
+
+//@ verify
+//@ ensures \result.contains(1)
+func badSetShadow() -> Swift.Set<Int> {
+  Set([1])
+}
+EOF
+
+# 46c. Negative (SI-26): custom extension Set.init called through typealias must be rejected
+expect_fail_matching si26-set-typealias-custom-init-rejected \
+  "Call target must be a selected verified function: IntSet" <<'EOF'
+typealias IntSet = Swift.Set<Int>
+
+extension Swift.Set where Element == Int {
+  init(_ xs: [Int]) { self = [] }
+}
+
+//@ verify
+//@ ensures \result.contains(1)
+func badSetAliasInit() -> IntSet {
+  IntSet([1])
+}
+EOF
+
+# ---------------------------------------------------------------------------
+# 47. Private stateless class helpers and //@ extern static var
+# ---------------------------------------------------------------------------
+
+# 47a. Positive: private stateless helper on stateful non-final class
+expect_pass private-stateless-class-helper-valid <<'EOF'
+class StatefulBox {
+  var stored: Int = 0
+
+  //@ verify
+  //@ requires x < 9223372036854775807
+  //@ ensures \result == x + 1
+  private func helper(_ x: Int) -> Int {
+    x + 1
+  }
+}
+EOF
+
+# 47b. Negative: private method accessing self.stored must be rejected
+expect_fail_matching private-class-self-access-rejected \
+  "Selected callable has an unsupported owner or conditional declaration" <<'EOF'
+class StatefulBox {
+  var stored: Int = 0
+
+  //@ verify
+  //@ ensures \result == self.stored
+  private func leak() -> Int { self.stored }
+}
+EOF
+
+# 47c. Negative: private method accessing unqualified stored property must be rejected
+expect_fail_matching private-class-unqualified-stored-rejected \
+  "Reference is not a compiler-bound local or parameter: stored" <<'EOF'
+class StatefulBox {
+  var stored: Int = 0
+
+  //@ verify
+  //@ ensures \result == 0
+  private func leak() -> Int { stored }
+}
+EOF
+
+# 47d. Positive: //@ extern static var (impure contract + //@ pure determinism)
+expect_pass extern-static-var-valid <<'EOF'
+enum Clock {
+  //@ extern
+  //@ ensures \result >= 0
+  static var tick: Int = 0
+
+  //@ extern
+  //@ pure
+  //@ ensures \result == 42
+  static var answer: Int = 42
+}
+
+//@ verify
+//@ ensures \result >= 0
+func readTick() -> Int {
+  Clock.tick
+}
+
+//@ verify
+//@ ensures \result
+func readPureAnswer() -> Bool {
+  let a = Clock.answer
+  let b = Clock.answer
+  return a == b && a == 42
+}
+EOF
+
+# 47e. Negative: impure //@ extern static var must not equate two consecutive reads
+expect_fail_matching extern-static-var-impure-nondet \
+  "postcondition could not be proved" <<'EOF'
+enum Clock {
+  //@ extern
+  //@ ensures \result >= 0
+  static var tick: Int = 0
+}
+
+//@ verify
+//@ ensures \result
+func sameTick() -> Bool {
+  let a = Clock.tick
+  let b = Clock.tick
+  return a == b
+}
+EOF
+
+# ---------------------------------------------------------------------------
+# 48. Initializer pure control prelude and failable self.init delegation
+# ---------------------------------------------------------------------------
+
+# 48a. Positive: if/switch control prelude before stored-field init and failable self.init
+expect_pass init-control-prelude-and-failable-self-init-valid <<'EOF'
+struct PreludeItem {
+  let code: Int
+  let doubled: Int
+
+  //@ verify
+  //@ ensures \result != nil ==> \result!.code == (flag ? 10 : 20) && \result!.doubled == \result!.code * 2
+  init?(flag: Bool) {
+    var base = 0
+    if flag {
+      base = 10
+    } else {
+      base = 20
+    }
+    self.code = base
+    self.doubled = base * 2
+  }
+
+  //@ verify
+  //@ ensures \result != nil ==> \result!.code == 10
+  init?(positive: Int) {
+    guard positive > 0 else { return nil }
+    self.init(flag: true)
+  }
+}
+EOF
+
+# 48b. Negative: false postcondition on initializer with pure control prelude
+expect_fail_matching init-control-prelude-false-post \
+  "postcondition could not be proved" <<'EOF'
+struct PreludeItem {
+  let code: Int
+
+  //@ verify
+  //@ ensures \result != nil ==> \result!.code == 10
+  init?(flag: Bool) {
+    var base = 0
+    if flag {
+      base = 10
+    } else {
+      base = 20
+    }
+    self.code = base
+  }
+}
+EOF
+
+echo "Soundness regression suite passed (143 checks)."

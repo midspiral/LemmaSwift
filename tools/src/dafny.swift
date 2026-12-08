@@ -307,8 +307,8 @@ private let dafnyKeywords: Set<String> = [
   "GraphemeCount", "HasPrefix", "HasSuffix", "ClustersOfPrefix", "ClustersOfSuffix", "MinInt",
   "PrefixClusters", "DropFirstClusters", "DropLastClusters", "FirstCluster", "LastCluster",
   "ContainsIn", "ContainsInIff", "ContainsCluster", "TextSequenceContains",
-  "DropFirst", "PrefixSeq", "SuffixSeq", "ReverseSeq", "SeqToSet", "ParseAsciiDigits", "ParseAsciiSigned", "ParseAsciiUnsigned", "ParseAsciiRadixUnsigned",
-  "AsciiDigitValue", "ParseAsciiRadixDigits", "ParseAsciiRadixSigned", "AsciiUpperChar", "AsciiUppercased", "AsciiLexLess", "AsciiLexLessStrictTotalOrder",
+  "DropFirst", "DropLast", "PrefixSeq", "SuffixSeq", "ReverseSeq", "SeqToSet", "ParseAsciiDigits", "ParseAsciiSigned", "ParseAsciiUnsigned", "ParseAsciiRadixUnsigned",
+  "AsciiDigitValue", "ParseAsciiRadixDigits", "ParseAsciiRadixSigned", "AsciiUpperChar", "AsciiUppercased", "AsciiLowerChar", "AsciiLowercased", "ByteSwapUInt16", "ByteSwapUInt32", "ByteSwapUInt64", "AsciiLexLess", "AsciiLexLessStrictTotalOrder",
   "SwiftTextIndex", "SeqMap", "SeqCompactMap", "MapFromSeq", "SeqFilter", "SeqFirst", "SeqFirstIndex", "Perm", "OpaqueText",
 ]
 
@@ -646,6 +646,13 @@ extension DafnyContext {
       return execution && checked ? "AsInt64((\(a[0]) as int) + (\(a[1]) as int))" : "((\(a[0]) as int) + (\(a[1]) as int))"
     case .intIsMultiple where a.count == 2:
       return "(if \(a[1]) == 0 then \(a[0]) == 0 else JSRem(\(a[0]), \(a[1])) == 0)"
+    case .intBigEndian where a.count == 1:
+      switch type {
+      case .fixedInt(.uint16): return "ByteSwapUInt16(\(a[0]))"
+      case .fixedInt(.uint32): return "ByteSwapUInt32(\(a[0]))"
+      case .fixedInt(.uint64): return "ByteSwapUInt64(\(a[0]))"
+      default: throw TranslationError("unsupported bigEndian integer type")
+      }
     default: return nil
     }
   }
@@ -680,6 +687,7 @@ extension DafnyContext {
     case .dataFirstByte where a.count == 1: return "(\(a[0])).bytes[0]"
     case .dataPrefix where a.count == 2: return "MakeSwiftData(PrefixSeq((\(a[0])).bytes, \(a[1])), (\(a[0])).startIndex)"
     case .dataDropFirst where a.count == 2: return "MakeSwiftData(DropFirst((\(a[0])).bytes, \(a[1])), (\(a[0])).startIndex + (if \(a[1]) <= |(\(a[0])).bytes| then \(a[1]) else |(\(a[0])).bytes|))"
+    case .dataStartsWith where a.count == 2: return "(|(\(a[1])).bytes| <= |(\(a[0])).bytes| && ((\(a[0])).bytes)[..|(\(a[1])).bytes|] == (\(a[1])).bytes)"
     case .dataEqual where a.count == 2: return "((\(a[0])).bytes == (\(a[1])).bytes)"
     case .dataShiftOptionalIndex where a.count == 2:
       return "(if (\(a[1])).Some? then Some((\(a[0])).startIndex + (\(a[1])).value) else None)"
