@@ -12,24 +12,64 @@ fi
 tmp="$(mktemp -d /tmp/lemmaswift-soundness.XXXXXX)"
 trap 'rm -rf "$tmp"' EXIT
 
-expect_fail() {
+check_failure_status() {
   local name="$1"
-  local file="$tmp/$name.swift"
-  cat > "$file"
-  if "${cli[@]}" check "$file" >/dev/null 2>&1; then
+  local rc="$2"
+  local out="$3"
+  if [[ "$rc" -eq 0 ]]; then
     echo "ERROR: soundness regression — '$name' unexpectedly verified!" >&2
+    printf '%s\n' "$out" >&2
+    exit 1
+  fi
+  if [[ "$rc" -ge 128 ]]; then
+    echo "ERROR: '$name' terminated abnormally with signal exit code $rc:" >&2
+    printf '%s\n' "$out" >&2
+    exit 1
+  fi
+  if [[ "$rc" -ne 1 ]]; then
+    echo "ERROR: '$name' exited with unexpected status $rc (expected 1):" >&2
+    printf '%s\n' "$out" >&2
     exit 1
   fi
 }
 
-expect_fail_matching() {
+# Expect a Swift program to pass swiftc + translation and fail during Dafny verification
+# with a specific proof-obligation diagnostic.
+expect_dafny_fail() {
   local name="$1"
   local pattern="$2"
   local file="$tmp/$name.swift"
-  local out
+  local out=""
+  local rc=0
   cat > "$file"
-  if out=$("${cli[@]}" check "$file" 2>&1); then
-    echo "ERROR: soundness regression — '$name' unexpectedly verified!" >&2
+  out=$("${cli[@]}" check "$file" 2>&1) || rc=$?
+  check_failure_status "$name" "$rc" "$out"
+  if ! printf '%s\n' "$out" | grep -Fq "Dafny program verifier finished with"; then
+    echo "ERROR: '$name' did not reach Dafny verification (expected Dafny failure '$pattern'):" >&2
+    printf '%s\n' "$out" >&2
+    exit 1
+  fi
+  if ! printf '%s\n' "$out" | grep -Fq "$pattern"; then
+    echo "ERROR: '$name' failed in Dafny for unexpected reason (expected '$pattern'):" >&2
+    printf '%s\n' "$out" >&2
+    exit 1
+  fi
+}
+
+# Expect a Swift program to be rejected before Dafny verification (CLI / translator / compiler gate)
+# with a specific diagnostic.
+expect_cli_fail() {
+  local name="$1"
+  local pattern="$2"
+  local file="$tmp/$name.swift"
+  local out=""
+  local rc=0
+  cat > "$file"
+  out=$("${cli[@]}" check "$file" 2>&1) || rc=$?
+  check_failure_status "$name" "$rc" "$out"
+  if printf '%s\n' "$out" | grep -Fq "Dafny program verifier finished with"; then
+    echo "ERROR: '$name' unexpectedly reached Dafny (expected pre-Dafny rejection '$pattern'):" >&2
+    printf '%s\n' "$out" >&2
     exit 1
   fi
   if ! printf '%s\n' "$out" | grep -Fq "$pattern"; then
@@ -42,10 +82,13 @@ expect_fail_matching() {
 expect_pass() {
   local name="$1"
   local file="$tmp/$name.swift"
+  local out=""
+  local rc=0
   cat > "$file"
-  if ! "${cli[@]}" check "$file" >/dev/null 2>&1; then
-    echo "ERROR: valid test '$name' failed to verify!" >&2
-    "${cli[@]}" check "$file" || true
+  out=$("${cli[@]}" check "$file" 2>&1) || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    echo "ERROR: valid test '$name' failed to verify (exit code $rc):" >&2
+    printf '%s\n' "$out" >&2
     exit 1
   fi
 }
@@ -54,11 +97,10 @@ expect_ws_fail_matching() {
   local name="$1"
   local cfg="$2"
   local pattern="$3"
-  local out
-  if out=$("${cli[@]}" check --config "$cfg" 2>&1); then
-    echo "ERROR: soundness regression — '$name' unexpectedly verified!" >&2
-    exit 1
-  fi
+  local out=""
+  local rc=0
+  out=$("${cli[@]}" check --config "$cfg" 2>&1) || rc=$?
+  check_failure_status "$name" "$rc" "$out"
   if ! printf '%s\n' "$out" | grep -Fq "$pattern"; then
     echo "ERROR: '$name' failed for unexpected reason (expected '$pattern'):" >&2
     printf '%s\n' "$out" >&2
@@ -66,8 +108,22 @@ expect_ws_fail_matching() {
   fi
 }
 
+expect_ws_pass() {
+  local name="$1"
+  local cfg="$2"
+  local out=""
+  local rc=0
+  out=$("${cli[@]}" check --config "$cfg" 2>&1) || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    echo "ERROR: valid workspace test '$name' failed to verify (exit code $rc):" >&2
+    printf '%s\n' "$out" >&2
+    exit 1
+  fi
+}
+
 # 1. Trailing //@ assert false in function body must fail
-expect_fail trailing-assert-fn <<'EOF'
+expect_dafny_fail trailing-assert-fn \
+  "assertion might not hold" <<'EOF'
 //@ verify
 func f() {
   let x = 1
@@ -75,8 +131,17 @@ func f() {
 }
 EOF
 
+expect_pass trailing-assert-fn-valid <<'EOF'
+//@ verify
+func f() {
+  let x = 1
+  //@ assert x == 1
+}
+EOF
+
 # 2. Pre-assignment and trailing //@ assert false in init must fail
-expect_fail init-pre-assert <<'EOF'
+expect_dafny_fail init-pre-assert \
+  "assertion might not hold" <<'EOF'
 struct Box {
   var x: Int
   //@ verify
@@ -87,19 +152,35 @@ struct Box {
 }
 EOF
 
-expect_fail init-trailing-assert <<'EOF'
+expect_dafny_fail init-trailing-assert \
+  "assertion might not hold" <<'EOF'
 struct Box {
   var x: Int
   //@ verify
   init(_ x: Int) {
     self.x = x
     //@ assert false
+  }
+}
+EOF
+
+expect_pass init-pre-and-trailing-assert-valid <<'EOF'
+struct Box {
+  var x: Int
+  //@ verify
+  //@ requires x >= 0
+  //@ ensures \result.x == x
+  init(_ x: Int) {
+    //@ assert x >= 0
+    self.x = x
+    //@ assert self.x == x
   }
 }
 EOF
 
 # 3. Ghost variable shadowing by real local must not hijack the real local
-expect_fail ghost-shadow-false <<'EOF'
+expect_dafny_fail ghost-shadow-false \
+  "assertion might not hold" <<'EOF'
 //@ verify
 func f() -> Int {
   //@ ghost let g = 999
@@ -126,7 +207,8 @@ func f() -> Int {
 EOF
 
 # 4. \old(localVar) in mutating method body must be rejected
-expect_fail old-on-local <<'EOF'
+expect_cli_fail old-on-local \
+  "\\old(...) may only reference self and function parameters, not local or ghost variables" <<'EOF'
 struct Counter {
   var v: Int
   //@ verify
@@ -139,10 +221,29 @@ struct Counter {
 }
 EOF
 
+expect_pass old-on-self-valid <<'EOF'
+struct S {
+  var v: Int
+  //@ verify
+  //@ ensures self.v == \old(self.v)
+  mutating func keep() {
+    let before = v
+    v = before
+    //@ assert self.v == \old(self.v)
+  }
+}
+EOF
+
 # 5. do/catch inside switch inside loop must not redirect break to outer loop
-expect_fail do-catch-switch-break <<'EOF'
+expect_cli_fail do-catch-switch-break \
+  "break from a switch is unsupported" <<'EOF'
 enum E: Error { case fail }
 enum Tag { case a, b }
+//@ verify
+func mayFail(_ b: Bool) throws(E) -> Int {
+  if b { throw .fail }
+  return 0
+}
 //@ verify
 func f(_ tag: Tag) -> Int {
   var i = 0
@@ -152,6 +253,7 @@ func f(_ tag: Tag) -> Int {
     switch tag {
     case .a:
       do {
+        let _ = try mayFail(false)
         if i == 0 { break }
       } catch {
       }
@@ -164,15 +266,46 @@ func f(_ tag: Tag) -> Int {
 }
 EOF
 
+expect_pass do-catch-inside-switch-valid <<'EOF'
+enum E: Error { case fail }
+enum Tag { case a, b }
+//@ verify
+func mayFail(_ b: Bool) throws(E) -> Int {
+  if b { throw .fail }
+  return 0
+}
+//@ verify
+//@ ensures \result == 2
+func f(_ tag: Tag) -> Int {
+  var i = 0
+  while i < 2 {
+    //@ invariant 0 <= i && i <= 2
+    //@ decreases 2 - i
+    switch tag {
+    case .a:
+      do {
+        let _ = try mayFail(false)
+      } catch {
+      }
+    case .b:
+      break
+    }
+    i += 1
+  }
+  return i
+}
+EOF
+
 # 6. Local function inside catch must not capture implicit error
-expect_fail local-fn-catch-error <<'EOF'
+expect_cli_fail local-fn-catch-error \
+  "SourceKit has no unique canonical variable type" <<'EOF'
 enum E: Error, Equatable { case a, b }
 //@ verify
 func failA() throws(E) -> Int { throw .a }
 //@ verify
 func f() -> E {
   do {
-    _ = try failA()
+    let _ = try failA()
     return .b
   } catch {
     func leak() -> E { return error }
@@ -181,8 +314,43 @@ func f() -> E {
 }
 EOF
 
+expect_cli_fail local-fn-catch-explicit-error \
+  "Reference is not a compiler-bound local or parameter: e" <<'EOF'
+enum E: Error, Equatable { case a, b }
+//@ verify
+func failA() throws(E) -> Int { throw .a }
+//@ verify
+func f() -> E {
+  do {
+    let _ = try failA()
+    return .b
+  } catch let e {
+    func leak() -> E { return e }
+    return leak()
+  }
+}
+EOF
+
+expect_pass catch-implicit-error-valid <<'EOF'
+enum E: Error, Equatable { case a, b }
+//@ verify
+//@ ensures \result == .failure(.a)
+func failA() throws(E) -> Int { throw .a }
+//@ verify
+//@ ensures \result == .a
+func f() -> E {
+  do {
+    let _ = try failA()
+    return .b
+  } catch {
+    return error
+  }
+}
+EOF
+
 # 7. try? with nested throwing call must be rejected
-expect_fail try-optional-nested <<'EOF'
+expect_cli_fail try-optional-nested \
+  "Nested throwing subexpressions inside 'try?' are unsupported" <<'EOF'
 enum E: Error { case fail }
 //@ verify
 func inner() throws(E) -> Int { throw .fail }
@@ -195,7 +363,8 @@ func f() throws(E) -> Int? {
 EOF
 
 # 8. //@ extern //@ pure -> Never must be rejected (inconsistent global axiom)
-expect_fail extern-pure-never <<'EOF'
+expect_cli_fail extern-pure-never \
+  "//@ extern //@ pure functions cannot return Never" <<'EOF'
 //@ extern
 //@ pure
 func abortNow() -> Never { fatalError() }
@@ -206,7 +375,8 @@ func proveFalse() -> Int { 1 }
 EOF
 
 # 9. //@ extern with inout param or //@ pure with dropped default param must be rejected
-expect_fail extern-inout <<'EOF'
+expect_cli_fail extern-inout \
+  "inout parameters are not supported on //@ extern declarations" <<'EOF'
 //@ extern
 func clobber(_ x: inout Int) {}
 
@@ -219,7 +389,8 @@ func f() -> Int {
 }
 EOF
 
-expect_fail extern-pure-default-drop <<'EOF'
+expect_cli_fail extern-pure-default-drop \
+  "//@ extern //@ pure functions cannot omit unmodeled or defaulted parameters" <<'EOF'
 //@ extern
 //@ pure
 func f(_ x: Int = 0) -> Int { x }
@@ -230,7 +401,8 @@ func g() -> Bool { f(1) == f(2) }
 EOF
 
 # 10. failableInitCall must not hijack free function with rawValue: label
-expect_fail rawvalue-hijack <<'EOF'
+expect_cli_fail rawvalue-hijack \
+  "Call target must be a selected verified function: parseStatus" <<'EOF'
 enum Status: Int { case ok = 0, err = 1 }
 func parseStatus(rawValue: Int) -> Status? { return .err }
 
@@ -242,7 +414,8 @@ func f() -> Status? {
 EOF
 
 # 11. Custom Equatable / Hashable & class-extension bypasses must be rejected
-expect_fail custom-eq-toplevel <<'EOF'
+expect_cli_fail custom-eq-toplevel \
+  "No verification model for operator '==': the nominal has no synthesized Equatable conformance" <<'EOF'
 struct Pair { let a: Int; let b: Int }
 func == (lhs: Pair, rhs: Pair) -> Bool { lhs.a == rhs.a }
 
@@ -253,7 +426,8 @@ func f() -> Bool {
 }
 EOF
 
-expect_fail custom-eq-generic <<'EOF'
+expect_cli_fail custom-eq-generic \
+  "Generic type argument for Equatable parameter 'T' does not support modeled structural equality" <<'EOF'
 struct CustomEq: Equatable {
   let a: Int
   let b: Int
@@ -269,7 +443,8 @@ func f() -> Bool {
 }
 EOF
 
-expect_fail custom-hash-set <<'EOF'
+expect_cli_fail custom-hash-set \
+  "Set element type does not support modeled structural Hashable" <<'EOF'
 struct CustomHash: Hashable {
   let a: Int
   let b: Int
@@ -280,7 +455,8 @@ struct CustomHash: Hashable {
 func hasElem(_ s: Set<CustomHash>, _ x: CustomHash) -> Bool { s.contains(x) }
 EOF
 
-expect_fail extension-class <<'EOF'
+expect_cli_fail extension-class \
+  "Extensions on unmodeled types, classes, or protocols are unsupported" <<'EOF'
 class Stateful { var x = 0 }
 extension Stateful {
   //@ verify
@@ -289,7 +465,8 @@ extension Stateful {
 EOF
 
 # 12. Foundation.Data composite equality / hashing must be rejected
-expect_fail data-optional-eq <<'EOF'
+expect_cli_fail data-optional-eq \
+  "No verification model for operator '=='" <<'EOF'
 import Foundation
 //@ verify
 func f(_ a: Data, _ b: Data) -> Bool {
@@ -326,7 +503,8 @@ func setSliceDedup() -> Int {
 EOF
 
 # 13. Closed-range subscript lo > hi trap (a[2...1], d[2...1]) must fail
-expect_fail closed-range-subscript-trap <<'EOF'
+expect_dafny_fail closed-range-subscript-trap \
+  "assertion might not hold" <<'EOF'
 //@ verify
 func f() -> [Int] {
   let a = [10, 20, 30]
@@ -335,19 +513,47 @@ func f() -> [Int] {
 EOF
 
 # 15. ClosedRange.isEmpty must not discard trapping receiver
-expect_fail closed-range-isempty-trap <<'EOF'
+expect_dafny_fail closed-range-isempty-trap \
+  "assert lo <= hi;" <<'EOF'
 //@ verify
 func f(_ lo: Int, _ hi: Int) -> Bool {
   return (lo...hi).isEmpty
 }
 EOF
 
+expect_pass closed-range-subscript-and-isempty-valid <<'EOF'
+//@ verify
+//@ requires lo <= hi
+//@ ensures !\result
+func closedRangeNotEmpty(_ lo: Int, _ hi: Int) -> Bool {
+  return (lo...hi).isEmpty
+}
+
+//@ verify
+//@ ensures \result == [20, 30]
+func closedRangeSliceValid() -> [Int] {
+  let a = [10, 20, 30]
+  return Array(a[1...2])
+}
+EOF
+
 # 16. Array.reserveCapacity must bounds-check receiver path
-expect_fail reserve-capacity-oob <<'EOF'
+expect_dafny_fail reserve-capacity-oob \
+  "assert 0 <= v < |m|;" <<'EOF'
 //@ verify
 func f() {
   var m = [[1, 2]]
   m[-1].reserveCapacity(10)
+}
+EOF
+
+expect_pass reserve-capacity-inbounds-valid <<'EOF'
+//@ verify
+//@ ensures \result == 2
+func f() -> Int {
+  var m = [[1, 2]]
+  m[0].reserveCapacity(10)
+  return m[0].count
 }
 EOF
 
@@ -360,7 +566,8 @@ func f() -> UInt8? {
 }
 EOF
 
-expect_fail uint8-negative-zero-not-zero <<'EOF'
+expect_dafny_fail uint8-negative-zero-not-zero \
+  "postcondition could not be proved" <<'EOF'
 //@ verify
 //@ ensures \result == 0
 func f() -> UInt8? {
@@ -369,10 +576,19 @@ func f() -> UInt8? {
 EOF
 
 # 18. Dictionary literal [01: 1, 1: 2] must fail duplicate-key check
-expect_fail dict-leading-zero-dup <<'EOF'
+expect_dafny_fail dict-leading-zero-dup \
+  "requires key !in values" <<'EOF'
 //@ verify
 func f() -> [Int: Int] {
   return [01: 1, 1: 2]
+}
+EOF
+
+expect_pass dict-leading-zero-distinct-valid <<'EOF'
+//@ verify
+//@ ensures \result[1] == 1 && \result[2] == 2
+func f() -> [Int: Int] {
+  return [01: 1, 2: 2]
 }
 EOF
 
@@ -393,7 +609,8 @@ func f() -> Item {
 }
 EOF
 
-expect_fail max-tiebreak-not-x <<'EOF'
+expect_dafny_fail max-tiebreak-not-x \
+  "postcondition could not be proved" <<'EOF'
 struct Item: Comparable {
   let key: Int
   let id: Int
@@ -410,10 +627,20 @@ func f() -> Item {
 EOF
 
 # 20. BitShlInt overflow must not verify
-expect_fail bitshl-overflow <<'EOF'
+expect_dafny_fail bitshl-overflow \
+  "requires a * Pow2(s) <= 9223372036854775807" <<'EOF'
 //@ verify
 func f() -> Int {
   let a = 1 << 61
+  return a << 2
+}
+EOF
+
+expect_pass bitshl-inbounds-valid <<'EOF'
+//@ verify
+//@ ensures \result == 16
+func f() -> Int {
+  let a = 1 << 2
   return a << 2
 }
 EOF
@@ -449,7 +676,8 @@ EOF
 expect_ws_fail_matching "si04-private-typealias-collision" "$tmp/si04/lemmaswift.toml" "Ambiguous typealias"
 
 # 24. SI-05: Array.firstIndex(of:) must hoist target so overflow fails even on empty arrays
-expect_fail firstindex-overflow-empty <<'EOF'
+expect_dafny_fail firstindex-overflow-empty \
+  "assertion might not hold" <<'EOF'
 //@ verify
 //@ ensures \result == nil
 func f() -> Int? {
@@ -468,12 +696,13 @@ func f() -> Int? {
 EOF
 
 # 25. SI-06: Signed fixed-width % overflow and constant-body closure receivers in while conditions
-expect_fail while-int32-rem-overflow <<'EOF'
+expect_dafny_fail while-int32-rem-overflow \
+  "assertion might not hold" <<'EOF'
 //@ verify
 func f() -> Int {
   var i = 0
   while (Int32.min % Int32(-1)) == 0 && i < 1 {
-    //@ invariant 0 <= i <= 1
+    //@ invariant 0 <= i && i <= 1
     //@ decreases 1 - i
     i += 1
   }
@@ -481,12 +710,13 @@ func f() -> Int {
 }
 EOF
 
-expect_fail while-constant-allsatisfy-oob <<'EOF'
+expect_dafny_fail while-constant-allsatisfy-oob \
+  "assertion might not hold" <<'EOF'
 //@ verify
 func f(_ m: [[Int]]) -> Int {
   var i = 0
-  while m[999].allSatisfy({ _ in true }) && i < 1 {
-    //@ invariant 0 <= i <= 1
+  while m[999].allSatisfy({ x in true }) && i < 1 {
+    //@ invariant 0 <= i && i <= 1
     //@ decreases 1 - i
     i += 1
   }
@@ -494,12 +724,28 @@ func f(_ m: [[Int]]) -> Int {
 }
 EOF
 
-expect_fail while-constant-contains-oob <<'EOF'
+expect_dafny_fail while-constant-contains-oob \
+  "assertion might not hold" <<'EOF'
 //@ verify
 func f(_ m: [[Int]]) -> Int {
   var i = 0
-  while m[999].contains(where: { _ in false }) && i < 1 {
-    //@ invariant 0 <= i <= 1
+  while m[999].contains(where: { x in false }) && i < 1 {
+    //@ invariant 0 <= i && i <= 1
+    //@ decreases 1 - i
+    i += 1
+  }
+  return i
+}
+EOF
+
+expect_pass while-int32-rem-and-closures-valid <<'EOF'
+//@ verify
+//@ requires m.count > 0
+//@ ensures \result == 1
+func f(_ m: [[Int]]) -> Int {
+  var i = 0
+  while (Int32(4) % Int32(2)) == 0 && m[0].allSatisfy({ x in true }) && !m[0].contains(where: { x in false }) && i < 1 {
+    //@ invariant 0 <= i && i <= 1
     //@ decreases 1 - i
     i += 1
   }
@@ -520,7 +766,8 @@ extension Data {
 }
 EOF
 
-expect_fail data-self-init-wrong-startindex <<'EOF'
+expect_dafny_fail data-self-init-wrong-startindex \
+  "postcondition could not be proved" <<'EOF'
 import Foundation
 
 extension Data {
@@ -566,11 +813,24 @@ func f() -> Int {
 EOF
 
 # 27. SI-15: Trapping stored-property default initializer overwritten in init must fail
-expect_fail init-overwritten-trapping-default <<'EOF'
+expect_dafny_fail init-overwritten-trapping-default \
+  "assertion might not hold" <<'EOF'
 struct TrapInit {
   var a: Int = 1 / 0
 
   //@ verify
+  init(_ x: Int) {
+    self.a = x
+  }
+}
+EOF
+
+expect_pass init-overwritten-safe-default-valid <<'EOF'
+struct SafeInit {
+  var a: Int = 10 / 2
+
+  //@ verify
+  //@ ensures \result.a == x
   init(_ x: Int) {
     self.a = x
   }
@@ -605,14 +865,16 @@ EOF
 expect_ws_fail_matching "si20-stub-nonopaque-eq" "$tmp/si20_eq/lemmaswift.toml" "stub module 'EvilStub'"
 
 # 29. SI-21: Non-final verified class methods and observer stored properties must fail; final class/method passes
-expect_fail nonfinal-class-verify <<'EOF'
+expect_cli_fail nonfinal-class-verify \
+  "Selected callable has an unsupported owner or conditional declaration" <<'EOF'
 class Base {
   //@ verify
   func f() -> Int { 1 }
 }
 EOF
 
-expect_fail observer-class-verify <<'EOF'
+expect_cli_fail observer-class-verify \
+  "Selected callable has an unsupported owner or conditional declaration" <<'EOF'
 final class WithObserver {
   var x: Int = 0 { didSet {} }
   //@ verify
@@ -652,9 +914,12 @@ class TransitionManager {
   }
 }
 EOF
-if ! "${cli[@]}" check "$tmp/assume-final-pass.swift" --output "$tmp/assume-final-pass.dfy" >/dev/null 2>&1; then
-  echo "ERROR: valid test 'assume-final-pass' failed to verify!" >&2
-  "${cli[@]}" check "$tmp/assume-final-pass.swift" || true
+assume_final_out=""
+assume_final_rc=0
+assume_final_out=$("${cli[@]}" check "$tmp/assume-final-pass.swift" --output "$tmp/assume-final-pass.dfy" 2>&1) || assume_final_rc=$?
+if [[ "$assume_final_rc" -ne 0 ]]; then
+  echo "ERROR: valid test 'assume-final-pass' failed to verify (exit code $assume_final_rc):" >&2
+  printf '%s\n' "$assume_final_out" >&2
   exit 1
 fi
 audit_out="$("$LEMMASWIFT_DAFNY" audit "$tmp/assume-final-pass.dfy" 2>&1 || true)"
@@ -664,14 +929,16 @@ if ! printf '%s\n' "$audit_out" | grep -Fq "Dafny auditor completed with 1 findi
   exit 1
 fi
 
-expect_fail assume-final-without-verify <<'EOF'
+expect_cli_fail assume-final-without-verify \
+  "//@ assume_final requires //@ verify" <<'EOF'
 class Base {
   //@ assume_final
   func f() -> Int { 1 }
 }
 EOF
 
-expect_fail assume-final-on-final-class <<'EOF'
+expect_cli_fail assume-final-on-final-class \
+  "//@ assume_final is only valid on a non-final, non-private instance method of a stateless non-final class" <<'EOF'
 final class AlreadyFinal {
   //@ verify
   //@ assume_final
@@ -679,7 +946,8 @@ final class AlreadyFinal {
 }
 EOF
 
-expect_fail assume-final-on-stateful-class <<'EOF'
+expect_cli_fail assume-final-on-stateful-class \
+  "//@ assume_final is only valid on a non-final, non-private instance method of a stateless non-final class" <<'EOF'
 class Stateful {
   var count: Int = 0
   //@ verify
@@ -688,7 +956,8 @@ class Stateful {
 }
 EOF
 
-expect_fail assume-final-on-self-referencing-method <<'EOF'
+expect_cli_fail assume-final-on-self-referencing-method \
+  "//@ assume_final is only valid on a non-final, non-private instance method of a stateless non-final class" <<'EOF'
 class SelfUsing {
   //@ verify
   //@ assume_final
@@ -699,14 +968,16 @@ class SelfUsing {
 }
 EOF
 
-expect_fail assume-final-on-free-func <<'EOF'
+expect_cli_fail assume-final-on-free-func \
+  "//@ assume_final is only valid on a non-final, non-private instance method of a stateless non-final class" <<'EOF'
 //@ verify
 //@ assume_final
 func f() -> Int { 1 }
 EOF
 
 # 30. SI-06: .matched switch expressions and while conditions must go through DafnyLowering
-expect_fail si06-matched-inverted-range <<'EOF'
+expect_dafny_fail si06-matched-inverted-range \
+  "assertion might not hold" <<'EOF'
 enum Flag { case a, b }
 
 //@ verify
@@ -719,7 +990,8 @@ func f(_ flag: Flag) -> Bool {
 }
 EOF
 
-expect_fail si06-matched-bad-shift <<'EOF'
+expect_dafny_fail si06-matched-bad-shift \
+  "assertion might not hold" <<'EOF'
 enum Flag { case a, b }
 
 //@ verify
@@ -731,7 +1003,8 @@ func f(_ flag: Flag) -> Int32 {
 }
 EOF
 
-expect_fail si06-while-inverted-range <<'EOF'
+expect_dafny_fail si06-while-inverted-range \
+  "assert lo <= hi;" <<'EOF'
 //@ verify
 func f(_ lo: Int, _ hi: Int) -> Int {
   var i = 0
@@ -744,13 +1017,40 @@ func f(_ lo: Int, _ hi: Int) -> Int {
 }
 EOF
 
-expect_fail si06-while-string-index-oob <<'EOF'
+expect_dafny_fail si06-while-string-index-oob \
+  "assertion might not hold" <<'EOF'
 //@ verify
 func f(_ s: String) -> Int {
   var i = 0
   while i < 10 && s[s.index(s.startIndex, offsetBy: i)] == "a" {
     //@ invariant 0 <= i && i <= 10
     //@ decreases 10 - i
+    i += 1
+  }
+  return i
+}
+EOF
+
+expect_pass si06-matched-and-while-valid <<'EOF'
+enum Flag { case a, b }
+
+//@ verify
+//@ ensures \result == (flag == .a ? Int32(4) : Int32(0))
+func matchedSafeShift(_ flag: Flag) -> Int32 {
+  switch flag {
+  case .a: Int32(1) << 2
+  case .b: Int32(0)
+  }
+}
+
+//@ verify
+//@ requires 0 <= lo && lo <= hi
+//@ ensures \result >= 0
+func whileGuardedString(_ s: String, _ lo: Int, _ hi: Int) -> Int {
+  var i = 0
+  while i < s.count && (lo..<hi).contains(i) && s[s.index(s.startIndex, offsetBy: i)] == "a" {
+    //@ invariant 0 <= i && i <= s.count
+    //@ decreases s.count - i
     i += 1
   }
   return i
@@ -792,27 +1092,31 @@ func f() -> Bool {
 }
 EOF
 
-expect_fail si12-reduce-receiver-before-init <<'EOF'
+expect_dafny_fail si12-reduce-receiver-before-init \
+  "assertion might not hold" <<'EOF'
 enum E: Error { case boom }
 
 //@ verify
+//@ ensures \result == .failure(.boom)
 func alwaysFail() throws(E) -> Int {
   throw .boom
 }
 
 //@ verify
 func f(_ a: [[Int]]) throws(E) -> Int {
-  let s = a[999].reduce(try alwaysFail()) { acc, x in acc + x }
+  let s = a[999].reduce(try alwaysFail()) { acc, x in acc }
   return s
 }
 EOF
 
-expect_fail si12-data-range-receiver-before-range <<'EOF'
+expect_dafny_fail si12-data-range-receiver-before-range \
+  "assertion might not hold" <<'EOF'
 import Foundation
 
 enum E: Error { case boom }
 
 //@ verify
+//@ ensures \result == .failure(.boom)
 func alwaysFailRange() throws(E) -> Range<Int> {
   throw .boom
 }
@@ -824,14 +1128,16 @@ func f(_ ds: [Data]) throws(E) -> Data {
 EOF
 
 # 32. SI-05: Collection closures, zipMap, and dictionaryMerge enforce swiftChecked & fixed-width traps
-expect_fail si05-all-satisfy-overflow <<'EOF'
+expect_dafny_fail si05-all-satisfy-overflow \
+  "assertion might not hold" <<'EOF'
 //@ verify
 func f(_ xs: [Int]) -> Bool {
   xs.allSatisfy { $0 + 1 > $0 }
 }
 EOF
 
-expect_fail si05-map-intermediate-overflow <<'EOF'
+expect_dafny_fail si05-map-intermediate-overflow \
+  "assertion might not hold" <<'EOF'
 //@ verify
 //@ pure
 func f(_ xs: [Int]) -> [Int] {
@@ -846,14 +1152,16 @@ func f(_ xs: [Int]) -> Bool {
 }
 EOF
 
-expect_fail si05-zip-map-overflow <<'EOF'
+expect_dafny_fail si05-zip-map-overflow \
+  "assertion might not hold" <<'EOF'
 //@ verify
 func f(_ a: [Int], _ b: [Int]) -> [Int] {
   zip(a, b).map { ($0 + $1) - $1 }
 }
 EOF
 
-expect_fail si05-dict-merge-overflow <<'EOF'
+expect_dafny_fail si05-dict-merge-overflow \
+  "assertion might not hold" <<'EOF'
 //@ verify
 //@ requires a.count + b.count <= 1000
 func f(_ a: [Int: Int], _ b: [Int: Int]) -> [Int: Int] {
@@ -861,24 +1169,43 @@ func f(_ a: [Int: Int], _ b: [Int: Int]) -> [Int: Int] {
 }
 EOF
 
-expect_fail si05-uint8-filter-overflow <<'EOF'
+expect_dafny_fail si05-uint8-filter-overflow \
+  "assertion might not hold" <<'EOF'
 //@ verify
 func f(_ xs: [UInt8]) -> [UInt8] {
   xs.filter { $0 + 1 > 0 }
 }
 EOF
 
-expect_fail si05-nested-closure-overflow <<'EOF'
+expect_dafny_fail si05-nested-closure-overflow \
+  "assertion might not hold" <<'EOF'
 //@ verify
 func f(_ matrix: [[Int]]) -> [Bool] {
   matrix.map { row in row.allSatisfy { $0 + 1 > $0 } }
 }
 EOF
 
-expect_fail si05-closure-dict-duplicate-key <<'EOF'
+expect_dafny_fail si05-closure-dict-duplicate-key \
+  "requires key !in values" <<'EOF'
 //@ verify
 func f(_ xs: [Int]) -> [[Int: Int]] {
   xs.map { [$0: 1, 0: 2] }
+}
+EOF
+
+expect_pass si05-closures-guarded-valid <<'EOF'
+//@ verify
+//@ requires forall(i: int, 0 <= i && i < xs.count ==> 0 <= xs[i] && xs[i] < 1000)
+//@ ensures \result
+func guardedAllSatisfy(_ xs: [Int]) -> Bool {
+  xs.allSatisfy { $0 + 1 > $0 }
+}
+
+//@ verify
+//@ requires forall(i: int, 0 <= i && i < bs.count ==> bs[i] < 255)
+//@ ensures \result.count <= bs.count
+func guardedFilterUInt8(_ bs: [UInt8]) -> [UInt8] {
+  bs.filter { $0 + 1 > 0 }
 }
 EOF
 
@@ -990,11 +1317,7 @@ lemma KeepIdempotent(t: OpaqueToken)
 {
 }
 DAFNY
-if ! "${cli[@]}" check --config "$si22_ok/lemmaswift.toml" >/dev/null 2>&1; then
-  echo "ERROR: valid SI-22 workspace with opaque type + authored lemma failed!" >&2
-  "${cli[@]}" check --config "$si22_ok/lemmaswift.toml" || true
-  exit 1
-fi
+expect_ws_pass "si22-valid-opaque-and-lemma" "$si22_ok/lemmaswift.toml"
 
 # 34. SI-20 Rule 3: stubModules typealias extensions of modeled stdlib/Foundation types must be rejected
 si20_r3_case() {
@@ -1109,15 +1432,12 @@ import GoodStub
 //@ ensures \result == x
 func id(_ x: Int) -> Int { x }
 EOF
-if ! "${cli[@]}" check --config "$si20_ok/lemmaswift.toml" >/dev/null 2>&1; then
-  echo "ERROR: valid SI-20 stub extending unmodeled URL and own aliased struct failed!" >&2
-  "${cli[@]}" check --config "$si20_ok/lemmaswift.toml" || true
-  exit 1
-fi
+expect_ws_pass "si20-unmodeled-stub-extensions" "$si20_ok/lemmaswift.toml"
 
 # 35. SI-01: Compiler-backed structural Equatable / Hashable synthesis gate
 # 35a. typealias extension supplying custom == and hash(into:) must be rejected
-expect_fail si01-typealias-ext-eq-hash <<'EOF'
+expect_cli_fail si01-typealias-ext-eq-hash \
+  "Set element type does not support modeled structural Hashable" <<'EOF'
 struct Pair: Hashable { let a: Int; let b: Int }
 typealias P = Pair
 extension P {
@@ -1129,7 +1449,8 @@ func has(_ s: Set<Pair>, _ x: Pair) -> Bool { s.contains(x) }
 EOF
 
 # 35b. typealias extension supplying deprecated var hashValue must be rejected
-expect_fail si01-typealias-ext-hashvalue <<'EOF'
+expect_cli_fail si01-typealias-ext-hashvalue \
+  "Set element type does not support modeled structural Hashable" <<'EOF'
 struct Box: Hashable { let a: Int; let b: Int }
 typealias B = Box
 extension B {
@@ -1140,7 +1461,8 @@ func has(_ s: Set<Box>, _ x: Box) -> Bool { s.contains(x) }
 EOF
 
 # 35c. #if true wrapped typealias extension supplying custom == must be rejected
-expect_fail si01-ifdef-typealias-ext <<'EOF'
+expect_cli_fail si01-ifdef-typealias-ext \
+  "No verification model for operator '=='" <<'EOF'
 struct Item: Hashable { let a: Int; let b: Int }
 typealias I = Item
 #if true
@@ -1154,7 +1476,8 @@ func same(_ x: [Item], _ y: [Item]) -> Bool { x == y }
 EOF
 
 # 35d. Local protocol extension on allowlisted Identifiable overriding == must be rejected
-expect_fail si01-local-proto-ext-eq <<'EOF'
+expect_cli_fail si01-local-proto-ext-eq \
+  "No verification model for operator '=='" <<'EOF'
 struct User: Equatable, Identifiable { let id: Int; let name: String }
 extension Equatable where Self: Identifiable {
   static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
@@ -1167,7 +1490,8 @@ func check() -> Bool {
 EOF
 
 # 35e. Local protocol extension on allowlisted Identifiable overriding hash(into:) must be rejected
-expect_fail si01-local-proto-ext-hash <<'EOF'
+expect_cli_fail si01-local-proto-ext-hash \
+  "Set element type does not support modeled structural Hashable" <<'EOF'
 struct User: Hashable, Identifiable { let id: Int; let name: String }
 extension Hashable where Self: Identifiable {
   func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -1177,7 +1501,8 @@ func has(_ s: Set<User>, _ u: User) -> Bool { s.contains(u) }
 EOF
 
 # 35f. Raw-value enum overridden by protocol extension (BadRaw) must be rejected
-expect_fail si01-bad-raw-enum-proto-ext <<'EOF'
+expect_cli_fail si01-bad-raw-enum-proto-ext \
+  "No verification model for operator '=='" <<'EOF'
 enum BadRaw: Int, Identifiable {
   case x = 0, y = 1
   var id: Int { 0 }
@@ -1191,7 +1516,8 @@ func check() -> Bool { BadRaw.x == BadRaw.y }
 EOF
 
 # 35g. Self == T protocol extension overriding == must be rejected
-expect_fail si01-self-eq-proto-ext <<'EOF'
+expect_cli_fail si01-self-eq-proto-ext \
+  "No verification model for operator '=='" <<'EOF'
 struct Rec: Equatable { let a: Int; let b: Int }
 extension Equatable where Self == Rec {
   static func == (lhs: Self, rhs: Self) -> Bool { lhs.a == rhs.a }
@@ -1241,7 +1567,8 @@ EOF
 expect_ws_fail_matching "si01-imported-proto-ext" "$si01_dep/lemmaswift.toml" "No verification model for operator '=='"
 
 # 35i. Decoy handwritten __derived_struct_equals must be rejected
-expect_fail si01-decoy-derived-equals <<'EOF'
+expect_cli_fail si01-decoy-derived-equals \
+  "No verification model for operator '=='" <<'EOF'
 struct Decoy: Equatable {
   let a: Int; let b: Int
   static func __derived_struct_equals(_ lhs: Decoy, _ rhs: Decoy) -> Bool { lhs.a == rhs.a }
@@ -1282,14 +1609,16 @@ EOF
 
 # 36. SI-03: Generic Equatable vs Hashable separation and Swift protocol USR verification
 # 36a. Local protocol named `Equatable` must not spoof Swift.Equatable
-expect_fail si03-spoofed-local-equatable <<'EOF'
+expect_cli_fail si03-spoofed-local-equatable \
+  "Generic constraint 'Equatable' on 'T' must resolve to Swift.Equatable or Swift.Hashable" <<'EOF'
 protocol Equatable {}
 //@ verify
 func f<T: Equatable>(_ x: T) -> T { x }
 EOF
 
 # 36b. opaque(equatable) type (conforming to Hashable in Swift) passed to T: Hashable generic function must be rejected
-expect_fail si03-opaque-eq-to-hashable-fn <<'EOF'
+expect_cli_fail si03-opaque-eq-to-hashable-fn \
+  "Generic type argument for Hashable parameter 'T' does not support modeled structural Hashable" <<'EOF'
 //@ extern opaque(equatable)
 struct EqOnly: Hashable {
   let x: Int
@@ -1306,7 +1635,8 @@ func caller(_ a: EqOnly) -> Bool {
 EOF
 
 # 36b2. opaque(equatable) type instantiating generic nominal struct Box<T: Hashable> must be rejected
-expect_fail si03-opaque-eq-to-hashable-nominal <<'EOF'
+expect_cli_fail si03-opaque-eq-to-hashable-nominal \
+  "Generic argument for Hashable parameter 'T' of HashBox does not support modeled structural Hashable" <<'EOF'
 //@ extern opaque(equatable)
 struct EqOnly: Hashable {
   let x: Int
@@ -1338,7 +1668,8 @@ func caller(_ a: EqOnly) -> Bool {
 EOF
 
 # 35k. Codex P1 #1: Synthesized Wrap.== calling custom free ==(Box<Int>, Box<Int>) must be rejected
-expect_fail si01-synthesized-calls-free-field-eq <<'EOF'
+expect_cli_fail si01-synthesized-calls-free-field-eq \
+  "No verification model for operator '=='" <<'EOF'
 struct Box<T: Equatable>: Equatable { let x: T }
 func == (lhs: Box<Int>, rhs: Box<Int>) -> Bool { return true }
 struct Wrap: Equatable { let b: Box<Int> }
@@ -1351,7 +1682,8 @@ func check() -> Bool {
 EOF
 
 # 35l. Codex P1 #2: Custom _rawHashValue(seed:) (direct or via protocol extension) must be rejected
-expect_fail si01-custom-raw-hash-value <<'EOF'
+expect_cli_fail si01-custom-raw-hash-value \
+  "Set element type does not support modeled structural Hashable" <<'EOF'
 struct BadKey: Hashable {
   let x: Int
   func _rawHashValue(seed: Int) -> Int { seed &+ 1 }
@@ -1365,7 +1697,8 @@ func check(_ k: BadKey) -> Bool {
 }
 EOF
 
-expect_fail si01-proto-ext-raw-hash-value <<'EOF'
+expect_cli_fail si01-proto-ext-raw-hash-value \
+  "Set element type does not support modeled structural Hashable" <<'EOF'
 struct BadProtoKey: Hashable, Identifiable { let id: Int; let x: Int }
 extension Hashable where Self: Identifiable {
   func _rawHashValue(seed: Int) -> Int { seed &+ 1 }
@@ -1380,7 +1713,8 @@ func check(_ k: BadProtoKey) -> Bool {
 EOF
 
 # 35m. Codex P1 #3: Raw-value enum with custom var rawValue getter must be rejected
-expect_fail si01-custom-raw-enum-getter <<'EOF'
+expect_cli_fail si01-custom-raw-enum-getter \
+  "No verification model for operator '=='" <<'EOF'
 enum StatefulRaw: Int {
   case a = 0, b = 1
   var rawValue: Int { 42 }
@@ -1391,7 +1725,8 @@ enum StatefulRaw: Int {
 func check() -> Bool { StatefulRaw.a == StatefulRaw.b }
 EOF
 
-expect_fail si01-custom-raw-enum-getter-hash <<'EOF'
+expect_cli_fail si01-custom-raw-enum-getter-hash \
+  "Set element type does not support modeled structural Hashable" <<'EOF'
 enum StatefulRaw: Int {
   case a = 0, b = 1
   var rawValue: Int { 42 }
@@ -1402,7 +1737,7 @@ func has(_ s: Set<StatefulRaw>, _ k: StatefulRaw) -> Bool { s.contains(k) }
 EOF
 
 # 35n. Codex round-2 P1 #1: Data must NOT bypass T: Hashable generic bounds (slice vs fresh Data)
-expect_fail_matching si03-data-to-hashable-generic-fn \
+expect_cli_fail si03-data-to-hashable-generic-fn \
   "Generic type argument for Hashable parameter 'T' does not support modeled structural Hashable" <<'EOF'
 import Foundation
 
@@ -1420,7 +1755,7 @@ func check() -> Bool {
 }
 EOF
 
-expect_fail_matching si03-data-to-hashable-generic-nominal \
+expect_cli_fail si03-data-to-hashable-generic-nominal \
   "Generic argument for Hashable parameter 'T' of HashBox does not support modeled structural Hashable" <<'EOF'
 import Foundation
 
@@ -1433,7 +1768,7 @@ func wrap(_ d: Data) -> HashBox<Data> {
 EOF
 
 # 35o. Codex round-2 P1 #2: Free == on Box<__derived_struct_equals> must NOT spoof synthesized witness match
-expect_fail_matching si01-type-named-derived-struct-equals-spoof \
+expect_cli_fail si01-type-named-derived-struct-equals-spoof \
   "No verification model for operator '=='" <<'EOF'
 //@ extern opaque(equatable)
 enum __derived_struct_equals: Equatable { case a, b }
@@ -1627,7 +1962,8 @@ func caseLetSnapshot(_ x: Int) -> Int {
 EOF
 
 # 36b. Negative: switch on struct with custom == must NOT bypass structural equality gate
-expect_fail en06-switch-custom-eq-struct <<'EOF'
+expect_cli_fail en06-switch-custom-eq-struct \
+  "Only switches over modeled enums, Optional, Result, integers, Bool, Character, and String are supported" <<'EOF'
 struct BadAlg: Equatable {
   let id: Int
   static let a = BadAlg(id: 1)
@@ -1645,7 +1981,7 @@ func check() -> Bool {
 EOF
 
 # 36c. Negative: custom ~= operator in module must NOT hijack switch pattern matching
-expect_fail_matching en06-switch-custom-pattern-match-op \
+expect_cli_fail en06-switch-custom-pattern-match-op \
   "Custom '~=' pattern-matching operators are unsupported in switch statements" <<'EOF'
 struct GoodAlg: Equatable {
   let id: Int
@@ -1664,7 +2000,8 @@ func check() -> Bool {
 EOF
 
 # 36d. Negative: writing through a verified get/set computed property must be rejected
-expect_fail en09-write-to-get-set-computed-prop <<'EOF'
+expect_cli_fail en09-write-to-get-set-computed-prop \
+  "Field mutation requires a stored struct field" <<'EOF'
 struct Stamp {
   var _v: Int
   //@ verify
@@ -1683,7 +2020,8 @@ struct Stamp {
 EOF
 
 # 36e. Negative: capturing an outer local inside an expression-inlined local func must be rejected
-expect_fail en03-capturing-local-func-in-expr <<'EOF'
+expect_cli_fail en03-capturing-local-func-in-expr \
+  "Reference is not a compiler-bound local or parameter: target" <<'EOF'
 //@ verify
 func check(_ xs: [Int], _ target: Int) -> Bool {
   func isTarget(_ x: Int) -> Bool { x == target }
@@ -1692,7 +2030,8 @@ func check(_ xs: [Int], _ target: Int) -> Bool {
 EOF
 
 # 36f. Negative: mutating switch subject after `case let snap:` must NOT mutate `snap`
-expect_fail en06-case-let-snapshot-mutated <<'EOF'
+expect_dafny_fail en06-case-let-snapshot-mutated \
+  "postcondition could not be proved" <<'EOF'
 //@ verify
 //@ ensures \result == 999
 func wrong(_ x: Int) -> Int {
@@ -1711,7 +2050,7 @@ EOF
 # ---------------------------------------------------------------------------
 
 # 37a. Negative: precondition(true, line: UInt(1 / divisor)) must check divisor != 0
-expect_fail_matching si24-precondition-eager-line-divzero \
+expect_dafny_fail si24-precondition-eager-line-divzero \
   "assertion might not hold" <<'EOF'
 //@ verify
 //@ ensures \result == 7
@@ -1722,7 +2061,7 @@ func checked(_ divisor: Int) -> Int {
 EOF
 
 # 37b. Negative: assert(true, line: UInt(1 / divisor)) must check divisor != 0
-expect_fail_matching si24-assert-eager-line-divzero \
+expect_dafny_fail si24-assert-eager-line-divzero \
   "assertion might not hold" <<'EOF'
 //@ verify
 //@ ensures \result == 7
@@ -1733,7 +2072,7 @@ func checked(_ divisor: Int) -> Int {
 EOF
 
 # 37c. Negative: non-literal eager file: argument must be rejected fail-closed
-expect_fail_matching si24-precondition-eager-nonliteral-file \
+expect_cli_fail si24-precondition-eager-nonliteral-file \
   "Unsupported eager 'file:' argument in Swift.precondition" <<'EOF'
 func makeFile(_ x: Int) -> StaticString {
   let _ = 1 / x
@@ -1765,7 +2104,7 @@ EOF
 # ---------------------------------------------------------------------------
 
 # 38a. Negative: false contract claiming slice.insert resets startIndex to 0 must fail
-expect_fail_matching si25-data-insert-slice-false-startindex \
+expect_dafny_fail si25-data-insert-slice-false-startindex \
   "postcondition could not be proved" <<'EOF'
 import Foundation
 
@@ -1780,7 +2119,7 @@ func check() -> Int {
 EOF
 
 # 38b. Negative: inserting below slice.startIndex must be rejected by bounds check
-expect_fail_matching si25-data-insert-slice-below-startindex \
+expect_dafny_fail si25-data-insert-slice-below-startindex \
   "assertion might not hold" <<'EOF'
 import Foundation
 
@@ -1794,7 +2133,7 @@ func check() -> Int {
 EOF
 
 # 38c. Negative: inserting past slice.endIndex must be rejected by bounds check
-expect_fail_matching si25-data-insert-slice-past-endindex \
+expect_dafny_fail si25-data-insert-slice-past-endindex \
   "assertion might not hold" <<'EOF'
 import Foundation
 
@@ -1871,7 +2210,7 @@ func isLowerOrPunct(_ b: UInt8) -> Bool {
 EOF
 
 # 39b. Negative: false contract on UInt8(ascii:) switch must fail postcondition
-expect_fail_matching en19-uint8-ascii-switch-false-postcondition \
+expect_dafny_fail en19-uint8-ascii-switch-false-postcondition \
   "postcondition could not be proved" <<'EOF'
 //@ verify
 //@ ensures \result == (b >= 97 && b <= 122)
@@ -1918,7 +2257,7 @@ func inSingleton(_ a: TaggedValue, _ b: TaggedValue) -> Bool {
 EOF
 
 # 40b. Negative: extra protocol supplying default == must still be rejected by SILGen oracle
-expect_fail_matching en20-extra-protocol-default-equals-rejected \
+expect_cli_fail en20-extra-protocol-default-equals-rejected \
   "conformance 'SneakyEq' can supply a nonstructural equality or hash witness" <<'EOF'
 protocol SneakyEq {}
 extension SneakyEq {
@@ -1937,7 +2276,7 @@ func eq(_ a: BadRecord, _ b: BadRecord) -> Bool {
 EOF
 
 # 40c. Negative: extra protocol supplying default hash(into:) must still reject Set<T>
-expect_fail_matching en20-extra-protocol-default-hash-rejected \
+expect_cli_fail en20-extra-protocol-default-hash-rejected \
   "Hashable" <<'EOF'
 protocol SneakyHash {}
 extension SneakyHash {
@@ -1994,7 +2333,7 @@ func shortTag(_ n: UInt) -> UInt8 {
 EOF
 
 # 41b. Negative: wrong sign-extension expectation on Int32(truncatingIfNeeded:) must fail
-expect_fail_matching en08-truncating-if-needed-false-sign \
+expect_dafny_fail en08-truncating-if-needed-false-sign \
   "postcondition could not be proved" <<'EOF'
 //@ verify
 //@ ensures \result == 0
@@ -2025,7 +2364,7 @@ func allPrintableLower(_ bytes: ArraySlice<UInt8>) -> Bool {
 EOF
 
 # 42b. Negative: false contract on closure switch return arms must fail postcondition
-expect_fail_matching en21-closure-switch-return-arms-false-post \
+expect_dafny_fail en21-closure-switch-return-arms-false-post \
   "postcondition could not be proved" <<'EOF'
 //@ verify
 //@ ensures \result == forall(i: int, 0 <= i && i < Array(bytes).count ==> (Array(bytes)[i] >= 97 && Array(bytes)[i] <= 122))
@@ -2042,7 +2381,7 @@ func wrongPrintable(_ bytes: ArraySlice<UInt8>) -> Bool {
 EOF
 
 # 42c. Negative: reversed constant range inside closure switch must still be rejected
-expect_fail_matching en21-closure-switch-reversed-range \
+expect_cli_fail en21-closure-switch-reversed-range \
   "Potentially trapping operation 'closedRange.make' is not supported inside collection closures" <<'EOF'
 //@ verify
 func badRange(_ bytes: [UInt8]) -> Bool {
@@ -2081,7 +2420,7 @@ func checkDropLast() -> Bool {
 EOF
 
 # 43b. Negative: false postcondition on String.lowercased() must fail
-expect_fail_matching string-lowercased-false-post \
+expect_dafny_fail string-lowercased-false-post \
   "postcondition could not be proved" <<'EOF'
 //@ verify
 //@ ensures \result == "ABC"
@@ -2091,7 +2430,7 @@ func badLower() -> String {
 EOF
 
 # 43c. Negative: negative count on String.dropLast(_:) must fail precondition assertion
-expect_fail_matching string-droplast-negative-count \
+expect_dafny_fail string-droplast-negative-count \
   "assertion might not hold" <<'EOF'
 //@ verify
 func badDropLast(_ s: String) -> String {
@@ -2129,7 +2468,7 @@ func startsWithSliceValid() -> Bool {
 EOF
 
 # 44b. Negative: false postcondition on Data.starts(with:)
-expect_fail_matching data-starts-with-false-post \
+expect_dafny_fail data-starts-with-false-post \
   "postcondition could not be proved" <<'EOF'
 import Foundation
 
@@ -2143,7 +2482,7 @@ func badStartsWith() -> Bool {
 EOF
 
 # 44c. Negative (SI-26): shadowed extension Data.starts(with:) must be rejected
-expect_fail_matching si26-data-starts-with-shadowed \
+expect_cli_fail si26-data-starts-with-shadowed \
   "Only compiler-bound verified function and method calls are supported" <<'EOF'
 import Foundation
 
@@ -2190,7 +2529,7 @@ func swap16Involution(_ x: UInt16) -> UInt16 {
 EOF
 
 # 45b. Negative: false postcondition on .bigEndian must fail
-expect_fail_matching en22-fixed-int-big-endian-false-post \
+expect_dafny_fail en22-fixed-int-big-endian-false-post \
   "postcondition could not be proved" <<'EOF'
 //@ verify
 //@ ensures \result == 0x1234
@@ -2218,7 +2557,7 @@ func checkSetAliases() -> Bool {
 EOF
 
 # 46b. Negative (SI-26): local free function named Set must not be lowered as Swift.Set.init
-expect_fail_matching si26-set-free-func-shadowed \
+expect_cli_fail si26-set-free-func-shadowed \
   "Call target must be a selected verified function: Set" <<'EOF'
 func Set(_ xs: [Int]) -> Swift.Set<Int> { [] }
 
@@ -2230,7 +2569,7 @@ func badSetShadow() -> Swift.Set<Int> {
 EOF
 
 # 46c. Negative (SI-26): custom extension Set.init called through typealias must be rejected
-expect_fail_matching si26-set-typealias-custom-init-rejected \
+expect_cli_fail si26-set-typealias-custom-init-rejected \
   "Call target must be a selected verified function: IntSet" <<'EOF'
 typealias IntSet = Swift.Set<Int>
 
@@ -2264,7 +2603,7 @@ class StatefulBox {
 EOF
 
 # 47b. Negative: private method accessing self.stored must be rejected
-expect_fail_matching private-class-self-access-rejected \
+expect_cli_fail private-class-self-access-rejected \
   "Selected callable has an unsupported owner or conditional declaration" <<'EOF'
 class StatefulBox {
   var stored: Int = 0
@@ -2276,7 +2615,7 @@ class StatefulBox {
 EOF
 
 # 47c. Negative: private method accessing unqualified stored property must be rejected
-expect_fail_matching private-class-unqualified-stored-rejected \
+expect_cli_fail private-class-unqualified-stored-rejected \
   "Reference is not a compiler-bound local or parameter: stored" <<'EOF'
 class StatefulBox {
   var stored: Int = 0
@@ -2316,7 +2655,7 @@ func readPureAnswer() -> Bool {
 EOF
 
 # 47e. Negative: impure //@ extern static var must not equate two consecutive reads
-expect_fail_matching extern-static-var-impure-nondet \
+expect_dafny_fail extern-static-var-impure-nondet \
   "postcondition could not be proved" <<'EOF'
 enum Clock {
   //@ extern
@@ -2366,7 +2705,7 @@ struct PreludeItem {
 EOF
 
 # 48b. Negative: false postcondition on initializer with pure control prelude
-expect_fail_matching init-control-prelude-false-post \
+expect_dafny_fail init-control-prelude-false-post \
   "postcondition could not be proved" <<'EOF'
 struct PreludeItem {
   let code: Int
@@ -2385,4 +2724,4 @@ struct PreludeItem {
 }
 EOF
 
-echo "Soundness regression suite passed (143 checks)."
+echo "Soundness regression suite passed (157 checks)."
