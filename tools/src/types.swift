@@ -621,6 +621,14 @@ final class NominalModels {
     return constructor
   }
 
+  func enumCase(usr: String, typeID: String, arguments: [VerificationType] = []) throws -> VerificationConstructor? {
+    guard catalog.owners[usr] == typeID,
+      let constructor = try substitutedConstructors(for: typeID, arguments: arguments).first(where: { $0.id == usr }) else {
+      return nil
+    }
+    return constructor
+  }
+
   func supportsStructuralEquality(_ typeID: String, arguments: [VerificationType] = [],
     equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
     let visitKey = arguments.isEmpty ? typeID : "\(typeID)<\(arguments)>"

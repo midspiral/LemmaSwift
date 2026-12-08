@@ -161,6 +161,10 @@ struct ExpressionTranslator {
       return try ifExpression(branch, resultType: type)
     }
     if let call = syntax.as(FunctionCallExprSyntax.self),
+      let charLit = try characterLiteralCall(call) {
+      return charLit
+    }
+    if let call = syntax.as(FunctionCallExprSyntax.self),
       (try? compilerType(syntax)) == nil,
       let inferred = swiftIntegerCalleeType(call),
       let converted = try integerConversionCall(call, type: inferred) {
@@ -333,6 +337,10 @@ struct ExpressionTranslator {
           return .builtin(.arrayLast, [.builtin(.dataBytes, [selfExpr], .sequence(.uint8))], .optional(.uint8))
         }
       }
+      if selfParam.type == .text,
+        let textProp = try textMemberAccess(name.baseName.text, binding: binding, value: selfExpr, type: type) {
+        return textProp
+      }
       if let sig = signaturesByID[binding.usr], sig.isComputedProperty, sig.ownerTypeID == selfParam.ownerTypeID {
         guard !inSpecification || pureFunctions.contains(sig.id) else {
           throw TranslationError("Only verified pure properties are callable in specifications")
@@ -366,6 +374,35 @@ struct ExpressionTranslator {
       }
     }
     throw TranslationError("Reference is not a compiler-bound local or parameter: \(name.trimmedDescription)")
+  }
+
+  private func characterLiteralCall(_ call: FunctionCallExprSyntax) throws -> VerificationExpression? {
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      call.arguments.count == 1,
+      let arg = call.arguments.first, arg.label == nil,
+      let literal = arg.expression.as(StringLiteralExprSyntax.self) else {
+      return nil
+    }
+    let token: TokenSyntax
+    if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == "Character" {
+      token = ref.baseName
+    } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.text == "Character",
+      let base = member.base, isStaticTypeQualifier(base) {
+      token = member.declName.baseName
+    } else {
+      return nil
+    }
+    guard let binding = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset),
+      binding.moduleName == "Swift" else {
+      return nil
+    }
+    try TextProfile(validating: textProfile).require("text.chars")
+    let decoded = try decodeTextLiteral(literal, profile: textProfile)
+    guard decoded.unicodeScalars.count == 1 else {
+      throw TranslationError("Character literal must be a single ASCII character")
+    }
+    return .builtin(.charLiteral, [.text(decoded)], .character)
   }
 
   private func swiftIntegerCalleeType(_ call: FunctionCallExprSyntax) -> VerificationType? {
@@ -726,6 +763,10 @@ struct ExpressionTranslator {
       return .builtin(.textCount, [value], .int)
     }
     guard binding.moduleName == "Swift" else { throw TranslationError("\(propName) is not a Swift.String property") }
+    if propName == "last", type == .optional(.character) {
+      try TextProfile(validating: textProfile).require("text.chars")
+      return .builtin(.arrayLast, [.builtin(.textChars, [value], .sequence(.character))], .optional(.character))
+    }
     let matched: (BuiltinOp, VerificationType)? = switch propName {
       case "count": (.textCount, .int)
       case "isEmpty": (.textIsEmpty, .bool)
@@ -1197,15 +1238,23 @@ struct ExpressionTranslator {
 
   private func enumConstruction(_ syntax: ExprSyntax) throws -> VerificationExpression? {
     let call = syntax.as(FunctionCallExprSyntax.self)
-    guard let member = (call?.calledExpression ?? syntax).as(MemberAccessExprSyntax.self),
-      member.declName.baseName.identifier != nil else { return nil }
-    guard let binding = try? session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset),
+    let callee = call?.calledExpression ?? syntax
+    let member = callee.as(MemberAccessExprSyntax.self)
+    let token: TokenSyntax
+    if let member, member.declName.baseName.identifier != nil {
+      token = member.declName.baseName
+    } else if let ref = callee.as(DeclReferenceExprSyntax.self), ref.baseName.identifier != nil {
+      token = ref.baseName
+    } else {
+      return nil
+    }
+    guard let binding = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset),
       binding.kind.hasSuffix(".enumelement") else { return nil }
     if let operation = optionalCase(binding) {
       let type = try compilerType(syntax)
       guard case .optional(let wrapped) = type else { throw TranslationError("Optional case lacks its compiler type") }
       // A computed metatype receiver must not lose its evaluation.
-      if let base = member.base {
+      if let base = member?.base {
         guard isStaticTypeQualifier(base) else { throw TranslationError("Optional cases require a static type qualifier") }
       }
       if operation == .optionalNone, call == nil { return .builtin(operation, [], type) }
@@ -1220,7 +1269,7 @@ struct ExpressionTranslator {
       guard case .result(let successType, let failureType) = type else {
         throw TranslationError("Result case lacks its compiler type")
       }
-      if let base = member.base {
+      if let base = member?.base {
         guard isStaticTypeQualifier(base) else { throw TranslationError("Result cases require a static type qualifier") }
       }
       guard let call, call.arguments.count == 1, let argument = call.arguments.first,
@@ -1242,7 +1291,13 @@ struct ExpressionTranslator {
     } else {
       typeArgs = []
     }
-    guard let constructor = try nominals.enumCase(at: member, typeID: typeID, arguments: typeArgs, session: session) else {
+    let constructor: VerificationConstructor?
+    if let member {
+      constructor = try nominals.enumCase(at: member, typeID: typeID, arguments: typeArgs, session: session)
+    } else {
+      constructor = try nominals.enumCase(usr: binding.usr, typeID: typeID, arguments: typeArgs)
+    }
+    guard let constructor else {
       throw TranslationError("Enum construction requires a local compiler-bound case")
     }
     if let call {
@@ -1275,7 +1330,7 @@ struct ExpressionTranslator {
       $0.line == location.line && $0.column == location.column && $0.kind.hasSuffix(".module")
     }) { return true }
     guard let binding = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset) else { return false }
-    return [".enum", ".struct", ".typealias", ".module"].contains { binding.kind.hasSuffix($0) }
+    return [".enum", ".struct", ".class", ".typealias", ".module"].contains { binding.kind.hasSuffix($0) }
   }
 
   private func recordConstruction(_ call: FunctionCallExprSyntax, typeID: String,

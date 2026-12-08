@@ -486,29 +486,26 @@ extension ExpressionTranslator {
       throw TranslationError("Scalar switch supports only literal case patterns without where clauses (and default)")
     }
     if type == .character {
-      guard let lit = expr.as(StringLiteralExprSyntax.self),
-        lit.segments.allSatisfy({ $0.is(StringSegmentSyntax.self) }) else {
-        throw TranslationError("Scalar switch supports only literal case patterns without where clauses (and default)")
+      if let lit = expr.as(StringLiteralExprSyntax.self),
+        lit.segments.allSatisfy({ $0.is(StringSegmentSyntax.self) }) {
+        try TextProfile(validating: textProfile).require("text.chars")
+        let decoded = try decodeTextLiteral(lit, profile: textProfile)
+        guard decoded.unicodeScalars.count == 1 else {
+          throw TranslationError("Character literal must be a single ASCII character")
+        }
+        return .builtin(.charLiteral, [.text(decoded)], .character)
       }
-      try TextProfile(validating: textProfile).require("text.chars")
-      let decoded = try decodeTextLiteral(lit, profile: textProfile)
-      guard decoded.unicodeScalars.count == 1 else {
-        throw TranslationError("Character literal must be a single ASCII character")
-      }
-      return .builtin(.charLiteral, [.text(decoded)], .character)
     }
     if type == .text {
-      guard let lit = expr.as(StringLiteralExprSyntax.self),
-        lit.segments.allSatisfy({ $0.is(StringSegmentSyntax.self) }) else {
-        throw TranslationError("Scalar switch supports only literal case patterns without where clauses (and default)")
+      if let lit = expr.as(StringLiteralExprSyntax.self),
+        lit.segments.allSatisfy({ $0.is(StringSegmentSyntax.self) }) {
+        return .text(try decodeTextLiteral(lit, profile: textProfile))
       }
-      return .text(try decodeTextLiteral(lit, profile: textProfile))
     }
     if type == .bool {
-      guard let lit = expr.as(BooleanLiteralExprSyntax.self) else {
-        throw TranslationError("Scalar switch supports only literal case patterns without where clauses (and default)")
+      if let lit = expr.as(BooleanLiteralExprSyntax.self) {
+        return .boolean(lit.literal.text == "true")
       }
-      return .boolean(lit.literal.text == "true")
     }
     // Struct or opaque(equatable) verified pure static property / extern static let / static let constant pattern.
     if let ref = expr.as(DeclReferenceExprSyntax.self) {

@@ -145,7 +145,7 @@ import Foundation
         //@ verify
         func f(_ b: Box) -> Int { switch b { case Box(x: 0): return 1; default: return 0 } }
         """),
-      ("scalar switch string range pattern", "only literal case patterns", """
+      ("scalar switch string range pattern", "literal or static constant case patterns", """
         //@ verify
         func f(_ s: String) -> Int { switch s { case "a"..."z": return 1; default: return 0 } }
         """),
