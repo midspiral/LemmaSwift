@@ -1995,4 +1995,58 @@ func badSign() -> Int32 {
 }
 EOF
 
-echo "Soundness regression suite passed (122 checks)."
+# ---------------------------------------------------------------------------
+# 42. EN-21: `return <expr>` switch arms inside collection closure bodies
+# ---------------------------------------------------------------------------
+
+# 42a. Positive: bytes.allSatisfy with switch returning Bool in every arm (ASN1PrintableString pattern)
+expect_pass en21-closure-switch-return-arms <<'EOF'
+//@ verify
+//@ pure
+//@ ensures \result == forall(i: int, 0 <= i && i < Array(bytes).count ==> ((Array(bytes)[i] >= 97 && Array(bytes)[i] <= 122) || Array(bytes)[i] == 39))
+func allPrintableLower(_ bytes: ArraySlice<UInt8>) -> Bool {
+  bytes.allSatisfy {
+    switch $0 {
+    case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "'"):
+      return true
+    default:
+      return false
+    }
+  }
+}
+EOF
+
+# 42b. Negative: false contract on closure switch return arms must fail postcondition
+expect_fail_matching en21-closure-switch-return-arms-false-post \
+  "postcondition could not be proved" <<'EOF'
+//@ verify
+//@ ensures \result == forall(i: int, 0 <= i && i < Array(bytes).count ==> (Array(bytes)[i] >= 97 && Array(bytes)[i] <= 122))
+func wrongPrintable(_ bytes: ArraySlice<UInt8>) -> Bool {
+  bytes.allSatisfy {
+    switch $0 {
+    case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "'"):
+      return true
+    default:
+      return false
+    }
+  }
+}
+EOF
+
+# 42c. Negative: reversed constant range inside closure switch must still be rejected
+expect_fail_matching en21-closure-switch-reversed-range \
+  "Potentially trapping operation 'closedRange.make' is not supported inside collection closures" <<'EOF'
+//@ verify
+func badRange(_ bytes: [UInt8]) -> Bool {
+  bytes.allSatisfy {
+    switch $0 {
+    case UInt8(ascii: "z")...UInt8(ascii: "a"):
+      return true
+    default:
+      return false
+    }
+  }
+}
+EOF
+
+echo "Soundness regression suite passed (125 checks)."

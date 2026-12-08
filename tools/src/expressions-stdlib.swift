@@ -513,12 +513,13 @@ extension ExpressionTranslator {
   func stringMethodCall(_ call: FunctionCallExprSyntax,
     type: VerificationType) throws -> VerificationExpression? {
     guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
-    // String(substring) / String(string) / String(character)
+    // String(substring) / String(string) / Substring(string) / String(character)
     if type == .text, call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil,
-      let callee = call.calledExpression.as(DeclReferenceExprSyntax.self), callee.baseName.text == "String" {
+      let callee = call.calledExpression.as(DeclReferenceExprSyntax.self),
+      (callee.baseName.text == "String" || callee.baseName.text == "Substring") {
       let inner = try expression(arg.expression)
       if inner.type == .text { return inner }
-      if inner.type == .character {
+      if callee.baseName.text == "String", inner.type == .character {
         try TextProfile(validating: textProfile).require("text.fromChar")
         return .builtin(.textFromChar, [inner], .text)
       }
@@ -1016,7 +1017,12 @@ extension ExpressionTranslator {
     var (scope, ids) = try bindClosureParameters(
       closure, types: paramTypes, shorthandIDs: shorthandIDs, operation: operation)
     scope.inSpecification = true
-    let bodyExpr = try scope.expression(bodySyntax, expected: expectedBodyType)
+    let bodyExpr: VerificationExpression
+    if item.item.as(ReturnStmtSyntax.self) == nil, let switchExpr = bodySyntax.as(SwitchExprSyntax.self) {
+      bodyExpr = try scope.specificationSwitchExpression(switchExpr, resultType: expectedBodyType, allowReturnArms: true)
+    } else {
+      bodyExpr = try scope.expression(bodySyntax, expected: expectedBodyType)
+    }
     try requireTotalClosureBody(bodyExpr)
     let params = zip(ids, paramTypes).map { VerificationParameter(id: $0, type: $1) }
     return (params, bodyExpr)
@@ -1191,6 +1197,38 @@ extension ExpressionTranslator {
       body: .unary("!", predExpr, .bool), type: resultType)
   }
 
+  private func constantRangeOrdered(_ loExpr: VerificationExpression, _ hiExpr: VerificationExpression) -> Bool {
+    enum ConstInt {
+      case neg(UInt64)
+      case nonNeg(UInt64)
+      static func le(_ a: ConstInt, _ b: ConstInt) -> Bool {
+        switch (a, b) {
+        case (.neg(let ma), .neg(let mb)): return ma >= mb
+        case (.neg, .nonNeg): return true
+        case (.nonNeg, .neg): return false
+        case (.nonNeg(let va), .nonNeg(let vb)): return va <= vb
+        }
+      }
+    }
+    func parse(_ e: VerificationExpression) -> ConstInt? {
+      switch e {
+      case .integer(let d), .typedInteger(let d, _):
+        guard let v = UInt64(d) else { return nil }
+        return .nonNeg(v)
+      case .unary("-", let inner, _):
+        switch inner {
+        case .integer(let d), .typedInteger(let d, _):
+          guard let v = UInt64(d) else { return nil }
+          return v == 0 ? .nonNeg(0) : .neg(v)
+        default: return nil
+        }
+      default: return nil
+      }
+    }
+    guard let lo = parse(loExpr), let hi = parse(hiExpr) else { return false }
+    return ConstInt.le(lo, hi)
+  }
+
   private func requireTotalClosureBody(_ expr: VerificationExpression) throws {
     switch expr {
     case .binary(let op, _, _, _):
@@ -1210,14 +1248,19 @@ extension ExpressionTranslator {
           throw TranslationError("Integer radix parsing inside collection closures requires a constant radix in 2...36")
         }
       }
-      let trappingIndexOps: Set<BuiltinOp> = [
-        .textIndexOffset, .textSlicePrefix, .textSliceSuffix, .textSliceRange, .textCharAtIndex,
-        .rangeMake, .closedRangeMake,
-        .dataIndex, .dataSlice, .dataSliceFrom, .dataSliceTo, .dataZeroFilled,
-        .arrayRepeating,
-      ]
-      guard !trappingIndexOps.contains(op) else {
-        throw TranslationError("Potentially trapping operation '\(op.rawValue)' is not supported inside collection closures")
+      if (op == .rangeMake || op == .closedRangeMake), args.count == 2,
+        constantRangeOrdered(args[0], args[1]) {
+        // Constant ordered range `lo <= hi` cannot trap.
+      } else {
+        let trappingIndexOps: Set<BuiltinOp> = [
+          .textIndexOffset, .textSlicePrefix, .textSliceSuffix, .textSliceRange, .textCharAtIndex,
+          .rangeMake, .closedRangeMake,
+          .dataIndex, .dataSlice, .dataSliceFrom, .dataSliceTo, .dataZeroFilled,
+          .arrayRepeating,
+        ]
+        guard !trappingIndexOps.contains(op) else {
+          throw TranslationError("Potentially trapping operation '\(op.rawValue)' is not supported inside collection closures")
+        }
       }
     case .index, .slice:
       throw TranslationError("Potentially trapping indexing/slicing is not supported inside collection closures")

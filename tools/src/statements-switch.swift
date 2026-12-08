@@ -56,16 +56,24 @@ extension ExpressionTranslator {
   }
 
   func specificationSwitchExpression(_ syntax: SwitchExprSyntax,
-    resultType: VerificationType) throws -> VerificationExpression {
+    resultType: VerificationType, allowReturnArms: Bool = false) throws -> VerificationExpression {
     try translateSwitch(syntax, target: SwitchTarget(
       bindTemp: { param, value, body in .letIn(param, value, body) },
       branch: { cond, yes, no in .conditional(cond, yes, no, resultType) },
       match: { .matched($0, resultType) },
       optionalMatch: { .optionalMatch($0) },
       lowerArm: { branch, _, arm in
-        guard arm.statements.count == 1, let item = arm.statements.first,
-          let value = item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression else {
+        guard arm.statements.count == 1, let item = arm.statements.first else {
           throw TranslationError("A specification switch arm must contain exactly one expression")
+        }
+        if allowReturnArms, let returned = item.item.as(ReturnStmtSyntax.self)?.expression {
+          return try branch.expression(returned, expected: resultType)
+        }
+        guard let value = item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression else {
+          throw TranslationError("A specification switch arm must contain exactly one expression")
+        }
+        if allowReturnArms, let nestedSwitch = value.as(SwitchExprSyntax.self) {
+          return try branch.specificationSwitchExpression(nestedSwitch, resultType: resultType, allowReturnArms: true)
         }
         return try branch.expression(value, expected: resultType)
       }
