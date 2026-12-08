@@ -1,5 +1,7 @@
 import Foundation
 
+let lemmaSwiftVersion = "0.1.0-flat-tools"
+
 @main
 enum LemmaSwiftCLI {
   static func main() {
@@ -38,7 +40,7 @@ enum LemmaSwiftCLI {
       FileHandle.standardOutput.write(try encoder.encode(report))
       FileHandle.standardOutput.write(Data("\n".utf8))
     case "version", "--version":
-      print("lemmaswift 0.1.0-flat-tools")
+      print("lemmaswift \(lemmaSwiftVersion)")
     case "help", "--help", "-h":
       print(usage)
     default:
@@ -114,44 +116,9 @@ func runTranslation(command: String, arguments: [String]) throws {
   let source = try String(contentsOf: sourceURL, encoding: .utf8)
   if command == "extract" {
     let module = try extractModule(source: source, file: file)
-    func encodeContracts(_ contracts: [(kind: String, text: String)]) -> [[String: String]] {
-      contracts.map { ["kind": $0.kind, "expression": $0.text] }
-    }
-    let functions = module.functions.map { function -> [String: Any] in
-      var entry: [String: Any] = [
-        "name": function.syntax.name.text,
-        "syntax": function.syntax.trimmedDescription,
-        "contracts": encodeContracts(function.contracts),
-      ]
-      if let owner = sourceOwner(function.syntax) { entry["owner"] = owner }
-      return entry
-    }
-    let initializers = module.initializers.map { initializer -> [String: Any] in
-      var entry: [String: Any] = [
-        "name": "init\(initializer.syntax.optionalMark?.text ?? "")",
-        "syntax": initializer.syntax.trimmedDescription,
-        "contracts": encodeContracts(initializer.contracts),
-      ]
-      if let owner = sourceOwner(initializer.syntax) { entry["owner"] = owner }
-      return entry
-    }
-    let computedProperties = module.computedProperties.map { property -> [String: Any] in
-      var entry: [String: Any] = [
-        "name": property.name.text,
-        "syntax": property.decl.trimmedDescription,
-        "contracts": encodeContracts(property.contracts),
-      ]
-      if let owner = sourceOwner(property.decl) { entry["owner"] = owner }
-      return entry
-    }
-    let payload: [String: Any] = [
-      "functions": functions,
-      "initializers": initializers,
-      "computedProperties": computedProperties,
-    ]
-    let data = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
+    let data = try encodeExtractedModule(module, file: file, version: lemmaSwiftVersion)
     FileHandle.standardOutput.write(data)
-    print("")
+    FileHandle.standardOutput.write(Data("\n".utf8))
     return
   }
   let translated = try translateSource(source, moduleName: "LemmaSwiftInput", file: file)

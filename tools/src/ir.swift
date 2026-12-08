@@ -335,12 +335,20 @@ struct RawOpaqueType {
   let capability: OpaqueCapability
 }
 
+struct RawUnselectedContract {
+  let kind: String
+  let name: String
+  let syntax: DeclSyntax
+  let contracts: [(kind: String, text: String)]
+}
+
 struct RawModule {
   let source: String
   let functions: [RawFunction]
   var computedProperties: [RawComputedProperty] = []
   var initializers: [RawInitializer] = []
   var opaqueTypes: [RawOpaqueType] = []
+  var unselectedContracts: [RawUnselectedContract] = []
 }
 
 struct VerificationParameter {

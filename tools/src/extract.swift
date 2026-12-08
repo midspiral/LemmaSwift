@@ -255,8 +255,10 @@ func extractModule(source: String, file: String = "<input>") throws -> RawModule
         span: sourceSpan(at: offset, in: parsed, file: file))
     }
   }
+  let unselectedCollector = UnselectedContractCollector(attachment: attachment, selectedOffsets: selectedOffsets)
+  unselectedCollector.walk(parsed)
   return RawModule(source: source, functions: functions, computedProperties: computedProperties,
-    initializers: initializers, opaqueTypes: opaqueTypes)
+    initializers: initializers, opaqueTypes: opaqueTypes, unselectedContracts: unselectedCollector.items)
 }
 
 private func isComputedOnlyProperty(_ accessorBlock: AccessorBlockSyntax) -> Bool {

@@ -199,4 +199,79 @@ jq -e '(.functions | length == 1)
   and .computedProperties[0].name == "copy"' \
   "$fixture_dir/extract-mixed.json" >/dev/null
 
+# Structured extract metadata (schema 1, body-free signature, unique ids, unselected contracts)
+cat <<'EOF' >"$fixture_dir/extract-structured.swift"
+enum DemoError: Error { case fail }
+
+//@ contract Type-level doc comment.
+struct Holder<T: Equatable> {
+  var x: Int
+
+  //@ contract Overloaded init from value.
+  //@ verify
+  //@ ensures \result.x == value
+  init(_ value: Int) { self.x = value }
+
+  //@ contract Overloaded failable init.
+  //@ verify
+  //@ ensures value >= 0 ==> \result != nil
+  init?(nonNegative value: Int) {
+    guard value >= 0 else { return nil }
+    self.x = value
+  }
+
+  //@ contract Mutates x by adding delta.
+  //@ verify
+  //@ requires x < Int.max - delta && delta >= 0
+  //@ ensures x == \old(x) + delta
+  mutating func add(_ delta: Int) { x = x + delta }
+
+  //@ contract Reads x.
+  //@ verify
+  //@ pure
+  //@ ensures \result == x
+  var current: Int { x }
+}
+
+//@ contract Throws DemoError on zero.
+//@ verify
+//@ type n nat
+//@ ensures switch \result { case .success(let v): v == n; case .failure: true }
+func checkNonZero(_ n: Int) throws(DemoError) -> Int {
+  if n == 0 { throw .fail }
+  return n
+}
+
+//@ contract Unverified callable contract.
+func forgottenVerify(_ a: Int) -> Int { a }
+EOF
+"${cli[@]}" extract "$fixture_dir/extract-structured.swift" >"$fixture_dir/extract-structured.json"
+jq -e '.schema == 1
+  and (.functions | length == 2)
+  and .functions[0].id == "Holder.add"
+  and .functions[0].ownerKind == "struct"
+  and .functions[0].ownerGenerics == ["T: Equatable"]
+  and (.functions[0].modifiers | index("mutating") != null)
+  and (.functions[0].signature | contains("{") | not)
+  and .functions[0].verified == true
+  and .functions[0].extern == false
+  and .functions[0].contract == ["Mutates x by adding delta."]
+  and .functions[1].id == "checkNonZero"
+  and .functions[1].throwsType == "DemoError"
+  and .functions[1].typeRefinements == [{"target": "n", "type": "nat"}]
+  and (.initializers | length == 2)
+  and .initializers[0].id == "Holder.init"
+  and .initializers[1].id == "Holder.init?"
+  and .initializers[1].failable == "?"
+  and .initializers[1].returnType == "Holder<T>?"
+  and (.computedProperties | length == 1)
+  and .computedProperties[0].id == "Holder.current"
+  and .computedProperties[0].returnType == "Int"
+  and (.computedProperties[0].signature | contains("{") | not)
+  and (.unselectedContracts | length == 2)
+  and (.unselectedContracts | map(.kind)) == ["struct", "function"]
+  and .unselectedContracts[1].id == "forgottenVerify"
+  and .unselectedContracts[1].contract == ["Unverified callable contract."]' \
+  "$fixture_dir/extract-structured.json" >/dev/null
+
 echo "Annotation placement and specification dialect fixtures passed."
