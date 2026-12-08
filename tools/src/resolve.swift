@@ -243,8 +243,9 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
           loweredBody = try translator.blockStatements(body, resultType: function.resultType,
             implicitReturn: function.resultType != .void)
         } else {
-          loweredBody = try translator.statements(function.rawProperty!.getter, resultType: function.resultType,
-            implicitReturn: function.resultType != .void)
+          let rawProp = function.rawProperty!
+          loweredBody = try translator.statements(rawProp.getter, resultType: function.resultType,
+            implicitReturn: function.resultType != .void, trailingBlock: rawProp.getterBlock)
         }
       }
       var result = VerificationFunction(
@@ -795,6 +796,7 @@ private func lowerDelegatingSelfInit(
 private func lowerStoredFieldInit(
   items: [CodeBlockItemSyntax], consumed: inout Int, body: CodeBlockSyntax,
   shape: NominalShape, constructor: VerificationConstructor,
+  defaultValues: [String: VerificationExpression],
   receiverID: String, selfType: VerificationType, isFailable: Bool,
   output: inout [VerificationStatement], translator: inout ExpressionTranslator
 ) throws -> [VerificationStatement]? {
@@ -826,24 +828,15 @@ private func lowerStoredFieldInit(
     assigned[field.id] = .variable(tmpID, field.type)
     consumed += 1
   }
-  // Swift evaluates stored property default initializers before a non-delegating init body
-  // runs, even for fields subsequently overwritten by `self.field = ...`.
-  let defaultTranslator = translator.subtranslator(session: shape.declaration.session)
-  for field in constructor.fields where assigned[field.id] != nil {
-    guard let shapeField = shape.fields.first(where: { $0.id == field.id }),
-      let defaultInit = shapeField.initializer else { continue }
-    output.append(.discard(try defaultTranslator.expression(defaultInit, expected: field.type)))
-  }
   output += leadingOutput
-  // Fill any remaining stored fields from their default initializers if declared in the same session.
+  // Fill any remaining stored fields from their pre-evaluated default initializers.
   var fieldExprs: [VerificationExpression] = []
   var missingFields = false
   for field in constructor.fields {
     if let expr = assigned[field.id] {
       fieldExprs.append(expr)
-    } else if let shapeField = shape.fields.first(where: { $0.id == field.id }),
-      let defaultInit = shapeField.initializer {
-      fieldExprs.append(try defaultTranslator.expression(defaultInit, expected: field.type))
+    } else if let defaultExpr = defaultValues[field.id] {
+      fieldExprs.append(defaultExpr)
     } else {
       missingFields = true
       break
@@ -861,9 +854,8 @@ private func lowerStoredFieldInit(
       translator.variables[localID] = field.type
       if let expr = assigned[field.id] {
         output.append(.bind(localID, field.type, expr))
-      } else if let shapeField = shape.fields.first(where: { $0.id == field.id }),
-        let defaultInit = shapeField.initializer {
-        output.append(.bind(localID, field.type, try defaultTranslator.expression(defaultInit, expected: field.type)))
+      } else if let defaultExpr = defaultValues[field.id] {
+        output.append(.bind(localID, field.type, defaultExpr))
       } else {
         output.append(.declare(localID, field.type))
       }
@@ -885,10 +877,16 @@ private func lowerStoredFieldInit(
 }
 
 private final class StructInitKindDetector: SyntaxVisitor {
+  let storedFieldIDs: Set<String>
+  let session: CompilerSession
   var assignsWholeSelf = false
   var assignsStoredField = false
   var callsSelfInit = false
-  init() { super.init(viewMode: .sourceAccurate) }
+  init(storedFieldIDs: Set<String>, session: CompilerSession) {
+    self.storedFieldIDs = storedFieldIDs
+    self.session = session
+    super.init(viewMode: .sourceAccurate)
+  }
   override func visit(_ node: ClosureExprSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
   override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
   override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
@@ -896,8 +894,13 @@ private final class StructInitKindDetector: SyntaxVisitor {
   override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
   override func visit(_ node: InfixOperatorExprSyntax) -> SyntaxVisitorContinueKind {
     if node.operator.is(AssignmentExprSyntax.self) {
-      if let ref = node.leftOperand.as(DeclReferenceExprSyntax.self), ref.baseName.text == "self" {
-        assignsWholeSelf = true
+      if let ref = node.leftOperand.as(DeclReferenceExprSyntax.self) {
+        if ref.baseName.text == "self" {
+          assignsWholeSelf = true
+        } else if let sym = try? session.symbol(at: ref.baseName.positionAfterSkippingLeadingTrivia.utf8Offset),
+          storedFieldIDs.contains(sym.usr) {
+          assignsStoredField = true
+        }
       } else if let member = node.leftOperand.as(MemberAccessExprSyntax.self),
         let baseRef = member.base?.as(DeclReferenceExprSyntax.self), baseRef.baseName.text == "self" {
         assignsStoredField = true
@@ -929,7 +932,8 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
     return enumOut
   }
   let constructor = try translator.nominals.substitutedConstructors(for: ownerTypeID, arguments: ownerArgs)[0]
-  let initKind = StructInitKindDetector()
+  let storedFieldIDs = Set(constructor.fields.map(\.id))
+  let initKind = StructInitKindDetector(storedFieldIDs: storedFieldIDs, session: translator.session)
   initKind.walk(body)
   if initKind.assignsWholeSelf && !initKind.callsSelfInit && (!initKind.assignsStoredField || constructor.fields.count == 1) {
     let initReturnType: VerificationType = isFailable ? .optional(selfType) : selfType
@@ -952,6 +956,22 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
   var output: [VerificationStatement] = []
   var consumed = 0
 
+  // Swift evaluates stored property default initializers once, in declaration order,
+  // before entering a non-delegating initializer body (even if a prelude returns nil
+  // early or a later statement overwrites the field). Delegating initializers leave
+  // default evaluation to the delegated-to initializer.
+  var defaultValues: [String: VerificationExpression] = [:]
+  if !initKind.callsSelfInit {
+    let defaultTranslator = translator.subtranslator(session: shape.declaration.session)
+    for field in constructor.fields {
+      guard let shapeField = shape.fields.first(where: { $0.id == field.id }),
+        let defaultInit = shapeField.initializer else { continue }
+      let defID = "#init_default:\(field.id)"
+      output.append(.bind(defID, field.type, try defaultTranslator.expression(defaultInit, expected: field.type)))
+      defaultValues[field.id] = .variable(defID, field.type)
+    }
+  }
+
   // Allow leading prelude statements before `self.init(...)` or stored-field initialization.
   while consumed < items.count {
     let item = items[consumed]
@@ -964,7 +984,7 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
     } ?? false
     let isPureControlPrelude: Bool = {
       guard expr?.is(SwitchExprSyntax.self) == true || expr?.is(IfExprSyntax.self) == true else { return false }
-      let d = StructInitKindDetector()
+      let d = StructInitKindDetector(storedFieldIDs: storedFieldIDs, session: translator.session)
       d.walk(item)
       return !d.assignsWholeSelf && !d.assignsStoredField && !d.callsSelfInit
     }()
@@ -989,12 +1009,18 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
       return early
     }
     consumed += 1
-  } else if let early = try lowerStoredFieldInit(
-    items: items, consumed: &consumed, body: body,
-    shape: shape, constructor: constructor,
-    receiverID: receiverID, selfType: selfType, isFailable: isFailable,
-    output: &output, translator: &translator) {
-    return early
+  } else {
+    guard !initKind.callsSelfInit else {
+      throw TranslationError("Delegating self.init(...) must appear as a top-level initializer statement")
+    }
+    if let early = try lowerStoredFieldInit(
+      items: items, consumed: &consumed, body: body,
+      shape: shape, constructor: constructor,
+      defaultValues: defaultValues,
+      receiverID: receiverID, selfType: selfType, isFailable: isFailable,
+      output: &output, translator: &translator) {
+      return early
+    }
   }
 
   translator.variables[receiverID] = selfType

@@ -2724,4 +2724,170 @@ struct PreludeItem {
 }
 EOF
 
-echo "Soundness regression suite passed (157 checks)."
+# ---------------------------------------------------------------------------
+# 49. SI-27: Stored-property defaults run before non-delegating init preludes
+# ---------------------------------------------------------------------------
+
+# 49a. Negative: if early-return prelude must not skip trapping overwritten default
+expect_dafny_fail si27-init-if-early-return-trapping-default \
+  "assertion might not hold" <<'EOF'
+struct Box {
+  var value: Int = [Int]()[0]
+
+  //@ verify
+  //@ requires reject
+  //@ ensures \result == nil
+  init?(reject: Bool) {
+    if reject { return nil }
+    value = 1
+  }
+}
+EOF
+
+# 49b. Negative: guard early-return prelude must not skip trapping overwritten default
+expect_dafny_fail si27-init-guard-early-return-trapping-default \
+  "assertion might not hold" <<'EOF'
+struct Box {
+  var value: Int = [Int]()[0]
+
+  //@ verify
+  //@ requires reject
+  //@ ensures \result == nil
+  init?(reject: Bool) {
+    guard !reject else { return nil }
+    value = 1
+  }
+}
+EOF
+
+# 49c. Negative: early return must not skip trapping retained (non-overwritten) default
+expect_dafny_fail si27-init-retained-default-trapping-on-early-return \
+  "assertion might not hold" <<'EOF'
+struct Pair {
+  var kept: Int = [Int]()[0]
+  var other: Int
+
+  //@ verify
+  //@ requires reject
+  //@ ensures \result == nil
+  init?(reject: Bool) {
+    if reject { return nil }
+    other = 1
+  }
+}
+EOF
+
+# 49d. Positive: valid overwritten, retained, branch-assigned, and delegating defaults
+expect_pass si27-init-defaults-valid-overwritten-retained-and-delegating <<'EOF'
+struct Box {
+  var kept: Int = [7][0]
+  var overwritten: Int = [9][0]
+
+  //@ verify
+  //@ ensures reject ==> \result == nil
+  //@ ensures !reject ==> (\result != nil && \result!.kept == 7 && \result!.overwritten == 1)
+  init?(reject: Bool) {
+    if reject { return nil }
+    overwritten = 1
+  }
+}
+
+struct BranchBox {
+  var kept: Int = [7][0]
+  var chosen: Int
+
+  //@ verify
+  //@ ensures reject ==> \result == nil
+  //@ ensures !reject ==> (\result != nil && \result!.kept == 7 && \result!.chosen == (flag ? 1 : 2))
+  init?(reject: Bool, flag: Bool) {
+    if reject { return nil }
+    if flag {
+      chosen = 1
+    } else {
+      chosen = 2
+    }
+  }
+}
+
+struct DelegBox {
+  var kept: Int = [7][0]
+  var value: Int = [9][0]
+
+  //@ verify
+  //@ ensures \result.kept == 7 && \result.value == x
+  init(_ x: Int) {
+    self.value = x
+  }
+
+  //@ verify
+  //@ ensures reject ==> \result == nil
+  //@ ensures !reject ==> (\result != nil && \result!.kept == 7 && \result!.value == 1)
+  init?(reject: Bool) {
+    if reject { return nil }
+    self.init(1)
+  }
+}
+EOF
+
+# ---------------------------------------------------------------------------
+# 50. SI-18 #3: Trailing and mid-body //@ assert inside explicit computed getters
+# ---------------------------------------------------------------------------
+
+# 50a. Negative: trailing //@ assert false inside explicit Void getter must reach Dafny
+expect_dafny_fail si18-explicit-void-getter-trailing-assert-false \
+  "assert false;" <<'EOF'
+struct S {
+  //@ verify
+  var v: Void {
+    get {
+      let x = 7
+      //@ assert false
+    }
+  }
+}
+EOF
+
+# 50b. Negative: mid-body //@ assert false referencing local inside explicit getter must reach Dafny
+expect_dafny_fail si18-explicit-getter-midbody-assert-false \
+  "assertion might not hold" <<'EOF'
+struct S {
+  let n: Int
+
+  //@ verify
+  var computed: Int {
+    get {
+      let x = 7
+      //@ assert x == 999
+      return n
+    }
+  }
+}
+EOF
+
+# 50c. Positive: valid trailing and mid-body //@ assert inside explicit Void and value getters
+expect_pass si18-explicit-getter-asserts-valid <<'EOF'
+struct S {
+  let n: Int
+
+  //@ verify
+  var v: Void {
+    get {
+      let x = 7
+      //@ assert x == 7
+    }
+  }
+
+  //@ verify
+  //@ requires n < 100
+  //@ ensures \result == n + 7
+  var computed: Int {
+    get {
+      let x = 7
+      //@ assert x == 7
+      return n + x
+    }
+  }
+}
+EOF
+
+echo "Soundness regression suite passed (164 checks)."

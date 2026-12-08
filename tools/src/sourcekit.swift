@@ -1,4 +1,5 @@
 import CSourceKit
+import Dispatch
 import Foundation
 #if os(macOS)
 import Darwin
@@ -537,22 +538,37 @@ enum SwiftCompiler {
     try output(try executable().path, ["--version"])
   }
 
-  private static func output(_ executable: String, _ arguments: [String]) throws -> String {
+  static func output(_ executable: String, _ arguments: [String]) throws -> String {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: executable)
     process.arguments = arguments
-    let output = Pipe()
-    process.standardOutput = output
-    process.standardError = output
+    let stdoutPipe = Pipe()
+    let stderrPipe = Pipe()
+    process.standardOutput = stdoutPipe
+    process.standardError = stderrPipe
     try process.run()
-    let data = output.fileHandleForReading.readDataToEndOfFile()
+    let stderrBox = LockedDataBox()
+    let stderrGroup = DispatchGroup()
+    stderrGroup.enter()
+    DispatchQueue.global(qos: .userInitiated).async {
+      stderrBox.data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+      stderrGroup.leave()
+    }
+    let stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+    stderrGroup.wait()
     process.waitUntilExit()
-    guard process.terminationStatus == 0 else {
-      let diagnostics = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    let stdoutText = String(decoding: stdoutData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    let stderrText = String(decoding: stderrBox.data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard process.terminationReason == .exit, process.terminationStatus == 0 else {
+      let diagnostics = [stderrText, stdoutText].filter { !$0.isEmpty }.joined(separator: "\n")
       throw SwiftCompilerError(diagnostics.isEmpty ? "toolchain discovery failed: \(executable)" : diagnostics)
     }
-    return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    return stdoutText
   }
+}
+
+private final class LockedDataBox: @unchecked Sendable {
+  var data = Data()
 }
 
 struct SwiftCompilerError: Error, CustomStringConvertible {

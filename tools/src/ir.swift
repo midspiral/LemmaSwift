@@ -320,6 +320,7 @@ struct RawComputedProperty {
   let binding: PatternBindingSyntax
   let name: TokenSyntax
   let getter: CodeBlockItemListSyntax
+  let getterBlock: CodeBlockSyntax?
   let contracts: [(kind: String, text: String)]
 }
 

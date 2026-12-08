@@ -12,7 +12,7 @@ Entries link to implementation or design evidence. Resolved soundness issues (wi
 
 **2026-12-08 follow-up:** Added SI-27 and EN-24, and reproduced SI-18's explicit-getter case, using a CLI freshly built from an immutable `17cfa96` snapshot, Apple Swift 6.4.2, Dafny 4.11.0, and `swiftChecked`. All 18 checks from `test-soundness.sh` cases 43–48 passed when their sources and expected diagnostics were run through configured workspaces with an explicit SDK and writable module cache. This is focused validation, not a full release-suite pass. SI-27 was reproduced with both `if` and `guard` early returns and compared with compiled Swift execution; neither example uses `extern` or `assume`.
 
-**Release priorities:** Fix SI-27's initializer evaluation order and resolve the other remaining Part I items (SI-09, SI-18, SI-19). Add Swift/model comparison coverage (EN-17), then follow up with EN-18 to make builtin evaluation and representation obligations explicit. EN-24 is a smaller toolchain-discovery reliability fix. (EN-16 is resolved on `main`.)
+**Release priorities:** Resolve the remaining Part I items (SI-09, SI-18 #1–#2, SI-19), add Swift/model comparison coverage (EN-17), and follow up with EN-18 to make builtin evaluation and representation obligations explicit. (SI-27, SI-18 #3, EN-16, and EN-24 are resolved on `main`.)
 
 ---
 
@@ -23,9 +23,8 @@ Entries link to implementation or design evidence. Resolved soundness issues (wi
 | ID | Severity | Area | Summary | Status |
 | --- | --- | --- | --- | --- |
 | [SI-09](#si-09-substring-stringindex-aliasing-on-equal-content-strings) | **Medium** | Strings / `String.Index` | `SwiftTextIndex` tracks source by string value (`s1 == s2`) rather than identity/offset, allowing cross-string or stale `Substring` index reuse | Open |
-| [SI-18](#si-18-specification-dialect-and-nested-local-function-edge-cases) | **Low** | Specifications | `undefined` unconditionally rewrites to `nil`; `requires`/`ensures` annotations on nested local `func` ignored (`\old(localVar)` and local-func trailing `assert` fixed) | Open (partial) |
+| [SI-18](#si-18-specification-dialect-and-nested-local-function-edge-cases) | **Low** | Specifications | `undefined` unconditionally rewrites to `nil`; `requires`/`ensures` annotations on nested local `func` ignored (`\old(localVar)`, local-func trailing `assert`, and explicit-getter body/trailing `assert` fixed) | Open (partial) |
 | [SI-19](#si-19-remaining-extern-ignored-argument-validation-gaps) | **Medium** | `//@ extern` | `IgnoredExternArgValidator` still permits `PostfixOperatorExprSyntax`, trapping `MemberAccessExprSyntax`, string interpolation, and trapping default args (`inout`, `//@ pure` dropped params, `as!`, prefix ops, dict literals, `..<`/`...`, and unmatched args fixed) | Open (partial) |
-| [SI-27](#si-27-initializer-preludes-run-before-stored-property-defaults) | **High** | Initializers | Early `return nil` skips default-property evaluation in the model, although Swift evaluates those defaults before entering the non-delegating initializer body | Open |
 
 ---
 
@@ -48,11 +47,10 @@ Entries link to implementation or design evidence. Resolved soundness issues (wi
 
 ### SI-18: Specification dialect and nested local function edge cases
 - **Severity:** Low
-- **Code:** [`tools/src/spec.swift:164-167`](../tools/src/spec.swift), [`AnnotationScanner`](../tools/src/annotations.swift#L175), [`registerLocalFunction`](../tools/src/statements.swift#L1733), [computed-getter lowering](../tools/src/resolve.swift#L246).
-- **Cause:** (`\old(localVar)` and trailing `//@ assert` on local functions were fixed in `b47e27c`.) Remaining edge cases:
+- **Code:** [`tools/src/spec.swift:164-167`](../tools/src/spec.swift), [`AnnotationScanner`](../tools/src/annotations.swift#L175), [`registerLocalFunction`](../tools/src/statements.swift#L1733).
+- **Cause:** (`\old(localVar)` and trailing `//@ assert` on local functions were fixed in `b47e27c`; explicit-getter body and trailing `//@ assert` were fixed on `main` with regression coverage in [`tools/test-soundness.sh`](../tools/test-soundness.sh) checks 50a–50c.) Remaining edge cases:
   1. `SpecificationRewriter` unconditionally rewrites any identifier named `undefined` to `nil` (and `===`/`!==` to `==`/`!=`), even when a real parameter/local is named `undefined`.
   2. Declaration-level annotations (`requires`/`ensures`/`decreases`) on nested local `func` declarations are consumed by `AnnotationScanner` and ignored by `registerLocalFunction`.
-  3. Trailing `//@ assert` inside an explicit `get { ... }` is consumed by the annotation scanner but omitted by computed-getter lowering, which does not pass a trailing block to `statements`. Reproduced on `17cfa96`: a verified `Void` getter whose explicit `get` body contains `let x = 7` followed by a separate `//@ assert false` line reports `21 verified, 0 errors`. The shorthand getter form instead rejects the annotation as an orphan; it does not silently accept it. Add an explicit-getter regression that requires the false assertion to reach Dafny.
 
 ---
 
@@ -73,29 +71,7 @@ Entries link to implementation or design evidence. Resolved soundness issues (wi
 
 ## 6. Initializers and Evaluation Order
 
-### SI-27: Initializer preludes run before stored-property defaults
-
-- **Severity:** High
-- **Code:** [prelude emission in `lowerInitializerBody`](../tools/src/resolve.swift#L955), [default evaluation in `lowerStoredFieldInit`](../tools/src/resolve.swift#L829).
-- **Cause:** The initializer lowerer appends leading body statements to `output` before emitting stored-property defaults. A failable initializer's early return therefore makes the default's safety checks unreachable. Swift evaluates defaults before entering a non-delegating initializer body, including when the field will subsequently be overwritten. The earlier SI-15 fix preserves overwritten-default evaluation but does not place it before these preludes. The newly supported `if` prelude and the existing boolean `guard` path both exhibit the problem.
-- **Reproduction:** The following verifies with `21 verified, 0 errors` on `17cfa96`, while compiled Swift traps with `Index out of range` when evaluating `Box(reject: true)`, which satisfies the precondition:
-
-  ```swift
-  struct Box {
-    var value: Int = [Int]()[0]
-
-    //@ verify
-    //@ requires reject
-    //@ ensures \result == nil
-    init?(reject: Bool) {
-      if reject { return nil }
-      value = 1
-    }
-  }
-  ```
-
-- **Evidence:** Generated Dafny puts `return` before the empty-array bounds assertion. Replacing the `if` with `guard !reject else { return nil }` has the same verification/runtime mismatch. Replacing the default with `[7][0]` provides a passing verifier control.
-- **Acceptance:** Determine whether initialization delegates before emitting body statements. For non-delegating initialization, evaluate each stored-property default once, in Swift's order, before any body prelude, retaining values needed for fields that are not overwritten. Preserve delegation semantics rather than evaluating defaults again in the caller. Add diagnostic-matched negative tests for both early-return forms, valid-default controls, and compiled-Swift comparisons, covering overwritten and retained defaults.
+*(Previously tracked `SI-27` is resolved; see §8 below.)*
 
 ---
 
@@ -119,6 +95,7 @@ Major soundness issues already fixed in `tools/src/` (retained here as regressio
 
 | Commit | Issue Resolved |
 | --- | --- |
+| `main` (`SI-27` / `SI-18 #3`) | **Resolved SI-27 & SI-18 #3 (164 checks in [`tools/test-soundness.sh`](../tools/test-soundness.sh), checks 49a–50c):** In `lowerInitializerBody` ([`tools/src/resolve.swift`](../tools/src/resolve.swift)), determined delegation (`initKind.callsSelfInit`) before emitting any prelude statements and evaluated each stored-property default once, in declaration order, before non-delegating preludes — reusing bound default temporaries in `lowerStoredFieldInit` for retained fields without double evaluation while keeping delegation semantics intact; wired explicit `get { ... }` `CodeBlockSyntax` (`getterBlock`) and `ProofSites(property:)` through [`tools/src/ir.swift`](../tools/src/ir.swift), [`tools/src/extract.swift`](../tools/src/extract.swift), [`tools/src/resolve.swift`](../tools/src/resolve.swift), and [`tools/src/resolve-specs.swift`](../tools/src/resolve-specs.swift) so body and trailing `//@ assert` clauses in computed getters reach Dafny. |
 | `main` (`SI-24`/`SI-25`) | **Resolved SI-24 & SI-25 (115 checks in [`tools/test-soundness.sh`](../tools/test-soundness.sh), checks 37a–38d):** Replaced `Data.insert(_:at:)`'s `.dataFromBytes` rewrite with a dedicated `startIndex`-preserving `.dataInsertByte` builtin ([`tools/src/ir.swift`](../tools/src/ir.swift), [`tools/src/statements.swift`](../tools/src/statements.swift), [`tools/src/transform.swift`](../tools/src/transform.swift), [`tools/src/dafny.swift`](../tools/src/dafny.swift)) with `startIndex <= idx <= startIndex + |bytes|` bounds and `swiftChecked` `endIndex` overflow checks; updated `runtimeAssertStatements` ([`tools/src/statements.swift`](../tools/src/statements.swift)) to eagerly lower explicit `line:` arguments as `UInt` before `.runtimeAssert`, accept only plain non-interpolated string literals for explicit `file:`, reject unknown/duplicate labels, and keep the lazy `@autoclosure () -> String` `message` distinct. |
 | `fix/si01-structural-equality-gate` | **Resolved SI-01 & SI-03 (101 checks in [`tools/test-soundness.sh`](../tools/test-soundness.sh), design in [`DESIGN_STRUCTURAL_EQUALITY_GATE.md`](DESIGN_STRUCTURAL_EQUALITY_GATE.md)):** Upgraded `NominalCatalog` extension resolution in [`tools/src/nominals.swift`](../tools/src/nominals.swift) to resolve `typealias` and `#if`-wrapped extensions via SourceKit `indexsource` + `cursorinfo`, collected explicit witness declarations across all compilation sources, and added a lazy `swiftc -emit-silgen -whole-module-optimization` witness-table oracle ([`tools/src/sourcekit.swift`](../tools/src/sourcekit.swift), [`tools/src/types.swift`](../tools/src/types.swift), [`tools/src/resolve.swift`](../tools/src/resolve.swift)) running on immutable copies of the original module sources. The oracle validates `Equatable.==`, `Hashable.hash(into:)`, `Hashable.hashValue`, `Hashable._rawHashValue(seed:)`, and `RawRepresentable.rawValue!getter`, and audits `function_ref` callees inside synthesized `__derived_*_equals` / `hash(into:)` / `rawValue.getter` bodies (blocking local/imported protocol extensions, `typealias`/`#if` overrides, field-level free `==` hijacks, custom `_rawHashValue(seed:)`, custom enum `var rawValue`, and decoy `__derived_*`). Also split `equatableGenerics` vs `hashableGenerics` and verified `Swift.Equatable` (`s:SQ`) / `Swift.Hashable` (`s:SH`) USRs (`SI-03`). |
 | `4d12891` | **Resolved SI-20 (78 checks in [`tools/test-soundness.sh`](../tools/test-soundness.sh)):** Upgraded `stubModules` Rule 3 in [`tools/src/resolve.swift`](../tools/src/resolve.swift) and [`tools/src/sourcekit.swift`](../tools/src/sourcekit.swift) from syntactic-only extension checking to compiler-backed semantic resolution via `CompilerSession` (`indexsource` `decl.extension.*` USRs + `cursorinfo` `typeUSR` for empty extensions), blocking direct, chained, nested, generic, protocol, Foundation (`Data`/`UUID`), conformance-only, empty, and cross-stub `typealias` extensions of modeled stdlib/Foundation types while still permitting unmodeled types (e.g. `Foundation.URL`) and stub-local types. |
@@ -153,9 +130,8 @@ Major soundness issues already fixed in `tools/src/` (retained here as regressio
 | [EN-13](#en-13-throwing-initializers-custom-subscripts-property-observers-and-higher-order-closures) | **Design Proposal** | Language Core | `init(...) throws`, verified `subscript` getters/setters, `didSet`/`willSet` observers, `rethrows`/non-escaping closures, CoW storage, `Span`/byte buffers, `inout`, and mutable classes | [DESIGN_COW_STORAGE.md](DESIGN_COW_STORAGE.md), [DESIGN_SPAN_AND_BYTE_BUFFERS.md](DESIGN_SPAN_AND_BYTE_BUFFERS.md), [DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md](DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md), [DESIGN_MUTABLE_FINAL_CLASS.md](DESIGN_MUTABLE_FINAL_CLASS.md), [DESIGN_PROTOCOLS.md](DESIGN_PROTOCOLS.md) |
 | [EN-17](#en-17-add-swiftmodel-conformance-tests-for-modeled-operations) | **Test Coverage** | Semantic models | Check supported operations against compiled Swift, including observable indices and eager argument evaluation | SI-24, SI-25 |
 | [EN-18](#en-18-make-builtin-evaluation-and-representation-obligations-explicit) | **Maintainability** | Frontend / IR / backend | Make argument evaluation, safety checks, and representation invariants explicit when adding modeled operations | SI-24, SI-25; `BuiltinOp` lowering |
-| [EN-24](#en-24-sdk-discovery-treats-stderr-warnings-as-part-of-the-sdk-path) | **Tooling Bug** | Toolchain discovery | Successful `xcrun` discovery can be rejected because stderr warnings are concatenated with its SDK path | Sandboxed macOS release checks |
 
-*(Previously tracked `EN-01`–`EN-06` and `EN-09` were resolved in `feat/en01-en09-quick-wins`; `EN-14` was resolved in `7837dae`; `EN-15` was resolved in `92eb616`; `EN-19`, `EN-20`, and `EN-08`'s `T(truncatingIfNeeded:)` were resolved in `b3af91c`; `EN-21` was resolved in `47df070`; `SI-26` and `EN-22` were resolved in `17cfa96` (deferred `StringRepeat`/`StringReplaceAll`/`Data` Base64 work from `EN-23` remains off `main` on branch `wip/keepassium-broad-models`); `EN-16` is resolved on `main` — all 70 `expect_fail` cases and 27 `expect_fail_matching` cases in [`tools/test-soundness.sh`](../tools/test-soundness.sh) now use crash-checked `expect_dafny_fail`/`expect_cli_fail` helpers with exact diagnostics, 5 hidden broken fixtures were repaired, and 14 paired valid/explicit controls were added for 157 total checks.)*
+*(Previously tracked `EN-01`–`EN-06` and `EN-09` were resolved in `feat/en01-en09-quick-wins`; `EN-14` was resolved in `7837dae`; `EN-15` was resolved in `92eb616`; `EN-19`, `EN-20`, and `EN-08`'s `T(truncatingIfNeeded:)` were resolved in `b3af91c`; `EN-21` was resolved in `47df070`; `SI-26` and `EN-22` were resolved in `17cfa96` (deferred `StringRepeat`/`StringReplaceAll`/`Data` Base64 work from `EN-23` remains off `main` on branch `wip/keepassium-broad-models`); `EN-16` was resolved in `813e0e0`; `EN-24` is resolved on `main` (`SwiftCompiler.output` now separates stdout and stderr pipes with unit tests in [`tools/fixtures/nominal-catalog-tests.swift`](../tools/fixtures/nominal-catalog-tests.swift)).)*
 
 ---
 
@@ -218,10 +194,3 @@ These capabilities cross major semantic or architectural boundaries and should b
 - **Motivation:** `BuiltinOp` gives operations names, but frontend rewrites, positional argument arrays, executable checks, and mathematical value emission are maintained separately. SI-24 drops an eager argument before it reaches the IR; SI-25 reuses a constructor whose index-reset behavior is unsuitable for mutation. Both are local changes whose semantic obligations are easy to miss during review.
 - **Scope:** Introduce a focused operation contract or typed construction helper that states operand roles, evaluation policy, required safety checks, and preserved representation fields. Distinguish construction from mutation explicitly. Reuse the same value semantics in specification and executable paths while keeping executable checks in `DafnyLowering`; preserve the existing single executable lowering path.
 - **Acceptance:** Start with assertions and `Data` operations, backed by EN-17 fixtures. Adding an operation should require an explicit decision for every operand and representation invariant, rather than a permissive fallback or incidental constructor reuse. Review this small design before expanding it across the full frontend.
-
-### EN-24: SDK discovery treats stderr warnings as part of the SDK path
-
-- **Code:** [`SwiftCompiler.output`](../tools/src/sourcekit.swift#L540), [default SDK discovery in `resolvedContextArguments`](../tools/src/sourcekit.swift#L355).
-- **Cause:** `output` directs stdout and stderr into the same pipe and returns the combined text on exit zero. SDK discovery then treats that entire string as a filesystem path. A successful `xcrun --sdk macosx --show-sdk-path` with a warning on stderr therefore becomes `could not locate the macOS SDK`.
-- **Reproduction:** In the audit sandbox, `xcrun` exited zero with an existing SDK path on stdout and Xcode FSEvents/cache warnings on stderr. A configured workspace with a writable module cache and a verified constant-returning function failed SDK discovery without `-sdk`; supplying the discovered path explicitly passed verification. The warning is environmental, but conflating diagnostics with returned data is a tooling defect.
-- **Acceptance:** Capture discovery stdout separately from stderr, retain stderr for failure diagnostics, and test both successful discovery with a stderr warning and nonzero discovery failure. A valid SDK path must remain usable when the discovery command emits warnings.

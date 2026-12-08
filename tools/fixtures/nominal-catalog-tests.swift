@@ -172,7 +172,21 @@ func parseSwiftSyntax(_ source: String) throws -> SourceFileSyntax {
     } catch let error as SwiftCompilerError {
       precondition(error.description.contains("source changed"))
     }
-    print("Compiler session checks passed: explicit source check, checked binding reports, query-only helpers, missing binding, and snapshot validation.")
+    // EN-24: Tool discovery must keep stdout separate from stderr warnings on exit 0
+    // while retaining stderr diagnostics on nonzero exit.
+    let cleanStdout = try SwiftCompiler.output("/bin/sh", [
+      "-c", "printf '/tmp/fake-macos-sdk\\n'; printf 'xcrun: warning: cache warning\\n' >&2",
+    ])
+    precondition(cleanStdout == "/tmp/fake-macos-sdk")
+    do {
+      _ = try SwiftCompiler.output("/bin/sh", [
+        "-c", "printf 'fatal sdk discovery error\\n' >&2; exit 2",
+      ])
+      throw TranslationError("Nonzero discovery command unexpectedly succeeded")
+    } catch let error as SwiftCompilerError {
+      precondition(error.description.contains("fatal sdk discovery error"))
+    }
+    print("Compiler session checks passed: explicit source check, checked binding reports, query-only helpers, missing binding, snapshot validation, and stdout/stderr discovery separation.")
     print("Nominal catalog checks passed: compiler identities, nested types, extensions, enum cases, synthesized/memberwise constructors, custom witness and mutation rejection.")
   }
 }

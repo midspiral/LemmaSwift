@@ -131,6 +131,7 @@ func extractModule(source: String, file: String = "<input>") throws -> RawModule
         throw TranslationError("verified computed properties require a single typed getter")
       }
       let getter: CodeBlockItemListSyntax
+      var getterBlock: CodeBlockSyntax? = nil
       if isExtern && binding.accessorBlock == nil && isStatic &&
         (property.bindingSpecifier.tokenKind == .keyword(.let) || property.bindingSpecifier.tokenKind == .keyword(.var)) {
         getter = CodeBlockItemListSyntax([])
@@ -145,6 +146,7 @@ func extractModule(source: String, file: String = "<input>") throws -> RawModule
           let getDecl = decls.first(where: { $0.accessorSpecifier.text == "get" }),
           let body = getDecl.body {
           getter = body.statements
+          getterBlock = body
         } else {
           throw TranslationError("verified computed properties support only a getter (with optional unverified setter)")
         }
@@ -155,7 +157,7 @@ func extractModule(source: String, file: String = "<input>") throws -> RawModule
         if let reason = unsupported.reason { throw TranslationError(reason) }
       }
       computedProperties.append(RawComputedProperty(decl: property, binding: binding,
-        name: pattern.identifier, getter: getter,
+        name: pattern.identifier, getter: getter, getterBlock: getterBlock,
         contracts: annotations.map { (kind: $0.kind, text: $0.text) }))
     }
   }
@@ -490,6 +492,10 @@ final class LocalSyntaxCollector: SyntaxVisitor {
     super.init(viewMode: .sourceAccurate)
     identifiers = initializer.signature.parameterClause.parameters.map { $0.secondName ?? $0.firstName }
     if includeBody, let body = initializer.body { walk(body) }
+  }
+  init(statements: CodeBlockItemListSyntax) {
+    super.init(viewMode: .sourceAccurate)
+    walk(statements)
   }
   override func visit(_ node: IdentifierPatternSyntax) -> SyntaxVisitorContinueKind {
     identifiers.append(node.identifier)
