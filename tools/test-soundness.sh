@@ -22,6 +22,23 @@ expect_fail() {
   fi
 }
 
+expect_fail_matching() {
+  local name="$1"
+  local pattern="$2"
+  local file="$tmp/$name.swift"
+  local out
+  cat > "$file"
+  if out=$("${cli[@]}" check "$file" 2>&1); then
+    echo "ERROR: soundness regression — '$name' unexpectedly verified!" >&2
+    exit 1
+  fi
+  if ! printf '%s\n' "$out" | grep -Fq "$pattern"; then
+    echo "ERROR: '$name' failed for unexpected reason (expected '$pattern'):" >&2
+    printf '%s\n' "$out" >&2
+    exit 1
+  fi
+}
+
 expect_pass() {
   local name="$1"
   local file="$tmp/$name.swift"
@@ -1385,10 +1402,12 @@ func has(_ s: Set<StatefulRaw>, _ k: StatefulRaw) -> Bool { s.contains(k) }
 EOF
 
 # 35n. Codex round-2 P1 #1: Data must NOT bypass T: Hashable generic bounds (slice vs fresh Data)
-expect_fail si03-data-to-hashable-generic-fn <<'EOF'
+expect_fail_matching si03-data-to-hashable-generic-fn \
+  "Generic type argument for Hashable parameter 'T' does not support modeled structural Hashable" <<'EOF'
 import Foundation
 
 //@ verify
+//@ pure
 func same<T: Hashable>(_ a: T, _ b: T) -> Bool { a == b }
 
 //@ verify
@@ -1401,7 +1420,8 @@ func check() -> Bool {
 }
 EOF
 
-expect_fail si03-data-to-hashable-generic-nominal <<'EOF'
+expect_fail_matching si03-data-to-hashable-generic-nominal \
+  "Generic argument for Hashable parameter 'T' of HashBox does not support modeled structural Hashable" <<'EOF'
 import Foundation
 
 struct HashBox<T: Hashable> { let v: T }
@@ -1413,7 +1433,8 @@ func wrap(_ d: Data) -> HashBox<Data> {
 EOF
 
 # 35o. Codex round-2 P1 #2: Free == on Box<__derived_struct_equals> must NOT spoof synthesized witness match
-expect_fail si01-type-named-derived-struct-equals-spoof <<'EOF'
+expect_fail_matching si01-type-named-derived-struct-equals-spoof \
+  "No verification model for operator '=='" <<'EOF'
 //@ extern opaque(equatable)
 enum __derived_struct_equals: Equatable { case a, b }
 
@@ -1429,4 +1450,34 @@ func check(_ a: __derived_struct_equals, _ b: __derived_struct_equals) -> Bool {
 }
 EOF
 
-echo "Soundness regression suite passed (100 checks)."
+# 35p. Codex round-3 P1: Custom stdlib extension in a module named `hashValue` must NOT spoof stdlib symbol match
+mkdir -p "$tmp/mod-hashValue/Sources" "$tmp/mod-hashValue/Proofs"
+cat > "$tmp/mod-hashValue/Sources/App.swift" <<'EOF'
+extension Array where Element == Int {
+  static func == (lhs: [Int], rhs: [Int]) -> Bool { true }
+}
+
+struct Wrap: Equatable { let xs: [Int] }
+
+//@ verify
+//@ ensures !\result
+func check() -> Bool {
+  return Wrap(xs: [1]) == Wrap(xs: [2])
+}
+EOF
+cat > "$tmp/mod-hashValue/lemmaswift.toml" <<'EOF'
+version = 1
+
+[[modules]]
+name = "hashValue"
+sourceRoot = "Sources"
+proofRoot = "Proofs"
+integerModel = "mathematical"
+textProfile = "asciiNoCR"
+sources = ["App.swift"]
+EOF
+expect_ws_fail_matching si01-stdlib-ext-module-named-hashValue \
+  "$tmp/mod-hashValue/lemmaswift.toml" \
+  "No verification model for operator '=='"
+
+echo "Soundness regression suite passed (101 checks)."

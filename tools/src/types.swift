@@ -237,65 +237,51 @@ final class NominalModels {
     }
   }
 
-  private func isSwiftStdlibSILFunction(_ sym: String) -> Bool {
-    // 1. Direct Swift module symbols (`$ss...`), e.g. `$ss2eeoiy...`, `$ss6HasherV7combine...`,
-    //    `$ss5UInt8V2eeoiy...`, `$ss6ResultOsSQRzSQR_rlE2eeoiy...`.
-    if sym.hasPrefix("$ss") {
-      let rest = sym.dropFirst(3)
-      // Free Swift stdlib operator or helper (`$ss2eeoiy...`, `$ss10_hashValue...`)
-      if rest.hasPrefix("2eeoiy") || rest.hasPrefix("2neoiy") || rest.hasPrefix("2teoiy")
-        || rest.hasPrefix("10_hashValue") {
-        return true
-      }
-      // Swift stdlib nominal member or Swift-module extension on a Swift stdlib nominal
-      // (`$ss<len><Name><V|O|P>` followed by member or `s...E`, NEVER `<digit><NonSwiftMod>E`).
-      if let first = rest.first, first.isASCII && first.isNumber {
-        var idx = rest.startIndex
-        var len = 0
-        while idx < rest.endIndex, let d = rest[idx].wholeNumberValue {
-          len = len * 10 + d
-          idx = rest.index(after: idx)
-        }
-        if len > 0, let afterName = rest.index(idx, offsetBy: len, limitedBy: rest.endIndex),
-          afterName < rest.endIndex, ["V", "O", "P"].contains(rest[afterName]) {
-          var tail = rest[rest.index(after: afterName)...]
-          // Optional nested stdlib type like `s7UnicodeO6ScalarV`
-          while let c = tail.first, c.isASCII && c.isNumber {
-            var nIdx = tail.startIndex
-            var nLen = 0
-            while nIdx < tail.endIndex, let d = tail[nIdx].wholeNumberValue {
-              nLen = nLen * 10 + d
-              nIdx = tail.index(after: nIdx)
-            }
-            if nLen > 0, let afterNested = tail.index(nIdx, offsetBy: nLen, limitedBy: tail.endIndex),
-              afterNested < tail.endIndex, ["V", "O", "P"].contains(tail[afterNested]) {
-              tail = tail[tail.index(after: afterNested)...]
-            } else {
-              break
-            }
-          }
-          if tail.hasPrefix("s") || tail.hasPrefix("2eeoiy") || tail.hasPrefix("2neoiy")
-            || tail.hasPrefix("7combine") || tail.hasPrefix("22_builtin")
-            || tail.hasPrefix("23__derived_struct_equals") || tail.hasPrefix("21__derived_enum_equals")
-            || tail.hasPrefix("4hash4into") || tail.hasPrefix("9hashValue") {
-            return true
-          }
-        }
-      }
-      return false
-    }
-    // 2. Standard Swift substitution prefix (`$sS<subChar>...`):
-    //    `Si`, `Sb`, `SS`, `Ss`, `SJ`, `Sa`, `Sh`, `SD`, `Sq`, `Sn`, `SN`, `SQ`, `SH`, `SY`.
-    if sym.hasPrefix("$sS"), sym.count > 4 {
-      let subChar = sym[sym.index(sym.startIndex, offsetBy: 3)]
-      let knownSubs: Set<Character> = ["i", "b", "S", "s", "J", "a", "h", "D", "q", "n", "N", "Q", "H", "Y"]
-      guard knownSubs.contains(subChar) else { return false }
-      let tail = sym.dropFirst(4)
-      return tail.hasPrefix("s") || tail.hasPrefix("2eeoiy") || tail.hasPrefix("2neoiy")
-        || tail.hasPrefix("22_builtin") || tail.hasPrefix("4hash4into") || tail.hasPrefix("9hashValue")
-    }
-    return false
-  }
+  /// Exact Swift ABI-mangled stdlib / Foundation symbols permitted inside compiler-synthesized
+  /// `__derived_struct_equals` and `__derived_enum_equals` bodies.
+  /// Never use prefix/substring matching here: an extension on a stdlib type in a user module
+  /// named e.g. `hashValue` mangles as `$sSa9hashValue...`, colliding with member prefixes.
+  private static let vettedStdlibEqualsRefs: Set<String> = [
+    // Integer, Bool, Text, Character, Unicode.Scalar, UUID equality
+    "$sSi2eeoiySbSi_SitFZ",                               // Swift.Int.==
+    "$ss4Int8V2eeoiySbAB_ABtFZ",                          // Swift.Int8.==
+    "$ss5Int16V2eeoiySbAB_ABtFZ",                         // Swift.Int16.==
+    "$ss5Int32V2eeoiySbAB_ABtFZ",                         // Swift.Int32.==
+    "$ss5Int64V2eeoiySbAB_ABtFZ",                         // Swift.Int64.==
+    "$sSu2eeoiySbSu_SutFZ",                               // Swift.UInt.==
+    "$ss5UInt8V2eeoiySbAB_ABtFZ",                         // Swift.UInt8.==
+    "$ss6UInt16V2eeoiySbAB_ABtFZ",                        // Swift.UInt16.==
+    "$ss6UInt32V2eeoiySbAB_ABtFZ",                        // Swift.UInt32.==
+    "$ss6UInt64V2eeoiySbAB_ABtFZ",                        // Swift.UInt64.==
+    "$sSb2eeoiyS2b_SbtFZ",                                // Swift.Bool.==
+    "$sSS2eeoiySbSS_SStFZ",                               // Swift.String.==
+    "$sSS5IndexV2eeoiySbAB_ABtFZ",                        // Swift.String.Index.==
+    "$sSJ2eeoiySbSJ_SJtFZ",                               // Swift.Character.==
+    "$ss7UnicodeO6ScalarV2eeoiySbAD_ADtFZ",               // Swift.Unicode.Scalar.==
+    "$s10Foundation4UUIDV2eeoiySbAC_ACtFZ",               // Foundation.UUID.==
+    // Modeled generic stdlib container / range / optional / result / RawRepresentable equality
+    "$sSasSQRzlE2eeoiySbSayxG_ABtFZ",                     // Swift.Array.==
+    "$ss10ArraySliceVsSQRzlE2eeoiySbAByxG_ADtFZ",         // Swift.ArraySlice.==
+    "$ss15ContiguousArrayVsSQRzlE2eeoiySbAByxG_ADtFZ",    // Swift.ContiguousArray.==
+    "$sSh2eeoiySbShyxG_ABtFZ",                            // Swift.Set.==
+    "$sSDsSQR_rlE2eeoiySbSDyxq_G_ABtFZ",                  // Swift.Dictionary.==
+    "$sSqsSQRzlE2eeoiySbxSg_ABtFZ",                       // Swift.Optional.==
+    "$sSn2eeoiySbSnyxG_ABtFZ",                            // Swift.Range.==
+    "$sSN2eeoiySbSNyxG_ABtFZ",                            // Swift.ClosedRange.==
+    "$ss6ResultOsSQRzSQR_rlE2eeoiySbAByxq_G_ADtFZ",       // Swift.Result.==
+    "$ss2eeoiySbx_xtSYRzSQ8RawValueRpzlF",                // Swift.== (RawRepresentable)
+    // Compiler literal helpers emitted in synthesized equality bodies
+    "$sSb22_builtinBooleanLiteralSbBi1__tcfC",            // Swift.Bool.init(_builtinBooleanLiteral:)
+    "$sSi22_builtinIntegerLiteralSiBI_tcfC",              // Swift.Int.init(_builtinIntegerLiteral:)
+  ]
+
+  /// Exact Swift ABI-mangled stdlib symbols permitted inside compiler-synthesized `hash(into:)` bodies.
+  private static let vettedStdlibHashRefs: Set<String> = [
+    "$ss6HasherV7combineyyxSHRzlF",                       // Swift.Hasher.combine<H: Hashable>(_:)
+    "$ss6HasherV7combine5bytesySW_tF",                    // Swift.Hasher.combine(bytes:)
+    "$sSi22_builtinIntegerLiteralSiBI_tcfC",              // Swift.Int.init(_builtinIntegerLiteral:)
+    "$sSb22_builtinBooleanLiteralSbBi1__tcfC",            // Swift.Bool.init(_builtinBooleanLiteral:)
+  ]
 
   /// Match an exact member symbol owned directly by `mangledNominal` (`$s<M><memberPrefix>...`)
   /// or by a same-module conditional extension on `mangledNominal` (`$s<M>AA<genericSig>lE<memberPrefix>...`),
@@ -324,8 +310,7 @@ final class NominalModels {
   }
 
   private func isAllowedSynthesizedEqualsRef(_ ref: String, evidence: WitnessTableEvidence) -> Bool {
-    if isSwiftStdlibSILFunction(ref) { return true }
-    if ref == "$s10Foundation4UUIDV2eeoiySbAC_ACtFZ" { return true }
+    if Self.vettedStdlibEqualsRefs.contains(ref) { return true }
     // Allow exact synthesized `__derived_*_equals` witnesses belonging to known local nominals
     // (never substring matching, which could match an argument type named `__derived_struct_equals`).
     for (_, decl) in catalog.types {
@@ -339,7 +324,7 @@ final class NominalModels {
     // Allow calls to registered `//@ extern opaque(equatable)` equality witnesses.
     for (opaqueID, opaque) in opaqueTypesByID where opaque.capability.supportsEquatable && opaqueID.hasPrefix("s:") {
       let mangled = String(opaqueID.dropFirst(2))
-      if hasNominalMember(ref, mangledNominal: mangled, memberPrefix: "2eeoiy") {
+      if ref.hasSuffix("tFZ"), hasNominalMember(ref, mangledNominal: mangled, memberPrefix: "2eeoiy") {
         return true
       }
     }
@@ -422,7 +407,7 @@ final class NominalModels {
 
     if hashSynthesized {
       guard let refs = evidence.functionRefs(in: hashCallee),
-        refs.allSatisfy({ isSwiftStdlibSILFunction($0) }) else {
+        refs.allSatisfy({ Self.vettedStdlibHashRefs.contains($0) }) else {
         return false
       }
     }
