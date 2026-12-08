@@ -92,14 +92,24 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
   }
   if let member = syntax.as(MemberTypeSyntax.self), member.genericArgumentClause == nil,
     let memberName = member.name.identifier?.name,
-    memberName == "SubSequence" || memberName == "Index" || memberName == "Element",
+    memberName == "SubSequence" || memberName == "Index" || memberName == "Element" || memberName == "Bound",
     let base = try? mapType(member.baseType, generics: generics, nominals: nominals) {
-    if memberName == "Index", (base.isSequenceOrSlice || base == .data) { return .int }
+    if memberName == "Index" {
+      if base.isSequenceOrSlice || base == .data { return .int }
+      if case .range(let elem) = base { return elem }
+    }
+    if memberName == "Bound" {
+      if case .range(let elem) = base { return elem }
+      if case .closedRange(let elem) = base { return elem }
+    }
     if memberName == "Element" {
       if base == .data { return .uint8 }
       if base == .text { return .character }
       if case .sequence(let elem) = base { return elem }
       if case .arraySlice(let elem) = base { return elem }
+      if case .set(let elem) = base { return elem }
+      if case .range(let elem) = base { return elem }
+      if case .closedRange(let elem) = base { return elem }
     }
     if memberName == "SubSequence" {
       if base == .data { return .data }
@@ -221,6 +231,211 @@ final class NominalModels {
   private var ambiguousOpaqueSpellings = Set<String>()
   private(set) var names: [String: String] = [:]
   var activeSameTypeSubst: [String: VerificationType] = [:]
+  private let witnessLoader: (() throws -> WitnessTableEvidence)?
+  private var cachedWitnessEvidence: Result<WitnessTableEvidence, Error>?
+
+  private func witnessEvidence() -> WitnessTableEvidence? {
+    if let cached = cachedWitnessEvidence { return try? cached.get() }
+    guard let witnessLoader else { return nil }
+    do {
+      let evidence = try witnessLoader()
+      cachedWitnessEvidence = .success(evidence)
+      return evidence
+    } catch {
+      cachedWitnessEvidence = .failure(error)
+      return nil
+    }
+  }
+
+  /// Exact Swift ABI-mangled stdlib / Foundation symbols permitted inside compiler-synthesized
+  /// `__derived_struct_equals` and `__derived_enum_equals` bodies.
+  /// Never use prefix/substring matching here: an extension on a stdlib type in a user module
+  /// named e.g. `hashValue` mangles as `$sSa9hashValue...`, colliding with member prefixes.
+  private static let vettedStdlibEqualsRefs: Set<String> = [
+    // Integer, Bool, Text, Character, Unicode.Scalar, UUID equality
+    "$sSi2eeoiySbSi_SitFZ",                               // Swift.Int.==
+    "$ss4Int8V2eeoiySbAB_ABtFZ",                          // Swift.Int8.==
+    "$ss5Int16V2eeoiySbAB_ABtFZ",                         // Swift.Int16.==
+    "$ss5Int32V2eeoiySbAB_ABtFZ",                         // Swift.Int32.==
+    "$ss5Int64V2eeoiySbAB_ABtFZ",                         // Swift.Int64.==
+    "$sSu2eeoiySbSu_SutFZ",                               // Swift.UInt.==
+    "$ss5UInt8V2eeoiySbAB_ABtFZ",                         // Swift.UInt8.==
+    "$ss6UInt16V2eeoiySbAB_ABtFZ",                        // Swift.UInt16.==
+    "$ss6UInt32V2eeoiySbAB_ABtFZ",                        // Swift.UInt32.==
+    "$ss6UInt64V2eeoiySbAB_ABtFZ",                        // Swift.UInt64.==
+    "$sSb2eeoiyS2b_SbtFZ",                                // Swift.Bool.==
+    "$sSS2eeoiySbSS_SStFZ",                               // Swift.String.==
+    "$sSS5IndexV2eeoiySbAB_ABtFZ",                        // Swift.String.Index.==
+    "$sSJ2eeoiySbSJ_SJtFZ",                               // Swift.Character.==
+    "$ss7UnicodeO6ScalarV2eeoiySbAD_ADtFZ",               // Swift.Unicode.Scalar.==
+    "$s10Foundation4UUIDV2eeoiySbAC_ACtFZ",               // Foundation.UUID.==
+    // Modeled generic stdlib container / range / optional / result / RawRepresentable equality
+    "$sSasSQRzlE2eeoiySbSayxG_ABtFZ",                     // Swift.Array.==
+    "$ss10ArraySliceVsSQRzlE2eeoiySbAByxG_ADtFZ",         // Swift.ArraySlice.==
+    "$ss15ContiguousArrayVsSQRzlE2eeoiySbAByxG_ADtFZ",    // Swift.ContiguousArray.==
+    "$sSh2eeoiySbShyxG_ABtFZ",                            // Swift.Set.==
+    "$sSDsSQR_rlE2eeoiySbSDyxq_G_ABtFZ",                  // Swift.Dictionary.==
+    "$sSqsSQRzlE2eeoiySbxSg_ABtFZ",                       // Swift.Optional.==
+    "$sSn2eeoiySbSnyxG_ABtFZ",                            // Swift.Range.==
+    "$sSN2eeoiySbSNyxG_ABtFZ",                            // Swift.ClosedRange.==
+    "$ss6ResultOsSQRzSQR_rlE2eeoiySbAByxq_G_ADtFZ",       // Swift.Result.==
+    "$ss2eeoiySbx_xtSYRzSQ8RawValueRpzlF",                // Swift.== (RawRepresentable)
+    // Compiler literal helpers emitted in synthesized equality bodies
+    "$sSb22_builtinBooleanLiteralSbBi1__tcfC",            // Swift.Bool.init(_builtinBooleanLiteral:)
+    "$sSi22_builtinIntegerLiteralSiBI_tcfC",              // Swift.Int.init(_builtinIntegerLiteral:)
+  ]
+
+  /// Exact Swift ABI-mangled stdlib symbols permitted inside compiler-synthesized `hash(into:)` bodies.
+  private static let vettedStdlibHashRefs: Set<String> = [
+    "$ss6HasherV7combineyyxSHRzlF",                       // Swift.Hasher.combine<H: Hashable>(_:)
+    "$ss6HasherV7combine5bytesySW_tF",                    // Swift.Hasher.combine(bytes:)
+    "$sSi22_builtinIntegerLiteralSiBI_tcfC",              // Swift.Int.init(_builtinIntegerLiteral:)
+    "$sSb22_builtinBooleanLiteralSbBi1__tcfC",            // Swift.Bool.init(_builtinBooleanLiteral:)
+  ]
+
+  /// Match an exact member symbol owned directly by `mangledNominal` (`$s<M><memberPrefix>...`)
+  /// or by a same-module conditional extension on `mangledNominal` (`$s<M>AA<genericSig>lE<memberPrefix>...`),
+  /// without ever scanning into the function's parameter/argument type list.
+  private func hasNominalMember(_ sym: String, mangledNominal: String, memberPrefix: String) -> Bool {
+    let directPrefix = "$s\(mangledNominal)\(memberPrefix)"
+    if sym.hasPrefix(directPrefix) { return true }
+    let extPrefix = "$s\(mangledNominal)AA"
+    guard sym.hasPrefix(extPrefix) else { return false }
+    let rest = sym.dropFirst(extPrefix.count)
+    guard let endOfExt = rest.range(of: "lE") else { return false }
+    // Generic signature before `lE` cannot contain a function type operator `2eeoiy` or return marker `ySb`.
+    let genericSig = rest[..<endOfExt.lowerBound]
+    guard !genericSig.contains("2eeoiy"), !genericSig.contains("ySb") else { return false }
+    return rest[endOfExt.upperBound...].hasPrefix(memberPrefix)
+  }
+
+  /// Match an exact member symbol owned by `mangledNominal` whose un-substituted or word-substituted
+  /// member name starts with `memberPrefix` (or `0` for Swift word-substitution) and ends with `suffix`.
+  private func hasNominalMemberWithWordSub(_ sym: String, mangledNominal: String,
+    memberPrefix: String, suffix: String) -> Bool {
+    guard sym.hasSuffix(suffix) else { return false }
+    if hasNominalMember(sym, mangledNominal: mangledNominal, memberPrefix: memberPrefix) { return true }
+    if hasNominalMember(sym, mangledNominal: mangledNominal, memberPrefix: "0") { return true }
+    return false
+  }
+
+  private func isAllowedSynthesizedEqualsRef(_ ref: String, evidence: WitnessTableEvidence) -> Bool {
+    if Self.vettedStdlibEqualsRefs.contains(ref) { return true }
+    // Allow exact synthesized `__derived_*_equals` witnesses belonging to known local nominals
+    // (never substring matching, which could match an argument type named `__derived_struct_equals`).
+    for (_, decl) in catalog.types {
+      guard let otherMangled = decl.mangledNominal else { continue }
+      let derivedPrefix = decl.kind == .structure ? "23__derived_struct_equalsySb" : "21__derived_enum_equalsySb"
+      if hasNominalMember(ref, mangledNominal: otherMangled, memberPrefix: derivedPrefix),
+        evidence.targets(forNominalUSR: "s:" + otherMangled).equalsCallee == ref {
+        return true
+      }
+    }
+    // Allow calls to registered `//@ extern opaque(equatable)` equality witnesses.
+    for (opaqueID, opaque) in opaqueTypesByID where opaque.capability.supportsEquatable && opaqueID.hasPrefix("s:") {
+      let mangled = String(opaqueID.dropFirst(2))
+      if ref.hasSuffix("tFZ"), hasNominalMember(ref, mangledNominal: mangled, memberPrefix: "2eeoiy") {
+        return true
+      }
+    }
+    return false
+  }
+
+  /// Verify via `swiftc -emit-silgen` witness tables + callee body audit + SourceKit `indexsource`
+  /// that `shape`'s compiled `Equatable` (and `Hashable` / `RawRepresentable`) witnesses are genuinely
+  /// compiler-synthesized or exact Swift stdlib `RawRepresentable` (never a `typealias` extension,
+  /// `#if` override, local/imported protocol extension, field-level free `==` hijack, custom
+  /// `_rawHashValue(seed:)`, or custom `rawValue` getter).
+  private func verifyStructuralWitness(_ shape: NominalShape, forHashable: Bool) -> Bool {
+    guard witnessLoader != nil else { return true }
+    guard let evidence = witnessEvidence() else { return false }
+    let typeID = shape.declaration.id
+    guard let mangled = shape.declaration.mangledNominal else { return false }
+    let explicit = catalog.explicitWitnessDeclarations[typeID] ?? []
+    let targets = evidence.targets(forNominalUSR: "s:" + mangled)
+
+    // 1. Verify Equatable.== witness
+    if explicit.contains("==(_:_:)")
+      || explicit.contains("__derived_struct_equals(_:_:)")
+      || explicit.contains("__derived_enum_equals(_:_:)") {
+      return false
+    }
+    guard let eqCallee = targets.equalsCallee else { return false }
+    let isRawRepStructural = (shape.declaration.kind == .enumeration && shape.rawType != nil)
+      || (shape.declaration.kind == .structure && shape.fields.count == 1 && shape.fields[0].name == "rawValue")
+    let derivedPrefix = shape.declaration.kind == .structure ? "23__derived_struct_equalsySb" : "21__derived_enum_equalsySb"
+    let eqSynthesized = hasNominalMember(eqCallee, mangledNominal: mangled, memberPrefix: derivedPrefix)
+    let eqRawRep = isRawRepStructural && eqCallee == "$ss2eeoiySbx_xtSYRzSQ8RawValueRpzlF"
+    guard eqSynthesized || eqRawRep else { return false }
+
+    // 1b. P1 #1: Audit `function_ref` calls inside synthesized `__derived_*_equals` body
+    //     so field-level custom free `==(Field, Field)` overloads cannot hijack synthesized equality.
+    if eqSynthesized {
+      guard let refs = evidence.functionRefs(in: eqCallee) else { return false }
+      guard refs.allSatisfy({ isAllowedSynthesizedEqualsRef($0, evidence: evidence) }) else { return false }
+    }
+
+    // 1c. P1 #3: When using RawRepresentable equality/hashing, validate the `rawValue` getter witness.
+    func verifyRawValueGetter() -> Bool {
+      guard let rawValCallee = targets.rawValueGetterCallee else { return false }
+      let ownedByNominal = hasNominalMemberWithWordSub(rawValCallee, mangledNominal: mangled,
+        memberPrefix: "8rawValue", suffix: "vg")
+      guard ownedByNominal else { return false }
+      switch shape.declaration.kind {
+      case .enumeration:
+        // Synthesized enum `rawValue` has no explicit `rawValue` or `getter:rawValue` in source.
+        return !explicit.contains("rawValue") && !explicit.contains("getter:rawValue")
+      case .structure:
+        // Stored `rawValue` property has no explicit getter and zero `function_ref` calls in SILGen.
+        guard !explicit.contains("getter:rawValue"),
+          let refs = evidence.functionRefs(in: rawValCallee), refs.isEmpty else {
+          return false
+        }
+        return true
+      }
+    }
+    if eqRawRep && !verifyRawValueGetter() { return false }
+    guard forHashable else { return true }
+
+    // 2. Verify Hashable.hash(into:), Hashable.hashValue, and Hashable._rawHashValue(seed:) witnesses
+    if explicit.contains("hash(into:)")
+      || explicit.contains("hashValue")
+      || explicit.contains("getter:hashValue")
+      || explicit.contains("_rawHashValue(seed:)") {
+      return false
+    }
+    guard let hashCallee = targets.hashIntoCallee,
+      let hashValCallee = targets.hashValueCallee,
+      let rawHashCallee = targets.rawHashValueCallee else {
+      return false
+    }
+    let hashSynthesized = hasNominalMember(hashCallee, mangledNominal: mangled, memberPrefix: "4hash4intoys6HasherVz_tF")
+      && hashCallee.hasSuffix("4hash4intoys6HasherVz_tF")
+    let hashRawRep = isRawRepStructural && hashCallee == "$sSYsSHRzSH8RawValueSYRpzrlE4hash4intoys6HasherVz_tF"
+    guard hashSynthesized || hashRawRep else { return false }
+    if hashRawRep && !verifyRawValueGetter() { return false }
+
+    if hashSynthesized {
+      guard let refs = evidence.functionRefs(in: hashCallee),
+        refs.allSatisfy({ Self.vettedStdlibHashRefs.contains($0) }) else {
+        return false
+      }
+    }
+
+    let hashValSynthesized = hasNominalMemberWithWordSub(hashValCallee, mangledNominal: mangled,
+        memberPrefix: "9hashValue", suffix: "Sivg")
+      || hashValCallee == "$sSHsE9hashValueSivg"
+    let hashValRawRep = isRawRepStructural && hashValCallee == "$sSYsSHRzSH8RawValueSYRpzrlE04hashB0Sivg"
+    guard hashValSynthesized || hashValRawRep else { return false }
+
+    // 2b. P1 #2: Validate `_rawHashValue(seed:)` witness is exact Swift stdlib default.
+    let rawHashStdlib = rawHashCallee == "$sSHsE13_rawHashValue4seedS2i_tF"
+    let rawHashRawRep = isRawRepStructural && (
+      rawHashCallee == "$sSYsSHRzSH8RawValueSYRpzrlE08_rawHashB04seedS2i_tF"
+      || rawHashCallee == "$sSYsSHRzSH8RawValueSYRpzrlE13_rawHashValue4seedS2i_tF"
+    )
+    return rawHashStdlib || rawHashRawRep
+  }
 
   func registerOpaqueType(id: String, name: String, canonicalSpelling: String,
     shortSpelling: String?, capability: OpaqueCapability) throws {
@@ -279,8 +494,9 @@ final class NominalModels {
     return try body()
   }
 
-  init(sessions: [CompilerSession]) throws {
+  init(sessions: [CompilerSession], witnessLoader: (() throws -> WitnessTableEvidence)? = nil) throws {
     catalog = try NominalCatalog(sessions: sessions)
+    self.witnessLoader = witnessLoader
   }
 
   // A field may refer back to a type whose fields we are still visiting. The
@@ -292,9 +508,15 @@ final class NominalModels {
       if decl.genericParameters.count != arguments.count {
         throw TranslationError("Generic argument count mismatch for \(decl.name)")
       }
-      for (gp, arg) in zip(decl.genericParameters, arguments) where decl.equatableGenerics.contains(gp) {
-        if !arg.containsTypeParameter && !supportsEquality(arg, nominals: self) {
-          throw TranslationError("Generic argument for Equatable/Hashable parameter '\(gp)' of \(decl.name) does not support modeled structural equality")
+      for (gp, arg) in zip(decl.genericParameters, arguments) {
+        if decl.hashableGenerics.contains(gp) {
+          if !arg.containsTypeParameter && !supportsHashability(arg, nominals: self) {
+            throw TranslationError("Generic argument for Hashable parameter '\(gp)' of \(decl.name) does not support modeled structural Hashable")
+          }
+        } else if decl.equatableGenerics.contains(gp) {
+          if !arg.containsTypeParameter && !supportsEquality(arg, nominals: self) {
+            throw TranslationError("Generic argument for Equatable parameter '\(gp)' of \(decl.name) does not support modeled structural equality")
+          }
         }
       }
     }
@@ -397,8 +619,12 @@ final class NominalModels {
     equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
     let visitKey = arguments.isEmpty ? typeID : "\(typeID)<\(arguments)>"
     if visiting.contains(visitKey) { return true }
-    if building.contains(typeID) { return (try? catalog.shape(for: typeID))?.equalityReason == nil }
+    if building.contains(typeID) {
+      guard let shape = try? catalog.shape(for: typeID), shape.equalityReason == nil else { return false }
+      return verifyStructuralWitness(shape, forHashable: false)
+    }
     guard let shape = try? catalog.shape(for: typeID), shape.equalityReason == nil,
+      verifyStructuralWitness(shape, forHashable: false),
       let constructors = try? substitutedConstructors(for: typeID, arguments: arguments) else { return false }
     let nextVisiting = visiting.union([visitKey])
     return constructors.allSatisfy { constructor in
@@ -409,16 +635,20 @@ final class NominalModels {
   }
 
   func supportsStructuralHashability(_ typeID: String, arguments: [VerificationType] = [],
-    equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
+    hashableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
     let visitKey = arguments.isEmpty ? typeID : "\(typeID)<\(arguments)>"
     if visiting.contains(visitKey) { return true }
-    if building.contains(typeID) { return (try? catalog.shape(for: typeID))?.hashabilityReason == nil }
+    if building.contains(typeID) {
+      guard let shape = try? catalog.shape(for: typeID), shape.hashabilityReason == nil else { return false }
+      return verifyStructuralWitness(shape, forHashable: true)
+    }
     guard let shape = try? catalog.shape(for: typeID), shape.hashabilityReason == nil,
+      verifyStructuralWitness(shape, forHashable: true),
       let constructors = try? substitutedConstructors(for: typeID, arguments: arguments) else { return false }
     let nextVisiting = visiting.union([visitKey])
     return constructors.allSatisfy { constructor in
       constructor.fields.allSatisfy {
-        supportsHashability($0.type, nominals: self, equatableGenerics: equatableGenerics, visiting: nextVisiting)
+        supportsHashability($0.type, nominals: self, hashableGenerics: hashableGenerics, visiting: nextVisiting)
       }
     }
   }
@@ -452,15 +682,15 @@ func supportsEquality(_ type: VerificationType, nominals: NominalModels? = nil,
 }
 
 func supportsHashability(_ type: VerificationType, nominals: NominalModels? = nil,
-  equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
+  hashableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
   switch type {
   case .void, .anyError, .data: false
   case .opaque(_, let capability): capability.supportsHashable
-  case .parameter(let name): equatableGenerics.contains(name)
+  case .parameter(let name): hashableGenerics.contains(name)
   case .nominal(let id, let args):
-    nominals?.supportsStructuralHashability(id, arguments: args, equatableGenerics: equatableGenerics, visiting: visiting) == true
+    nominals?.supportsStructuralHashability(id, arguments: args, hashableGenerics: hashableGenerics, visiting: visiting) == true
   default:
-    type.children.allSatisfy { supportsHashability($0, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting) }
+    type.children.allSatisfy { supportsHashability($0, nominals: nominals, hashableGenerics: hashableGenerics, visiting: visiting) }
   }
 }
 
@@ -481,7 +711,7 @@ private func validateHashableKeyType(_ type: VerificationType, context: String,
     let target = context == "Set element" ? "in Set" : "as Dictionary key"
     throw TranslationError("Opaque type used \(target) must be declared //@ extern opaque(hashable)")
   }
-  if type != .data && !supportsHashability(type, nominals: nominals, equatableGenerics: generics) {
+  if type != .data && !supportsHashability(type, nominals: nominals, hashableGenerics: generics) {
     throw TranslationError("\(context) type does not support modeled structural Hashable")
   }
 }

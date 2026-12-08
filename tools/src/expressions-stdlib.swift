@@ -814,7 +814,7 @@ extension ExpressionTranslator {
       let calleeName = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text
         ?? call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text
       if calleeName == "Set" {
-        guard element == .data || supportsHashability(element, nominals: nominals, equatableGenerics: equatableGenerics) else {
+        guard element == .data || supportsHashability(element, nominals: nominals, hashableGenerics: hashableGenerics) else {
           throw TranslationError("Set requires a Hashable element type")
         }
         if call.arguments.isEmpty { return .builtin(.setLiteral, [], type) }
