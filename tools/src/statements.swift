@@ -1134,7 +1134,15 @@ extension ExpressionTranslator {
     }
     let (rootID, rootType, steps, targetType) = try mutablePath(assignment.leftOperand)
     func store(_ value: VerificationExpression, using resolvedSteps: [VerificationPathStep]) -> VerificationStatement {
-      resolvedSteps.isEmpty ? .assign(rootID, value) : .pathUpdate(rootID, resolvedSteps, value)
+      if resolvedSteps.isEmpty { return .assign(rootID, value) }
+      if resolvedSteps.count == 1, case .field(let fieldID, _) = resolvedSteps[0],
+        case .nominal(let typeID, let typeArgs) = rootType,
+        nominals.catalog.types[typeID]?.kind == .structure,
+        let constructors = try? nominals.substitutedConstructors(for: typeID, arguments: typeArgs),
+        constructors[0].fields.count == 1, constructors[0].fields[0].id == fieldID {
+        return .assign(rootID, .construct(constructors[0].id, [value], rootType))
+      }
+      return .pathUpdate(rootID, resolvedSteps, value)
     }
     if let (prelude, value) = try mutatingAssignmentRHS(assignment.rightOperand, expected: targetType, offset: off) {
       let (indexBinds, resolvedSteps, _) = materializePath(

@@ -81,9 +81,9 @@ such an overlap, before-construct and body-prefix placement mean the same thing.
 
 ## Integer refinements
 
-`Int` uses the selected integer model: `swiftChecked` for an unconfigured file,
-or the configured module's model (`mathematical` by default). A declaration-wide
-refinement changes the Dafny binding:
+`Int` uses the selected integer model: `swiftChecked` by default for both
+unconfigured files and configured modules (or `mathematical` when explicitly set
+in `lemmaswift.toml`). A declaration-wide refinement changes the Dafny binding:
 
 ```swift
 //@ type start nat

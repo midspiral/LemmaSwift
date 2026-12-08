@@ -140,16 +140,17 @@ func extractModule(source: String, file: String = "<input>") throws -> RawModule
         if let list = accessors.accessors.as(CodeBlockItemListSyntax.self) {
           getter = list
         } else if let decls = accessors.accessors.as(AccessorDeclListSyntax.self),
-          decls.count == 1, let only = decls.first, only.accessorSpecifier.text == "get",
-          let body = only.body {
+          decls.allSatisfy({ ["get", "set"].contains($0.accessorSpecifier.text) }),
+          let getDecl = decls.first(where: { $0.accessorSpecifier.text == "get" }),
+          let body = getDecl.body {
           getter = body.statements
         } else {
-          throw TranslationError("verified computed properties support only a single getter")
+          throw TranslationError("verified computed properties support only a getter (with optional unverified setter)")
         }
       }
       if !isExtern {
         let unsupported = UnsupportedSyntax()
-        unsupported.walk(property)
+        unsupported.walk(getter)
         if let reason = unsupported.reason { throw TranslationError(reason) }
       }
       computedProperties.append(RawComputedProperty(decl: property, binding: binding,

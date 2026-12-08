@@ -358,11 +358,18 @@ extension ExpressionTranslator {
     let armIndex: Int
     let arm: SwitchCaseSyntax
     let isCatchAll: Bool
+    let catchAllBinding: (usr: String, type: VerificationType)?
     let patterns: [ScalarSwitchPattern]
   }
 
   private func isScalarSwitchType(_ type: VerificationType) -> Bool {
-    type.isIntegerLike || type == .character || type == .bool || type == .text
+    if type.isIntegerLike || type == .character || type == .bool || type == .text { return true }
+    if case .opaque(_, let cap) = type { return cap.supportsEquatable }
+    if case .nominal(let id, _) = type,
+      nominals.catalog.types[id]?.kind == .structure {
+      return supportsEquality(type, nominals: nominals, equatableGenerics: equatableGenerics)
+    }
+    return false
   }
 
   private func scalarSwitchBound(_ expr: ExprSyntax,
@@ -487,7 +494,31 @@ extension ExpressionTranslator {
       }
       return .boolean(lit.literal.text == "true")
     }
-    throw TranslationError("Scalar switch supports only literal case patterns without where clauses (and default)")
+    // Struct or opaque(equatable) verified pure static property / extern static let / static let constant pattern.
+    if let ref = expr.as(DeclReferenceExprSyntax.self) {
+      let binding = try session.symbol(at: ref.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+      if let prop = try verifiedComputedProperty(binding: binding, receiver: nil, type: type),
+        pureFunctions.contains(binding.usr) {
+        return prop
+      }
+      if let constant = try staticLetConstant(binding: binding, expected: type) {
+        return constant
+      }
+    }
+    if let member = expr.as(MemberAccessExprSyntax.self) {
+      let off = member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset
+      if member.base == nil || isStaticTypeQualifier(member.base!) {
+        let binding = try session.symbol(at: off)
+        if let prop = try verifiedComputedProperty(binding: binding, receiver: nil, type: type),
+          pureFunctions.contains(binding.usr) {
+          return prop
+        }
+        if let constant = try staticLetConstant(binding: binding, expected: type) {
+          return constant
+        }
+      }
+    }
+    throw TranslationError("Scalar switch supports only literal or static constant case patterns without where clauses (and default)")
   }
 
   private func scalarSwitchEqual(_ lhs: VerificationExpression,
@@ -543,7 +574,7 @@ extension ExpressionTranslator {
       armIdx += 1
       if arm.label.is(SwitchDefaultLabelSyntax.self) {
         sawCatchAll = true
-        specs.append(ScalarSwitchArmSpec(armIndex: currentIdx, arm: arm, isCatchAll: true, patterns: []))
+        specs.append(ScalarSwitchArmSpec(armIndex: currentIdx, arm: arm, isCatchAll: true, catchAllBinding: nil, patterns: []))
         continue
       }
       guard let label = arm.label.as(SwitchCaseLabelSyntax.self), !label.caseItems.isEmpty else {
@@ -551,9 +582,19 @@ extension ExpressionTranslator {
       }
       var patterns: [ScalarSwitchPattern] = []
       var armIsCatchAll = false
+      var catchAllBinding: (usr: String, type: VerificationType)? = nil
       for caseItem in label.caseItems {
         guard caseItem.whereClause == nil else {
           throw TranslationError("Switch case where clauses are unsupported")
+        }
+        if let vb = caseItem.pattern.as(ValueBindingPatternSyntax.self),
+          vb.bindingSpecifier.tokenKind == .keyword(.let),
+          let ident = vb.pattern.as(IdentifierPatternSyntax.self),
+          label.caseItems.count == 1 {
+          let sym = try session.symbol(at: ident.identifier.positionAfterSkippingLeadingTrivia.utf8Offset)
+          armIsCatchAll = true
+          catchAllBinding = (sym.usr, subjectType)
+          continue
         }
         let pattern = caseItem.pattern.as(ValueBindingPatternSyntax.self)?.pattern ?? caseItem.pattern
         if pattern.is(WildcardPatternSyntax.self) {
@@ -561,7 +602,7 @@ extension ExpressionTranslator {
           continue
         }
         guard let exprPat = pattern.as(ExpressionPatternSyntax.self) else {
-          throw TranslationError("Scalar switch supports only literal case patterns without where clauses (and default)")
+          throw TranslationError("Scalar switch supports only literal or static constant case patterns without where clauses (and default)")
         }
         if exprPat.expression.is(DiscardAssignmentExprSyntax.self) {
           armIsCatchAll = true
@@ -571,9 +612,9 @@ extension ExpressionTranslator {
       }
       if armIsCatchAll {
         sawCatchAll = true
-        specs.append(ScalarSwitchArmSpec(armIndex: currentIdx, arm: arm, isCatchAll: true, patterns: []))
+        specs.append(ScalarSwitchArmSpec(armIndex: currentIdx, arm: arm, isCatchAll: true, catchAllBinding: catchAllBinding, patterns: []))
       } else {
-        specs.append(ScalarSwitchArmSpec(armIndex: currentIdx, arm: arm, isCatchAll: false, patterns: patterns))
+        specs.append(ScalarSwitchArmSpec(armIndex: currentIdx, arm: arm, isCatchAll: false, catchAllBinding: nil, patterns: patterns))
       }
     }
     guard !specs.isEmpty else {
@@ -603,11 +644,15 @@ extension ExpressionTranslator {
     target: SwitchTarget<Body>) throws -> Body? {
     let subjectExpr = try expression(syntax.subject)
     guard isScalarSwitchType(subjectExpr.type) else { return nil }
+    if nominals.catalog.hasCustomPatternMatchOperator {
+      throw TranslationError("Custom '~=' pattern-matching operators are unsupported in switch statements")
+    }
     let specs = try parseScalarSwitchArms(syntax, subjectType: subjectExpr.type)
     let off = syntax.positionAfterSkippingLeadingTrivia.utf8Offset
     let letParam: VerificationParameter?
     let subjectRef: VerificationExpression
-    if case .variable = subjectExpr {
+    let needsSnapshot = specs.contains { $0.catchAllBinding != nil }
+    if !needsSnapshot, case .variable = subjectExpr {
       letParam = nil
       subjectRef = subjectExpr
     } else {
@@ -618,6 +663,10 @@ extension ExpressionTranslator {
     let loweredBodies: [Body] = try specs.map { spec in
       var branch = self
       branch.breakTargetsSwitch = true
+      if let (usr, bType) = spec.catchAllBinding, case .variable(let subjectVarID, _) = subjectRef {
+        branch.variables[usr] = bType
+        branch.aliases[usr] = subjectVarID
+      }
       return try target.lowerArm(&branch, spec.armIndex, spec.arm)
     }
     var current = loweredBodies[specs.count - 1]

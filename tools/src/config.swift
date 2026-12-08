@@ -216,7 +216,7 @@ func parseWorkspaceConfiguration(_ source: String) throws -> [ModuleConfiguratio
       return value
     }
     let name = try string("name")
-    let integer = try string("integerModel", default: "mathematical")
+    let integer = try string("integerModel", default: "swiftChecked")
     let text = try string("textProfile", default: "asciiNoCR")
     guard ["mathematical", "swiftChecked"].contains(integer) else {
       throw TranslationError("Unsupported integerModel '\(integer)'")

@@ -140,7 +140,7 @@ import Foundation
         //@ verify
         func f(_ e: E, _ flag: Bool) -> Int { switch e { case .a: if flag { fallthrough } else { return 1 }; case .b: return 0 } }
         """),
-      ("struct switch", "Only switches over modeled enums", """
+      ("struct switch", "literal or static constant case patterns", """
         struct Box: Equatable { let x: Int }
         //@ verify
         func f(_ b: Box) -> Int { switch b { case Box(x: 0): return 1; default: return 0 } }
@@ -205,7 +205,7 @@ import Foundation
         //@ ensures switch e { case .value(let n) where n > 0: true; default: false }
         func f(_ e: E) -> Bool { true }
         """#),
-      ("contract struct switch", "Only switches over modeled enums", #"""
+      ("contract struct switch", "literal or static constant case patterns", #"""
         struct Box: Equatable { let x: Int }
         //@ verify
         //@ ensures switch b { case Box(x: 0): \result; default: !\result }

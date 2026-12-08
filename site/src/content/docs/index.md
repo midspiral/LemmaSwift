@@ -42,9 +42,9 @@ one command checks the selected modules and maintains their proof files:
 lemmaswift check
 ```
 
-Unconfigured direct-file translation uses `swiftChecked`, with 64-bit `Int` boundary and arithmetic
-obligations. Configured modules default to `mathematical`, which does not claim Swift overflow
-safety; set `integerModel = "swiftChecked"` to check those obligations. Modules choose between
+Both direct-file translation and configured modules default to `swiftChecked`, with 64-bit `Int`
+boundary and arithmetic obligations; set `integerModel = "mathematical"` explicitly to opt into
+unbounded mathematical `Int` without Swift overflow safety. Modules choose between
 `textProfile = "asciiNoCR"` (ASCII without `\r`, with `.count`, `+`, `.hasPrefix`, `.hasSuffix`)
 and `textProfile = "opaque"` (arbitrary Unicode with canonical NFC equality and zero caller premise).
 

@@ -85,10 +85,11 @@ compiler facts and unsupported expressions during translation. Dafny reports
 proof obligations it cannot establish. The supported contract syntax is listed
 in [Contracts, ghost state, and workspaces](../Docs/SUBSET.md#contracts-ghost-state-and-workspaces).
 
-Contracts use mathematical integer arithmetic. Direct-file checks model
-executable Swift arithmetic as checked 64-bit Int operations. Configured modules
-select their integer model explicitly. Preconditions and assumptions are proof
-premises, not runtime checks inserted into the source.
+Contracts use mathematical integer arithmetic. Both direct-file checks and
+configured modules default to `swiftChecked`, modeling executable Swift
+arithmetic as checked 64-bit `Int` operations; configured modules may opt into
+unbounded `Int` with `integerModel = "mathematical"`. Preconditions and
+assumptions are proof premises, not runtime checks inserted into the source.
 
 ## Pure inline collection closures
 

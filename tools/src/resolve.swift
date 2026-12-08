@@ -603,10 +603,10 @@ func propertySignature(_ raw: RawComputedProperty, owner: Int, specifications: S
 func propertyThrowsClause(_ binding: PatternBindingSyntax) -> ThrowsClauseSyntax? {
   guard let accessors = binding.accessorBlock,
     let decls = accessors.accessors.as(AccessorDeclListSyntax.self),
-    decls.count == 1, let only = decls.first, only.accessorSpecifier.text == "get" else {
+    let getDecl = decls.first(where: { $0.accessorSpecifier.text == "get" }) else {
     return nil
   }
-  return only.effectSpecifiers?.throwsClause
+  return getDecl.effectSpecifiers?.throwsClause
 }
 
 func initializerSignature(_ raw: RawInitializer, owner: Int, specifications: SpecificationSource,
@@ -884,6 +884,33 @@ private func lowerStoredFieldInit(
   return nil
 }
 
+private final class StructInitKindDetector: SyntaxVisitor {
+  var assignsWholeSelf = false
+  var assignsStoredField = false
+  var callsSelfInit = false
+  init() { super.init(viewMode: .sourceAccurate) }
+  override func visit(_ node: ClosureExprSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
+  override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
+  override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
+  override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
+  override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
+  override func visit(_ node: InfixOperatorExprSyntax) -> SyntaxVisitorContinueKind {
+    if node.operator.is(AssignmentExprSyntax.self) {
+      if let ref = node.leftOperand.as(DeclReferenceExprSyntax.self), ref.baseName.text == "self" {
+        assignsWholeSelf = true
+      } else if let member = node.leftOperand.as(MemberAccessExprSyntax.self),
+        let baseRef = member.base?.as(DeclReferenceExprSyntax.self), baseRef.baseName.text == "self" {
+        assignsStoredField = true
+      }
+    }
+    return .visitChildren
+  }
+  override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+    if isSelfInitCall(ExprSyntax(node)) != nil { callsSelfInit = true }
+    return .visitChildren
+  }
+}
+
 func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID: String,
   selfType: VerificationType, isFailable: Bool, translator: inout ExpressionTranslator) throws -> [VerificationStatement] {
   guard let body = raw.syntax.body else { throw TranslationError("A verified initializer needs a body") }
@@ -902,6 +929,23 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
     return enumOut
   }
   let constructor = try translator.nominals.substitutedConstructors(for: ownerTypeID, arguments: ownerArgs)[0]
+  let initKind = StructInitKindDetector()
+  initKind.walk(body)
+  if initKind.assignsWholeSelf && !initKind.callsSelfInit && (!initKind.assignsStoredField || constructor.fields.count == 1) {
+    let initReturnType: VerificationType = isFailable ? .optional(selfType) : selfType
+    var wholeSelfOut: [VerificationStatement] = []
+    let defaultTranslator = translator.subtranslator(session: shape.declaration.session)
+    for field in constructor.fields {
+      guard let shapeField = shape.fields.first(where: { $0.id == field.id }),
+        let defaultInit = shapeField.initializer else { continue }
+      wholeSelfOut.append(.discard(try defaultTranslator.expression(defaultInit, expected: field.type)))
+    }
+    wholeSelfOut.append(.declare(receiverID, selfType))
+    translator.variables[receiverID] = selfType
+    wholeSelfOut += try translator.blockStatements(body, resultType: initReturnType, implicitReturn: false)
+    wholeSelfOut.append(.returned(initReturnExpression(receiverID: receiverID, selfType: selfType, isFailable: isFailable)))
+    return wholeSelfOut
+  }
   let items = Array(body.statements)
   var output: [VerificationStatement] = []
   var consumed = 0
@@ -1139,7 +1183,11 @@ private func maskAllowedOpaqueSpellings(_ spelling: String, allowedOpaqueSpellin
     while let range = masked.range(of: allowed, range: search..<masked.endIndex) {
       let beforeOK = range.lowerBound == masked.startIndex
         || !isIdent(masked[masked.index(before: range.lowerBound)])
+      let rest = masked[range.upperBound...]
+      let isMetatypeSuffix = rest.hasPrefix(".Type")
+        && (rest.count == 5 || !isIdent(rest[rest.index(rest.startIndex, offsetBy: 5)]))
       let afterOK = range.upperBound == masked.endIndex
+        || isMetatypeSuffix
         || (!isIdent(masked[range.upperBound]) && masked[range.upperBound] != ".")
       if beforeOK && afterOK {
         masked.replaceSubrange(range, with: "__OPAQUE__")

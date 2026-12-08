@@ -15,7 +15,6 @@ Every open entry below is backed by exact file/line citations in [`tools/src/`](
 | ID | Severity | Area | Summary | Status |
 | --- | --- | --- | --- | --- |
 | [SI-09](#si-09-substring-stringindex-aliasing-on-equal-content-strings) | **Medium** | Strings / `String.Index` | `SwiftTextIndex` tracks source by string value (`s1 == s2`) rather than identity/offset, allowing cross-string or stale `Substring` index reuse | Open |
-| [SI-11](#si-11-mathematical-mode-disagrees-with-64-bit-failable-initializers) | **Medium** | Integer Model | Default `mathematical` mode omits 64-bit bounds on `Int(exactly:)`, `Int(str)`, `Int(str, radix:)`, and `Int(u)`, verifying unsound `!` unwraps (`BitShlInt` fixed) | Open (partial) |
 | [SI-18](#si-18-specification-dialect-and-nested-local-function-edge-cases) | **Low** | Specifications | `undefined` unconditionally rewrites to `nil`; `requires`/`ensures` annotations on nested local `func` ignored (`\old(localVar)` and local-func trailing `assert` fixed) | Open (partial) |
 | [SI-19](#si-19-remaining-extern-ignored-argument-validation-gaps) | **Medium** | `//@ extern` | `IgnoredExternArgValidator` still permits `PostfixOperatorExprSyntax`, trapping `MemberAccessExprSyntax`, string interpolation, and trapping default args (`inout`, `//@ pure` dropped params, `as!`, prefix ops, dict literals, `..<`/`...`, and unmatched args fixed) | Open (partial) |
 
@@ -33,11 +32,6 @@ Every open entry below is backed by exact file/line citations in [`tools/src/`](
 - **Severity:** Medium
 - **Code:** [`tools/src/dafny-support.swift`](../tools/src/dafny-support.swift), [`tools/src/expressions.swift`](../tools/src/expressions.swift)
 - **Cause:** `SwiftTextIndex` identifies its owning string by character content (`source: string`) rather than buffer identity/offset, so an index from a `Substring` (whose Swift offset is relative to the base `String`) can pass `idx.source == copy` against an equal-content `String` or reassigned `Substring`.
-
-### SI-11: `mathematical` mode disagrees with 64-bit failable initializers
-- **Severity:** Medium
-- **Code:** [`tools/src/config.swift:219`](../tools/src/config.swift), [`tools/src/dafny.swift:577, 599-603, 729-731, 742-744`](../tools/src/dafny.swift)
-- **Cause:** In the default configured `integerModel = "mathematical"`, `Int(exactly: u)`, `Int(str)`, `Int(str, radix:)`, and `Int(u)` omit 64-bit bounds. Unlike ordinary arithmetic overflow, `Int(exactly: UInt64.max)!` and `Int("18446744073709551615")!` return `nil` in Swift (trapping on `!`), whereas Dafny proves them non-`nil`. (`BitShlInt` 64-bit upper bound was fixed in `b47e27c`.)
 
 ---
 
@@ -77,7 +71,7 @@ The following are **intentional, documented trust boundaries** rather than bugs 
 - **`//@ extern opaque(...)` types** (`type {:axiom} T(!new)` / `T(==, !new)`): trust value semantics / no shared mutable state on opaque classes, equivalence-relation `==`, and hash-consistent `Hashable` ([DESIGN_OPAQUE_TYPES.md](DESIGN_OPAQUE_TYPES.md)).
 - **`stubModules` upstream fidelity:** assumes the real upstream module replaced by a stub does not add retroactive stdlib extensions that shadow modeled Swift/Foundation behavior ([DESIGN_STUB_MODULES.md](DESIGN_STUB_MODULES.md)).
 - **`textProfile = "asciiNoCR"` caller premise:** unverified callers entering verified functions must pass ASCII strings without `\r` ([DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md)).
-- **`integerModel = "mathematical"` overflow exclusion:** deliberately models Swift `Int` as unbounded mathematical `int` and does not claim 64-bit `Int` overflow safety (note [SI-11](#si-11-mathematical-mode-disagrees-with-64-bit-failable-initializers) for non-overflow failable-init discrepancies).
+- **`integerModel = "mathematical"` opt-in unbounded-`Int` assumption:** `swiftChecked` is the default for both direct-file and configured workspaces and enforces 64-bit `Int` bounds (including on `Int(exactly:)`, `Int(str)`, `Int(str, radix:)`, and `Int(u)`). Explicitly configuring `integerModel = "mathematical"` deliberately models Swift `Int` as unbounded mathematical `int` (`ℤ`), omitting 64-bit overflow and range checks on `Int` operations and failable `Int` initializers.
 - **Host/toolchain trust:** assumes a 64-bit Swift runtime matching the verified compiler target (`SwiftCompiler.validateIntegerTarget`), no memory exhaustion/stack overflow, and sound `swiftc`/`sourcekitd`/Dafny/Z3 execution.
 
 ---
@@ -113,57 +107,20 @@ Major soundness issues already fixed in `tools/src/` (retained here as regressio
 
 | ID | Category | Area | Summary | Motivating Case Study / Design Doc |
 | --- | --- | --- | --- | --- |
-| [EN-01](#en-01-struct-initializers-assigning-directly-to-self--expr) | **Lowering Bug** | Initializers | `struct` `init` / `init?` assigning `self = expr` (e.g. `self = .ecdsaWithSHA256`) emits unresolved `self` and field local `v` in Dafny | `swift-certificates` (`SignatureAlgorithm.init?(rfc8446SignatureSchemeValue:)`) |
-| [EN-02](#en-02-parameter-attributes-on-unverified-methods-rejected-by-nominalboundarycheck) | **False Rejection** | Nominals | `NominalBoundaryCheck` rejects parameter attributes (e.g. `@ExtensionsBuilder`) on unverified methods/initializers inside modeled structs | `swift-certificates` (`Certificate.Extensions.init(@ExtensionsBuilder ...)`) |
-| [EN-03](#en-03-local-nested-func-calls-inside-subexpressions-and-collection-closures) | **Lowering Bug** | Local Functions | Non-capturing nested `func` calls are only inlined at statement level, failing inside boolean subexpressions and `contains(where:)` closures | `swift-certificates` (`CandidatePartialChain.contains(certificate:)`) |
-| [EN-04](#en-04-try-on-throwing-computed-properties-get-throws) | **Small Enhancement** | Throws / Properties | `try?` rejects throwing computed properties (`get throws`), accepting only direct function calls or `Result.get()` | `swift-certificates` (`Certificate.issuerPreference(subjectAKI:)`) |
-| [EN-05](#en-05-synthesized-protocol-associated-type-aliases-collectionelement) | **Small Enhancement** | Types / Nominals | Synthesized associated typealiases (e.g. `ExtendedKeyUsage.Element` from `RandomAccessCollection`) are not resolved by `NominalCatalog.typealiases` | `swift-certificates` (`ExtendedKeyUsage.{append, insert, remove}`) |
-| [EN-06](#en-06-switch-expression-patterns-over-struct-and-opaqueequatable-static-constants) | **Small Enhancement** | Pattern Matching | `scalarSwitch` rejects `switch` cases matching `static let` constants on `struct` or `opaque(equatable)` types | `swift-certificates` (`SignatureAlgorithm.{init, isECDSA, isRSA, rfc8446SignatureSchemeValue}`, `ExtendedKeyUsage.Usage.init(oid:)`) |
 | [EN-07](#en-07-ignored-diagnostic-reason-string-on-extern-error-factory-static-funcs) | **Small Enhancement** | `//@ extern` | `//@ extern` error `init` ignores uncontracted `reason: String`, whereas `//@ extern` `static func` error factories require modeling interpolated `reason:` strings | `swift-certificates` (`CertificateError.duplicateOID`/`unsupportedSignatureAlgorithm`), `swift-asn1` (`ASN1Error.invalidASN1Object`) |
 | [EN-08](#en-08-missing-fixed-width-integer-and-collection-stdlib-primitives) | **Small Enhancement** | Stdlib Primitives | `T(truncatingIfNeeded:)`, `bitWidth`, `leadingZeroBitCount`/`trailingZeroBitCount`, `quotientAndRemainder(dividingBy:)`, `~`, `Set(existingSet)`, `Array.enumerated()`, `String.lowercased()`/`firstIndex(of:)` | `swift-asn1`, `swift-certificates`, `swift-package-manager`, `wireguard-apple`, `bitwarden-ios` |
-| [EN-09](#en-09-read-only-getter-verification-on-getset-computed-properties) | **Small Enhancement** | Properties | Computed properties with both `get` and `set` cannot have their `get` accessor verified independently | `swift-asn1` (`UTCTime.{year, month, day, hours, minutes, seconds}` -> `UTCTime.<`) |
 | [EN-10](#en-10-stdlib-and-external-modeled-type-extensions) | **Design Proposal** | Extensions | Generalizing `#ext:Foundation.Data` to concrete, constrained-generic (`extension Array where Element == UInt8`), unconstrained generic, and protocol extensions | [DESIGN_STDLIB_EXTENSIONS.md](DESIGN_STDLIB_EXTENSIONS.md) (`swift-asn1`, `swift-certificates`) |
 | [EN-11](#en-11-custom-equatable-and-hashable-law-checking) | **Design Proposal** | Equality / Hashable | Verified custom `static func ==`, expression-pattern `switch`, lifted container equality, and automatic equivalence-relation law checking | [DESIGN_CUSTOM_EQUATABLE.md](DESIGN_CUSTOM_EQUATABLE.md) (`swift-http-types`, `swift-package-manager`, `wireguard-apple`) |
 | [EN-12](#en-12-startindex-preserving-arrayslice-and-stringutf8view-byte-slices) | **Design Proposal** | Byte Slices | Sound `startIndex`-preserving `ArraySlice<T>` & `String.UTF8View` indexing, `popFirst()`, `firstIndex(where:)`, and range slicing (mirroring `SwiftData`) | `swift-asn1`, `swift-certificates`, `swift-http-structured-headers` (needs `DESIGN_ARRAY_SLICE.md`) |
 | [EN-13](#en-13-throwing-initializers-custom-subscripts-property-observers-and-higher-order-closures) | **Design Proposal** | Language Core | `init(...) throws`, verified `subscript` getters/setters, `didSet`/`willSet` observers, `rethrows`/non-escaping closures, CoW storage, `Span`/byte buffers, `inout`, and mutable classes | [DESIGN_COW_STORAGE.md](DESIGN_COW_STORAGE.md), [DESIGN_SPAN_AND_BYTE_BUFFERS.md](DESIGN_SPAN_AND_BYTE_BUFFERS.md), [DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md](DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md), [DESIGN_MUTABLE_FINAL_CLASS.md](DESIGN_MUTABLE_FINAL_CLASS.md), [DESIGN_PROTOCOLS.md](DESIGN_PROTOCOLS.md) |
 
----
-
-## 9. Lowering & Frontend Bugs (Fail-Closed)
-
-### EN-01: `struct` initializers assigning directly to `self = expr`
-- **Code:** [`tools/src/resolve.swift:871`](../tools/src/resolve.swift) (`lowerInitializerBody`)
-- **Behavior:** `lowerInitializerBody` supports `self = expr` in `enum` and `Foundation.Data` initializers and `self.init(...)` delegation in `struct` initializers, but for a `struct` `init` / `init?` that assigns directly to `self = <staticConstantOrValue>` (e.g. `Certificate.SignatureAlgorithm.init?(rfc8446SignatureSchemeValue:)` assigning `self = .ecdsaWithSHA256`), it declares per-field locals (`var v: ...`) and reconstructs `var self := MakeT(v)` at the end, causing Dafny resolution errors (`unresolved identifier: self` and `unresolved identifier: v`).
-- **Fix sketch:** Detect whole-`self` assignment in `struct` initializers (just as `enum` / `Data` initializers do) and declare `var self: T` directly instead of per-field locals when `self` is assigned as a whole.
-
-### EN-02: Parameter attributes on unverified methods rejected by `NominalBoundaryCheck`
-- **Code:** [`tools/src/nominals.swift:460-472`](../tools/src/nominals.swift)
-- **Behavior:** `NominalBoundaryCheck` skips `CodeBlockSyntax` bodies but walks `AttributeSyntax` on `FunctionParameterSyntax` inside unverified methods and initializers. A `@resultBuilder` parameter attribute such as `public init(@ExtensionsBuilder builder: () throws -> ...) throws` on `Certificate.Extensions` causes LemmaSwift to refuse modeling the entire struct (`Cannot model Extensions: attribute syntax '@ExtensionsBuilder' may alter stored shape or provide a custom witness`), even though a parameter attribute on an unverified initializer cannot alter stored fields or protocol conformances.
-- **Fix sketch:** In `NominalBoundaryCheck`, skip parameter clauses of unverified `FunctionDeclSyntax` / `InitializerDeclSyntax` (or check `AttributeSyntax` only on the nominal declaration itself, stored `VariableDeclSyntax` members, and extension headers).
-
-### EN-03: Local nested `func` calls inside subexpressions and collection closures
-- **Code:** [`tools/src/expressions.swift:42, 445`](../tools/src/expressions.swift), [`tools/src/expressions-stdlib.swift:976-996`](../tools/src/expressions-stdlib.swift), [`tools/src/statements.swift`](../tools/src/statements.swift)
-- **Behavior:** Non-capturing nested local `func` helpers (e.g. `func match(_ left: Certificate, _ right: Certificate) -> Bool` inside `CandidatePartialChain.contains(certificate:)`) fail with `Call target must be a selected verified function: match` when invoked inside a boolean expression (`... || match(self.currentTip, certificate)`) or inside a `collectionClosure` (`self.chain.contains(where: { match($0, certificate) })`).
-- **Fix sketch:** Allow pure, single-expression (or `derivedLogicalBody`-convertible) non-capturing local functions to inline inside `ExpressionTranslator.callExpression` and propagate `localFunctions` into `translateTotalClosure`.
-
-### EN-04: `try?` on throwing computed properties (`get throws`)
-- **Code:** [`tools/src/expressions-stdlib.swift:654-675`](../tools/src/expressions-stdlib.swift) (`translateTryExpression`), [`tools/src/expressions.swift:537-546`](../tools/src/expressions.swift) (`verifiedComputedProperty`)
-- **Behavior:** Commit `c7fa0a7` added `get throws` computed properties, but `verifiedComputedProperty` returns `.call(...)` without wrapping in `.tryPropagate(...)`, so `try? self.extensions.subjectKeyIdentifier` fails with `'try?' currently supports a direct throwing call or Result.get()`.
-- **Fix sketch:** Wrap throwing `verifiedComputedProperty` calls with `wrapThrowingCall` (matching `verifiedMemberCall`), enabling `try`, `try?`, and `do`/`catch` on `get throws` properties.
+*(Previously tracked `EN-01`–`EN-06` and `EN-09` are resolved in `feat/en01-en09-quick-wins` with regression coverage in [`tools/test-soundness.sh`](../tools/test-soundness.sh) checks 36a–36f and verified in `swift-certificates` and `swift-asn1`.)*
 
 ---
 
-## 10. Small, General Frontend & Stdlib Enhancements
+## 9. Small, General Frontend & Stdlib Enhancements
 
-### EN-05: Synthesized protocol associated-type aliases (`Collection.Element`)
-- **Code:** [`tools/src/nominals.swift`](../tools/src/nominals.swift), [`tools/src/types.swift`](../tools/src/types.swift)
-- **Behavior:** When a struct conforms to `RandomAccessCollection` (e.g. `ExtendedKeyUsage`), Swift synthesizes `ExtendedKeyUsage.Element == ExtendedKeyUsage.Usage` without an explicit `typealias Element = Usage` declaration. Methods taking `_ usage: Element` fail with `No verification model for type 'X509.ExtendedKeyUsage.Element'`.
-- **Fix sketch:** Resolve unknown nested type spellings via SourceKit's canonicalized type / underlying typealias target (or extract synthesized `Collection.Element` from `subscript(position:)` return type when present).
-
-### EN-06: `switch` expression patterns over `struct` and `opaque(equatable)` static constants
-- **Code:** [`tools/src/statements-switch.swift:430-491`](../tools/src/statements-switch.swift)
-- **Behavior:** `scalarSwitchLiteral` currently handles only integers, `Character`, `String`, `Bool`, and `enum` cases. Idiomatic Swift "open enum" structs (`Certificate.SignatureAlgorithm` switching on `.ecdsaWithSHA256`, `.sha256WithRSAEncryption`) and `opaque(equatable)` types (`ASN1ObjectIdentifier` switching on `.ExtendedKeyUsage.serverAuth`) are rejected.
-- **Fix sketch:** Allow `scalarSwitchLiteral` to accept pure `static let` / `//@ extern //@ pure` constant expressions of any type satisfying `supportsEquality` (and later custom `==` per [DESIGN_CUSTOM_EQUATABLE.md](DESIGN_CUSTOM_EQUATABLE.md)), lowering each arm to `subject == pattern`.
+*(Previously tracked `EN-01`–`EN-06` and `EN-09` have been resolved.)*
 
 ### EN-07: Ignored diagnostic `reason: String` on `//@ extern` error factory `static func`s
 - **Code:** [`tools/src/resolve.swift:402-432`](../tools/src/resolve.swift) vs. [`tools/src/resolve.swift:610-633`](../tools/src/resolve.swift)
@@ -176,14 +133,9 @@ Major soundness issues already fixed in `tools/src/` (retained here as regressio
   - Fixed-width integers: `T(truncatingIfNeeded:)` (sibling of `T(bitPattern:)`), `T.bitWidth` / `x.bitWidth`, `x.leadingZeroBitCount` / `x.trailingZeroBitCount`, `x.quotientAndRemainder(dividingBy:)`, unary bitwise NOT `~`, and `Int8`/`Int16` fixed-width kinds.
   - Collections & Strings: `Set<T>(existingSet)` identity constructor (`wireguard-apple`), `Array.enumerated()` (`swift-package-manager`, `bitwarden-ios`), `String.lowercased()` / `firstIndex(of:)` / `lastIndex(of:)` / `dropLast()` (`bitwarden-ios`, `KeePassium`, `swift-package-manager`).
 
-### EN-09: Read-only getter verification on `get`/`set` computed properties
-- **Code:** [`tools/src/extract.swift`](../tools/src/extract.swift)
-- **Behavior:** Computed properties that declare both `get` and `set` (such as `UTCTime.{year, month, day, hours, minutes, seconds}` in `swift-asn1`) cannot currently be verified for pure read access even when callers like `UTCTime.<` only read the getter.
-- **Fix sketch:** Allow `//@ verify` on `get`/`set` computed properties to model the `get` accessor as a verified read-only property (rejecting writes through the setter unless setter verification is also implemented).
-
 ---
 
-## 11. Architectural Enhancements (Require Design Review)
+## 10. Architectural Enhancements (Require Design Review)
 
 These capabilities cross major semantic or architectural boundaries and should be implemented only from reviewed `DESIGN_*.md` specifications:
 
