@@ -484,7 +484,13 @@ final class NominalModels {
   }
 
   var allOpaqueCanonicalSpellings: Set<String> {
-    Set(opaqueCanonicalSpellings.values)
+    var result = Set(opaqueCanonicalSpellings.values)
+    for decl in catalog.types.values {
+      if let parentID = decl.parent, let parentSpelling = opaqueCanonicalSpellings[parentID] {
+        result.insert("\(parentSpelling).\(decl.name)")
+      }
+    }
+    return result
   }
 
   func withSameTypeSubst<R>(_ subst: [String: VerificationType], body: () throws -> R) rethrows -> R {

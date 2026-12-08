@@ -202,6 +202,7 @@ final class NominalCatalog {
   /// Explicit (non-synthesized) SourceKit `indexsource` witness declarations owned by each nominal USR
   /// (e.g. `==(_:_:)`, `hash(into:)`, `hashValue`, `getter:hashValue`, `__derived_struct_equals(_:_:)`, `__derived_enum_equals(_:_:)`).
   private(set) var explicitWitnessDeclarations: [String: Set<String>] = [:]
+  private(set) var hasCustomPatternMatchOperator = false
   var equalityBoundaryReason: String?
   var shapeBoundaryReason: String?
   private var canonicalIdentities: [String: Set<String>] = [:]
@@ -278,7 +279,11 @@ final class NominalCatalog {
     }
     prefixToID.sort { $0.prefix.count > $1.prefix.count }
     for session in sessions {
-      for decl in session.report.declarations where witnessNames.contains(decl.name) {
+      for decl in session.report.declarations {
+        if decl.name == "~=(_:_:)" {
+          hasCustomPatternMatchOperator = true
+        }
+        guard witnessNames.contains(decl.name) else { continue }
         if let owner = owners[decl.usr] {
           explicitWitnessDeclarations[owner, default: []].insert(decl.name)
           continue
@@ -420,6 +425,26 @@ final class NominalCatalog {
       } else if let cases = syntax.as(EnumCaseDeclSyntax.self) {
         for element in cases.elements {
           try register(syntax, token: element.name, modifiers: cases.modifiers, owner: parent, session: session)
+        }
+      } else if let sub = syntax.as(SubscriptDeclSyntax.self),
+        !genericParent, sub.genericParameterClause == nil,
+        let ownerCanonical = ownerCanonicalNames[parent] {
+        // Synthesize Collection.Element from a single-Int-index subscript when no explicit `typealias Element` exists.
+        let params = sub.parameterClause.parameters
+        if params.count == 1, let only = params.first {
+          let label = only.firstName.text
+          let paramType = only.type.trimmedDescription
+          if (label == "_" || label == "position") && (paramType == "Int" || paramType == "Swift.Int") {
+            let elemAlias = "\(ownerCanonical).Element"
+            if typeAliases[elemAlias] == nil && !ambiguousTypeAliases.contains(elemAlias) {
+              let ownerModule = externalParentModule ?? ownerCanonical.split(separator: ".").first.map(String.init) ?? ""
+              if !ownerModule.isEmpty,
+                let qualified = qualifyTypeSyntax(sub.returnClause.type, session: session, fallbackModule: ownerModule),
+                qualified != elemAlias {
+                recordTypeAlias(elemAlias, target: qualified, module: ownerModule)
+              }
+            }
+          }
         }
       }
     }
@@ -621,6 +646,11 @@ final class NominalBoundaryVisitor: SyntaxVisitor {
   override func visit(_ node: CodeBlockSyntax) -> SyntaxVisitorContinueKind {
     // Executable statement blocks inside methods/initializers/accessors cannot
     // alter stored nominal shape or synthesize protocol witnesses.
+    return .skipChildren
+  }
+  override func visit(_ node: FunctionParameterClauseSyntax) -> SyntaxVisitorContinueKind {
+    // Parameter attributes (e.g. @resultBuilder) on unverified methods/initializers
+    // cannot alter stored nominal shape or synthesize protocol witnesses.
     return .skipChildren
   }
   override func visit(_ node: AttributeSyntax) -> SyntaxVisitorContinueKind {

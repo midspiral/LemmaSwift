@@ -445,6 +445,41 @@ struct ExpressionTranslator {
       }
       return .letIn(xParam, lhs, .letIn(yParam, rhs, .conditional(cmp, yVar, xVar, type)))
     }
+    if let def = localFunctions[binding.usr] {
+      guard !activeLocalFunctions.contains(def.id) else {
+        throw TranslationError("Recursive local functions are unsupported")
+      }
+      guard call.arguments.count == def.params.count else {
+        throw TranslationError("Local function call argument count mismatch")
+      }
+      guard let body = def.syntax.body, body.statements.count == 1, let only = body.statements.first,
+        let bodyExprSyntax = only.item.as(ReturnStmtSyntax.self)?.expression
+          ?? only.item.as(ExprSyntax.self) ?? only.item.as(ExpressionStmtSyntax.self)?.expression else {
+        throw TranslationError("Local function '\(callee.baseName.text)' used inside an expression must have a single-expression body")
+      }
+      let off = call.positionAfterSkippingLeadingTrivia.utf8Offset
+      let argValues = try zip(call.arguments, def.params).map { arg, param in
+        try expression(arg.expression, expected: param.type)
+      }
+      var inner = subtranslator()
+      inner.localFunctions = localFunctions
+      inner.activeLocalFunctions = activeLocalFunctions.union([def.id])
+      inner.refinements = refinements
+      inner.ghostNames = ghostNames
+      inner.inSpecification = inSpecification
+      var letParams: [VerificationParameter] = []
+      for (idx, param) in def.params.enumerated() {
+        let argID = "#local_arg:\(off):\(idx)"
+        letParams.append(VerificationParameter(id: argID, type: param.type))
+        inner.variables[param.id] = param.type
+        inner.aliases[param.id] = argID
+      }
+      var result = try inner.expression(bodyExprSyntax, expected: type)
+      for (param, value) in zip(letParams, argValues).reversed() {
+        result = .letIn(param, value, result)
+      }
+      return result
+    }
     guard functions.contains(binding.usr) else {
       throw TranslationError("Call target must be a selected verified function: \(callee.baseName.text)")
     }
@@ -537,7 +572,7 @@ struct ExpressionTranslator {
       ?? staticLetConstant(binding: binding, expected: type)
   }
 
-  private func verifiedComputedProperty(binding: CompilerSymbol, receiver: VerificationExpression?,
+  func verifiedComputedProperty(binding: CompilerSymbol, receiver: VerificationExpression?,
     type: VerificationType) throws -> VerificationExpression? {
     guard let sig = signaturesByID[binding.usr], sig.isComputedProperty, sig.isStatic == (receiver == nil) else {
       return nil
@@ -545,7 +580,12 @@ struct ExpressionTranslator {
     guard !inSpecification || pureFunctions.contains(sig.id) else {
       throw TranslationError("Only verified pure properties are callable in specifications")
     }
-    return .call(sig.id, receiver.map { [$0] } ?? [], type)
+    let allArgs = receiver.map { [$0] } ?? []
+    if let calleeErr = sig.errorType {
+      return try wrapThrowingCall(calleeID: sig.id, sourceName: sig.sourceName,
+        arguments: allArgs, successType: type, declaredError: calleeErr, functionType: nil)
+    }
+    return .call(sig.id, allArgs, type)
   }
 
   private func nominalMemberAccess(_ propName: String, binding: CompilerSymbol, value: VerificationExpression,
@@ -1185,7 +1225,8 @@ struct ExpressionTranslator {
     let token: TokenSyntax
     if let name = syntax.as(DeclReferenceExprSyntax.self) { token = name.baseName }
     else if let generic = syntax.as(GenericSpecializationExprSyntax.self) { return isStaticTypeQualifier(generic.expression) }
-    else if let member = syntax.as(MemberAccessExprSyntax.self), let base = member.base, isStaticTypeQualifier(base) {
+    else if let member = syntax.as(MemberAccessExprSyntax.self),
+      (member.base == nil || isStaticTypeQualifier(member.base!)) {
       token = member.declName.baseName
     } else { return false }
     // Module cursors have no value type; use their compiler index identity.

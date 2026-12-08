@@ -1480,4 +1480,230 @@ expect_ws_fail_matching si01-stdlib-ext-module-named-hashValue \
   "$tmp/mod-hashValue/lemmaswift.toml" \
   "No verification model for operator '=='"
 
-echo "Soundness regression suite passed (101 checks)."
+# 36. EN-01..EN-06 & EN-09 quick-win soundness & feature regressions
+# 36a. Positive end-to-end check covering whole-self struct init, @resultBuilder unverified init,
+#      local func in expression/contains(where:), try? on get throws, synthesized Collection.Element,
+#      struct/opaque(equatable) switch + case let snapshot, and verified getter on get/set property.
+expect_pass en01-en09-positive-suite <<'EOF'
+//@ extern opaque(equatable)
+struct OpaqueTag: Equatable {
+  let raw: Int
+  //@ extern
+  //@ pure
+  static let alpha = OpaqueTag(raw: 1)
+  //@ extern
+  //@ pure
+  static let beta = OpaqueTag(raw: 2)
+}
+
+@resultBuilder
+enum TagBuilder {
+  static func buildBlock(_ x: Int) -> Int { x }
+}
+
+struct AlgTag: Hashable {
+  var id: Int
+  static let a = AlgTag(id: 1)
+  static let b = AlgTag(id: 2)
+
+  init(@TagBuilder builder: () -> Int) { self.id = builder() }
+
+  //@ verify
+  //@ pure
+  //@ ensures \result.id == id
+  init(id: Int) { self.id = id }
+
+  //@ verify
+  //@ pure
+  //@ ensures (code == 1 ==> \result == AlgTag.a) && (code == 2 ==> \result == AlgTag.b) && (code != 1 && code != 2 ==> \result == nil)
+  init?(code: Int) {
+    switch code {
+    case 1: self = .a
+    case 2: self = .b
+    default: return nil
+    }
+  }
+
+  //@ verify
+  //@ pure
+  //@ ensures \result == (self == AlgTag.a || self == AlgTag.b)
+  var isKnown: Bool {
+    switch self {
+    case .a, .b: return true
+    default: return false
+    }
+  }
+
+  //@ verify
+  //@ pure
+  //@ ensures \result == (x == AlgTag.a ? AlgTag.b : x)
+  static func normalize(_ x: AlgTag) -> AlgTag {
+    switch x {
+    case .a: return .b
+    case let other: return other
+    }
+  }
+}
+
+//@ verify
+//@ pure
+//@ ensures (t == OpaqueTag.alpha ==> \result == 1) && (t != OpaqueTag.alpha && t == OpaqueTag.beta ==> \result == 2)
+func classifyOpaque(_ t: OpaqueTag) -> Int {
+  switch t {
+  case .alpha: return 1
+  case .beta: return 2
+  default: return 0
+  }
+}
+
+//@ verify
+//@ pure
+//@ ensures \result == (xs.contains(where: { $0 == target }) || tip == target)
+func containsOrTip(_ xs: [Int], _ tip: Int, _ target: Int) -> Bool {
+  func match(_ l: Int, _ r: Int) -> Bool { l == r }
+  return xs.contains(where: { match($0, target) }) || match(tip, target)
+}
+
+enum BadErr: Error { case fail }
+struct ThrowHolder {
+  var ok: Bool
+  var val: Int
+
+  //@ verify
+  //@ ensures switch \result { case .success(let v): self.ok && v == self.val case .failure: !self.ok }
+  var checkedVal: Int {
+    get throws {
+      if !ok { throw BadErr.fail }
+      return val
+    }
+  }
+
+  //@ verify
+  //@ ensures \result == (self.ok ? self.val : -1)
+  func readOrNeg() -> Int {
+    guard let v = try? self.checkedVal else { return -1 }
+    return v
+  }
+}
+
+struct MiniList: RandomAccessCollection {
+  struct Elem: Equatable { let k: Int }
+  var items: [Elem]
+  var startIndex: Int { items.startIndex }
+  var endIndex: Int { items.endIndex }
+  subscript(position: Int) -> Elem { items[position] }
+
+  //@ verify
+  //@ requires self.items.count < Int.max
+  //@ ensures \result.count == \old(self.items.count) + 1
+  mutating func add(_ x: Element) -> [Elem] {
+    self.items.append(x)
+    return self.items
+  }
+}
+
+struct ReadWriteProp {
+  var _v: Int
+  //@ verify
+  //@ pure
+  //@ ensures \result == self._v
+  var v: Int {
+    get { return self._v }
+    set { self._v = newValue; let _ = try! ThrowHolder(ok: true, val: newValue).checkedVal }
+  }
+}
+
+//@ verify
+//@ ensures \result == x
+func caseLetSnapshot(_ x: Int) -> Int {
+  var m = x
+  switch m {
+  case 0: return 0
+  case let snap:
+    m = 999
+    return snap
+  }
+}
+EOF
+
+# 36b. Negative: switch on struct with custom == must NOT bypass structural equality gate
+expect_fail en06-switch-custom-eq-struct <<'EOF'
+struct BadAlg: Equatable {
+  let id: Int
+  static let a = BadAlg(id: 1)
+  static func == (lhs: BadAlg, rhs: BadAlg) -> Bool { true }
+}
+
+//@ verify
+//@ ensures !\result
+func check() -> Bool {
+  switch BadAlg(id: 2) {
+  case .a: return true
+  default: return false
+  }
+}
+EOF
+
+# 36c. Negative: custom ~= operator in module must NOT hijack switch pattern matching
+expect_fail_matching en06-switch-custom-pattern-match-op \
+  "Custom '~=' pattern-matching operators are unsupported in switch statements" <<'EOF'
+struct GoodAlg: Equatable {
+  let id: Int
+  static let a = GoodAlg(id: 1)
+}
+func ~= (pattern: GoodAlg, value: GoodAlg) -> Bool { true }
+
+//@ verify
+//@ ensures !\result
+func check() -> Bool {
+  switch GoodAlg(id: 2) {
+  case .a: return true
+  default: return false
+  }
+}
+EOF
+
+# 36d. Negative: writing through a verified get/set computed property must be rejected
+expect_fail en09-write-to-get-set-computed-prop <<'EOF'
+struct Stamp {
+  var _v: Int
+  //@ verify
+  //@ pure
+  //@ ensures \result == self._v
+  var v: Int {
+    get { return self._v }
+    set { self._v = newValue + 1 }
+  }
+
+  //@ verify
+  mutating func setV(_ x: Int) {
+    self.v = x
+  }
+}
+EOF
+
+# 36e. Negative: capturing an outer local inside an expression-inlined local func must be rejected
+expect_fail en03-capturing-local-func-in-expr <<'EOF'
+//@ verify
+func check(_ xs: [Int], _ target: Int) -> Bool {
+  func isTarget(_ x: Int) -> Bool { x == target }
+  return xs.contains(where: { isTarget($0) })
+}
+EOF
+
+# 36f. Negative: mutating switch subject after `case let snap:` must NOT mutate `snap`
+expect_fail en06-case-let-snapshot-mutated <<'EOF'
+//@ verify
+//@ ensures \result == 999
+func wrong(_ x: Int) -> Int {
+  var m = x
+  switch m {
+  case 0: return 999
+  case let snap:
+    m = 999
+    return snap
+  }
+}
+EOF
+
+echo "Soundness regression suite passed (107 checks)."
