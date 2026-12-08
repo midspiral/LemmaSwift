@@ -10,7 +10,7 @@ Entries link to implementation or design evidence. Resolved soundness issues (wi
 
 **Release audit additions:** SI-24–SI-25 and EN-14–EN-18 below. Reproductions used a CLI freshly built from an immutable `0d31ae8` source snapshot, Apple Swift 6.4.2, and the configured default `swiftChecked` integer model. Both new soundness examples were checked with Dafny and compiled and executed as Swift; neither uses `extern` or `assume`. This is a targeted audit, not an exhaustive soundness claim.
 
-**Release priorities:** Resolve the accepted-invalid-program findings in Part I before claiming sound verification for the affected operations; rejecting an unsupported operation is an acceptable interim fix. Strengthen negative-test diagnostics and add Swift/model comparison coverage (EN-16–EN-17), then fix the inspection/documentation inconsistencies (EN-14–EN-15). EN-18 is a focused follow-up refactor to make these obligations easier to review.
+**Release priorities:** Resolve the accepted-invalid-program findings in Part I before claiming sound verification for the affected operations; rejecting an unsupported operation is an acceptable interim fix. Strengthen negative-test diagnostics and add Swift/model comparison coverage (EN-16–EN-17), then fix the remaining inspection inconsistency (EN-14). EN-18 is a focused follow-up refactor to make these obligations easier to review.
 
 ---
 
@@ -164,12 +164,11 @@ Major soundness issues already fixed in `tools/src/` (retained here as regressio
 | [EN-12](#en-12-startindex-preserving-arrayslice-and-stringutf8view-byte-slices) | **Design Proposal** | Byte Slices | Sound `startIndex`-preserving `ArraySlice<T>` & `String.UTF8View` indexing, `popFirst()`, `firstIndex(where:)`, and range slicing (mirroring `SwiftData`) | `swift-asn1`, `swift-certificates`, `swift-http-structured-headers` (needs `DESIGN_ARRAY_SLICE.md`) |
 | [EN-13](#en-13-throwing-initializers-custom-subscripts-property-observers-and-higher-order-closures) | **Design Proposal** | Language Core | `init(...) throws`, verified `subscript` getters/setters, `didSet`/`willSet` observers, `rethrows`/non-escaping closures, CoW storage, `Span`/byte buffers, `inout`, and mutable classes | [DESIGN_COW_STORAGE.md](DESIGN_COW_STORAGE.md), [DESIGN_SPAN_AND_BYTE_BUFFERS.md](DESIGN_SPAN_AND_BYTE_BUFFERS.md), [DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md](DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md), [DESIGN_MUTABLE_FINAL_CLASS.md](DESIGN_MUTABLE_FINAL_CLASS.md), [DESIGN_PROTOCOLS.md](DESIGN_PROTOCOLS.md) |
 | [EN-14](#en-14-extract-omits-verified-initializers-and-computed-properties) | **Tooling Bug** | CLI inspection | `extract` reports no declarations for a file containing only a verified initializer and getter | Release audit; reproduced |
-| [EN-15](#en-15-readme-reports-the-old-configured-integer-default) | **Documentation Bug** | Proof semantics | Root README says configured modules default to `mathematical`; the implementation defaults to `swiftChecked` | Release audit; source/output checked |
 | [EN-16](#en-16-negative-soundness-tests-accept-unrelated-failures) | **Test Quality** | Regression harness | 70 negative cases use a helper that accepts any nonzero exit and discards diagnostics | `tools/test-soundness.sh` |
 | [EN-17](#en-17-add-swiftmodel-conformance-tests-for-modeled-operations) | **Test Coverage** | Semantic models | Check supported operations against compiled Swift, including observable indices and eager argument evaluation | SI-24, SI-25 |
 | [EN-18](#en-18-make-builtin-evaluation-and-representation-obligations-explicit) | **Maintainability** | Frontend / IR / backend | Make argument evaluation, safety checks, and representation invariants explicit when adding modeled operations | SI-24, SI-25; `BuiltinOp` lowering |
 
-*(Previously tracked `EN-01`–`EN-06` and `EN-09` are resolved in `feat/en01-en09-quick-wins` with regression coverage in [`tools/test-soundness.sh`](../tools/test-soundness.sh) checks 36a–36f and verified in `swift-certificates` and `swift-asn1`.)*
+*(Previously tracked `EN-01`–`EN-06` and `EN-09` were resolved in `feat/en01-en09-quick-wins` with regression coverage in [`tools/test-soundness.sh`](../tools/test-soundness.sh) checks 36a–36f and verified in `swift-certificates` and `swift-asn1`; `EN-15` was resolved by updating [`README.md`](../README.md) and [`site/src/content/docs/tutorials/hello-lemmaswift.md`](../site/src/content/docs/tutorials/hello-lemmaswift.md) to reflect the `swiftChecked` default.)*
 
 ---
 
@@ -238,12 +237,6 @@ These capabilities cross major semantic or architectural boundaries and should b
   ```
 
 - **Acceptance:** Expose the other selected declaration kinds and their contracts in a documented JSON schema. Preserve compatibility for existing consumers of `functions`, and test initializer-only, getter-only, and mixed files. Extraction remains an inspection command, not evidence of verification.
-
-### EN-15: README reports the old configured integer default
-
-- **Code:** [`README.md:103`](../README.md#L103) versus [`config.swift:219`](../tools/src/config.swift#L219); [`tools/README.md:88–91`](../tools/README.md#L88) already describes the new default.
-- **Behavior:** The root README's “What a proof means” table says configured workspaces use unbounded `mathematical` arithmetic. Configuration parsing now defaults to `swiftChecked`; the audit's configs omit `integerModel` and the CLI reports `[swiftChecked, asciiNoCR]`.
-- **Acceptance:** Update the public table and related release documentation together. Explain that executable `Int` arithmetic is checked by default, specification arithmetic remains mathematical, and unbounded executable arithmetic requires explicit opt-in. Keep one authoritative description of the defaults and check its examples during release review.
 
 ### EN-16: Negative soundness tests accept unrelated failures
 

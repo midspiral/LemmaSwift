@@ -82,11 +82,7 @@ Restore `>=` and check again.
 
 ## What was proved?
 
-The configured module uses the mathematical integer model, so the contract is proved over unbounded integer
-arithmetic and does not claim Swift overflow safety. This particular implementation performs only
-comparisons and returns, so it introduces no arithmetic-overflow gap. Selecting `swiftChecked`
-would add the general 64-bit Swift `Int` boundary obligations. The earlier unconfigured direct-file
-check already uses `swiftChecked`.
+Both the earlier unconfigured direct-file check and the configured module use `swiftChecked` by default, so supported executable `Int` operations are checked against 64-bit Swift `Int` bounds while specification arithmetic remains mathematical. This particular implementation performs only comparisons and returns, so no overflow side conditions arise; setting `integerModel = "mathematical"` explicitly opts a module into unbounded executable `Int` without overflow obligations.
 
 ## Next
 

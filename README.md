@@ -99,13 +99,10 @@ how real production Swift files are verified in-place, and
 
 | Entry point | Default integer model |
 | --- | --- |
-| Unconfigured single-file `gen` / `check` | `swiftChecked`: prove supported executable arithmetic stays within 64-bit Swift `Int`. |
-| Configured module | `mathematical`: unbounded integer arithmetic; Swift overflow safety is not proved. |
+| Unconfigured single-file `gen` / `check` | `swiftChecked`: prove supported executable `Int` arithmetic stays within 64-bit Swift `Int`. |
+| Configured module | `swiftChecked`: same 64-bit checked default; opt into unbounded executable `Int` explicitly with `integerModel = "mathematical"` (which does not prove Swift overflow safety). |
 
-A configured module can choose either model. Specification arithmetic is
-mathematical in both. A successful check proves the translated contracts and
-safety obligations for inputs satisfying the preconditions and model domains.
-`//@ assume` adds a trusted premise; it is not proved. `gen` alone is not a proof.
+Specification arithmetic is mathematical in both models; see [the proof claim](Docs/SEMANTIC_TRANSLATION.md#the-proof-claim) for the authoritative defaults and model semantics. A successful check proves the translated contracts and safety obligations for inputs satisfying the preconditions and model domains. `//@ assume` adds a trusted premise; it is not proved. `gen` alone is not a proof.
 
 Two frontend text profiles are supported:
 - `textProfile = "opaque"` ([design doc](Docs/DESIGN_SWIFT_STRINGS.md#3-the-opaque-text-profile-canonical-unicode-strings)): models any
