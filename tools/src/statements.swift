@@ -1135,7 +1135,7 @@ extension ExpressionTranslator {
     let (rootID, rootType, steps, targetType) = try mutablePath(assignment.leftOperand)
     func store(_ value: VerificationExpression, using resolvedSteps: [VerificationPathStep]) -> VerificationStatement {
       if resolvedSteps.isEmpty { return .assign(rootID, value) }
-      if resolvedSteps.count == 1, case .field(let fieldID, _) = resolvedSteps[0],
+      if inWholeSelfInit, resolvedSteps.count == 1, case .field(let fieldID, _) = resolvedSteps[0],
         case .nominal(let typeID, let typeArgs) = rootType,
         nominals.catalog.types[typeID]?.kind == .structure,
         let constructors = try? nominals.substitutedConstructors(for: typeID, arguments: typeArgs),

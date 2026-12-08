@@ -52,6 +52,7 @@ struct ExpressionTranslator {
   var chainBindings: [SyntaxIdentifier: VerificationExpression] = [:]
   var visitedConstants: Set<String> = []
   var initFieldLocals: [String: String] = [:]
+  var inWholeSelfInit = false
   var dataInitTarget: (receiverID: String, isFailable: Bool)? = nil
 
   // Control flow and error propagation state

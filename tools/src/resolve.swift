@@ -942,6 +942,8 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
     }
     wholeSelfOut.append(.declare(receiverID, selfType))
     translator.variables[receiverID] = selfType
+    translator.inWholeSelfInit = true
+    defer { translator.inWholeSelfInit = false }
     wholeSelfOut += try translator.blockStatements(body, resultType: initReturnType, implicitReturn: false)
     wholeSelfOut.append(.returned(initReturnExpression(receiverID: receiverID, selfType: selfType, isFailable: isFailable)))
     return wholeSelfOut
