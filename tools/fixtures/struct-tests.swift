@@ -94,6 +94,9 @@ import Foundation
         """),
       ("non-whitelisted protocol equality reason", "conformance 'Marker' can supply a nonstructural equality or hash witness", """
         protocol Marker {}
+        extension Marker {
+          static func == (a: Self, b: Self) -> Bool { true }
+        }
         struct Record: Equatable, Marker { let value: Int }
         //@ verify
         func equal(_ a: Record, _ b: Record) -> Bool { a == b }

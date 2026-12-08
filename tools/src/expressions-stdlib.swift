@@ -66,6 +66,25 @@ extension ExpressionTranslator {
       }
       return .builtin(.fixedBitPattern, [inner], type)
     }
+    // Total two's-complement `T(truncatingIfNeeded: x)` between modeled integer types.
+    if argument.label?.text == "truncatingIfNeeded", let targetName = integerSwiftName(type) {
+      let token: TokenSyntax
+      if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == targetName {
+        token = ref.baseName
+      } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+        member.declName.baseName.text == targetName,
+        let base = member.base, isStaticTypeQualifier(base) {
+        token = member.declName.baseName
+      } else { return nil }
+      let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+      guard binding.moduleName == "Swift" else { return nil }
+      let inner = try expression(argument.expression)
+      guard inner.type.isIntegerLike else {
+        throw TranslationError("\(targetName)(truncatingIfNeeded:) requires a modeled integer argument")
+      }
+      if inner.type == type { return inner }
+      return .builtin(.fixedTruncatingIfNeeded, [inner], type)
+    }
     // Failable `T(exactly: x)` returning `T?`
     if argument.label?.text == "exactly", case .optional(let target) = type,
       let targetName = integerSwiftName(target) {
@@ -104,27 +123,8 @@ extension ExpressionTranslator {
       return .builtin(.textParseInt, [inner], type)
     }
     // `UInt8(ascii: "x")` for constant single-scalar ASCII literals.
-    if type == .uint8, argument.label?.text == "ascii" {
-      let token: TokenSyntax?
-      if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == "UInt8" {
-        token = ref.baseName
-      } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
-        member.declName.baseName.text == "UInt8",
-        let base = member.base, isStaticTypeQualifier(base) {
-        token = member.declName.baseName
-      } else {
-        token = nil
-      }
-      if let token {
-        let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
-        if binding.moduleName == "Swift",
-          let lit = argument.expression.as(StringLiteralExprSyntax.self),
-          let value = lit.representedLiteralValue,
-          value.unicodeScalars.count == 1,
-          let scalar = value.unicodeScalars.first, scalar.isASCII {
-          return .typedInteger(String(scalar.value), .uint8)
-        }
-      }
+    if type == .uint8, let ascii = try uint8AsciiConstant(call) {
+      return ascii
     }
     guard argument.label == nil, let targetName = integerSwiftName(type) else { return nil }
     let token: TokenSyntax
@@ -151,6 +151,32 @@ extension ExpressionTranslator {
     if type == .uint8 { return .builtin(.uint8Convert, [inner], .uint8) }
     if type == .int { return .builtin(.intConvert, [inner], .int) }
     return .builtin(.fixedConvert, [inner], type)
+  }
+
+  func uint8AsciiConstant(_ call: FunctionCallExprSyntax) throws -> VerificationExpression? {
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      call.arguments.count == 1, let argument = call.arguments.first,
+      argument.label?.text == "ascii" else { return nil }
+    let token: TokenSyntax
+    if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == "UInt8" {
+      token = ref.baseName
+    } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.text == "UInt8",
+      let base = member.base, isStaticTypeQualifier(base) {
+      token = member.declName.baseName
+    } else {
+      return nil
+    }
+    let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift",
+      let lit = argument.expression.as(StringLiteralExprSyntax.self),
+      lit.segments.allSatisfy({ $0.is(StringSegmentSyntax.self) }),
+      let value = lit.representedLiteralValue,
+      value.unicodeScalars.count == 1,
+      let scalar = value.unicodeScalars.first, scalar.isASCII else {
+      return nil
+    }
+    return .typedInteger(String(scalar.value), .uint8)
   }
 
   func externCallArguments(_ call: FunctionCallExprSyntax,

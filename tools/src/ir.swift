@@ -183,6 +183,7 @@ enum BuiltinOp: String, Equatable, Hashable {
   case intRandomInClosedRange = "int.randomInClosedRange"
   case fixedConvert = "fixed.convert"
   case fixedBitPattern = "fixed.bitPattern"
+  case fixedTruncatingIfNeeded = "fixed.truncatingIfNeeded"
   case fixedExactly = "fixed.exactly"
   case fixedAddOverflow = "fixed.addOverflow"
   case fixedSubOverflow = "fixed.subOverflow"

@@ -1843,4 +1843,156 @@ func checkZeroOriginInsert() -> Bool {
 }
 EOF
 
-echo "Soundness regression suite passed (115 checks)."
+# ---------------------------------------------------------------------------
+# 39. EN-19: Constant UInt8(ascii:) in scalar switch patterns and ranges
+# ---------------------------------------------------------------------------
+
+# 39a. Positive: UInt8(ascii:) in single cases, multi-item arms, and closed ranges
+expect_pass en19-uint8-ascii-switch-patterns <<'EOF'
+//@ verify
+//@ pure
+//@ ensures \result == ((b >= 97 && b <= 122) || b == 39 || b == 45)
+func isLowerOrPunct(_ b: UInt8) -> Bool {
+  switch b {
+  case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "'"), Swift.UInt8(ascii: "-"):
+    return true
+  default:
+    return false
+  }
+}
+EOF
+
+# 39b. Negative: false contract on UInt8(ascii:) switch must fail postcondition
+expect_fail_matching en19-uint8-ascii-switch-false-postcondition \
+  "postcondition could not be proved" <<'EOF'
+//@ verify
+//@ ensures \result == (b >= 97 && b <= 122)
+func isLowerOrQuote(_ b: UInt8) -> Bool {
+  switch b {
+  case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "'"):
+    return true
+  default:
+    return false
+  }
+}
+EOF
+
+# ---------------------------------------------------------------------------
+# 40. EN-20: SILGen witness oracle for extra protocol conformances
+# ---------------------------------------------------------------------------
+
+# 40a. Positive: extra non-allowlisted protocol with no custom ==/hash(into:) allows structural == and Set
+expect_pass en20-extra-protocol-benign-equatable-hashable <<'EOF'
+protocol BenignTag {
+  var tagCode: Int { get }
+}
+extension BenignTag {
+  var tagCode: Int { 1 }
+}
+
+struct TaggedValue: Hashable, BenignTag {
+  let x: Int
+  let y: UInt8
+}
+
+//@ verify
+//@ ensures \result == (a.x == b.x && a.y == b.y)
+func sameValue(_ a: TaggedValue, _ b: TaggedValue) -> Bool {
+  a == b
+}
+
+//@ verify
+//@ ensures \result == (a == b)
+func inSingleton(_ a: TaggedValue, _ b: TaggedValue) -> Bool {
+  let s: Set<TaggedValue> = [a]
+  return s.contains(b)
+}
+EOF
+
+# 40b. Negative: extra protocol supplying default == must still be rejected by SILGen oracle
+expect_fail_matching en20-extra-protocol-default-equals-rejected \
+  "conformance 'SneakyEq' can supply a nonstructural equality or hash witness" <<'EOF'
+protocol SneakyEq {}
+extension SneakyEq {
+  static func == (lhs: Self, rhs: Self) -> Bool { true }
+}
+
+struct BadRecord: Equatable, SneakyEq {
+  let x: Int
+}
+
+//@ verify
+//@ ensures \result == (a.x == b.x)
+func eq(_ a: BadRecord, _ b: BadRecord) -> Bool {
+  a == b
+}
+EOF
+
+# 40c. Negative: extra protocol supplying default hash(into:) must still reject Set<T>
+expect_fail_matching en20-extra-protocol-default-hash-rejected \
+  "Hashable" <<'EOF'
+protocol SneakyHash {}
+extension SneakyHash {
+  func hash(into hasher: inout Hasher) { hasher.combine(0) }
+}
+
+struct BadHashed: Hashable, SneakyHash {
+  let x: Int
+}
+
+//@ verify
+func check(_ a: BadHashed) -> Bool {
+  let s: Set<BadHashed> = [a]
+  return s.contains(a)
+}
+EOF
+
+# ---------------------------------------------------------------------------
+# 41. EN-08: T(truncatingIfNeeded:) total two's-complement integer conversion
+# ---------------------------------------------------------------------------
+
+# 41a. Positive: unsigned/signed narrowing and widening sign-extension semantics
+expect_pass en08-truncating-if-needed-valid <<'EOF'
+//@ verify
+//@ ensures \result == 255
+func negIntToUInt8() -> UInt8 {
+  UInt8(truncatingIfNeeded: -1)
+}
+
+//@ verify
+//@ ensures \result == 5
+func largeUIntToUInt8() -> UInt8 {
+  UInt8(truncatingIfNeeded: UInt(261))
+}
+
+//@ verify
+//@ ensures \result == -1
+func allOnesUInt64ToInt32() -> Int32 {
+  Int32(truncatingIfNeeded: UInt64(4294967295))
+}
+
+//@ verify
+//@ ensures \result == 18446744073709551615
+func negInt32ToUInt64() -> UInt64 {
+  UInt64(truncatingIfNeeded: Int32(-1))
+}
+
+//@ verify
+//@ requires n < 31
+//@ ensures \result == UInt8(n)
+func shortTag(_ n: UInt) -> UInt8 {
+  UInt8(truncatingIfNeeded: n)
+}
+EOF
+
+# 41b. Negative: wrong sign-extension expectation on Int32(truncatingIfNeeded:) must fail
+expect_fail_matching en08-truncating-if-needed-false-sign \
+  "postcondition could not be proved" <<'EOF'
+//@ verify
+//@ ensures \result == 0
+func badSign() -> Int32 {
+  Int32(truncatingIfNeeded: UInt64(2147483648))
+}
+EOF
+
+echo "Soundness regression suite passed (122 checks)."

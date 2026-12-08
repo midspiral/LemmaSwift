@@ -160,6 +160,12 @@ struct ExpressionTranslator {
       let type = try compilerType(syntax)
       return try ifExpression(branch, resultType: type)
     }
+    if let call = syntax.as(FunctionCallExprSyntax.self),
+      (try? compilerType(syntax)) == nil,
+      let inferred = swiftIntegerCalleeType(call),
+      let converted = try integerConversionCall(call, type: inferred) {
+      return converted
+    }
     let type = try compilerType(syntax)
     if let forced = syntax.as(ForceUnwrapExprSyntax.self) {
       let value = try expression(forced.expression)
@@ -360,6 +366,38 @@ struct ExpressionTranslator {
       }
     }
     throw TranslationError("Reference is not a compiler-bound local or parameter: \(name.trimmedDescription)")
+  }
+
+  private func swiftIntegerCalleeType(_ call: FunctionCallExprSyntax) -> VerificationType? {
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+    let token: TokenSyntax
+    if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self) {
+      token = ref.baseName
+    } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      let base = member.base, isStaticTypeQualifier(base) {
+      token = member.declName.baseName
+    } else {
+      return nil
+    }
+    let known: [String: VerificationType] = [
+      "Int": .int, "UInt8": .uint8,
+      "UInt16": .fixedInt(.uint16), "UInt32": .fixedInt(.uint32),
+      "UInt64": .fixedInt(.uint64), "Int32": .fixedInt(.int32),
+      "Int64": .fixedInt(.int64), "UInt": .fixedInt(.uint),
+    ]
+    guard let target = known[token.text],
+      let binding = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset),
+      binding.moduleName == "Swift" else {
+      return nil
+    }
+    if call.arguments.count == 2,
+      call.arguments.dropFirst().first?.label?.text == "radix" {
+      return .optional(target)
+    }
+    if call.arguments.count == 1, call.arguments.first?.label?.text == "exactly" {
+      return .optional(target)
+    }
+    return target
   }
 
   private func translateFunctionCall(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression {
@@ -1504,7 +1542,7 @@ struct ExpressionTranslator {
       type == .bool else {
       if lhs.type == rhs.type, case .nominal(let typeID, _) = lhs.type,
         let shape = try? nominals.catalog.shape(for: typeID),
-        let reason = shape.equalityReason {
+        let reason = shape.equalityReason ?? shape.protocolWitnessReason {
         throw TranslationError("No verification model for operator '\(spelling)': \(reason)")
       }
       throw TranslationError("No verification model for operator '\(spelling)'")

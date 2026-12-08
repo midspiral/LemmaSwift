@@ -407,6 +407,10 @@ extension ExpressionTranslator {
         }
       }
     }
+    if type == .uint8, let call = expr.as(FunctionCallExprSyntax.self),
+      let ascii = try uint8AsciiConstant(call) {
+      return ascii
+    }
     return try expression(expr, expected: type)
   }
 
@@ -451,6 +455,10 @@ extension ExpressionTranslator {
           throw TranslationError("Only decimal, hex, or binary signed integer literals are supported")
         }
         return .unary("-", type == .int ? .integer(digits) : .typedInteger(digits, type), type)
+      }
+      if type == .uint8, let call = expr.as(FunctionCallExprSyntax.self),
+        let ascii = try uint8AsciiConstant(call) {
+        return ascii
       }
       if let ref = expr.as(DeclReferenceExprSyntax.self) {
         let binding = try session.symbol(at: ref.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)

@@ -347,7 +347,7 @@ final class NominalModels {
   /// `#if` override, local/imported protocol extension, field-level free `==` hijack, custom
   /// `_rawHashValue(seed:)`, or custom `rawValue` getter).
   private func verifyStructuralWitness(_ shape: NominalShape, forHashable: Bool) -> Bool {
-    guard witnessLoader != nil else { return true }
+    guard witnessLoader != nil else { return shape.protocolWitnessReason == nil }
     guard let evidence = witnessEvidence() else { return false }
     let typeID = shape.declaration.id
     guard let mangled = shape.declaration.mangledNominal else { return false }

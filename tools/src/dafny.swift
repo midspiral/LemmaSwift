@@ -607,6 +607,18 @@ extension DafnyContext {
         return execution && checked ? "AsInt64\(expr)" : expr
       }
       throw TranslationError("unsupported fixed.bitPattern target type")
+    case .fixedTruncatingIfNeeded where a.count == 1:
+      if let bounds = type.fixedBounds {
+        if bounds.isSigned {
+          return "\(bounds.asHelper)(var trVal := ((\(a[0]) as int) % \(bounds.mod)); if trVal <= \(bounds.max) then trVal else trVal - \(bounds.mod))"
+        }
+        return "\(bounds.asHelper)(((\(a[0]) as int) % \(bounds.mod)))"
+      }
+      if type == .int {
+        let expr = "(var trVal := ((\(a[0]) as int) % 18446744073709551616); if trVal <= \(swiftIntMaximum) then trVal else trVal - 18446744073709551616)"
+        return execution && checked ? "AsInt64\(expr)" : expr
+      }
+      throw TranslationError("unsupported fixed.truncatingIfNeeded target type")
     case .fixedExactly where a.count == 1:
       if case .optional(let inner) = type {
         if let bounds = inner.fixedBounds {

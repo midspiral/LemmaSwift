@@ -60,6 +60,7 @@ struct NominalShape {
   let hasPrimaryInitializer: Bool
   let equalityReason: String?
   let hashabilityReason: String?
+  let protocolWitnessReason: String?
 }
 
 /// The Swift compiler selects the initializer; this record only validates that
@@ -719,6 +720,7 @@ func nominalShape(_ declaration: NominalDeclaration, catalog: NominalCatalog) th
   var cases: [NominalCase] = []
   var primaryInitializer = false
   var witnessReason = localBoundary.reason
+  var protocolWitnessReason: String? = nil
   var inherited = Set<String>()
   var markers = Set<String>()
   var hasRawRepresentable = false
@@ -744,7 +746,7 @@ func nominalShape(_ declaration: NominalDeclaration, catalog: NominalCatalog) th
         guard rawType == nil else { throw TranslationError("Multiple enum raw types") }
         rawType = item.type
       } else {
-        witnessReason = "conformance '\(symbol.name)' can supply a nonstructural equality or hash witness"
+        protocolWitnessReason = "conformance '\(symbol.name)' can supply a nonstructural equality or hash witness"
       }
     }
   }
@@ -830,12 +832,13 @@ func nominalShape(_ declaration: NominalDeclaration, catalog: NominalCatalog) th
     }
   }
   let simpleEnum = declaration.kind == .enumeration && cases.allSatisfy { $0.payloads.isEmpty }
-  let equality = witnessReason ?? (markers.contains("Equatable") || markers.contains("Hashable") || markers.contains("Comparable") || simpleEnum
+  let equality = witnessReason ?? (markers.contains("Equatable") || markers.contains("Hashable") || markers.contains("Comparable") || simpleEnum || protocolWitnessReason != nil
     ? nil : "the nominal has no synthesized Equatable conformance")
-  let hashing = witnessReason ?? (markers.contains("Hashable") || simpleEnum
+  let hashing = witnessReason ?? (markers.contains("Hashable") || simpleEnum || protocolWitnessReason != nil
     ? nil : "the nominal has no synthesized Hashable conformance")
   return NominalShape(declaration: declaration, fields: fields, cases: cases, inheritedIdentities: inherited,
-    rawType: rawType, hasPrimaryInitializer: primaryInitializer, equalityReason: equality, hashabilityReason: hashing)
+    rawType: rawType, hasPrimaryInitializer: primaryInitializer, equalityReason: equality, hashabilityReason: hashing,
+    protocolWitnessReason: protocolWitnessReason)
 }
 
 func nominalReferenceToken(_ syntax: TypeSyntax) -> TokenSyntax? {
