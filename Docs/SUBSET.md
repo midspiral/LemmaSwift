@@ -190,10 +190,10 @@ refers to the zero-based iteration count in `//@ invariant` and `//@ assert` cla
 | Entry point | Default |
 | --- | --- |
 | Unconfigured single-file `gen` / `check` | `swiftChecked` |
-| Configured module, without an `integerModel` entry | `mathematical` |
+| Configured module, without an `integerModel` entry | `swiftChecked` |
 
-- `swiftChecked` proves 64-bit signed integer bounds and checked array growth.
-- `mathematical` uses unbounded integers and does **not** prove Swift overflow safety.
+- `swiftChecked` (default) proves 64-bit signed integer bounds and checked array growth.
+- `mathematical` (explicit opt-in via `integerModel = "mathematical"`) uses unbounded integers and does **not** prove Swift overflow safety.
 - Specification arithmetic is mathematical in both models.
 - Division/remainder truncate toward zero; executable division requires a nonzero
   divisor (and excludes `Int.min / -1` under `swiftChecked`).

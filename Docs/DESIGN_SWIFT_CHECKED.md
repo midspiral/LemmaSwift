@@ -14,7 +14,7 @@ LemmaSwift supports two per-module integer profiles in `lemmaswift.toml`:
 | Entry point | Default `integerModel` | Meaning |
 | --- | --- | --- |
 | Unconfigured single-file `gen` / `check` | `swiftChecked` | Proves 64-bit Swift `Int` bounds, overflow freedom, and checked collection growth. |
-| Configured module (omitting `integerModel`) | `mathematical` | Unbounded `int` for Swift `Int`; fixed-width types (`UInt8`..`UInt64`, `Int32`, `Int64`, `UInt`) remain range-checked in both models. |
+| Configured module (omitting `integerModel`) | `swiftChecked` | Same 64-bit checked default; opt out explicitly with `integerModel = "mathematical"` for unbounded `int` on Swift `Int` (fixed-width types `UInt8`..`UInt64`, `Int32`, `Int64`, `UInt` remain range-checked in both models). |
 
 For a module configured with `integerModel = "swiftChecked"`, a successful `lemmaswift check` establishes that for every call whose inputs satisfy the generated Swift-type obligations and the authored `requires` clauses:
 

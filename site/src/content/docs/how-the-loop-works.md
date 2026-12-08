@@ -29,9 +29,9 @@ source and uses compiler-resolved bindings when translating the selected functio
 ## 2. Start with a file, or select a configured module
 
 Outside a configured workspace, `lemmaswift gen Charge.swift` prints Dafny and
-`lemmaswift check Charge.swift` verifies it. Direct-file mode uses `swiftChecked` integers and
-`asciiNoCR` text, and does not maintain a generated/manual proof pair. Configured modules default
-to mathematical integers unless `integerModel = "swiftChecked"` is set.
+`lemmaswift check Charge.swift` verifies it. Both direct-file mode and configured modules default
+to `swiftChecked` integers and `asciiNoCR` text (set `integerModel = "mathematical"` to opt out of
+64-bit `Int` overflow obligations). Direct-file mode does not maintain a generated/manual proof pair.
 
 For a persistent proof workspace, configure modules in `lemmaswift.toml`. Within each module,
 `sources` selects files whose annotations are interpreted; `compilationSources` can provide a

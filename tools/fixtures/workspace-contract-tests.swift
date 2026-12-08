@@ -62,7 +62,7 @@ func translateModule(sources: [TranslationInput], moduleName: String,
     try write("Sources/Selected/Second.swift", "second")
     try write("Sources/Excluded.swift", "FAIL_RENDER")
     let config = try WorkspaceConfiguration(url: root.appendingPathComponent("lemmaswift.toml"))
-    precondition(config.modules[0].integerModel == "mathematical")
+    precondition(config.modules[0].integerModel == "swiftChecked")
     precondition(config.modules[0].textProfile == "asciiNoCR")
     try expect(try config.sourceURLs(for: config.modules[0]).count == 2)
     let initial = try planWorkspace(config)
@@ -263,7 +263,7 @@ func translateModule(sources: [TranslationInput], moduleName: String,
       name = "ModB"
       sourceRoot = "Sources/B"
       proofRoot = "Proofs/ModB"
-      integerModel = "swiftChecked"
+      integerModel = "mathematical"
       """)
     let partConfig2 = try WorkspaceConfiguration(url: partConfigURL)
     let partialPlan = try planWorkspace(partConfig2, selecting: ["ModA"])

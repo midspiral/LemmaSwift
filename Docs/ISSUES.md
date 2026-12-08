@@ -15,7 +15,6 @@ Every open entry below is backed by exact file/line citations in [`tools/src/`](
 | ID | Severity | Area | Summary | Status |
 | --- | --- | --- | --- | --- |
 | [SI-09](#si-09-substring-stringindex-aliasing-on-equal-content-strings) | **Medium** | Strings / `String.Index` | `SwiftTextIndex` tracks source by string value (`s1 == s2`) rather than identity/offset, allowing cross-string or stale `Substring` index reuse | Open |
-| [SI-11](#si-11-mathematical-mode-disagrees-with-64-bit-failable-initializers) | **Medium** | Integer Model | Default `mathematical` mode omits 64-bit bounds on `Int(exactly:)`, `Int(str)`, `Int(str, radix:)`, and `Int(u)`, verifying unsound `!` unwraps (`BitShlInt` fixed) | Open (partial) |
 | [SI-18](#si-18-specification-dialect-and-nested-local-function-edge-cases) | **Low** | Specifications | `undefined` unconditionally rewrites to `nil`; `requires`/`ensures` annotations on nested local `func` ignored (`\old(localVar)` and local-func trailing `assert` fixed) | Open (partial) |
 | [SI-19](#si-19-remaining-extern-ignored-argument-validation-gaps) | **Medium** | `//@ extern` | `IgnoredExternArgValidator` still permits `PostfixOperatorExprSyntax`, trapping `MemberAccessExprSyntax`, string interpolation, and trapping default args (`inout`, `//@ pure` dropped params, `as!`, prefix ops, dict literals, `..<`/`...`, and unmatched args fixed) | Open (partial) |
 
@@ -33,11 +32,6 @@ Every open entry below is backed by exact file/line citations in [`tools/src/`](
 - **Severity:** Medium
 - **Code:** [`tools/src/dafny-support.swift`](../tools/src/dafny-support.swift), [`tools/src/expressions.swift`](../tools/src/expressions.swift)
 - **Cause:** `SwiftTextIndex` identifies its owning string by character content (`source: string`) rather than buffer identity/offset, so an index from a `Substring` (whose Swift offset is relative to the base `String`) can pass `idx.source == copy` against an equal-content `String` or reassigned `Substring`.
-
-### SI-11: `mathematical` mode disagrees with 64-bit failable initializers
-- **Severity:** Medium
-- **Code:** [`tools/src/config.swift:219`](../tools/src/config.swift), [`tools/src/dafny.swift:577, 599-603, 729-731, 742-744`](../tools/src/dafny.swift)
-- **Cause:** In the default configured `integerModel = "mathematical"`, `Int(exactly: u)`, `Int(str)`, `Int(str, radix:)`, and `Int(u)` omit 64-bit bounds. Unlike ordinary arithmetic overflow, `Int(exactly: UInt64.max)!` and `Int("18446744073709551615")!` return `nil` in Swift (trapping on `!`), whereas Dafny proves them non-`nil`. (`BitShlInt` 64-bit upper bound was fixed in `b47e27c`.)
 
 ---
 
@@ -77,7 +71,7 @@ The following are **intentional, documented trust boundaries** rather than bugs 
 - **`//@ extern opaque(...)` types** (`type {:axiom} T(!new)` / `T(==, !new)`): trust value semantics / no shared mutable state on opaque classes, equivalence-relation `==`, and hash-consistent `Hashable` ([DESIGN_OPAQUE_TYPES.md](DESIGN_OPAQUE_TYPES.md)).
 - **`stubModules` upstream fidelity:** assumes the real upstream module replaced by a stub does not add retroactive stdlib extensions that shadow modeled Swift/Foundation behavior ([DESIGN_STUB_MODULES.md](DESIGN_STUB_MODULES.md)).
 - **`textProfile = "asciiNoCR"` caller premise:** unverified callers entering verified functions must pass ASCII strings without `\r` ([DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md)).
-- **`integerModel = "mathematical"` overflow exclusion:** deliberately models Swift `Int` as unbounded mathematical `int` and does not claim 64-bit `Int` overflow safety (note [SI-11](#si-11-mathematical-mode-disagrees-with-64-bit-failable-initializers) for non-overflow failable-init discrepancies).
+- **`integerModel = "mathematical"` opt-in unbounded-`Int` assumption:** `swiftChecked` is the default for both direct-file and configured workspaces and enforces 64-bit `Int` bounds (including on `Int(exactly:)`, `Int(str)`, `Int(str, radix:)`, and `Int(u)`). Explicitly configuring `integerModel = "mathematical"` deliberately models Swift `Int` as unbounded mathematical `int` (`ℤ`), omitting 64-bit overflow and range checks on `Int` operations and failable `Int` initializers.
 - **Host/toolchain trust:** assumes a 64-bit Swift runtime matching the verified compiler target (`SwiftCompiler.validateIntegerTarget`), no memory exhaustion/stack overflow, and sound `swiftc`/`sourcekitd`/Dafny/Z3 execution.
 
 ---

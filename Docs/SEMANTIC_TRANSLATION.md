@@ -20,10 +20,11 @@ The integer model is part of that claim:
 | `swiftChecked` | Supported executable integer operations must stay within signed 64-bit bounds. Modeled traps, including invalid indices and absent optional payloads, must be unreachable. |
 | `mathematical` | Executable integers are unbounded. Modeled non-overflow safety obligations still apply, but the proof does not establish Swift overflow safety. Correspondence to Swift execution is conditional on avoiding overflow. |
 
-Unconfigured single-file `gen` and `check` use `swiftChecked`. A configured
-module without an `integerModel` entry uses `mathematical`; it can explicitly
-select either model in `lemmaswift.toml`. Specification arithmetic is
-mathematical in both models. `gen` emits a translation without proving it.
+Both unconfigured single-file `gen`/`check` and configured modules default to
+`swiftChecked`; a module can explicitly opt into unbounded executable integers
+with `integerModel = "mathematical"` in `lemmaswift.toml`. Specification
+arithmetic is mathematical in both models. `gen` emits a translation without
+proving it.
 
 ## Compiler facts and verification IR
 

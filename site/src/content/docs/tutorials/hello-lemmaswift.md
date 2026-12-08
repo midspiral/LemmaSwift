@@ -48,7 +48,7 @@ version = 1
 name = "Core"
 sourceRoot = "Sources/Core"
 proofRoot = "Proofs/Core"
-integerModel = "mathematical"
+integerModel = "swiftChecked"
 textProfile = "asciiNoCR"
 ```
 

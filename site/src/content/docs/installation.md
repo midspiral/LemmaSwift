@@ -85,11 +85,12 @@ version = 1
 name = "Core"
 sourceRoot = "Sources/Core"
 proofRoot = "Proofs/Core"
-integerModel = "mathematical"
+integerModel = "swiftChecked"
 textProfile = "asciiNoCR"
 ```
 
-Both model keys are optional; the defaults are `mathematical` and `asciiNoCR`.
+Both model keys are optional; the defaults are `swiftChecked` and `asciiNoCR` (set
+`integerModel = "mathematical"` explicitly to opt into unbounded mathematical `Int`).
 The supported text profiles are `asciiNoCR` (ASCII without `\r`, with `.count`, `+`, `.hasPrefix`,
 and `.hasSuffix`) and `opaque` (arbitrary Unicode with canonical NFC equality, `.isEmpty`, and
 collection membership). `utf8Bytes`, `unicodeNFC`, and `grapheme` are not supported by
