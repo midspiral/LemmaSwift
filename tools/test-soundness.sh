@@ -1823,14 +1823,22 @@ func checkSliceInsertStart() -> Bool {
 
 //@ verify
 //@ ensures \result
-func checkSliceInsertMiddleAndEnd() -> Bool {
+func checkSliceInsertMiddle() -> Bool {
   let d = Data([10, 20, 30])
   var s1 = d[1..<3]
   s1.insert(99, at: 2)
+  return s1.startIndex == 1 && s1.endIndex == 4 && s1.count == 3
+    && s1[1] == 20 && s1[2] == 99 && s1[3] == 30
+}
+
+//@ verify
+//@ ensures \result
+func checkSliceInsertEnd() -> Bool {
+  let d = Data([10, 20, 30])
   var s2 = d[1..<3]
   s2.insert(99, at: 3)
-  return s1.startIndex == 1 && s1.endIndex == 4 && s1[1] == 20 && s1[2] == 99 && s1[3] == 30
-    && s2.startIndex == 1 && s2.endIndex == 4 && s2[1] == 20 && s2[2] == 30 && s2[3] == 99
+  return s2.startIndex == 1 && s2.endIndex == 4 && s2.count == 3
+    && s2[1] == 20 && s2[2] == 30 && s2[3] == 99
 }
 
 //@ verify
