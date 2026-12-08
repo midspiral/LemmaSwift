@@ -92,14 +92,24 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
   }
   if let member = syntax.as(MemberTypeSyntax.self), member.genericArgumentClause == nil,
     let memberName = member.name.identifier?.name,
-    memberName == "SubSequence" || memberName == "Index" || memberName == "Element",
+    memberName == "SubSequence" || memberName == "Index" || memberName == "Element" || memberName == "Bound",
     let base = try? mapType(member.baseType, generics: generics, nominals: nominals) {
-    if memberName == "Index", (base.isSequenceOrSlice || base == .data) { return .int }
+    if memberName == "Index" {
+      if base.isSequenceOrSlice || base == .data { return .int }
+      if case .range(let elem) = base { return elem }
+    }
+    if memberName == "Bound" {
+      if case .range(let elem) = base { return elem }
+      if case .closedRange(let elem) = base { return elem }
+    }
     if memberName == "Element" {
       if base == .data { return .uint8 }
       if base == .text { return .character }
       if case .sequence(let elem) = base { return elem }
       if case .arraySlice(let elem) = base { return elem }
+      if case .set(let elem) = base { return elem }
+      if case .range(let elem) = base { return elem }
+      if case .closedRange(let elem) = base { return elem }
     }
     if memberName == "SubSequence" {
       if base == .data { return .data }
