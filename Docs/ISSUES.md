@@ -38,6 +38,7 @@ Entries link to implementation or design evidence. Resolved soundness issues (wi
 
 ### SI-09: `Substring` `String.Index` aliasing on equal-content strings
 - **Severity:** Medium
+- **Design Doc:** [DESIGN_SLICES_AND_INDICES.md](DESIGN_SLICES_AND_INDICES.md)
 - **Code:** [`tools/src/dafny-support.swift`](../tools/src/dafny-support.swift), [`tools/src/expressions.swift`](../tools/src/expressions.swift)
 - **Cause:** `SwiftTextIndex` identifies its owning string by character content (`source: string`) rather than buffer identity/offset, so an index from a `Substring` (whose Swift offset is relative to the base `String`) can pass `idx.source == copy` against an equal-content `String` or reassigned `Substring`.
 
@@ -47,6 +48,7 @@ Entries link to implementation or design evidence. Resolved soundness issues (wi
 
 ### SI-18: Specification dialect and nested local function edge cases
 - **Severity:** Low
+- **Design Doc:** [DESIGN_SPECIFICATIONS_AND_GHOSTS.md](DESIGN_SPECIFICATIONS_AND_GHOSTS.md)
 - **Code:** [`tools/src/spec.swift:164-167`](../tools/src/spec.swift), [`AnnotationScanner`](../tools/src/annotations.swift#L175), [`registerLocalFunction`](../tools/src/statements.swift#L1733).
 - **Cause:** (`\old(localVar)` and trailing `//@ assert` on local functions were fixed in `b47e27c`; explicit-getter body and trailing `//@ assert` were fixed on `main` with regression coverage in [`tools/test-soundness.sh`](../tools/test-soundness.sh) checks 50a–50c.) Remaining edge cases:
   1. `SpecificationRewriter` unconditionally rewrites any identifier named `undefined` to `nil` (and `===`/`!==` to `==`/`!=`), even when a real parameter/local is named `undefined`.
@@ -58,20 +60,21 @@ Entries link to implementation or design evidence. Resolved soundness issues (wi
 
 ### SI-19: Remaining `extern` ignored-argument validation gaps
 - **Severity:** Medium
-- **Code:** [`tools/src/expressions-stdlib.swift:1187-1240`](../tools/src/expressions-stdlib.swift)
+- **Design Doc:** [DESIGN_EXTERN.md](DESIGN_EXTERN.md)
+- **Code:** [`tools/src/expressions-stdlib.swift:1314-1360`](../tools/src/expressions-stdlib.swift)
 - **Cause:** Commit `b47e27c` rejected `inout` on `//@ extern`, `//@ extern //@ pure` with omitted/defaulted params, `//@ extern //@ pure -> Never`, `mutating //@ extern`, unmatched trailing args, and added `InOutExprSyntax`, `AsExprSyntax`, `DictionaryExprSyntax`, `PrefixOperatorExprSyntax`, and `..<`/`...` to `IgnoredExternArgValidator`. Still unchecked in ignored diagnostic arguments: `PostfixOperatorExprSyntax`, trapping `MemberAccessExprSyntax` computed properties, string interpolation (`CustomStringConvertible.description`), IUO coercions, and omitted trapping default arguments (`= fatalError()`).
 
 ---
 
 ## 5. Workspaces, Proof Merging, and Manifest Freshness
 
-*(All previously tracked workspace soundness issues — `SI-22` and `SI-23` — are resolved; see §8 below.)*
+*(All previously tracked workspace soundness issues — `SI-22` and `SI-23` — are resolved; see §8 below and [DESIGN_PROOF_ADDITIONS_AND_AUDIT.md](DESIGN_PROOF_ADDITIONS_AND_AUDIT.md).)*
 
 ---
 
 ## 6. Initializers and Evaluation Order
 
-*(Previously tracked `SI-27` is resolved; see §8 below.)*
+*(Previously tracked `SI-27` is resolved; see §8 below and [DESIGN_INITIALIZERS.md](DESIGN_INITIALIZERS.md).)*
 
 ---
 
@@ -122,14 +125,14 @@ Major soundness issues already fixed in `tools/src/` (retained here as regressio
 
 | ID | Category | Area | Summary | Motivating Case Study / Design Doc |
 | --- | --- | --- | --- | --- |
-| [EN-07](#en-07-ignored-diagnostic-reason-string-on-extern-error-factory-static-funcs) | **Small Enhancement** | `//@ extern` | `//@ extern` error `init` ignores uncontracted `reason: String`, whereas `//@ extern` `static func` error factories require modeling interpolated `reason:` strings | `swift-certificates` (`CertificateError.duplicateOID`/`unsupportedSignatureAlgorithm`), `swift-asn1` (`ASN1Error.invalidASN1Object`) |
+| [EN-07](#en-07-ignored-diagnostic-reason-string-on-extern-error-factory-static-funcs) | **Small Enhancement** | `//@ extern` | `//@ extern` error `init` ignores uncontracted `reason: String`, whereas `//@ extern` `static func` error factories require modeling interpolated `reason:` strings | [DESIGN_EXTERN.md](DESIGN_EXTERN.md) (`swift-certificates`, `swift-asn1`) |
 | [EN-08](#en-08-missing-fixed-width-integer-and-collection-stdlib-primitives) | **Small Enhancement** | Stdlib Primitives | `bitWidth`, `leadingZeroBitCount`/`trailingZeroBitCount`, `quotientAndRemainder(dividingBy:)`, `Set(existingSet)`, `Array.enumerated()`, `String.firstIndex(of:)`/`lastIndex(of:)` (`T(truncatingIfNeeded:)`, `String.lowercased()`, `String.dropLast(_:)` resolved) | `swift-asn1`, `swift-certificates`, `swift-package-manager`, `wireguard-apple`, `bitwarden-ios` |
 | [EN-10](#en-10-stdlib-and-external-modeled-type-extensions) | **Design Proposal** | Extensions | Generalizing `#ext:Foundation.Data` to concrete, constrained-generic (`extension Array where Element == UInt8`), unconstrained generic, and protocol extensions | [DESIGN_STDLIB_EXTENSIONS.md](DESIGN_STDLIB_EXTENSIONS.md) (`swift-asn1`, `swift-certificates`) |
 | [EN-11](#en-11-custom-equatable-and-hashable-law-checking) | **Design Proposal** | Equality / Hashable | Verified custom `static func ==`, expression-pattern `switch`, lifted container equality, and automatic equivalence-relation law checking | [DESIGN_CUSTOM_EQUATABLE.md](DESIGN_CUSTOM_EQUATABLE.md) (`swift-http-types`, `swift-package-manager`, `wireguard-apple`) |
-| [EN-12](#en-12-startindex-preserving-arrayslice-and-stringutf8view-byte-slices) | **Design Proposal** | Byte Slices | Sound `startIndex`-preserving `ArraySlice<T>` & `String.UTF8View` indexing, `popFirst()`, `prefix(while:)`, `firstIndex(where:)`, and range slicing (mirroring `SwiftData`) | `swift-asn1`, `swift-certificates`, `swift-http-structured-headers` (needs `DESIGN_ARRAY_SLICE.md`) |
-| [EN-13](#en-13-throwing-initializers-custom-subscripts-property-observers-and-higher-order-closures) | **Design Proposal** | Language Core | `init(...) throws`, verified `subscript` getters/setters, `didSet`/`willSet` observers, `rethrows`/non-escaping closures, CoW storage, `Span`/byte buffers, `inout`, and mutable classes | [DESIGN_COW_STORAGE.md](DESIGN_COW_STORAGE.md), [DESIGN_SPAN_AND_BYTE_BUFFERS.md](DESIGN_SPAN_AND_BYTE_BUFFERS.md), [DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md](DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md), [DESIGN_MUTABLE_FINAL_CLASS.md](DESIGN_MUTABLE_FINAL_CLASS.md), [DESIGN_PROTOCOLS.md](DESIGN_PROTOCOLS.md) |
+| [EN-12](#en-12-startindex-preserving-arrayslice-and-stringutf8view-byte-slices) | **Design Proposal** | Byte Slices | Sound `startIndex`-preserving `ArraySlice<T>` & `String.UTF8View` indexing, `popFirst()`, `prefix(while:)`, `firstIndex(where:)`, and range slicing (mirroring `SwiftData`) | [DESIGN_SLICES_AND_INDICES.md](DESIGN_SLICES_AND_INDICES.md) (`swift-asn1`, `swift-certificates`, `swift-http-structured-headers`) |
+| [EN-13](#en-13-throwing-initializers-custom-subscripts-property-observers-and-higher-order-closures) | **Design Proposal** | Language Core | `init(...) throws`, verified `subscript` getters/setters, `didSet`/`willSet` observers, `rethrows`/non-escaping closures, CoW storage, `Span`/byte buffers, `inout`, and mutable classes | [DESIGN_INITIALIZERS.md](DESIGN_INITIALIZERS.md), [DESIGN_COLLECTION_CLOSURES.md](DESIGN_COLLECTION_CLOSURES.md), [DESIGN_COW_STORAGE.md](DESIGN_COW_STORAGE.md), [DESIGN_SPAN_AND_BYTE_BUFFERS.md](DESIGN_SPAN_AND_BYTE_BUFFERS.md), [DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md](DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md), [DESIGN_MUTABLE_FINAL_CLASS.md](DESIGN_MUTABLE_FINAL_CLASS.md), [DESIGN_PROTOCOLS.md](DESIGN_PROTOCOLS.md) |
 | [EN-17](#en-17-add-swiftmodel-conformance-tests-for-modeled-operations) | **Test Coverage** | Semantic models | Check supported operations against compiled Swift, including observable indices and eager argument evaluation | SI-24, SI-25 |
-| [EN-18](#en-18-make-builtin-evaluation-and-representation-obligations-explicit) | **Maintainability** | Frontend / IR / backend | Make argument evaluation, safety checks, and representation invariants explicit when adding modeled operations | SI-24, SI-25; `BuiltinOp` lowering |
+| [EN-18](#en-18-make-builtin-evaluation-and-representation-obligations-explicit) | **Maintainability** | Frontend / IR / backend | Make argument evaluation, safety checks, and representation invariants explicit when adding modeled operations | [DESIGN_BUILTIN_MODELING.md](DESIGN_BUILTIN_MODELING.md) (`SI-24`, `SI-25`, `SI-26`) |
 
 *(Previously tracked `EN-01`–`EN-06` and `EN-09` were resolved in `feat/en01-en09-quick-wins`; `EN-14` was resolved in `7837dae`; `EN-15` was resolved in `92eb616`; `EN-19`, `EN-20`, and `EN-08`'s `T(truncatingIfNeeded:)` were resolved in `b3af91c`; `EN-21` was resolved in `47df070`; `SI-26` and `EN-22` were resolved in `17cfa96` (deferred `StringRepeat`/`StringReplaceAll`/`Data` Base64 work from `EN-23` remains off `main` on branch `wip/keepassium-broad-models`); `EN-16` was resolved in `813e0e0`; `EN-24` is resolved on `main` (`SwiftCompiler.output` now separates stdout and stderr pipes with unit tests in [`tools/fixtures/nominal-catalog-tests.swift`](../tools/fixtures/nominal-catalog-tests.swift)).)*
 
@@ -165,11 +168,11 @@ These capabilities cross major semantic or architectural boundaries and should b
 - **Scope:** Verified custom `static func ==`, expression-pattern `switch`, lifted container equality (`SwiftEq_<Composite>`), and automatic reflexivity/symmetry/transitivity/`Hashable` compatibility lemmas (directly catches production bugs like `HTTPFields.==` in `swift-http-types` and `VersionSetSpecifier.==` in `swift-package-manager`).
 
 ### EN-12: `startIndex`-preserving `ArraySlice` and `String.UTF8View` byte slices
-- **Design Doc:** Pending (`DESIGN_ARRAY_SLICE.md`)
+- **Design Doc:** [DESIGN_SLICES_AND_INDICES.md](DESIGN_SLICES_AND_INDICES.md)
 - **Scope:** Sound `(bytes: seq<T>, startIndex: int)` model mirroring `SwiftData`, supporting `startIndex`, `endIndex`, `index(after:)`, `popFirst()`, `prefix(while:)`, `firstIndex(where:)`, bounds-checked `slice[i]` and `slice[lo..<hi]`, and `String.UTF8View` bridging — unlocks binary/wire codecs and `ASN1NodeCollection.Iterator.next()` / `isOrderedAccordingToSetOfSemantics()` in `swift-asn1`, `swift-certificates` (`IPConstraints`, `DNSNames`, `ServerIdentityPolicy`), and `swift-http-structured-headers`.
 
 ### EN-13: Throwing initializers, custom subscripts, property observers, and higher-order closures
-- **Related Design Docs:** [DESIGN_COW_STORAGE.md](DESIGN_COW_STORAGE.md), [DESIGN_SPAN_AND_BYTE_BUFFERS.md](DESIGN_SPAN_AND_BYTE_BUFFERS.md), [DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md](DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md), [DESIGN_MUTABLE_FINAL_CLASS.md](DESIGN_MUTABLE_FINAL_CLASS.md), [DESIGN_PROTOCOLS.md](DESIGN_PROTOCOLS.md), [DESIGN_THROWS.md](DESIGN_THROWS.md)
+- **Related Design Docs:** [DESIGN_INITIALIZERS.md](DESIGN_INITIALIZERS.md), [DESIGN_COLLECTION_CLOSURES.md](DESIGN_COLLECTION_CLOSURES.md), [DESIGN_COW_STORAGE.md](DESIGN_COW_STORAGE.md), [DESIGN_SPAN_AND_BYTE_BUFFERS.md](DESIGN_SPAN_AND_BYTE_BUFFERS.md), [DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md](DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md), [DESIGN_MUTABLE_FINAL_CLASS.md](DESIGN_MUTABLE_FINAL_CLASS.md), [DESIGN_PROTOCOLS.md](DESIGN_PROTOCOLS.md), [DESIGN_THROWS.md](DESIGN_THROWS.md)
 - **Additional design docs still to draft as needed:**
   - Throwing initializers (`init(...) throws`, ubiquitous across `DERParseable`/`BERParseable` and `UTCTime`/`BasicConstraintsValue`).
   - Verified custom `subscript` getters and setters (`AdjacencyMatrix`, `OrderedMap`, `Certificate.Extensions[oid:]`).
@@ -190,6 +193,7 @@ These capabilities cross major semantic or architectural boundaries and should b
 
 ### EN-18: Make builtin evaluation and representation obligations explicit
 
+- **Design Doc:** [DESIGN_BUILTIN_MODELING.md](DESIGN_BUILTIN_MODELING.md)
 - **Code:** [`BuiltinOp`, `ir.swift:158`](../tools/src/ir.swift#L158), [`VerificationExpression.builtin`, `ir.swift:431`](../tools/src/ir.swift#L431), [`runtimeAssertStatement`, `statements.swift:1196`](../tools/src/statements.swift#L1196), [`builtinExpression` / `emitBuiltinPreconditions`, `transform.swift:442–462`](../tools/src/transform.swift#L442), [`dataBuiltin`, `dafny.swift:641`](../tools/src/dafny.swift#L641).
 - **Motivation:** `BuiltinOp` gives operations names, but frontend rewrites, positional argument arrays, executable checks, and mathematical value emission are maintained separately. SI-24 drops an eager argument before it reaches the IR; SI-25 reuses a constructor whose index-reset behavior is unsuitable for mutation. Both are local changes whose semantic obligations are easy to miss during review.
 - **Scope:** Introduce a focused operation contract or typed construction helper that states operand roles, evaluation policy, required safety checks, and preserved representation fields. Distinguish construction from mutation explicitly. Reuse the same value semantics in specification and executable paths while keeping executable checks in `DafnyLowering`; preserve the existing single executable lowering path.
