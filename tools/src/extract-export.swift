@@ -179,10 +179,23 @@ private func extractParams(_ clause: FunctionParameterClauseSyntax) -> [Extracte
   }
 }
 
-private func extractThrowsType(_ effects: FunctionEffectSpecifiersSyntax?) -> String? {
-  guard let throwsClause = effects?.throwsClause else { return nil }
+private func extractThrowsType(_ throwsClause: ThrowsClauseSyntax?) -> String? {
+  guard let throwsClause else { return nil }
   if let type = throwsClause.type { return type.trimmedDescription }
   return "Error"
+}
+
+private func extractThrowsType(_ effects: FunctionEffectSpecifiersSyntax?) -> String? {
+  extractThrowsType(effects?.throwsClause)
+}
+
+private func propertyGetterEffects(_ binding: PatternBindingSyntax) -> AccessorEffectSpecifiersSyntax? {
+  guard let accessors = binding.accessorBlock,
+    let decls = accessors.accessors.as(AccessorDeclListSyntax.self),
+    let getDecl = decls.first(where: { $0.accessorSpecifier.text == "get" }) else {
+    return nil
+  }
+  return getDecl.effectSpecifiers
 }
 
 private func extractTypeRefinements(_ contracts: [(kind: String, text: String)]) -> [ExtractedTypeRefinement] {
@@ -205,7 +218,11 @@ private func initializerSignatureHeader(_ initDecl: InitializerDeclSyntax) -> St
 private func propertySignatureHeader(_ decl: VariableDeclSyntax, binding: PatternBindingSyntax?) -> String {
   if let binding {
     let stripped = binding.with(\.accessorBlock, nil).with(\.initializer, nil)
-    return decl.with(\.bindings, PatternBindingListSyntax([stripped])).trimmedDescription
+    let base = decl.with(\.bindings, PatternBindingListSyntax([stripped])).trimmedDescription
+    if let effects = propertyGetterEffects(binding) {
+      return "\(base) { get \(effects.trimmedDescription) }"
+    }
+    return base
   }
   return decl.trimmedDescription
 }
@@ -415,7 +432,7 @@ func encodeExtractedModule(_ module: RawModule, file: String, version: String) t
       whereClause: nil,
       params: [],
       returnType: returnType,
-      throwsType: nil,
+      throwsType: extractThrowsType(propertyThrowsClause(prop.binding)),
       failable: nil,
       signature: propertySignatureHeader(prop.decl, binding: prop.binding),
       line: line,

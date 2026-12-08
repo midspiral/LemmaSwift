@@ -231,6 +231,16 @@ struct Holder<T: Equatable> {
   //@ pure
   //@ ensures \result == x
   var current: Int { x }
+
+  //@ contract Returns x if positive, otherwise throws DemoError.
+  //@ verify
+  //@ ensures switch \result { case .success(let v): v == x && x > 0; case .failure: x <= 0 }
+  var checkedPayload: Int {
+    get throws(DemoError) {
+      if x <= 0 { throw .fail }
+      return x
+    }
+  }
 }
 
 //@ contract Throws DemoError on zero.
@@ -264,10 +274,13 @@ jq -e '.schema == 1
   and .initializers[1].id == "Holder.init?"
   and .initializers[1].failable == "?"
   and .initializers[1].returnType == "Holder<T>?"
-  and (.computedProperties | length == 1)
+  and (.computedProperties | length == 2)
   and .computedProperties[0].id == "Holder.current"
   and .computedProperties[0].returnType == "Int"
   and (.computedProperties[0].signature | contains("{") | not)
+  and .computedProperties[1].id == "Holder.checkedPayload"
+  and .computedProperties[1].throwsType == "DemoError"
+  and .computedProperties[1].signature == "var checkedPayload: Int { get throws(DemoError) }"
   and (.unselectedContracts | length == 2)
   and (.unselectedContracts | map(.kind)) == ["struct", "function"]
   and .unselectedContracts[1].id == "forgottenVerify"
