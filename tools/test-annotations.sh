@@ -123,4 +123,80 @@ func f(_ x: Int) -> Int { x }
 EOF
 expect_failure "duplicate //@ opaque" extract "$fixture_dir/opaque-duplicate.swift"
 
+# EN-14: extract exposes verified initializers and computed properties alongside functions
+cat <<'EOF' >"$fixture_dir/extract-init-only.swift"
+struct Box {
+  let value: Int
+  //@ verify
+  //@ ensures \result.value == value
+  init(_ value: Int) { self.value = value }
+  //@ verify
+  //@ ensures value >= 0 ==> \result != nil
+  init?(nonNegative value: Int) {
+    guard value >= 0 else { return nil }
+    self.value = value
+  }
+  //@ verify
+  //@ ensures value > 0 ==> \result != nil
+  init!(positive value: Int) {
+    guard value > 0 else { return nil }
+    self.value = value
+  }
+}
+EOF
+"${cli[@]}" extract "$fixture_dir/extract-init-only.swift" >"$fixture_dir/extract-init-only.json"
+jq -e '(.functions | length == 0)
+  and (.computedProperties | length == 0)
+  and (.initializers | length == 3)
+  and .initializers[0].name == "init"
+  and .initializers[0].owner == "Box"
+  and (.initializers[0].contracts | map(.kind)) == ["verify", "ensures"]
+  and .initializers[1].name == "init?"
+  and .initializers[1].owner == "Box"
+  and .initializers[2].name == "init!"
+  and .initializers[2].owner == "Box"' \
+  "$fixture_dir/extract-init-only.json" >/dev/null
+
+cat <<'EOF' >"$fixture_dir/extract-getter-only.swift"
+struct Box {
+  let value: Int
+  //@ verify
+  //@ pure
+  //@ ensures \result == value
+  var copy: Int { value }
+}
+EOF
+"${cli[@]}" extract "$fixture_dir/extract-getter-only.swift" >"$fixture_dir/extract-getter-only.json"
+jq -e '(.functions | length == 0)
+  and (.initializers | length == 0)
+  and (.computedProperties | length == 1)
+  and .computedProperties[0].name == "copy"
+  and .computedProperties[0].owner == "Box"
+  and (.computedProperties[0].contracts | map(.kind)) == ["verify", "pure", "ensures"]' \
+  "$fixture_dir/extract-getter-only.json" >/dev/null
+
+cat <<'EOF' >"$fixture_dir/extract-mixed.swift"
+struct Box {
+  let value: Int
+  //@ verify
+  //@ ensures \result.value == value
+  init(_ value: Int) { self.value = value }
+  //@ verify
+  //@ ensures \result == value
+  var copy: Int { value }
+  //@ verify
+  //@ ensures \result == value
+  func read() -> Int { value }
+}
+EOF
+"${cli[@]}" extract "$fixture_dir/extract-mixed.swift" >"$fixture_dir/extract-mixed.json"
+jq -e '(.functions | length == 1)
+  and .functions[0].name == "read"
+  and .functions[0].owner == "Box"
+  and (.initializers | length == 1)
+  and .initializers[0].name == "init"
+  and (.computedProperties | length == 1)
+  and .computedProperties[0].name == "copy"' \
+  "$fixture_dir/extract-mixed.json" >/dev/null
+
 echo "Annotation placement and specification dialect fixtures passed."

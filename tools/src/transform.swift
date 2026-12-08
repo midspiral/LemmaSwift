@@ -516,6 +516,12 @@ struct DafnyLowering {
     case .dataAppendByte where context.checked && arguments.count == 2:
       write("assert |(\(arguments[0])).bytes| < \(swiftIntMaximum);")
       write("assert (\(arguments[0])).startIndex + |(\(arguments[0])).bytes| + 1 <= \(swiftIntMaximum);")
+    case .dataInsertByte where arguments.count == 3:
+      write("assert (\(arguments[0])).startIndex <= \(arguments[2]) <= (\(arguments[0])).startIndex + |(\(arguments[0])).bytes|;")
+      if context.checked {
+        write("assert |(\(arguments[0])).bytes| < \(swiftIntMaximum);")
+        write("assert (\(arguments[0])).startIndex + |(\(arguments[0])).bytes| + 1 <= \(swiftIntMaximum);")
+      }
     case .dataRemoveFirst, .dataFirstByte:
       if arguments.count == 1 { write("assert |(\(arguments[0])).bytes| > 0;") }
     case .dataRemoveFirstN where arguments.count == 2:

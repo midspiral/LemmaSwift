@@ -661,6 +661,8 @@ extension DafnyContext {
       return "MakeSwiftData((\(a[0])).bytes + (\(a[1])).bytes, (\(a[0])).startIndex)"
     case .dataConcatSeq where a.count == 2: return "MakeSwiftData((\(a[0])).bytes + (\(a[1])), (\(a[0])).startIndex)"
     case .dataAppendByte where a.count == 2: return "MakeSwiftData((\(a[0])).bytes + [\(a[1])], (\(a[0])).startIndex)"
+    case .dataInsertByte where a.count == 3:
+      return "MakeSwiftData((\(a[0])).bytes[.. (\(a[2])) - (\(a[0])).startIndex] + [\(a[1])] + (\(a[0])).bytes[(\(a[2])) - (\(a[0])).startIndex ..], (\(a[0])).startIndex)"
     case .dataRemoveFirst where a.count == 1: return "MakeSwiftData((\(a[0])).bytes[1..], (\(a[0])).startIndex + 1)"
     case .dataRemoveFirstN where a.count == 2: return "MakeSwiftData((\(a[0])).bytes[\(a[1])..], (\(a[0])).startIndex + (\(a[1])))"
     case .dataFirstByte where a.count == 1: return "(\(a[0])).bytes[0]"

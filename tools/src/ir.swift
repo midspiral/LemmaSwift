@@ -213,6 +213,7 @@ enum BuiltinOp: String, Equatable, Hashable {
   case dataConcat = "data.concat"
   case dataConcatSeq = "data.concatSeq"
   case dataAppendByte = "data.appendByte"
+  case dataInsertByte = "data.insertByte"
   case dataAppendData = "data.appendData"
   case dataRemoveFirst = "data.removeFirst"
   case dataRemoveFirstN = "data.removeFirstN"

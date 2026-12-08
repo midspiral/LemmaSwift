@@ -1706,4 +1706,141 @@ func wrong(_ x: Int) -> Int {
 }
 EOF
 
-echo "Soundness regression suite passed (107 checks)."
+# ---------------------------------------------------------------------------
+# 37. SI-24: Eager diagnostic arguments on Swift.precondition / Swift.assert
+# ---------------------------------------------------------------------------
+
+# 37a. Negative: precondition(true, line: UInt(1 / divisor)) must check divisor != 0
+expect_fail_matching si24-precondition-eager-line-divzero \
+  "assertion might not hold" <<'EOF'
+//@ verify
+//@ ensures \result == 7
+func checked(_ divisor: Int) -> Int {
+  precondition(true, line: UInt(1 / divisor))
+  return 7
+}
+EOF
+
+# 37b. Negative: assert(true, line: UInt(1 / divisor)) must check divisor != 0
+expect_fail_matching si24-assert-eager-line-divzero \
+  "assertion might not hold" <<'EOF'
+//@ verify
+//@ ensures \result == 7
+func checked(_ divisor: Int) -> Int {
+  assert(true, line: UInt(1 / divisor))
+  return 7
+}
+EOF
+
+# 37c. Negative: non-literal eager file: argument must be rejected fail-closed
+expect_fail_matching si24-precondition-eager-nonliteral-file \
+  "Unsupported eager 'file:' argument in Swift.precondition" <<'EOF'
+func makeFile(_ x: Int) -> StaticString {
+  let _ = 1 / x
+  return "x.swift"
+}
+
+//@ verify
+//@ ensures \result == 7
+func checked(_ x: Int) -> Int {
+  precondition(true, file: makeFile(x))
+  return 7
+}
+EOF
+
+# 37d. Positive: guarded eager line: passes; lazy message autoclosure stays unevaluated
+expect_pass si24-precondition-assert-guarded-line-and-lazy-msg <<'EOF'
+//@ verify
+//@ requires divisor > 0
+//@ ensures \result == 7
+func checked(_ divisor: Int, _ maybeZero: Int) -> Int {
+  precondition(true, "unused \(1 / maybeZero)", file: "Test.swift", line: UInt(1 / divisor))
+  assert(true, "unused \(1 / maybeZero)", file: "Test.swift", line: UInt(1 / divisor))
+  return 7
+}
+EOF
+
+# ---------------------------------------------------------------------------
+# 38. SI-25: Foundation.Data.insert(_:at:) preserves slice startIndex
+# ---------------------------------------------------------------------------
+
+# 38a. Negative: false contract claiming slice.insert resets startIndex to 0 must fail
+expect_fail_matching si25-data-insert-slice-false-startindex \
+  "postcondition could not be proved" <<'EOF'
+import Foundation
+
+//@ verify
+//@ ensures \result == 0
+func check() -> Int {
+  let d = Data([10, 20, 30])
+  var slice = d[1..<3]
+  slice.insert(99, at: 1)
+  return slice.startIndex
+}
+EOF
+
+# 38b. Negative: inserting below slice.startIndex must be rejected by bounds check
+expect_fail_matching si25-data-insert-slice-below-startindex \
+  "assertion might not hold" <<'EOF'
+import Foundation
+
+//@ verify
+func check() -> Int {
+  let d = Data([10, 20, 30])
+  var slice = d[1..<3]
+  slice.insert(99, at: 0)
+  return slice.count
+}
+EOF
+
+# 38c. Negative: inserting past slice.endIndex must be rejected by bounds check
+expect_fail_matching si25-data-insert-slice-past-endindex \
+  "assertion might not hold" <<'EOF'
+import Foundation
+
+//@ verify
+func check() -> Int {
+  let d = Data([10, 20, 30])
+  var slice = d[1..<3]
+  slice.insert(99, at: 4)
+  return slice.count
+}
+EOF
+
+# 38d. Positive: Data.insert preserves startIndex, endIndex, count, and byte positions for slices and zero-origin data
+expect_pass si25-data-insert-slice-and-zero-origin-valid <<'EOF'
+import Foundation
+
+//@ verify
+//@ ensures \result
+func checkSliceInsertStart() -> Bool {
+  let d = Data([10, 20, 30])
+  var slice = d[1..<3]
+  slice.insert(99, at: 1)
+  return slice.startIndex == 1 && slice.endIndex == 4 && slice.count == 3
+    && slice[1] == 99 && slice[2] == 20 && slice[3] == 30
+}
+
+//@ verify
+//@ ensures \result
+func checkSliceInsertMiddleAndEnd() -> Bool {
+  let d = Data([10, 20, 30])
+  var s1 = d[1..<3]
+  s1.insert(99, at: 2)
+  var s2 = d[1..<3]
+  s2.insert(99, at: 3)
+  return s1.startIndex == 1 && s1.endIndex == 4 && s1[1] == 20 && s1[2] == 99 && s1[3] == 30
+    && s2.startIndex == 1 && s2.endIndex == 4 && s2[1] == 20 && s2[2] == 30 && s2[3] == 99
+}
+
+//@ verify
+//@ ensures \result
+func checkZeroOriginInsert() -> Bool {
+  var d = Data([10, 20])
+  d.insert(99, at: 1)
+  return d.startIndex == 0 && d.endIndex == 3 && d.count == 3
+    && d[0] == 10 && d[1] == 99 && d[2] == 20
+}
+EOF
+
+echo "Soundness regression suite passed (115 checks)."

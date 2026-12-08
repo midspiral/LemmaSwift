@@ -10,7 +10,7 @@ Entries link to implementation or design evidence. Resolved soundness issues (wi
 
 **Release audit additions:** SI-24–SI-25 and EN-14–EN-18 below. Reproductions used a CLI freshly built from an immutable `0d31ae8` source snapshot, Apple Swift 6.4.2, and the configured default `swiftChecked` integer model. Both new soundness examples were checked with Dafny and compiled and executed as Swift; neither uses `extern` or `assume`. This is a targeted audit, not an exhaustive soundness claim.
 
-**Release priorities:** Resolve the accepted-invalid-program findings in Part I before claiming sound verification for the affected operations; rejecting an unsupported operation is an acceptable interim fix. Strengthen negative-test diagnostics and add Swift/model comparison coverage (EN-16–EN-17), then fix the remaining inspection inconsistency (EN-14). EN-18 is a focused follow-up refactor to make these obligations easier to review.
+**Release priorities:** Strengthen negative-test diagnostics and add Swift/model comparison coverage (EN-16–EN-17), resolve the remaining Part I items (SI-09, SI-18, SI-19), and follow up with EN-18 to make builtin evaluation and representation obligations explicit.
 
 ---
 
@@ -23,8 +23,6 @@ Entries link to implementation or design evidence. Resolved soundness issues (wi
 | [SI-09](#si-09-substring-stringindex-aliasing-on-equal-content-strings) | **Medium** | Strings / `String.Index` | `SwiftTextIndex` tracks source by string value (`s1 == s2`) rather than identity/offset, allowing cross-string or stale `Substring` index reuse | Open |
 | [SI-18](#si-18-specification-dialect-and-nested-local-function-edge-cases) | **Low** | Specifications | `undefined` unconditionally rewrites to `nil`; `requires`/`ensures` annotations on nested local `func` ignored (`\old(localVar)` and local-func trailing `assert` fixed) | Open (partial) |
 | [SI-19](#si-19-remaining-extern-ignored-argument-validation-gaps) | **Medium** | `//@ extern` | `IgnoredExternArgValidator` still permits `PostfixOperatorExprSyntax`, trapping `MemberAccessExprSyntax`, string interpolation, and trapping default args (`inout`, `//@ pure` dropped params, `as!`, prefix ops, dict literals, `..<`/`...`, and unmatched args fixed) | Open (partial) |
-| [SI-24](#si-24-assertion-calls-drop-eager-diagnostic-argument-evaluation) | **Medium** | Runtime assertions | `precondition`/`assert` lowering drops explicit `line:` evaluation, allowing a verified call to trap | Open; reproduced |
-| [SI-25](#si-25-datainsert-resets-a-slices-startindex-in-the-model) | **High** | `Foundation.Data` | `insert(_:at:)` rebuilds sliced data with index zero and proves false postconditions about the resulting indices | Open; reproduced |
 
 ---
 
@@ -40,48 +38,6 @@ Entries link to implementation or design evidence. Resolved soundness issues (wi
 - **Severity:** Medium
 - **Code:** [`tools/src/dafny-support.swift`](../tools/src/dafny-support.swift), [`tools/src/expressions.swift`](../tools/src/expressions.swift)
 - **Cause:** `SwiftTextIndex` identifies its owning string by character content (`source: string`) rather than buffer identity/offset, so an index from a `Substring` (whose Swift offset is relative to the base `String`) can pass `idx.source == copy` against an equal-content `String` or reassigned `Substring`.
-
-### SI-24: Assertion calls drop eager diagnostic argument evaluation
-
-- **Severity:** Medium; release blocker for the affected assertion calls.
-- **Code:** [`runtimeAssertStatement`, `statements.swift:1196–1218`](../tools/src/statements.swift#L1196), especially the return after translating only the first argument at line 1216.
-- **Cause:** The handler lowers the Boolean condition of `Swift.precondition`/`Swift.assert` and ignores the remaining arguments. Swift's explicit `line:` argument is evaluated eagerly, even when the condition is true. Dropping it also drops arithmetic checks and any calls in that expression. This is separate from SI-19: no trusted `extern` declaration is involved.
-- **Reproduction:** Save as `Input.swift` in a configured module and run `lemmaswift check`:
-
-  ```swift
-  //@ verify
-  //@ ensures \result == 7
-  func checked(_ divisor: Int) -> Int {
-    precondition(true, line: UInt(1 / divisor))
-    return 7
-  }
-  ```
-
-- **Observed:** Dafny reports `21 verified, 0 errors`. Compiling the same function with a caller that invokes `checked(0)` succeeds; executing it traps with `Division by zero`. There is no precondition excluding zero.
-- **Fix / acceptance:** Preserve source-order evaluation and safety obligations for eager arguments, or reject explicit argument forms that cannot be modeled. Keep the message autoclosure's conditional evaluation distinct from eager `file:`/`line:` evaluation. Add a negative division-by-zero case and a positive case constrained by `requires divisor > 0` (also avoiding negative-to-`UInt` conversion); cover both `precondition` and `assert`.
-
-### SI-25: `Data.insert` resets a slice's `startIndex` in the model
-
-- **Severity:** High; release blocker for insertion into nonzero-origin `Data`.
-- **Code:** [`dataMutationCall`, `statements.swift:1463–1471`](../tools/src/statements.swift#L1463), [`dataFromBytes`, `dafny.swift:645`](../tools/src/dafny.swift#L645).
-- **Cause:** Insertion correctly converts the supplied index to a byte offset, then reconstructs the result with `.dataFromBytes`. That constructor emits `MakeSwiftData(bytes, 0)`. Swift insertion preserves the slice's existing `startIndex`.
-- **Reproduction:**
-
-  ```swift
-  import Foundation
-
-  //@ verify
-  //@ ensures \result == 0
-  func check() -> Int {
-    let d = Data([10, 20, 30])
-    var slice = d[1..<3]
-    slice.insert(99, at: 1)
-    return slice.startIndex
-  }
-  ```
-
-- **Observed:** Dafny reports `21 verified, 0 errors`, but compiled Swift returns `1`. Changing the postcondition to the correct `\result == 1` produces a Dafny postcondition failure. Insertion into zero-origin data verifies successfully as a control.
-- **Fix / acceptance:** Give insertion a representation-preserving operation that retains the receiver's `startIndex`, with bounds and resulting `endIndex` checks. Verify byte contents, `count`, `startIndex`, `endIndex`, and subsequent subscripting for both zero-origin data and slices. The false contract above must fail for its postcondition, and the corrected contract must pass.
 
 ---
 
@@ -132,6 +88,7 @@ Major soundness issues already fixed in `tools/src/` (retained here as regressio
 
 | Commit | Issue Resolved |
 | --- | --- |
+| `main` (`SI-24`/`SI-25`) | **Resolved SI-24 & SI-25 (115 checks in [`tools/test-soundness.sh`](../tools/test-soundness.sh), checks 37a–38d):** Replaced `Data.insert(_:at:)`'s `.dataFromBytes` rewrite with a dedicated `startIndex`-preserving `.dataInsertByte` builtin ([`tools/src/ir.swift`](../tools/src/ir.swift), [`tools/src/statements.swift`](../tools/src/statements.swift), [`tools/src/transform.swift`](../tools/src/transform.swift), [`tools/src/dafny.swift`](../tools/src/dafny.swift)) with `startIndex <= idx <= startIndex + |bytes|` bounds and `swiftChecked` `endIndex` overflow checks; updated `runtimeAssertStatements` ([`tools/src/statements.swift`](../tools/src/statements.swift)) to eagerly lower explicit `line:` arguments as `UInt` before `.runtimeAssert`, accept only plain non-interpolated string literals for explicit `file:`, reject unknown/duplicate labels, and keep the lazy `@autoclosure () -> String` `message` distinct. |
 | `fix/si01-structural-equality-gate` | **Resolved SI-01 & SI-03 (101 checks in [`tools/test-soundness.sh`](../tools/test-soundness.sh), design in [`DESIGN_STRUCTURAL_EQUALITY_GATE.md`](DESIGN_STRUCTURAL_EQUALITY_GATE.md)):** Upgraded `NominalCatalog` extension resolution in [`tools/src/nominals.swift`](../tools/src/nominals.swift) to resolve `typealias` and `#if`-wrapped extensions via SourceKit `indexsource` + `cursorinfo`, collected explicit witness declarations across all compilation sources, and added a lazy `swiftc -emit-silgen -whole-module-optimization` witness-table oracle ([`tools/src/sourcekit.swift`](../tools/src/sourcekit.swift), [`tools/src/types.swift`](../tools/src/types.swift), [`tools/src/resolve.swift`](../tools/src/resolve.swift)) running on immutable copies of the original module sources. The oracle validates `Equatable.==`, `Hashable.hash(into:)`, `Hashable.hashValue`, `Hashable._rawHashValue(seed:)`, and `RawRepresentable.rawValue!getter`, and audits `function_ref` callees inside synthesized `__derived_*_equals` / `hash(into:)` / `rawValue.getter` bodies (blocking local/imported protocol extensions, `typealias`/`#if` overrides, field-level free `==` hijacks, custom `_rawHashValue(seed:)`, custom enum `var rawValue`, and decoy `__derived_*`). Also split `equatableGenerics` vs `hashableGenerics` and verified `Swift.Equatable` (`s:SQ`) / `Swift.Hashable` (`s:SH`) USRs (`SI-03`). |
 | `4d12891` | **Resolved SI-20 (78 checks in [`tools/test-soundness.sh`](../tools/test-soundness.sh)):** Upgraded `stubModules` Rule 3 in [`tools/src/resolve.swift`](../tools/src/resolve.swift) and [`tools/src/sourcekit.swift`](../tools/src/sourcekit.swift) from syntactic-only extension checking to compiler-backed semantic resolution via `CompilerSession` (`indexsource` `decl.extension.*` USRs + `cursorinfo` `typeUSR` for empty extensions), blocking direct, chained, nested, generic, protocol, Foundation (`Data`/`UUID`), conformance-only, empty, and cross-stub `typealias` extensions of modeled stdlib/Foundation types while still permitting unmodeled types (e.g. `Foundation.URL`) and stub-local types. |
 | `2e40727` | **Resolved SI-22 (69 checks in [`tools/test-soundness.sh`](../tools/test-soundness.sh) + unit tests in [`tools/fixtures/workspace-contract-tests.swift`](../tools/fixtures/workspace-contract-tests.swift)):** Added [`tools/src/proof_additions.swift`](../tools/src/proof_additions.swift) (modeled on `LemmaScript/tools/src/dafny-proof-additions.ts` and hardened for LemmaSwift) with a full Dafny lexer, per-line token-identity checks on kept generated lines, rejection of bypass constructs (`assume`, `expect`, `decreases *`, `{:axiom}`, `@Axiom`, `{:verify ...}` != `true`, `{:only}`, `@VerifyOnly`, `{:extern}`, `{:termination ...}` != `true`, `include`), generated-header integrity (no added `requires`, clause extensions, or splits), bodyless authored-callable rejection, generated-body integrity (balanced added blocks, no `return`/`break`/`continue`, no bare assignments `:=`/`:|`, no shadowing of generated identifiers at generated block level, no expression tampering in generated function bodies), non-`\n` line-break rejection, `__LemmaSwiftSupport.dfy` immutability, standalone `proofFiles` validation, and `dafny audit` reconciliation in `verifyStagedModule` against Swift-emitted `{:axiom}`/`assume {:axiom}` lines. |
@@ -163,12 +120,11 @@ Major soundness issues already fixed in `tools/src/` (retained here as regressio
 | [EN-11](#en-11-custom-equatable-and-hashable-law-checking) | **Design Proposal** | Equality / Hashable | Verified custom `static func ==`, expression-pattern `switch`, lifted container equality, and automatic equivalence-relation law checking | [DESIGN_CUSTOM_EQUATABLE.md](DESIGN_CUSTOM_EQUATABLE.md) (`swift-http-types`, `swift-package-manager`, `wireguard-apple`) |
 | [EN-12](#en-12-startindex-preserving-arrayslice-and-stringutf8view-byte-slices) | **Design Proposal** | Byte Slices | Sound `startIndex`-preserving `ArraySlice<T>` & `String.UTF8View` indexing, `popFirst()`, `firstIndex(where:)`, and range slicing (mirroring `SwiftData`) | `swift-asn1`, `swift-certificates`, `swift-http-structured-headers` (needs `DESIGN_ARRAY_SLICE.md`) |
 | [EN-13](#en-13-throwing-initializers-custom-subscripts-property-observers-and-higher-order-closures) | **Design Proposal** | Language Core | `init(...) throws`, verified `subscript` getters/setters, `didSet`/`willSet` observers, `rethrows`/non-escaping closures, CoW storage, `Span`/byte buffers, `inout`, and mutable classes | [DESIGN_COW_STORAGE.md](DESIGN_COW_STORAGE.md), [DESIGN_SPAN_AND_BYTE_BUFFERS.md](DESIGN_SPAN_AND_BYTE_BUFFERS.md), [DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md](DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md), [DESIGN_MUTABLE_FINAL_CLASS.md](DESIGN_MUTABLE_FINAL_CLASS.md), [DESIGN_PROTOCOLS.md](DESIGN_PROTOCOLS.md) |
-| [EN-14](#en-14-extract-omits-verified-initializers-and-computed-properties) | **Tooling Bug** | CLI inspection | `extract` reports no declarations for a file containing only a verified initializer and getter | Release audit; reproduced |
 | [EN-16](#en-16-negative-soundness-tests-accept-unrelated-failures) | **Test Quality** | Regression harness | 70 negative cases use a helper that accepts any nonzero exit and discards diagnostics | `tools/test-soundness.sh` |
 | [EN-17](#en-17-add-swiftmodel-conformance-tests-for-modeled-operations) | **Test Coverage** | Semantic models | Check supported operations against compiled Swift, including observable indices and eager argument evaluation | SI-24, SI-25 |
 | [EN-18](#en-18-make-builtin-evaluation-and-representation-obligations-explicit) | **Maintainability** | Frontend / IR / backend | Make argument evaluation, safety checks, and representation invariants explicit when adding modeled operations | SI-24, SI-25; `BuiltinOp` lowering |
 
-*(Previously tracked `EN-01`–`EN-06` and `EN-09` were resolved in `feat/en01-en09-quick-wins` with regression coverage in [`tools/test-soundness.sh`](../tools/test-soundness.sh) checks 36a–36f and verified in `swift-certificates` and `swift-asn1`; `EN-15` was resolved by updating [`README.md`](../README.md) and [`site/src/content/docs/tutorials/hello-lemmaswift.md`](../site/src/content/docs/tutorials/hello-lemmaswift.md) to reflect the `swiftChecked` default.)*
+*(Previously tracked `EN-01`–`EN-06` and `EN-09` were resolved in `feat/en01-en09-quick-wins` with regression coverage in [`tools/test-soundness.sh`](../tools/test-soundness.sh) checks 36a–36f and verified in `swift-certificates` and `swift-asn1`; `EN-14` was resolved in [`tools/src/cli.swift`](../tools/src/cli.swift) and [`tools/test-annotations.sh`](../tools/test-annotations.sh); `EN-15` was resolved in `92eb616`.)*
 
 ---
 
@@ -217,26 +173,6 @@ These capabilities cross major semantic or architectural boundaries and should b
 ---
 
 ## 11. Release Tooling, Tests, and Code Quality
-
-### EN-14: `extract` omits verified initializers and computed properties
-
-- **Code:** [`cli.swift:115–121`](../tools/src/cli.swift#L115), [`extract.swift:255–256`](../tools/src/extract.swift#L255).
-- **Behavior:** `extractModule` collects functions, initializers, and computed properties, but the CLI serializes only `module.functions`.
-- **Reproduction:** `lemmaswift extract Input.swift` returns `{"functions": []}` for the following file, while workspace `check` succeeds with `22 verified, 0 errors`:
-
-  ```swift
-  struct Box {
-    let value: Int
-    //@ verify
-    //@ ensures \result.value == value
-    init(_ value: Int) { self.value = value }
-    //@ verify
-    //@ ensures \result == value
-    var copy: Int { value }
-  }
-  ```
-
-- **Acceptance:** Expose the other selected declaration kinds and their contracts in a documented JSON schema. Preserve compatibility for existing consumers of `functions`, and test initializer-only, getter-only, and mixed files. Extraction remains an inspection command, not evidence of verification.
 
 ### EN-16: Negative soundness tests accept unrelated failures
 

@@ -367,7 +367,7 @@ extension ExpressionTranslator {
       return [.discard(lowered)]
     }
     if let call = syntax.as(FunctionCallExprSyntax.self) {
-      if let assertStmt = try runtimeAssertStatement(call) { return [assertStmt] }
+      if let assertStmts = try runtimeAssertStatements(call) { return assertStmts }
       if let externStmt = try externVoidOrNeverStatement(call) { return [externStmt] }
       if let mutatingStmt = try mutatingMethodStatement(call, bindResult: nil) { return [mutatingStmt] }
       if let (prelude, _) = try collectionMutationCall(call) { return prelude }
@@ -1193,7 +1193,17 @@ extension ExpressionTranslator {
     return .discard(.call(sig.id, args, .void))
   }
 
-  private func runtimeAssertStatement(_ call: FunctionCallExprSyntax) throws -> VerificationStatement? {
+  private func isPlainStringLiteral(_ syntax: ExprSyntax) -> Bool {
+    var current = syntax
+    while let tuple = current.as(TupleExprSyntax.self),
+      tuple.elements.count == 1, let only = tuple.elements.first, only.label == nil {
+      current = only.expression
+    }
+    guard let literal = current.as(StringLiteralExprSyntax.self) else { return false }
+    return literal.segments.allSatisfy { $0.is(StringSegmentSyntax.self) }
+  }
+
+  private func runtimeAssertStatements(_ call: FunctionCallExprSyntax) throws -> [VerificationStatement]? {
     guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
     let token: TokenSyntax
     if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self) {
@@ -1208,14 +1218,50 @@ extension ExpressionTranslator {
     }
     let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
     guard binding.moduleName == "Swift" else { return nil }
-    if name == "assert" || name == "precondition" {
-      guard let first = call.arguments.first, first.label == nil else {
+    let hasCondition = (name == "assert" || name == "precondition")
+    let args = Array(call.arguments)
+    if hasCondition {
+      guard let first = args.first, first.label == nil else {
         throw TranslationError("Swift.\(name) requires a Boolean condition argument")
       }
-      let cond = try expression(first.expression, expected: .bool)
-      return .runtimeAssert(cond)
     }
-    return .runtimeAssert(.boolean(false))
+    var prelude: [VerificationStatement] = []
+    var sawMessage = false
+    var sawFile = false
+    var sawLine = false
+    let trailingArgs = hasCondition ? Array(args.dropFirst()) : args
+    for (offset, arg) in trailingArgs.enumerated() {
+      if arg.label == nil {
+        guard offset == 0, !sawMessage, !sawFile, !sawLine else {
+          throw TranslationError("Unsupported positional argument in Swift.\(name)")
+        }
+        // Swift's message parameter is an @autoclosure () -> String evaluated only
+        // when the assertion fails (which Dafny proves unreachable).
+        sawMessage = true
+      } else if arg.label?.text == "file" {
+        guard !sawFile, !sawLine else {
+          throw TranslationError("Unsupported 'file:' argument ordering in Swift.\(name)")
+        }
+        guard isPlainStringLiteral(arg.expression) else {
+          throw TranslationError("Unsupported eager 'file:' argument in Swift.\(name); only a plain string literal is supported")
+        }
+        sawFile = true
+      } else if arg.label?.text == "line" {
+        guard !sawLine else {
+          throw TranslationError("Duplicate 'line:' argument in Swift.\(name)")
+        }
+        let lineExpr = try expression(arg.expression, expected: .fixedInt(.uint))
+        prelude.append(.discard(lineExpr))
+        sawLine = true
+      } else {
+        throw TranslationError("Unsupported argument '\(arg.label?.text ?? ""):' in Swift.\(name)")
+      }
+    }
+    if hasCondition {
+      let cond = try expression(args[0].expression, expected: .bool)
+      return prelude + [.runtimeAssert(cond)]
+    }
+    return prelude + [.runtimeAssert(.boolean(false))]
   }
 
   private func tryMutatingMethodCall(_ syntax: ExprSyntax,
@@ -1465,10 +1511,7 @@ extension ExpressionTranslator {
       if args[0].label == nil, args[1].label?.identifier?.name == "at" {
         let byte = try expression(args[0].expression, expected: .uint8)
         let idx = try expression(args[1].expression, expected: .int)
-        let relIdx = VerificationExpression.binary("-", idx, .builtin(.dataStartIndex, [target.curExpr], .int), .int)
-        let updatedBytes = VerificationExpression.builtin(.arrayInsertAt,
-          [.builtin(.dataBytes, [target.curExpr], .sequence(.uint8)), byte, relIdx], .sequence(.uint8))
-        return target.voidUpdate(.builtin(.dataFromBytes, [updatedBytes], .data))
+        return target.voidUpdate(.builtin(.dataInsertByte, [target.curExpr, byte, idx], .data))
       }
     }
     if name == "removeFirst", call.arguments.isEmpty {

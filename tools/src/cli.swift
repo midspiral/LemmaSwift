@@ -114,11 +114,42 @@ func runTranslation(command: String, arguments: [String]) throws {
   let source = try String(contentsOf: sourceURL, encoding: .utf8)
   if command == "extract" {
     let module = try extractModule(source: source, file: file)
-    let declarations = module.functions.map { function -> [String: Any] in
-      ["name": function.syntax.name.text, "syntax": function.syntax.trimmedDescription,
-       "contracts": function.contracts.map { ["kind": $0.kind, "expression": $0.text] }]
+    func encodeContracts(_ contracts: [(kind: String, text: String)]) -> [[String: String]] {
+      contracts.map { ["kind": $0.kind, "expression": $0.text] }
     }
-    let data = try JSONSerialization.data(withJSONObject: ["functions": declarations], options: [.prettyPrinted, .sortedKeys])
+    let functions = module.functions.map { function -> [String: Any] in
+      var entry: [String: Any] = [
+        "name": function.syntax.name.text,
+        "syntax": function.syntax.trimmedDescription,
+        "contracts": encodeContracts(function.contracts),
+      ]
+      if let owner = sourceOwner(function.syntax) { entry["owner"] = owner }
+      return entry
+    }
+    let initializers = module.initializers.map { initializer -> [String: Any] in
+      var entry: [String: Any] = [
+        "name": "init\(initializer.syntax.optionalMark?.text ?? "")",
+        "syntax": initializer.syntax.trimmedDescription,
+        "contracts": encodeContracts(initializer.contracts),
+      ]
+      if let owner = sourceOwner(initializer.syntax) { entry["owner"] = owner }
+      return entry
+    }
+    let computedProperties = module.computedProperties.map { property -> [String: Any] in
+      var entry: [String: Any] = [
+        "name": property.name.text,
+        "syntax": property.decl.trimmedDescription,
+        "contracts": encodeContracts(property.contracts),
+      ]
+      if let owner = sourceOwner(property.decl) { entry["owner"] = owner }
+      return entry
+    }
+    let payload: [String: Any] = [
+      "functions": functions,
+      "initializers": initializers,
+      "computedProperties": computedProperties,
+    ]
+    let data = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
     FileHandle.standardOutput.write(data)
     print("")
     return

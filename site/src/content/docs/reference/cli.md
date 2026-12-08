@@ -18,7 +18,7 @@ lemmaswift version
 | Command | What it does |
 |---|---|
 | `bindings` | Queries compiler-resolved declarations and references and prints JSON. |
-| `extract` | Prints selected function names, syntax, and contract annotations as JSON; it does not prove them. |
+| `extract` | Prints selected functions, initializers, and computed properties (names, optional enclosing `owner`, syntax, and contract annotations) as JSON (`functions`, `initializers`, `computedProperties`); it does not prove them. |
 | `gen` | Translates one Swift file and prints Dafny, or writes it to `--output`. |
 | `check` | Translates one Swift file and runs Dafny; writes `--output` only after successful verification. |
 | `version`, `--version` | Prints the CLI version string, currently `lemmaswift 0.1.0-flat-tools`. |
