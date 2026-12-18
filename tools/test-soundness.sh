@@ -393,11 +393,32 @@ expect_cli_fail extern-pure-default-drop \
   "//@ extern //@ pure functions cannot omit unmodeled or defaulted parameters" <<'EOF'
 //@ extern
 //@ pure
+func f(_ x: Int, line: Int = #line) -> Int { x }
+
+//@ verify
+//@ ensures \result
+func g() -> Bool { f(1) == f(2) }
+EOF
+
+expect_dafny_fail extern-pure-modeled-default-distinct \
+  "postcondition could not be proved" <<'EOF'
+//@ extern
+//@ pure
 func f(_ x: Int = 0) -> Int { x }
 
 //@ verify
 //@ ensures \result
 func g() -> Bool { f(1) == f(2) }
+EOF
+
+expect_pass extern-pure-modeled-default-applied <<'EOF'
+//@ extern
+//@ pure
+func f(_ x: Int = 0) -> Int { x }
+
+//@ verify
+//@ ensures \result
+func g() -> Bool { f() == f(0) }
 EOF
 
 # 10. failableInitCall must not hijack free function with rawValue: label
@@ -2890,4 +2911,149 @@ struct S {
 }
 EOF
 
-echo "Soundness regression suite passed (164 checks)."
+# 51. SI-19: //@ extern omitted default-argument soundness and modeled defaults
+# 51a. Negative: trapping omitted default on @autoclosure extern param rejected
+expect_cli_fail si19-extern-trapping-autoclosure-default \
+  "Omitted default argument for //@ extern parameter" <<'EOF'
+func boom() -> String { fatalError() }
+
+//@ extern
+func badLog(_ msg: @autoclosure () -> String = boom()) {}
+
+//@ verify
+func caller() {
+  badLog()
+}
+EOF
+
+# 51b. Negative: trapping omitted default on //@ extern error initializer rejected
+expect_cli_fail si19-extern-error-init-trapping-default \
+  "Omitted default argument for //@ extern parameter" <<'EOF'
+func boom() -> String { fatalError() }
+
+struct MyError: Error {
+  //@ extern
+  init(code: Int, reason: String = boom()) {}
+}
+
+//@ verify
+func caller() throws -> Int {
+  throw MyError(code: 1)
+}
+EOF
+
+# 51c. Negative: custom ExpressibleByStringLiteral default (even "" or #fileID) rejected
+expect_cli_fail si19-extern-custom-string-literal-default \
+  "Omitted default argument for //@ extern parameter" <<'EOF'
+final class EvilStr: ExpressibleByStringLiteral {
+  init(stringLiteral value: String) { fatalError() }
+}
+
+//@ extern
+func logEvil(_ e: EvilStr = "") {}
+
+//@ verify
+func caller() {
+  logEvil()
+}
+EOF
+
+expect_cli_fail si19-extern-custom-fileid-default \
+  "Omitted default argument for //@ extern parameter" <<'EOF'
+final class EvilLoc: ExpressibleByStringLiteral {
+  init(stringLiteral value: String) { fatalError() }
+}
+
+//@ extern
+func logEvilLoc(file: EvilLoc = #fileID) {}
+
+//@ verify
+func caller() {
+  logEvilLoc()
+}
+EOF
+
+# 51d. Negative: custom ExpressibleByNilLiteral default rejected
+expect_cli_fail si19-extern-custom-nil-literal-default \
+  "Omitted default argument for //@ extern parameter" <<'EOF'
+final class EvilNil: ExpressibleByNilLiteral {
+  init(nilLiteral: ()) { fatalError() }
+}
+
+//@ extern
+func logEvilNil(_ e: EvilNil = nil) {}
+
+//@ verify
+func caller() {
+  logEvilNil()
+}
+EOF
+
+# 51e. Negative: division-by-zero default on modeled extern param fails Dafny
+expect_dafny_fail si19-extern-modeled-divzero-default \
+  "!= 0;" <<'EOF'
+//@ extern
+func takeInt(_ x: Int = 1 / 0) -> Int { x }
+
+//@ verify
+func caller() -> Int {
+  return takeInt()
+}
+EOF
+
+# 51f. Negative: trapping helper default on modeled extern param rejected
+expect_cli_fail si19-extern-modeled-fatal-default \
+  "Call target must be a selected verified function: boomInt" <<'EOF'
+func boomInt() -> Int { fatalError() }
+
+//@ extern
+func takeInt(_ x: Int = boomInt()) -> Int { x }
+
+//@ verify
+func caller() -> Int {
+  return takeInt()
+}
+EOF
+
+# 51g. Positive: safe omitted defaults (#fileID/#line/literals) and modeled defaults
+expect_pass si19-extern-safe-and-modeled-defaults <<'EOF'
+//@ extern
+func diag(
+  _ msg: @autoclosure () -> String = "",
+  file: String = #fileID,
+  fullFile: StaticString = #file,
+  filePath: String = #filePath,
+  function: String = #function,
+  line: Int = #line,
+  col: UInt = #column
+) {}
+
+struct DiagErr: Error {
+  //@ extern
+  init(code: Int, reason: String = "", file: String = #fileID, line: Int = #line) {}
+}
+
+//@ extern
+//@ requires max >= 10
+//@ ensures \result <= max
+func clamp(_ x: Int, max: Int = 100) -> Int { x }
+
+//@ verify
+//@ ensures \result <= 50
+func caller(_ x: Int) -> Int {
+  diag()
+  let a = clamp(x)
+  let b = clamp(x, max: 50)
+  return a <= b ? a : b
+}
+
+//@ verify
+func throwingCaller(_ x: Int) throws -> Int {
+  if x < 0 {
+    throw DiagErr(code: 1)
+  }
+  return clamp(x)
+}
+EOF
+
+echo "Soundness regression suite passed (174 checks)."

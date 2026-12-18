@@ -180,7 +180,7 @@ extension ExpressionTranslator {
   }
 
   func externCallArguments(_ call: FunctionCallExprSyntax,
-    specs: [(label: String?, isModeled: Bool, type: VerificationType?)]) throws -> [VerificationExpression] {
+    sig: FunctionSignature, specs: [ExternParamSpec]) throws -> [VerificationExpression] {
     let callArgs = Array(call.arguments)
     var argIdx = 0
     var modeled: [VerificationExpression] = []
@@ -202,8 +202,21 @@ extension ExpressionTranslator {
           continue
         }
       }
-      if spec.isModeled {
-        throw TranslationError("Extern call is missing required modeled argument '\(spec.label ?? "_")'")
+      if spec.isModeled, let expected = spec.type {
+        guard let defaultExpr = spec.defaultExpr, let declSession = sig.declSession else {
+          throw TranslationError("Extern call is missing required modeled argument '\(spec.label ?? "_")'")
+        }
+        var defTranslator = subtranslator(session: declSession, generics: Set(sig.generics))
+        defTranslator.inSpecification = inSpecification
+        modeled.append(try defTranslator.expression(defaultExpr, expected: expected))
+      } else {
+        guard spec.defaultExpr != nil else {
+          throw TranslationError("Extern call is missing required argument '\(spec.label ?? "_")'")
+        }
+        guard spec.hasSafeOmittedDefault else {
+          throw TranslationError(
+            "Omitted default argument for //@ extern parameter '\(spec.label ?? "_")' must be a compile-time literal or source-location macro (#fileID, #line, etc.)")
+        }
       }
     }
     guard argIdx == callArgs.count else {
@@ -669,7 +682,7 @@ extension ExpressionTranslator {
     let args: [VerificationExpression]
     let signature = try? compilerFunctionType(member)
     if let externSpecs = sig.externParamSpecs {
-      args = try externCallArguments(call, specs: externSpecs)
+      args = try externCallArguments(call, sig: sig, specs: externSpecs)
     } else {
       guard let signature else { throw TranslationError("Missing compiler-specialized call parameter types") }
       args = try matchCallArguments(call, sig: sig, fnType: signature)
@@ -765,7 +778,7 @@ extension ExpressionTranslator {
     guard !inSpecification || pureFunctions.contains(sig.id) else {
       throw TranslationError("Only verified pure extern error initializers are callable in specifications")
     }
-    let args = try externCallArguments(call, specs: externSpecs)
+    let args = try externCallArguments(call, sig: sig, specs: externSpecs)
     return .call(sig.id, args, .anyError)
   }
 

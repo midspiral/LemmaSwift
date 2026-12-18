@@ -1189,7 +1189,7 @@ extension ExpressionTranslator {
     guard let sig = signaturesByID[binding.usr],
       let specs = sig.externParamSpecs,
       sig.resultType == .void || sig.isNever else { return nil }
-    let args = try externCallArguments(call, specs: specs)
+    let args = try externCallArguments(call, sig: sig, specs: specs)
     return .discard(.call(sig.id, args, .void))
   }
 

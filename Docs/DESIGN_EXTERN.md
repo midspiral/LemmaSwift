@@ -42,21 +42,21 @@ Explicitly rejected combinations today:
 
 ### 2.2 When Parameters Are Silently Dropped (`isModeled = false`)
 
-On any non-pure `//@ extern` function (`resolve.swift:411-431`) or `//@ extern` error initializer (`resolve.swift:624-645`), each parameter is classified as `isModeled: true` (included in the Dafny signature and lowered at call sites) or `isModeled: false` (dropped from the Dafny signature and skipped at call sites).
+On any `//@ extern` function or `//@ extern` error initializer (`classifyExternParameter` in `resolve.swift`), each parameter is classified as `isModeled: true` (included in the Dafny signature and lowered at call sites) or `isModeled: false` (dropped from the Dafny signature and skipped at call sites).
 
 A parameter is currently marked **`isModeled = false`** whenever **any** of the following holds:
 
-1. **It has a default value** (`parameter.defaultValue != nil`) — *even if its type is modeled* (`Int`, `Bool`, `String`, etc.) and *even if the caller explicitly supplies an argument*.
+1. **It has a Swift source-location macro default** (`#file`, `#fileID`, `#filePath`, `#function`, `#line`, `#column`). Regular modeled parameters with defaults (e.g., `max: Int = 100`) stay modeled (`isModeled = true`) and lower their default expression when omitted at call sites.
 2. **It has a parameter or type attribute** (`!parameter.attributes.isEmpty || parameter.type.is(AttributedTypeSyntax.self)`, e.g. `@autoclosure () -> String`) or is unnamed (`_`).
 3. **Its Swift type has no verification model** (`verificationType(...)` fails, e.g. `StaticString`, closures, unmodeled structs/classes).
-4. **Error-initializer `String` special case** (`resolve.swift:638-639`): on a `//@ extern init` that has **no** `//@ requires` or `//@ ensures` clauses, any `String` parameter (`mapped == .text`) is also marked `isModeled = false`.
+4. **Error-initializer `String` special case**: on a `//@ extern init` that has **no** `//@ requires` or `//@ ensures` clauses, any `String` parameter (`mapped == .text`) is also marked `isModeled = false`.
 
 ### 2.3 Call-Site Handling and `IgnoredExternArgValidator`
 
-At call sites (`externCallArguments` in [`expressions-stdlib.swift:182-213`](../tools/src/expressions-stdlib.swift#L182-L213)):
-- Modeled arguments (`spec.isModeled == true`) are translated normally via `expression(supplied.expression, expected:)`, enforcing all overflow/bounds/division/evaluation checks in Dafny.
-- Omitted arguments for `spec.isModeled == false` parameters are skipped **without inspecting the declaration's default-value expression**.
-- Supplied arguments for `spec.isModeled == false` parameters are **not** lowered to Dafny; instead they are walked by [`IgnoredExternArgValidator`](../tools/src/expressions-stdlib.swift#L1314-L1360), a 45-line syntactic blocklist rejecting:
+At call sites (`externCallArguments` in [`expressions-stdlib.swift`](../tools/src/expressions-stdlib.swift)):
+- Modeled arguments (`spec.isModeled == true`) are translated normally via `expression(supplied.expression, expected:)` (or via `defTranslator.expression(defaultExpr, expected:)` when omitted), enforcing all overflow/bounds/division/evaluation checks in Dafny.
+- Omitted arguments for `spec.isModeled == false` parameters are accepted **only** when their default expression passes `isSafeOmittedExternDefault(...)` (source-location macros on `Swift.String`/`StaticString`/stdlib ints, plain non-interpolated literals on built-in stdlib types, `nil` on `Swift.Optional`, or empty `[]`/`[:]` on stdlib collections — rejecting trapping expressions and custom `ExpressibleBy*Literal` conformances fail-closed).
+- Supplied arguments for `spec.isModeled == false` parameters are **not** lowered to Dafny; instead they are walked by [`IgnoredExternArgValidator`](../tools/src/expressions-stdlib.swift), a 45-line syntactic blocklist rejecting:
   - `SubscriptCallExprSyntax`, `ForceUnwrapExprSyntax`, `TryExprSyntax`, `FunctionCallExprSyntax`, `ClosureExprSyntax`, `AssignmentExprSyntax`, `InOutExprSyntax`, `AsExprSyntax`, `DictionaryExprSyntax`,
   - `PrefixOperatorExprSyntax` (except `!`), and
   - `InfixOperatorExprSyntax` for arithmetic, shifts, ranges (`..<`, `...`), and compound assignments.
@@ -103,17 +103,17 @@ func check(_ b: Bomb) throws(MyError) -> Int {
 }
 ```
 
-Because `IgnoredExternArgValidator` is a **syntactic blocklist**, five distinct Swift mechanisms bypass it today:
+Because `IgnoredExternArgValidator` is a **syntactic blocklist**, four distinct Swift mechanisms still bypass it on supplied ignored arguments (item 5 — omitted trapping default arguments — is now fixed via `isSafeOmittedExternDefault` and modeled default lowering):
 1. **Trapping computed properties** (`b.label` is a `MemberAccessExprSyntax`).
 2. **String interpolation** (`"bad \(b)"` calls `CustomStringConvertible.description`, which executes arbitrary Swift code and can trap or mutate).
 3. **Custom postfix operators** (`PostfixOperatorExprSyntax` invokes arbitrary `postfix func`).
 4. **Implicitly unwrapped optionals (IUO)** (passing a `nil` `String!` to a `String` parameter traps via implicit force-unwrap).
-5. **Omitted trapping default arguments** (`init(code: Int, msg: String = fatalError())` called as `MyError(code: 1)` — nothing appears at the call site for the validator to walk, yet Swift evaluates `fatalError()` at the call site).
+5. ~~**Omitted trapping default arguments**~~ *(Fixed: modeled defaulted params are lowered in Dafny, and ignored omitted defaults are restricted to a strict stdlib-typed constant allowlist.)*
 
 ### 4.2 Design Inconsistencies & Surprises
 
-Even setting `SI-19` aside, the current rules are hard to explain or predict:
-- **Default value erases modeled parameters:** Writing `//@ extern func clamp(_ x: Int, max: Int = 100) -> Int` silently drops `max` from the Dafny signature *even though `Int` is modeled* and *even when callers pass `clamp(a, max: b)`* (and if `//@ pure` is added, it fails outright).
+Even setting `SI-19` aside, the remaining implicit-dropping rules are hard to explain or predict:
+- ~~**Default value erases modeled parameters**~~ *(Fixed: `//@ extern func clamp(_ x: Int, max: Int = 100) -> Int` now keeps `max` modeled and lowers `100` when omitted, including under `//@ pure`.)*
 - **Contract-dependent parameter dropping:** On `//@ extern init(code: Int, reason: String)`, `reason` is dropped when there are no contracts, but suddenly becomes modeled (and breaks interpolated strings) the moment a user adds `//@ requires code >= 0`.
 - **Asymmetry between `init` and `static func` (`EN-07`):** `OWSGenericError("bad \(x)")` works via rule #4, whereas `CertificateError.duplicateOID(reason: "bad \(x)")` fails because `signature(...)` does not have rule #4.
 - **Unmodeled parameter types disappear silently:** Writing `//@ extern func process(_ x: Int, ctx: SomeUnmodeledStruct) -> Int` silently erases `ctx` instead of telling the user to declare `SomeUnmodeledStruct` as `//@ extern opaque` or explicitly ignore it.

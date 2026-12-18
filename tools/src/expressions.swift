@@ -570,7 +570,7 @@ struct ExpressionTranslator {
     let arguments: [VerificationExpression]
     let signature = try? compilerFunctionType(callee)
     if let sig = signaturesByID[binding.usr], let externSpecs = sig.externParamSpecs {
-      arguments = try externCallArguments(call, specs: externSpecs)
+      arguments = try externCallArguments(call, sig: sig, specs: externSpecs)
     } else {
       guard let signature else { throw TranslationError("Missing compiler-specialized call parameter types") }
       arguments = try matchCallArguments(call, sig: signaturesByID[binding.usr], fnType: signature)

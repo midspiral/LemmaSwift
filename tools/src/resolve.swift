@@ -1,9 +1,18 @@
 import Foundation
+import SwiftParser
 import SwiftSyntax
 
 struct DefaultArgSpec {
   let label: String?
   let defaultExpr: ExprSyntax?
+}
+
+struct ExternParamSpec {
+  let label: String?
+  let isModeled: Bool
+  let type: VerificationType?
+  let defaultExpr: ExprSyntax?
+  let hasSafeOmittedDefault: Bool
 }
 
 struct FunctionSignature {
@@ -25,7 +34,7 @@ struct FunctionSignature {
   var isInitializer: Bool = false
   var isFailableInit: Bool = false
   var isNever: Bool = false
-  var externParamSpecs: [(label: String?, isModeled: Bool, type: VerificationType?)]? = nil
+  var externParamSpecs: [ExternParamSpec]? = nil
   var paramDefaults: [DefaultArgSpec] = []
   var declSession: CompilerSession? = nil
   var sameTypeSubst: [String: VerificationType] = [:]
@@ -408,28 +417,17 @@ func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSour
     receiverID = id
     parameters.append(VerificationParameter(id: id, type: externalOwner.type))
   }
-  var externSpecs: [(label: String?, isModeled: Bool, type: VerificationType?)]? = isExtern ? [] : nil
+  var externSpecs: [ExternParamSpec]? = isExtern ? [] : nil
   for parameter in syntax.signature.parameterClause.parameters {
-    let name = parameter.secondName ?? parameter.firstName
-    let labelText = parameter.firstName.text == "_" ? nil : parameter.firstName.text
     if isExtern {
-      if isInOutParameter(parameter) {
-        throw TranslationError("inout parameters are not supported on //@ extern declarations")
+      let classified = try classifyExternParameter(
+        parameter, generics: scope, session: session, nominals: nominals, ignoreTextParam: false)
+      if let param = classified.param {
+        parameters.append(param)
       }
-      let hasSpecialDefault = parameter.defaultValue != nil
-      let hasAttr = !parameter.attributes.isEmpty || parameter.type.is(AttributedTypeSyntax.self)
-      if hasSpecialDefault || hasAttr || name.identifier == nil {
-        externSpecs?.append((label: labelText, isModeled: false, type: nil))
-        continue
-      }
-      let binding = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
-      if let mapped = try? verificationType(binding.type, generics: scope, nominals: nominals) {
-        parameters.append(VerificationParameter(id: binding.usr, type: mapped))
-        externSpecs?.append((label: labelText, isModeled: true, type: mapped))
-      } else {
-        externSpecs?.append((label: labelText, isModeled: false, type: nil))
-      }
+      externSpecs?.append(classified.spec)
     } else {
+      let name = parameter.secondName ?? parameter.firstName
       guard name.identifier != nil else { throw TranslationError("Parameters must be named") }
       let binding = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
       parameters.append(VerificationParameter(id: binding.usr,
@@ -621,33 +619,20 @@ func initializerSignature(_ raw: RawInitializer, owner: Int, specifications: Spe
     }
     let hasContracts = raw.contracts.contains { $0.kind == "requires" || $0.kind == "ensures" }
     var parameters: [VerificationParameter] = []
-    var externSpecs: [(label: String?, isModeled: Bool, type: VerificationType?)] = []
+    var externSpecs: [ExternParamSpec] = []
     for parameter in syntax.signature.parameterClause.parameters {
-      if isInOutParameter(parameter) {
-        throw TranslationError("inout parameters are not supported on //@ extern declarations")
+      let classified = try classifyExternParameter(
+        parameter, generics: [], session: session, nominals: nominals, ignoreTextParam: !hasContracts)
+      if let param = classified.param {
+        parameters.append(param)
       }
-      let name = parameter.secondName ?? parameter.firstName
-      let labelText = parameter.firstName.text == "_" ? nil : parameter.firstName.text
-      let hasSpecialDefault = parameter.defaultValue != nil
-      let hasAttr = !parameter.attributes.isEmpty || parameter.type.is(AttributedTypeSyntax.self)
-      if hasSpecialDefault || hasAttr || name.identifier == nil {
-        externSpecs.append((label: labelText, isModeled: false, type: nil))
-        continue
-      }
-      let binding = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
-      if let mapped = try? verificationType(binding.type, generics: [], nominals: nominals),
-        (hasContracts || mapped != .text) {
-        parameters.append(VerificationParameter(id: binding.usr, type: mapped))
-        externSpecs.append((label: labelText, isModeled: true, type: mapped))
-      } else {
-        externSpecs.append((label: labelText, isModeled: false, type: nil))
-      }
+      externSpecs.append(classified.spec)
     }
     return FunctionSignature(raw: nil, rawProperty: nil, rawInitializer: raw, id: initSym.usr, sourceName: "init",
       generics: [], equatableGenerics: [], parameters: parameters, resultType: .anyError,
       errorType: nil, ownerTypeID: rawOwnerTypeID, isStatic: true, isMutating: false,
       isComputedProperty: false, isInitializer: true, isFailableInit: false,
-      externParamSpecs: externSpecs, sameTypeSubst: [:], receiverID: nil, contracts: raw.contracts)
+      externParamSpecs: externSpecs, declSession: session, sameTypeSubst: [:], receiverID: nil, contracts: raw.contracts)
   }
   if let rawOwnerTypeID, nominals.opaqueTypesByID[rawOwnerTypeID] != nil {
     throw TranslationError("Verified initializers are not supported on opaque types")
@@ -1600,5 +1585,205 @@ func translateModule(sources: [TranslationInput], moduleName: String,
     artifacts[path] = try emitDafny(declarations, options: options)
   }
   return artifacts
+}
+
+private func unwrapParens(_ expr: ExprSyntax) -> ExprSyntax {
+  var current = expr
+  while let tuple = current.as(TupleExprSyntax.self),
+    tuple.elements.count == 1, let only = tuple.elements.first, only.label == nil {
+    current = only.expression
+  }
+  return current
+}
+
+private func isMagicSourceLocationDefault(_ expr: ExprSyntax) -> Bool {
+  guard let macro = unwrapParens(expr).as(MacroExpansionExprSyntax.self),
+    macro.genericArgumentClause == nil,
+    macro.arguments.isEmpty,
+    macro.trailingClosure == nil,
+    macro.additionalTrailingClosures.isEmpty else {
+    return false
+  }
+  return ["file", "fileID", "filePath", "function", "line", "column"].contains(macro.macroName.text)
+}
+
+private func containsAutoclosure(_ list: AttributeListSyntax) -> Bool {
+  list.contains { element in
+    guard case .attribute(let attr) = element else { return false }
+    return attr.attributeName.trimmedDescription == "autoclosure"
+  }
+}
+
+private func unwrapAttributedType(_ syntax: TypeSyntax) -> TypeSyntax {
+  var current = syntax
+  while let attributed = current.as(AttributedTypeSyntax.self) {
+    current = attributed.baseType
+  }
+  return current
+}
+
+private func unwrapOptionalStdlibType(_ syntax: TypeSyntax) -> (inner: TypeSyntax, isOptional: Bool) {
+  var current = unwrapAttributedType(syntax)
+  var wasOptional = false
+  while true {
+    if let optional = current.as(OptionalTypeSyntax.self) {
+      current = unwrapAttributedType(optional.wrappedType)
+      wasOptional = true
+      continue
+    }
+    if let member = current.as(MemberTypeSyntax.self),
+      member.baseType.trimmedDescription == "Swift",
+      member.name.text == "Optional",
+      let args = member.genericArgumentClause?.arguments,
+      args.count == 1,
+      let inner = args.first?.argument.as(TypeSyntax.self) {
+      current = unwrapAttributedType(inner)
+      wasOptional = true
+      continue
+    }
+    break
+  }
+  return (current, wasOptional)
+}
+
+private func isCanonicalStdlibType(_ syntax: TypeSyntax, in allowed: Set<String>) -> Bool {
+  let inner = unwrapOptionalStdlibType(syntax).inner
+  if let member = inner.as(MemberTypeSyntax.self),
+    member.genericArgumentClause == nil,
+    member.baseType.trimmedDescription == "Swift" {
+    return allowed.contains("Swift.\(member.name.text)")
+  }
+  return false
+}
+
+private func isCanonicalStdlibCollection(_ syntax: TypeSyntax, names: Set<String>,
+  allowArraySugar: Bool, allowDictSugar: Bool) -> Bool {
+  let inner = unwrapOptionalStdlibType(syntax).inner
+  if allowArraySugar && inner.is(ArrayTypeSyntax.self) { return true }
+  if allowDictSugar && inner.is(DictionaryTypeSyntax.self) { return true }
+  if let member = inner.as(MemberTypeSyntax.self),
+    member.baseType.trimmedDescription == "Swift" {
+    return names.contains("Swift.\(member.name.text)")
+  }
+  return false
+}
+
+private func isSafeOmittedExternDefault(
+  _ expr: ExprSyntax,
+  parameter: FunctionParameterSyntax,
+  bindingType: String?
+) -> Bool {
+  guard let bindingType else { return false }
+  let parsed = Parser.parse(source: "typealias __LemmaType = \(bindingType)")
+  guard !parsed.hasError, parsed.statements.count == 1,
+    let decl = parsed.statements.first?.item.as(TypeAliasDeclSyntax.self) else {
+    return false
+  }
+  var targetType = unwrapAttributedType(decl.initializer.value)
+  let isAutoclosure = containsAutoclosure(parameter.attributes)
+    || (parameter.type.as(AttributedTypeSyntax.self).map { containsAutoclosure($0.attributes) } ?? false)
+  if isAutoclosure,
+    let fn = targetType.as(FunctionTypeSyntax.self),
+    fn.parameters.isEmpty,
+    fn.effectSpecifiers == nil {
+    targetType = unwrapAttributedType(fn.returnClause.type)
+  }
+  let value = unwrapParens(expr)
+  if let macro = value.as(MacroExpansionExprSyntax.self),
+    macro.genericArgumentClause == nil,
+    macro.arguments.isEmpty,
+    macro.trailingClosure == nil,
+    macro.additionalTrailingClosures.isEmpty {
+    switch macro.macroName.text {
+    case "file", "fileID", "filePath", "function":
+      return isCanonicalStdlibType(targetType, in: ["Swift.String", "Swift.StaticString"])
+    case "line", "column":
+      return isCanonicalStdlibType(targetType, in: [
+        "Swift.Int", "Swift.UInt", "Swift.Int64", "Swift.Int32", "Swift.Int16", "Swift.Int8",
+        "Swift.UInt64", "Swift.UInt32", "Swift.UInt16", "Swift.UInt8",
+      ])
+    default:
+      return false
+    }
+  }
+  if let stringLiteral = value.as(StringLiteralExprSyntax.self),
+    stringLiteral.segments.allSatisfy({ $0.is(StringSegmentSyntax.self) }) {
+    return isCanonicalStdlibType(targetType, in: ["Swift.String", "Swift.StaticString", "Swift.Substring"])
+  }
+  if value.is(IntegerLiteralExprSyntax.self) {
+    return isCanonicalStdlibType(targetType, in: [
+      "Swift.Int", "Swift.UInt", "Swift.Int64", "Swift.Int32", "Swift.Int16", "Swift.Int8",
+      "Swift.UInt64", "Swift.UInt32", "Swift.UInt16", "Swift.UInt8", "Swift.Double", "Swift.Float",
+    ])
+  }
+  if value.is(FloatLiteralExprSyntax.self) {
+    return isCanonicalStdlibType(targetType, in: ["Swift.Double", "Swift.Float"])
+  }
+  if let prefix = value.as(PrefixOperatorExprSyntax.self),
+    prefix.operator.text == "-" || prefix.operator.text == "+" {
+    let operand = unwrapParens(prefix.expression)
+    if operand.is(IntegerLiteralExprSyntax.self) {
+      return isCanonicalStdlibType(targetType, in: [
+        "Swift.Int", "Swift.Int64", "Swift.Int32", "Swift.Int16", "Swift.Int8", "Swift.Double", "Swift.Float",
+      ])
+    }
+    if operand.is(FloatLiteralExprSyntax.self) {
+      return isCanonicalStdlibType(targetType, in: ["Swift.Double", "Swift.Float"])
+    }
+  }
+  if value.is(BooleanLiteralExprSyntax.self) {
+    return isCanonicalStdlibType(targetType, in: ["Swift.Bool"])
+  }
+  if value.is(NilLiteralExprSyntax.self) {
+    return unwrapOptionalStdlibType(targetType).isOptional
+  }
+  if let array = value.as(ArrayExprSyntax.self), array.elements.isEmpty {
+    return isCanonicalStdlibCollection(targetType, names: ["Swift.Array", "Swift.Set"],
+      allowArraySugar: true, allowDictSugar: false)
+  }
+  if let dict = value.as(DictionaryExprSyntax.self),
+    dict.content.as(DictionaryElementListSyntax.self) == nil {
+    return isCanonicalStdlibCollection(targetType, names: ["Swift.Dictionary"],
+      allowArraySugar: false, allowDictSugar: true)
+  }
+  return false
+}
+
+private func classifyExternParameter(
+  _ parameter: FunctionParameterSyntax,
+  generics: Set<String>,
+  session: CompilerSession,
+  nominals: NominalModels,
+  ignoreTextParam: Bool
+) throws -> (param: VerificationParameter?, spec: ExternParamSpec) {
+  if isInOutParameter(parameter) {
+    throw TranslationError("inout parameters are not supported on //@ extern declarations")
+  }
+  let name = parameter.secondName ?? parameter.firstName
+  let labelText = parameter.firstName.text == "_" ? nil : parameter.firstName.text
+  let defaultExpr = parameter.defaultValue?.value
+  let hasMagicDefault = defaultExpr.map(isMagicSourceLocationDefault) ?? false
+  let hasAttr = !parameter.attributes.isEmpty || parameter.type.is(AttributedTypeSyntax.self)
+  let binding: CompilerSymbol? = name.identifier != nil
+    ? (try? session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset))
+    : nil
+  let safeOmittedDefault = defaultExpr.map {
+    isSafeOmittedExternDefault($0, parameter: parameter, bindingType: binding?.type)
+  } ?? false
+  if hasMagicDefault || hasAttr || name.identifier == nil {
+    return (nil, ExternParamSpec(label: labelText, isModeled: false, type: nil,
+      defaultExpr: defaultExpr, hasSafeOmittedDefault: safeOmittedDefault))
+  }
+  if let binding,
+    let mapped = try? verificationType(binding.type, generics: generics, nominals: nominals),
+    !(ignoreTextParam && mapped == .text) {
+    return (
+      VerificationParameter(id: binding.usr, type: mapped),
+      ExternParamSpec(label: labelText, isModeled: true, type: mapped,
+        defaultExpr: defaultExpr, hasSafeOmittedDefault: safeOmittedDefault)
+    )
+  }
+  return (nil, ExternParamSpec(label: labelText, isModeled: false, type: nil,
+    defaultExpr: defaultExpr, hasSafeOmittedDefault: safeOmittedDefault))
 }
 
