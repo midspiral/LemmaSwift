@@ -17,6 +17,7 @@ All repository documentation lives in `Docs/`. Documents are grouped by role: **
 | [ARCHITECTURE1.md](ARCHITECTURE1.md) | One-page architecture overview, pipeline stages, and current seam map. |
 | [PROOF_PATTERNS.md](PROOF_PATTERNS.md) | Practical Dafny proof and `swiftChecked` verification recipes. |
 | [ISSUES.md](ISSUES.md) | Catalogue of known soundness issues, trust boundaries, and resolved soundness fixes. |
+| [ISSUES_FROM_STUDY.md](ISSUES_FROM_STUDY.md) | Prioritized improvements (`KS-01`–`KS-11`) surfaced by the KitchenScale Plain Swift vs. LemmaSwift iOS case study. |
 
 ---
 
