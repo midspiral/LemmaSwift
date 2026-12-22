@@ -23,11 +23,34 @@ Two isolated agents received the same neutral product & behavioral specification
 | **Z3 verification stability** | Deterministic (`0.007s`) | Borderline timeout flakiness on `TimelineScheduler_delayStep` under wall-clock `--verification-time-limit` |
 | **Scheduling & unverified-glue quality** | Hot Garlic Bread at 7:00 PM; exact `0.004 kg` formatting | Garlic Bread 80m early (`5:40 PM`); `"0 kg"` in unverified `Double`/`NumberFormatter` glue |
 
-This document distills **11 concrete, code-grounded improvements** (`KS-01`–`KS-11`) so the empirical lessons from KitchenScale stay actionable rather than getting buried.
+This document distills the overarching safety lesson and **11 concrete, code-grounded improvements** (`KS-01`–`KS-11`) so the empirical lessons from KitchenScale stay actionable rather than getting buried.
 
 ---
 
-## 2. Prioritized Summary Table
+## 2. The Safety Paradox: Where Plain Swift Was Actively Safer Than LemmaSwift
+
+The most surprising finding of the KitchenScale study is that **in several concrete runtime scenarios, the unconstrained Plain Swift 6 app was safer than the formally verified, 0-axiom LemmaSwift app** — not because formal verification failed mathematically, but because working inside LemmaSwift's current subset forced the verified codebase to **trade away Swift's own type-system and runtime safety defenses**:
+
+1. **Precondition-Only Verification Weakened Swift Type Encapsulation (`KS-09`):**
+   - Plain Swift made invalid numbers *unrepresentable* across both Swift callers and disk persistence (`PositiveRational`, `private init(uncheckedNumerator:)`, and custom validated `Codable` `init(from:)`). Corrupted JSON (`{"numerator":1,"denominator":0}`) fails cleanly inside `JSONDecoder`, and unreduced JSON (`{"numerator":2,"denominator":4}`) normalizes automatically to `1/2`.
+   - Because LemmaSwift cannot verify custom `Codable` `init(from:)` or enforce struct-level type invariants across unverified callers, the verified `Rational` struct exposed `public init(uncheckedNumerator:uncheckedDenominator:)` + synthesized `Codable` and pushed canonicality into `//@ requires isCanonical`. Any unverified caller (persistence, SwiftUI, external modules) can bypass those Dafny preconditions — causing **real `Fatal error: Division by zero` and `SIGTRAP` (`exit 133`) crashes inside 0-axiom `swiftChecked` verified methods** (`compare(to:)`, `adding`, `negated`).
+   - *Lesson:* A formal `//@ requires` precondition only protects verified callers. Whenever LemmaSwift forces users to weaken Swift's own compile-time encapsulation or deserialization checks, the shipped binary can become **less** safe at its real-world boundaries than idiomatic Swift.
+
+2. **Missing Safe Stdlib Primitives Forced Trickier, More Fragile Algorithms (`KS-08`):**
+   - Plain Swift used Swift's built-in 128-bit full-width arithmetic (`Int64.multipliedFullWidth(by:)`, `UInt64.dividingFullWidth(_:)`, `.magnitude`), achieving overflow-free 6-line rational comparison and exact 128-bit intermediate addition with zero false overflows (`(2^62+1)/2 + (2^62+1)/2`, `Rational(Int64.min, 2)`).
+   - Because LemmaSwift does not model those primitives, the LemmaSwift core fell back to 64-bit `adding` (throwing false `.arithmeticOverflow` on valid sums) and had to invent a recursive continued-fraction comparator (`comparePositive`) — which is ironically where one of the bugs Dafny caught (a division-by-zero branch in `compare`) originated in the first place.
+
+3. **Verification Budget Drain Created an "Unverified Glue Spillover" Trap (`KS-11`):**
+   - Spending ~2 hours (and 15 check/fix iterations) discharging 1,637 Dafny obligations left less engineering budget for the unverified `compilationSources` glue (`Formatting.swift`, excluded because `textProfile = "opaque"` forbids string formatting/parsing) and for broader runtime tests (17 tests vs. 38 in Plain Swift).
+   - While Plain Swift wrote exact integer long-division decimal formatting with adaptive precision, LemmaSwift's unverified `Formatting.swift` fell back to `Double` + `NumberFormatter` — silently rendering a positive ingredient (`1/250 kg = 0.004 kg`) as **`"0 kg"`**, rejecting 7-digit decimals with `.nonPositiveQuantity`, and accepting malformed `"1.+5"` as `21/20`.
+
+4. **The Symmetric Picture (Why Verification Must Be Strictly Additive):**
+   - Conversely, inside verified stateful entry points, **LemmaSwift was strictly safer than Plain Swift**: Plain Swift silently accepted corrupted schedules in `delayStep` (`end - start != duration`, conflicting completed oven steps, `startMinute = Int.min`) and crashed with `SIGTRAP` (`exit 133`) on unchecked subtraction in `MealSchedule.delayFromTargetMinutes`, whereas LemmaSwift rejected all corrupted schedules fail-closed and eliminated unchecked arithmetic traps across the verified core.
+   - **Design Principle for LemmaSwift:** Formal verification must **compose additively with Swift's native safety mechanisms (`private` invariants, wrapper types, validated `Codable`, safe stdlib numeric ops, high-craft formatting), never force engineers to downgrade them**.
+
+---
+
+## 3. Prioritized Summary Table
 
 | ID | Tier | Area | Summary | Exact Code Location | Related `ISSUES.md` |
 | --- | --- | --- | --- | --- | --- |
@@ -45,7 +68,7 @@ This document distills **11 concrete, code-grounded improvements** (`KS-01`–`K
 
 ---
 
-## 3. Tier 1 — High-ROI Quick Wins
+## 4. Tier 1 — High-ROI Quick Wins
 
 ### KS-01: `ProofMerge` Temp-Renumbering Cascades and Missing Filename
 - **Evidence:** Adding `Units.swift` (with `enum CulinaryUnit { case g, ... }`) shifted `res0 -> res1` and `tmp1 -> tmp2` inside untouched `Rational.dfy`, aborting `lemmaswift regen` with:
@@ -92,7 +115,7 @@ This document distills **11 concrete, code-grounded improvements** (`KS-01`–`K
 
 ---
 
-## 4. Tier 2 — Medium-Effort Reliability & Proof-Ergonomics Upgrades
+## 5. Tier 2 — Medium-Effort Reliability & Proof-Ergonomics Upgrades
 
 ### KS-05: Deterministic Z3 `--rlimit`, Fast Hash `freshness`, and Filtered `check`
 - **Evidence:**
@@ -130,7 +153,7 @@ This document distills **11 concrete, code-grounded improvements** (`KS-01`–`K
 
 ---
 
-## 5. Tier 3 — Strategic Architectural Upgrades
+## 6. Tier 3 — Strategic Architectural Upgrades
 
 ### KS-09: Struct-Level `//@ invariant` and Verified `Codable` Deserialization Boundaries
 - **Evidence (Sharpest Soundness-at-the-Boundary Finding):** Plain Swift made invalid rationals unrepresentable via `PositiveRational`, `private init(uncheckedNumerator:)`, and custom validated `Codable` `init(from:)`. In LemmaSwift, `Rational` exposed `public init(uncheckedNumerator:uncheckedDenominator:)` + synthesized `Codable` and relied on `//@ requires isCanonical` on methods. Feeding corrupted JSON `{"numerator":1,"denominator":0}` into `JSONDecoder` **succeeded silently** and then **crashed verified Swift methods with `Fatal error: Division by zero` (`exit 133`)** (`compare(to:)`, `adding`); `{"numerator":-9223372036854775808,"denominator":1}` crashed `negated()` with `SIGTRAP` (`exit 133`).
@@ -156,7 +179,7 @@ This document distills **11 concrete, code-grounded improvements** (`KS-01`–`K
 
 ---
 
-## 6. What Worked Well (Preserve These Properties)
+## 7. What Worked Well (Preserve These Properties)
 
 Any refactoring for `KS-01`–`KS-11` should preserve the exact strengths that let LemmaSwift beat Plain Swift on KitchenScale:
 - **`swiftChecked` as default:** Caught real 64-bit signed subtraction overflow and array/map capacity traps statically before tests ran.
