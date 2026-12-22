@@ -300,16 +300,10 @@ private let dafnyKeywords: Set<String> = [
   "BitAnd32", "BitOr32", "BitXor32", "BitShl32", "BitShr32",
   "BitAnd64", "BitOr64", "BitXor64", "BitShl64", "BitShr64",
   "BitAndInt", "BitOrInt", "BitXorInt", "BitShlInt", "BitShrInt",
-  "IsASCII", "IsASCIIWithoutCR",
-  "UTF8ScalarLength", "UTF8Length", "UTF8LengthAdditive", "NFC", "IsNFC", "NFCConcatCongruence",
-  "ConcatString", "StringChars", "SwiftText", "SwiftCharacter", "IsDecimalText", "DigitChar", "NatToString",
-  "IntToString", "BoolToString", "Flatten", "FlattenLengthBound", "IsCluster", "Clusters",
-  "GraphemeCount", "HasPrefix", "HasSuffix", "ClustersOfPrefix", "ClustersOfSuffix", "MinInt",
-  "PrefixClusters", "DropFirstClusters", "DropLastClusters", "FirstCluster", "LastCluster",
-  "ContainsIn", "ContainsInIff", "ContainsCluster", "TextSequenceContains",
+  "IsASCIIWithoutCR", "ConcatString", "StringChars", "SwiftText", "SwiftCharacter", "TextSequenceContains",
   "DropFirst", "DropLast", "PrefixSeq", "SuffixSeq", "ReverseSeq", "SeqToSet", "ParseAsciiDigits", "ParseAsciiSigned", "ParseAsciiUnsigned", "ParseAsciiRadixUnsigned",
   "AsciiDigitValue", "ParseAsciiRadixDigits", "ParseAsciiRadixSigned", "AsciiUpperChar", "AsciiUppercased", "AsciiLowerChar", "AsciiLowercased", "ByteSwapUInt16", "ByteSwapUInt32", "ByteSwapUInt64", "AsciiLexLess", "AsciiLexLessStrictTotalOrder",
-  "SwiftTextIndex", "SeqMap", "SeqCompactMap", "MapFromSeq", "SeqFilter", "SeqFirst", "SeqFirstIndex", "Perm", "OpaqueText",
+  "SwiftTextIndex", "SeqCompactMap", "MapFromSeq", "MapKeysUnionBound", "SeqFilter", "SeqFirst", "SeqFirstIndex", "SeqFirstIndexFrom", "Perm", "OpaqueText",
 ]
 
 func dafnySourceName(_ source: String) -> String {
@@ -570,9 +564,6 @@ extension DafnyContext {
     case .resultFailure where a.count == 1: return "Err(\(a[0]))"
     case .errorErase where a.count == 1:
       return evaluatedArgs ? "AnyError" : "(var erasedErr := \(a[0]); AnyError)"
-    case .resultIsSuccess where a.count == 1: return "(\(a[0])).Ok?"
-    case .resultValue where a.count == 1: return "(\(a[0])).value"
-    case .resultError where a.count == 1: return "(\(a[0])).error"
     case .rangeMake where a.count == 2: return "MakeRange(\(a[0]), \(a[1]))"
     case .closedRangeMake where a.count == 2: return "MakeClosedRange(\(a[0]), \(a[1]))"
     case .rangeLowerBound where a.count == 1: return "(\(a[0])).lowerBound"

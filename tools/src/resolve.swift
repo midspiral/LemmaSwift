@@ -57,8 +57,6 @@ struct FunctionSignature {
   }
 }
 
-private func SyntaxProtocol(_ node: some SwiftSyntax.SyntaxProtocol) -> SwiftSyntax.SyntaxProtocol { node }
-
 struct TranslationResult {
   let functions: [VerificationFunction]
   let datatypes: [VerificationDatatype]

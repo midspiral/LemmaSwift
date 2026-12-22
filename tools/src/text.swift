@@ -57,7 +57,6 @@ enum TextProfile: String, CaseIterable {
         "text.uppercased", "text.lowercased", "text.first",
         "text.startIndex", "text.endIndex", "text.indexOffset",
         "text.slicePrefix", "text.sliceSuffix", "text.sliceRange", "text.charAtIndex",
-        "text.describeInt", "text.describeBool",
       ]
     case .opaque:
       supported = ["text.isEmpty", "text.equal", "text.sequenceContains"]
@@ -121,8 +120,7 @@ func dafnyTextOperation(_ operation: BuiltinOp, _ arguments: [String], profile: 
        .textStartIndex, .textEndIndex, .textIndexOffset, .textSlicePrefix,
        .textSliceSuffix, .textSliceRange, .textCharAtIndex, .textEqual,
        .textLess, .textGreater, .textLessOrEqual, .textGreaterOrEqual,
-       .textSequenceContains, .textHasPrefix, .textHasSuffix,
-       .textDescribeInt, .textDescribeBool:
+       .textSequenceContains, .textHasPrefix, .textHasSuffix:
     break
   default:
     return nil
@@ -170,8 +168,6 @@ func dafnyTextOperation(_ operation: BuiltinOp, _ arguments: [String], profile: 
   case .textSequenceContains: return "TextSequenceContains(\(value), \(other))"
   case .textHasPrefix: return "(|\(other)| <= |\(value)| && \(value)[..|\(other)|] == \(other))"
   case .textHasSuffix: return "(|\(other)| <= |\(value)| && \(value)[|\(value)| - |\(other)|..] == \(other))"
-  case .textDescribeInt: return "IntToString(\(value))"
-  case .textDescribeBool: return "BoolToString(\(value))"
   default: throw TranslationError("unimplemented text operation: \(operation.rawValue)")
   }
 }

@@ -171,9 +171,6 @@ enum BuiltinOp: String, Equatable, Hashable {
   // Result
   case resultSuccess = "result.success"
   case resultFailure = "result.failure"
-  case resultIsSuccess = "result.isSuccess"
-  case resultValue = "result.value"
-  case resultError = "result.error"
 
   // Integers & fixed-width integers
   case uint8Convert = "uint8.convert"
@@ -294,8 +291,6 @@ enum BuiltinOp: String, Equatable, Hashable {
   case textSequenceContains = "text.sequenceContains"
   case textHasPrefix = "text.hasPrefix"
   case textHasSuffix = "text.hasSuffix"
-  case textDescribeInt = "text.describeInt"
-  case textDescribeBool = "text.describeBool"
   case textParseInt = "text.parseInt"
   case textParseIntRadix = "text.parseIntRadix"
 }
