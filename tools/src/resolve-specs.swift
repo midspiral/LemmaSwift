@@ -209,7 +209,8 @@ struct SpecificationSource {
     originalTree = tree
     self.file = file
     annotations = try SourceAnnotations(source: raw.source, tree: tree, file: file)
-    prefix = "__lemma_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+    let specPrefix = "__lemma_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+    self.prefix = specPrefix
     let verifiedNodes: [Syntax] = raw.functions.map { Syntax($0.syntax) }
       + raw.computedProperties.map { Syntax($0.decl) }
       + raw.initializers.map { Syntax($0.syntax) }
@@ -218,7 +219,7 @@ struct SpecificationSource {
     var quantifierHelpers: [GeneratedQuantifier] = []
     for kind in QuantifierKind.allCases {
       for domain in QuantifierDomain.allCases {
-        let name = quantifierHelperName(prefix: prefix, kind: kind, domain: domain)
+        let name = quantifierHelperName(prefix: specPrefix, kind: kind, domain: domain)
         let declaration = "\nfunc \(name)(_ predicate: (Swift.Int) -> Swift.Bool) -> Swift.Bool { true }\n"
         let tree = try parseSwiftSyntax(declaration)
         guard let function = tree.statements.first?.item.as(FunctionDeclSyntax.self) else {
@@ -230,21 +231,21 @@ struct SpecificationSource {
         source += declaration
       }
     }
-    let permDecl = "\nfunc \(prefix)_perm<__LemmaElem>(_ a: [__LemmaElem], _ b: [__LemmaElem]) -> Swift.Bool { true }\n"
+    let permDecl = "\nfunc \(specPrefix)_perm<__LemmaElem>(_ a: [__LemmaElem], _ b: [__LemmaElem]) -> Swift.Bool { true }\n"
     let permTree = try parseSwiftSyntax(permDecl)
     guard let permFn = permTree.statements.first?.item.as(FunctionDeclSyntax.self) else {
       throw TranslationError("Invalid generated perm declaration")
     }
     permHelperOffset = source.utf8.count + permFn.name.positionAfterSkippingLeadingTrivia.utf8Offset
     source += permDecl
-    let oldDecl = "\nfunc \(prefix)_old<__LemmaOld>(_ value: __LemmaOld) -> __LemmaOld { value }\n"
+    let oldDecl = "\nfunc \(specPrefix)_old<__LemmaOld>(_ value: __LemmaOld) -> __LemmaOld { value }\n"
     let oldTree = try parseSwiftSyntax(oldDecl)
     guard let oldFn = oldTree.statements.first?.item.as(FunctionDeclSyntax.self) else {
       throw TranslationError("Invalid generated old declaration")
     }
     oldHelperOffset = source.utf8.count + oldFn.name.positionAfterSkippingLeadingTrivia.utf8Offset
     source += oldDecl
-    let indexDecl = "\nprivate let \(prefix)_index: Swift.Int = 0\n"
+    let indexDecl = "\nprivate let \(specPrefix)_index: Swift.Int = 0\n"
     let indexTree = try parseSwiftSyntax(indexDecl)
     guard let indexVar = indexTree.statements.first?.item.as(VariableDeclSyntax.self),
       let indexPat = indexVar.bindings.first?.pattern.as(IdentifierPatternSyntax.self) else {
@@ -264,6 +265,64 @@ struct SpecificationSource {
       source += extDecl
     }
     specLengthOffsets = lengthOffsets
+    func parseGhosts(in clauses: [(SourceAnnotation, Int?)]) throws -> [GhostClause] {
+      var ghosts: [GhostClause] = []
+      for (annotation, insertion) in clauses where annotation.kind == "ghost" {
+        guard let insertion else { continue }
+        let span = sourceSpan(at: annotation.offset, in: tree, file: file)
+        ghosts.append(try Self.parseGhost(annotation.text, offset: annotation.offset,
+          insertion: insertion, helperPrefix: specPrefix, span: span))
+      }
+      return ghosts
+    }
+    func parseSpec(_ text: String, resultName: String, span: SourceSpan) throws -> ExprSyntax {
+      do {
+        return try parseSpecification(text, resultName: resultName, helperPrefix: specPrefix)
+      } catch let error as TranslationError where error.span == nil {
+        throw TranslationError(error.message, span: span)
+      }
+    }
+    func appendHelper(
+      owner: Int,
+      ownerName: String?,
+      enclosingDecl: some SyntaxProtocol,
+      headerPrefix: String = "",
+      edited: EditedSource,
+      annotation: SourceAnnotation,
+      name: String,
+      resultName: String,
+      marker: String?,
+      ghost: GhostClause?,
+      precedingGhosts: [GhostClause]
+    ) {
+      let extHeader = ownerName.map { "\nextension \($0)\(sourceExtensionWhereClause(enclosingDecl)) {\n" } ?? "\n"
+      let wrapper = extHeader + headerPrefix
+      let start = source.utf8.count + wrapper.utf8.count
+      source += wrapper + edited.text + (ownerName == nil ? "\n" : "\n}\n")
+      helpers.append(Helper(annotation: annotation, owner: owner, name: name,
+        resultName: resultName, marker: marker, ghost: ghost, precedingGhosts: precedingGhosts,
+        start: start, edited: edited))
+    }
+    func appendQualifiedHelper(
+      node: some SyntaxProtocol,
+      owner: Int,
+      baseEdited: EditedSource,
+      annotation: SourceAnnotation,
+      name: String,
+      resultName: String,
+      marker: String?,
+      ghost: GhostClause?,
+      precedingGhosts: [GhostClause]
+    ) {
+      let ownerName = sourceOwner(node)
+      let qualEdits = nestedTypes.qualifyEdits(in: node,
+        start: node.positionAfterSkippingLeadingTrivia.utf8Offset,
+        existingEdits: baseEdited.edits, ownerName: ownerName, file: file)
+      let edited = EditedSource(original: baseEdited.original, edits: baseEdited.edits + qualEdits)
+      appendHelper(owner: owner, ownerName: ownerName, enclosingDecl: node, edited: edited,
+        annotation: annotation, name: name, resultName: resultName, marker: marker,
+        ghost: ghost, precedingGhosts: precedingGhosts)
+    }
     for (owner, function) in raw.functions.enumerated() {
       let isExtern = function.contracts.contains { $0.kind == "extern" }
       let isNeverExtern = isExtern && function.syntax.signature.effectSpecifiers?.throwsClause == nil
@@ -274,14 +333,7 @@ struct SpecificationSource {
       if !isNeverExtern && (function.syntax.signature.returnClause != nil || function.syntax.signature.effectSpecifiers?.throwsClause != nil) {
         sites.clauses.insert((SourceAnnotation(offset: -owner - 1, kind: "ensures", text: "true"), nil), at: 0)
       }
-      var ghosts: [GhostClause] = []
-      for (annotation, insertion) in sites.clauses where annotation.kind == "ghost" {
-        guard let insertion else { continue }
-        let span = sourceSpan(at: annotation.offset, in: tree, file: file)
-        let parsedGhost = try Self.parseGhost(annotation.text, offset: annotation.offset,
-          insertion: insertion, helperPrefix: prefix, span: span)
-        ghosts.append(parsedGhost)
-      }
+      let ghosts = try parseGhosts(in: sites.clauses)
       for (annotation, insertion) in sites.clauses {
         let name = "\(prefix)_check_\(helpers.count)"
         let resultName = "\(name)_result"
@@ -290,41 +342,21 @@ struct SpecificationSource {
         let preceding = insertion != nil ? ghosts.filter { $0.offset < annotation.offset } : []
         if annotation.kind == "ghost" {
           guard let ghost = ghosts.first(where: { $0.offset == annotation.offset }) else { continue }
-          let ownerName = sourceOwner(function.syntax)
           let baseEdited = try Self.cloneGhost(function.syntax, name: name, marker: marker!,
             ghost: ghost, precedingGhosts: preceding)
-          let qualEdits = nestedTypes.qualifyEdits(in: function.syntax,
-            start: function.syntax.positionAfterSkippingLeadingTrivia.utf8Offset,
-            existingEdits: baseEdited.edits, ownerName: ownerName, file: file)
-          let edited = EditedSource(original: baseEdited.original, edits: baseEdited.edits + qualEdits)
-          let wrapper = ownerName.map { "\nextension \($0)\(sourceExtensionWhereClause(function.syntax)) {\n" } ?? "\n"
-          let start = source.utf8.count + wrapper.utf8.count
-          source += wrapper + edited.text + (ownerName == nil ? "\n" : "\n}\n")
-          helpers.append(Helper(annotation: annotation, owner: owner, name: name,
-            resultName: resultName, marker: marker, ghost: ghost, precedingGhosts: preceding,
-            start: start, edited: edited))
+          appendQualifiedHelper(node: function.syntax, owner: owner, baseEdited: baseEdited,
+            annotation: annotation, name: name, resultName: resultName, marker: marker,
+            ghost: ghost, precedingGhosts: preceding)
           continue
         }
-        let expression: ExprSyntax
-        do {
-          expression = try parseSpecification(annotation.text, resultName: resultName, helperPrefix: prefix)
-        } catch let error as TranslationError where error.span == nil {
-          throw TranslationError(error.message, span: span)
-        }
+        let expression = try parseSpec(annotation.text, resultName: resultName, span: span)
         let ownerName = sourceOwner(function.syntax)
         let baseEdited = try Self.clone(function.syntax, name: name, resultName: resultName,
           marker: marker, insertion: insertion, annotation: annotation, expression: expression,
           precedingGhosts: preceding, nestedTypes: nestedTypes, ownerName: ownerName, file: file)
-        let qualEdits = nestedTypes.qualifyEdits(in: function.syntax,
-          start: function.syntax.positionAfterSkippingLeadingTrivia.utf8Offset,
-          existingEdits: baseEdited.edits, ownerName: ownerName, file: file)
-        let edited = EditedSource(original: baseEdited.original, edits: baseEdited.edits + qualEdits)
-        let wrapper = ownerName.map { "\nextension \($0)\(sourceExtensionWhereClause(function.syntax)) {\n" } ?? "\n"
-        let start = source.utf8.count + wrapper.utf8.count
-        source += wrapper + edited.text + (ownerName == nil ? "\n" : "\n}\n")
-        helpers.append(Helper(annotation: annotation, owner: owner, name: name,
-          resultName: resultName, marker: marker, ghost: nil, precedingGhosts: preceding,
-          start: start, edited: edited))
+        appendQualifiedHelper(node: function.syntax, owner: owner, baseEdited: baseEdited,
+          annotation: annotation, name: name, resultName: resultName, marker: marker,
+          ghost: nil, precedingGhosts: preceding)
       }
     }
     for (propIndex, property) in raw.computedProperties.enumerated() {
@@ -350,14 +382,7 @@ struct SpecificationSource {
       var clauses: [(SourceAnnotation, Int?)] = [(SourceAnnotation(offset: -owner - 1, kind: "ensures", text: "true"), nil)]
       let sites = ProofSites(property: property, annotations: annotations, includeBody: !isExtern)
       clauses += sites.clauses
-      var ghosts: [GhostClause] = []
-      for (annotation, insertion) in sites.clauses where annotation.kind == "ghost" {
-        guard let insertion else { continue }
-        let span = sourceSpan(at: annotation.offset, in: tree, file: file)
-        let parsedGhost = try Self.parseGhost(annotation.text, offset: annotation.offset,
-          insertion: insertion, helperPrefix: prefix, span: span)
-        ghosts.append(parsedGhost)
-      }
+      let ghosts = try parseGhosts(in: sites.clauses)
       for (annotation, insertion) in clauses {
         let name = "\(prefix)_check_\(helpers.count)"
         let resultName = "\(name)_result"
@@ -379,12 +404,7 @@ struct SpecificationSource {
             byInsertion[off, default: ""] += "let \(marker!)\(typeSuffix) = \(rhsLine)\n_ = \(marker!)\n"
           } else {
             ghostObj = nil
-            let expression: ExprSyntax
-            do {
-              expression = try parseSpecification(annotation.text, resultName: resultName, helperPrefix: prefix)
-            } catch let error as TranslationError where error.span == nil {
-              throw TranslationError(error.message, span: span)
-            }
+            let expression = try parseSpec(annotation.text, resultName: resultName, span: span)
             let expectedType = annotation.kind == "decreases" ? "Swift.Int" : "Swift.Bool"
             let off = insertion - bodyStart
             byInsertion[off, default: ""] += "let \(marker!): \(expectedType) = \(expression.trimmedDescription)\n_ = \(marker!)\n"
@@ -395,22 +415,13 @@ struct SpecificationSource {
           let qualEdits = nestedTypes.qualifyEdits(in: bodyNode, start: bodyStart,
             existingEdits: edits, ownerName: ownerName, file: file)
           let edited = EditedSource(original: bodyNode.trimmedDescription, edits: edits + qualEdits)
-          let extHeader = ownerName.map { "\nextension \($0)\(sourceExtensionWhereClause(property.decl)) {\n" } ?? "\n"
           let fnHeader = "\(staticPrefix)func \(name)()\(throwsSuffix) -> \(rawPropType) "
-          let wrapper = extHeader + fnHeader
-          let start = source.utf8.count + wrapper.utf8.count
-          source += wrapper + edited.text + (ownerName == nil ? "\n" : "\n}\n")
-          helpers.append(Helper(annotation: annotation, owner: owner, name: name,
-            resultName: resultName, marker: marker, ghost: ghostObj, precedingGhosts: preceding,
-            start: start, edited: edited))
+          appendHelper(owner: owner, ownerName: ownerName, enclosingDecl: property.decl,
+            headerPrefix: fnHeader, edited: edited, annotation: annotation, name: name,
+            resultName: resultName, marker: marker, ghost: ghostObj, precedingGhosts: preceding)
           continue
         }
-        let expression: ExprSyntax
-        do {
-          expression = try parseSpecification(annotation.text, resultName: resultName, helperPrefix: prefix)
-        } catch let error as TranslationError where error.span == nil {
-          throw TranslationError(error.message, span: span)
-        }
+        let expression = try parseSpec(annotation.text, resultName: resultName, span: span)
         let expectedType = annotation.kind == "decreases" ? "Swift.Int" : "Swift.Bool"
         let text: String
         if annotation.kind == "ensures" {
@@ -427,26 +438,16 @@ struct SpecificationSource {
         } else {
           text = "\(staticPrefix)func \(name)() -> \(expectedType) { return \(expression.trimmedDescription) }"
         }
-        let wrapper = ownerName.map { "\nextension \($0)\(sourceExtensionWhereClause(property.decl)) {\n" } ?? "\n"
-        let start = source.utf8.count + wrapper.utf8.count
-        source += wrapper + text + (ownerName == nil ? "\n" : "\n}\n")
-        helpers.append(Helper(annotation: annotation, owner: owner, name: name,
-          resultName: resultName, marker: nil, ghost: nil, precedingGhosts: [],
-          start: start, edited: EditedSource(original: text, edits: [])))
+        appendHelper(owner: owner, ownerName: ownerName, enclosingDecl: property.decl,
+          edited: EditedSource(original: text, edits: []), annotation: annotation, name: name,
+          resultName: resultName, marker: nil, ghost: nil, precedingGhosts: [])
       }
     }
     for (initIndex, initializer) in raw.initializers.enumerated() {
       let owner = raw.functions.count + raw.computedProperties.count + initIndex
       let isExtern = initializer.contracts.contains { $0.kind == "extern" }
       let sites = ProofSites(initializer: initializer.syntax, annotations: annotations, includeBody: !isExtern)
-      var ghosts: [GhostClause] = []
-      for (annotation, insertion) in sites.clauses where annotation.kind == "ghost" {
-        guard let insertion else { continue }
-        let span = sourceSpan(at: annotation.offset, in: tree, file: file)
-        let parsedGhost = try Self.parseGhost(annotation.text, offset: annotation.offset,
-          insertion: insertion, helperPrefix: prefix, span: span)
-        ghosts.append(parsedGhost)
-      }
+      let ghosts = try parseGhosts(in: sites.clauses)
       for (annotation, insertion) in sites.clauses {
         let name = "\(prefix)_check_\(helpers.count)"
         let resultName = "\(name)_result"
@@ -455,41 +456,20 @@ struct SpecificationSource {
         let preceding = insertion != nil ? ghosts.filter { $0.offset < annotation.offset } : []
         if annotation.kind == "ghost" {
           guard let ghost = ghosts.first(where: { $0.offset == annotation.offset }) else { continue }
-          let ownerName = sourceOwner(initializer.syntax)
           let baseEdited = try Self.cloneInitGhost(initializer.syntax, name: name, marker: marker!,
             ghost: ghost, precedingGhosts: preceding)
-          let qualEdits = nestedTypes.qualifyEdits(in: initializer.syntax,
-            start: initializer.syntax.positionAfterSkippingLeadingTrivia.utf8Offset,
-            existingEdits: baseEdited.edits, ownerName: ownerName, file: file)
-          let edited = EditedSource(original: baseEdited.original, edits: baseEdited.edits + qualEdits)
-          let wrapper = ownerName.map { "\nextension \($0)\(sourceExtensionWhereClause(initializer.syntax)) {\n" } ?? "\n"
-          let start = source.utf8.count + wrapper.utf8.count
-          source += wrapper + edited.text + (ownerName == nil ? "\n" : "\n}\n")
-          helpers.append(Helper(annotation: annotation, owner: owner, name: name,
-            resultName: resultName, marker: marker, ghost: ghost, precedingGhosts: preceding,
-            start: start, edited: edited))
+          appendQualifiedHelper(node: initializer.syntax, owner: owner, baseEdited: baseEdited,
+            annotation: annotation, name: name, resultName: resultName, marker: marker,
+            ghost: ghost, precedingGhosts: preceding)
           continue
         }
-        let expression: ExprSyntax
-        do {
-          expression = try parseSpecification(annotation.text, resultName: resultName, helperPrefix: prefix)
-        } catch let error as TranslationError where error.span == nil {
-          throw TranslationError(error.message, span: span)
-        }
-        let ownerName = sourceOwner(initializer.syntax)
+        let expression = try parseSpec(annotation.text, resultName: resultName, span: span)
         let baseEdited = try Self.cloneInit(initializer.syntax, name: name, resultName: resultName,
           marker: marker, insertion: insertion, annotation: annotation, expression: expression,
           precedingGhosts: preceding, isExtern: isExtern)
-        let qualEdits = nestedTypes.qualifyEdits(in: initializer.syntax,
-          start: initializer.syntax.positionAfterSkippingLeadingTrivia.utf8Offset,
-          existingEdits: baseEdited.edits, ownerName: ownerName, file: file)
-        let edited = EditedSource(original: baseEdited.original, edits: baseEdited.edits + qualEdits)
-        let wrapper = ownerName.map { "\nextension \($0)\(sourceExtensionWhereClause(initializer.syntax)) {\n" } ?? "\n"
-        let start = source.utf8.count + wrapper.utf8.count
-        source += wrapper + edited.text + (ownerName == nil ? "\n" : "\n}\n")
-        helpers.append(Helper(annotation: annotation, owner: owner, name: name,
-          resultName: resultName, marker: marker, ghost: nil, precedingGhosts: preceding,
-          start: start, edited: edited))
+        appendQualifiedHelper(node: initializer.syntax, owner: owner, baseEdited: baseEdited,
+          annotation: annotation, name: name, resultName: resultName, marker: marker,
+          ghost: nil, precedingGhosts: preceding)
       }
     }
     let opaqueGenerated = opaqueProbeDeclarations(for: raw.opaqueTypes, prefix: prefix)
@@ -878,17 +858,18 @@ struct ProofContext {
     }
   }
 
-  private func translateAnnotation(_ annotation: SourceAnnotation, translator original: ExpressionTranslator) throws -> VerificationExpression {
-    guard let helper = source.helpers.first(where: { $0.owner == owner && $0.annotation.offset == annotation.offset }),
-      let declaration = declarations.first(where: { $0.name.text == helper.name }) else {
-      throw TranslationError("Missing compiler-checked specification helper")
-    }
+  private func prepareHelperTranslator(
+    helper: SpecificationSource.Helper,
+    declaration: FunctionDeclSyntax,
+    original: ExpressionTranslator,
+    includeBody: Bool
+  ) throws -> ExpressionTranslator {
     var translator = original
     translator.inSpecification = true
     translator.variables = [:]
     if let receiverID = function.receiverID, let ownerTypeID = function.ownerTypeID {
       if function.isInitializer {
-        if helper.marker != nil, let selfParam = original.selfParam {
+        if includeBody, let selfParam = original.selfParam {
           translator.selfParam = selfParam
           translator.variables[receiverID] = selfParam.type
         } else {
@@ -899,38 +880,29 @@ struct ProofContext {
         translator.variables[receiverID] = selfType
       }
     }
-    var originalClonedOffsets: Set<Int> = []
+    let sourceLocals: (sourceStart: Int, identifiers: [TokenSyntax])?
     if let rawFn = function.raw {
-      let sourceStart = rawFn.syntax.positionAfterSkippingLeadingTrivia.utf8Offset
-      let locals = LocalSyntaxCollector(function: rawFn.syntax, includeBody: helper.marker != nil)
-      for identifier in locals.identifiers where identifier.identifier != nil {
-        let sourceOffset = identifier.positionAfterSkippingLeadingTrivia.utf8Offset
-        let clonedOffset = helper.start + helper.edited.translatedOffset(sourceOffset - sourceStart)
-        originalClonedOffsets.insert(clonedOffset)
-        let binding = try original.session.symbol(at: sourceOffset)
-        guard let type = original.variables[binding.usr] else { continue }
-        let cloned = try original.session.symbol(at: clonedOffset)
-        translator.variables[cloned.usr] = type
-        translator.aliases[cloned.usr] = binding.usr
-      }
+      sourceLocals = (
+        rawFn.syntax.positionAfterSkippingLeadingTrivia.utf8Offset,
+        LocalSyntaxCollector(function: rawFn.syntax, includeBody: includeBody).identifiers
+      )
     } else if let rawInit = function.rawInitializer {
-      let sourceStart = rawInit.syntax.positionAfterSkippingLeadingTrivia.utf8Offset
-      let locals = LocalSyntaxCollector(initializer: rawInit.syntax, includeBody: helper.marker != nil)
-      for identifier in locals.identifiers where identifier.identifier != nil {
-        let sourceOffset = identifier.positionAfterSkippingLeadingTrivia.utf8Offset
-        let clonedOffset = helper.start + helper.edited.translatedOffset(sourceOffset - sourceStart)
-        originalClonedOffsets.insert(clonedOffset)
-        let binding = try original.session.symbol(at: sourceOffset)
-        guard let type = original.variables[binding.usr] else { continue }
-        let cloned = try original.session.symbol(at: clonedOffset)
-        translator.variables[cloned.usr] = type
-        translator.aliases[cloned.usr] = binding.usr
-      }
-    } else if let rawProp = function.rawProperty, helper.marker != nil,
+      sourceLocals = (
+        rawInit.syntax.positionAfterSkippingLeadingTrivia.utf8Offset,
+        LocalSyntaxCollector(initializer: rawInit.syntax, includeBody: includeBody).identifiers
+      )
+    } else if let rawProp = function.rawProperty, includeBody,
       let bodyNode: SwiftSyntax.SyntaxProtocol = rawProp.getterBlock ?? rawProp.binding.accessorBlock {
-      let sourceStart = bodyNode.positionAfterSkippingLeadingTrivia.utf8Offset
-      let locals = LocalSyntaxCollector(statements: rawProp.getter)
-      for identifier in locals.identifiers where identifier.identifier != nil {
+      sourceLocals = (
+        bodyNode.positionAfterSkippingLeadingTrivia.utf8Offset,
+        LocalSyntaxCollector(statements: rawProp.getter).identifiers
+      )
+    } else {
+      sourceLocals = nil
+    }
+    var originalClonedOffsets: Set<Int> = []
+    if let (sourceStart, identifiers) = sourceLocals {
+      for identifier in identifiers where identifier.identifier != nil {
         let sourceOffset = identifier.positionAfterSkippingLeadingTrivia.utf8Offset
         let clonedOffset = helper.start + helper.edited.translatedOffset(sourceOffset - sourceStart)
         originalClonedOffsets.insert(clonedOffset)
@@ -956,6 +928,16 @@ struct ProofContext {
         translator.aliases[cloned.usr] = ghostID
       }
     }
+    return translator
+  }
+
+  private func translateAnnotation(_ annotation: SourceAnnotation, translator original: ExpressionTranslator) throws -> VerificationExpression {
+    guard let helper = source.helpers.first(where: { $0.owner == owner && $0.annotation.offset == annotation.offset }),
+      let declaration = declarations.first(where: { $0.name.text == helper.name }) else {
+      throw TranslationError("Missing compiler-checked specification helper")
+    }
+    var translator = try prepareHelperTranslator(
+      helper: helper, declaration: declaration, original: original, includeBody: helper.marker != nil)
     if helper.annotation.kind == "ensures", function.dafnyResultType != .void {
       if let parameter = declaration.signature.parameterClause.parameters.last {
         let name = parameter.secondName ?? parameter.firstName
@@ -995,74 +977,8 @@ struct ProofContext {
         let declaration = declarations.first(where: { $0.name.text == helper.name }) else {
         throw TranslationError("Missing compiler-checked ghost helper")
       }
-      var translator = original
-      translator.inSpecification = true
-      translator.variables = [:]
-      if let receiverID = function.receiverID, let ownerTypeID = function.ownerTypeID {
-        if function.isInitializer, let selfParam = original.selfParam {
-          translator.selfParam = selfParam
-          translator.variables[receiverID] = selfParam.type
-        } else if let selfType = function.parameters.first?.type {
-          translator.selfParam = (receiverID, ownerTypeID, selfType)
-          translator.variables[receiverID] = selfType
-        }
-      }
-      var originalClonedOffsets: Set<Int> = []
-      if let rawFn = function.raw {
-        let sourceStart = rawFn.syntax.positionAfterSkippingLeadingTrivia.utf8Offset
-        let locals = LocalSyntaxCollector(function: rawFn.syntax, includeBody: true)
-        for identifier in locals.identifiers where identifier.identifier != nil {
-          let sourceOffset = identifier.positionAfterSkippingLeadingTrivia.utf8Offset
-          let clonedOffset = helper.start + helper.edited.translatedOffset(sourceOffset - sourceStart)
-          originalClonedOffsets.insert(clonedOffset)
-          let binding = try original.session.symbol(at: sourceOffset)
-          guard let type = original.variables[binding.usr] else { continue }
-          let cloned = try original.session.symbol(at: clonedOffset)
-          translator.variables[cloned.usr] = type
-          translator.aliases[cloned.usr] = binding.usr
-        }
-      } else if let rawInit = function.rawInitializer {
-        let sourceStart = rawInit.syntax.positionAfterSkippingLeadingTrivia.utf8Offset
-        let locals = LocalSyntaxCollector(initializer: rawInit.syntax, includeBody: true)
-        for identifier in locals.identifiers where identifier.identifier != nil {
-          let sourceOffset = identifier.positionAfterSkippingLeadingTrivia.utf8Offset
-          let clonedOffset = helper.start + helper.edited.translatedOffset(sourceOffset - sourceStart)
-          originalClonedOffsets.insert(clonedOffset)
-          let binding = try original.session.symbol(at: sourceOffset)
-          guard let type = original.variables[binding.usr] else { continue }
-          let cloned = try original.session.symbol(at: clonedOffset)
-          translator.variables[cloned.usr] = type
-          translator.aliases[cloned.usr] = binding.usr
-        }
-      } else if let rawProp = function.rawProperty,
-        let bodyNode: SwiftSyntax.SyntaxProtocol = rawProp.getterBlock ?? rawProp.binding.accessorBlock {
-        let sourceStart = bodyNode.positionAfterSkippingLeadingTrivia.utf8Offset
-        let locals = LocalSyntaxCollector(statements: rawProp.getter)
-        for identifier in locals.identifiers where identifier.identifier != nil {
-          let sourceOffset = identifier.positionAfterSkippingLeadingTrivia.utf8Offset
-          let clonedOffset = helper.start + helper.edited.translatedOffset(sourceOffset - sourceStart)
-          originalClonedOffsets.insert(clonedOffset)
-          let binding = try original.session.symbol(at: sourceOffset)
-          guard let type = original.variables[binding.usr] else { continue }
-          let cloned = try original.session.symbol(at: clonedOffset)
-          translator.variables[cloned.usr] = type
-          translator.aliases[cloned.usr] = binding.usr
-        }
-      }
-      if !helper.precedingGhosts.isEmpty {
-        let ghostDeclNames = Set(helper.precedingGhosts.filter(\.isDecl).map(\.name))
-        let collector = LocalSyntaxCollector(function: declaration, includeBody: true)
-        for token in collector.identifiers {
-          let tokenOffset = token.positionAfterSkippingLeadingTrivia.utf8Offset
-          guard !originalClonedOffsets.contains(tokenOffset),
-            let ident = token.identifier?.name, ghostDeclNames.contains(ident) else { continue }
-          let ghostID = "ghost#\(owner)#\(ident)"
-          guard let type = original.variables[ghostID] else { continue }
-          let cloned = try original.session.symbol(at: tokenOffset)
-          translator.variables[cloned.usr] = type
-          translator.aliases[cloned.usr] = ghostID
-        }
-      }
+      let translator = try prepareHelperTranslator(
+        helper: helper, declaration: declaration, original: original, includeBody: true)
       let scanner = ProofExpressionFinder(name: marker)
       scanner.walk(declaration)
       guard let found = scanner.expression, let patternToken = scanner.patternToken else {

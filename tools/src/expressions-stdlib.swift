@@ -10,6 +10,38 @@ extension ExpressionTranslator {
     }
   }
 
+  func staticCalleeToken(_ callee: ExprSyntax, named expectedName: String? = nil) -> TokenSyntax? {
+    let token: TokenSyntax
+    if let ref = callee.as(DeclReferenceExprSyntax.self) {
+      token = ref.baseName
+    } else if let member = callee.as(MemberAccessExprSyntax.self),
+      let base = member.base, isStaticTypeQualifier(base) {
+      token = member.declName.baseName
+    } else {
+      return nil
+    }
+    if let expectedName, token.text != expectedName { return nil }
+    return token
+  }
+
+  func isSwiftStdlibCallee(_ callee: ExprSyntax, named expectedName: String) throws -> Bool {
+    guard let token = staticCalleeToken(callee, named: expectedName) else { return false }
+    let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+    return binding.moduleName == "Swift"
+  }
+
+  func withClosedRangeBounds(
+    id: String,
+    range: VerificationExpression,
+    body: (VerificationExpression, VerificationExpression) -> VerificationExpression
+  ) -> VerificationExpression {
+    let rParam = VerificationParameter(id: id, type: .closedRange(.int))
+    let rVar = VerificationExpression.variable(id, .closedRange(.int))
+    let lo = VerificationExpression.builtin(.rangeLowerBound, [rVar], .int)
+    let hi = VerificationExpression.binary("+", .builtin(.rangeUpperBound, [rVar], .int), .integer("1"), .int)
+    return .letIn(rParam, range, body(lo, hi))
+  }
+
   func integerConversionCall(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
     guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else {
       return nil
@@ -18,17 +50,8 @@ extension ExpressionTranslator {
     if call.arguments.count == 2, case .optional(let target) = type,
       let targetName = integerSwiftName(target) {
       let args = Array(call.arguments)
-      if args[0].label == nil, args[1].label?.text == "radix" {
-        let token: TokenSyntax
-        if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == targetName {
-          token = ref.baseName
-        } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
-          member.declName.baseName.text == targetName,
-          let base = member.base, isStaticTypeQualifier(base) {
-          token = member.declName.baseName
-        } else { return nil }
-        let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
-        guard binding.moduleName == "Swift" else { return nil }
+      if args[0].label == nil, args[1].label?.text == "radix",
+        try isSwiftStdlibCallee(call.calledExpression, named: targetName) {
         let inner = try expression(args[0].expression)
         guard inner.type == .text else { return nil }
         let radixExpr = try expression(args[1].expression, expected: .int)
@@ -40,17 +63,8 @@ extension ExpressionTranslator {
       return nil
     }
     // Total two's-complement `T(bitPattern: x)` between same-width signed/unsigned integers
-    if argument.label?.text == "bitPattern", let targetName = integerSwiftName(type) {
-      let token: TokenSyntax
-      if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == targetName {
-        token = ref.baseName
-      } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
-        member.declName.baseName.text == targetName,
-        let base = member.base, isStaticTypeQualifier(base) {
-        token = member.declName.baseName
-      } else { return nil }
-      let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
-      guard binding.moduleName == "Swift" else { return nil }
+    if argument.label?.text == "bitPattern", let targetName = integerSwiftName(type),
+      try isSwiftStdlibCallee(call.calledExpression, named: targetName) {
       let inner = try expression(argument.expression)
       let validPair: Bool
       switch (type, inner.type) {
@@ -67,17 +81,8 @@ extension ExpressionTranslator {
       return .builtin(.fixedBitPattern, [inner], type)
     }
     // Total two's-complement `T(truncatingIfNeeded: x)` between modeled integer types.
-    if argument.label?.text == "truncatingIfNeeded", let targetName = integerSwiftName(type) {
-      let token: TokenSyntax
-      if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == targetName {
-        token = ref.baseName
-      } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
-        member.declName.baseName.text == targetName,
-        let base = member.base, isStaticTypeQualifier(base) {
-        token = member.declName.baseName
-      } else { return nil }
-      let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
-      guard binding.moduleName == "Swift" else { return nil }
+    if argument.label?.text == "truncatingIfNeeded", let targetName = integerSwiftName(type),
+      try isSwiftStdlibCallee(call.calledExpression, named: targetName) {
       let inner = try expression(argument.expression)
       guard inner.type.isIntegerLike else {
         throw TranslationError("\(targetName)(truncatingIfNeeded:) requires a modeled integer argument")
@@ -87,17 +92,8 @@ extension ExpressionTranslator {
     }
     // Failable `T(exactly: x)` returning `T?`
     if argument.label?.text == "exactly", case .optional(let target) = type,
-      let targetName = integerSwiftName(target) {
-      let token: TokenSyntax
-      if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == targetName {
-        token = ref.baseName
-      } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
-        member.declName.baseName.text == targetName,
-        let base = member.base, isStaticTypeQualifier(base) {
-        token = member.declName.baseName
-      } else { return nil }
-      let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
-      guard binding.moduleName == "Swift" else { return nil }
+      let targetName = integerSwiftName(target),
+      try isSwiftStdlibCallee(call.calledExpression, named: targetName) {
       let inner = try expression(argument.expression)
       guard inner.type.isIntegerLike else {
         throw TranslationError("\(targetName)(exactly:) conversion requires a modeled integer argument")
@@ -106,17 +102,8 @@ extension ExpressionTranslator {
     }
     // Failable `T(str)` decimal parsing returning `T?` (asciiNoCR)
     if argument.label == nil, case .optional(let target) = type,
-      let targetName = integerSwiftName(target) {
-      let token: TokenSyntax
-      if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == targetName {
-        token = ref.baseName
-      } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
-        member.declName.baseName.text == targetName,
-        let base = member.base, isStaticTypeQualifier(base) {
-        token = member.declName.baseName
-      } else { return nil }
-      let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
-      guard binding.moduleName == "Swift" else { return nil }
+      let targetName = integerSwiftName(target),
+      try isSwiftStdlibCallee(call.calledExpression, named: targetName) {
       let inner = try expression(argument.expression)
       guard inner.type == .text else { return nil }
       try TextProfile(validating: textProfile).require("text.parseInt")
@@ -126,19 +113,8 @@ extension ExpressionTranslator {
     if type == .uint8, let ascii = try uint8AsciiConstant(call) {
       return ascii
     }
-    guard argument.label == nil, let targetName = integerSwiftName(type) else { return nil }
-    let token: TokenSyntax
-    if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == targetName {
-      token = ref.baseName
-    } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
-      member.declName.baseName.text == targetName,
-      let base = member.base, isStaticTypeQualifier(base) {
-      token = member.declName.baseName
-    } else {
-      return nil
-    }
-    let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
-    guard binding.moduleName == "Swift" else { return nil }
+    guard argument.label == nil, let targetName = integerSwiftName(type),
+      try isSwiftStdlibCallee(call.calledExpression, named: targetName) else { return nil }
     if let lit = argument.expression.as(IntegerLiteralExprSyntax.self),
       let digits = parseIntegerLiteralDigits(lit.literal.text) {
       return type == .int ? .integer(digits) : .typedInteger(digits, type)
@@ -156,19 +132,8 @@ extension ExpressionTranslator {
   func uint8AsciiConstant(_ call: FunctionCallExprSyntax) throws -> VerificationExpression? {
     guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
       call.arguments.count == 1, let argument = call.arguments.first,
-      argument.label?.text == "ascii" else { return nil }
-    let token: TokenSyntax
-    if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == "UInt8" {
-      token = ref.baseName
-    } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
-      member.declName.baseName.text == "UInt8",
-      let base = member.base, isStaticTypeQualifier(base) {
-      token = member.declName.baseName
-    } else {
-      return nil
-    }
-    let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
-    guard binding.moduleName == "Swift",
+      argument.label?.text == "ascii",
+      try isSwiftStdlibCallee(call.calledExpression, named: "UInt8"),
       let lit = argument.expression.as(StringLiteralExprSyntax.self),
       lit.segments.allSatisfy({ $0.is(StringSegmentSyntax.self) }),
       let value = lit.representedLiteralValue,
@@ -278,19 +243,16 @@ extension ExpressionTranslator {
       member.declName.baseName.identifier?.name == "contains",
       let base = member.base else { return nil }
     let receiver = try memberReceiver(base)
-    if case .range(let elem) = receiver.type, elem.isIntegerLike {
-      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-      guard binding.moduleName == "Swift" else { return nil }
-      let val = try expression(argument.expression, expected: elem)
-      return .builtin(.rangeContains, [receiver, val], .bool)
+    let rangeOp: (elem: VerificationType, builtin: BuiltinOp)? = switch receiver.type {
+    case .range(let elem) where elem.isIntegerLike: (elem, .rangeContains)
+    case .closedRange(let elem) where elem.isIntegerLike: (elem, .closedRangeContains)
+    default: nil
     }
-    if case .closedRange(let elem) = receiver.type, elem.isIntegerLike {
-      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-      guard binding.moduleName == "Swift" else { return nil }
-      let val = try expression(argument.expression, expected: elem)
-      return .builtin(.closedRangeContains, [receiver, val], .bool)
-    }
-    return nil
+    guard let rangeOp else { return nil }
+    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift" else { return nil }
+    let val = try expression(argument.expression, expected: rangeOp.elem)
+    return .builtin(rangeOp.builtin, [receiver, val], .bool)
   }
 
   func dataCallExpression(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
@@ -415,51 +377,61 @@ extension ExpressionTranslator {
     return .builtin(.arrayContains, [sequence, value], .bool)
   }
 
+  private func isArrayTypeCallee(_ callee: ExprSyntax) -> Bool {
+    callee.is(ArrayExprSyntax.self)
+      || callee.as(DeclReferenceExprSyntax.self)?.baseName.text == "Array"
+      || callee.as(GenericSpecializationExprSyntax.self)?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Array"
+  }
+
+  private func arraySliceMethodCall(
+    _ call: FunctionCallExprSyntax,
+    element: VerificationType,
+    allowSliceReceiver: Bool,
+    resultType: VerificationType
+  ) throws -> VerificationExpression? {
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      let base = member.base else { return nil }
+    let op = member.declName.baseName.text
+    let arraySliceOp: BuiltinOp
+    switch op {
+    case "dropFirst": arraySliceOp = .arrayDropFirst
+    case "prefix": arraySliceOp = .arrayPrefix
+    case "suffix": arraySliceOp = .arraySuffix
+    default: return nil
+    }
+    let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
+    guard binding.moduleName == "Swift" else { return nil }
+    let seq = try memberReceiver(base)
+    let matchesElem: Bool
+    switch seq.type {
+    case .sequence(let e): matchesElem = (e == element)
+    case .arraySlice(let e): matchesElem = allowSliceReceiver && (e == element)
+    default: matchesElem = false
+    }
+    guard matchesElem else { return nil }
+    let countExpr: VerificationExpression
+    if op == "dropFirst", call.arguments.isEmpty {
+      countExpr = .integer("1")
+    } else if call.arguments.count == 1, let nArg = call.arguments.first, nArg.label == nil {
+      countExpr = try expression(nArg.expression, expected: .int)
+    } else { return nil }
+    return .builtin(arraySliceOp, [seq, countExpr], resultType)
+  }
+
   func arraySliceExpression(_ call: FunctionCallExprSyntax,
     type: VerificationType) throws -> VerificationExpression? {
     // ArraySlice.dropFirst / prefix / suffix returning ArraySlice<T>
     if case .arraySlice(let element) = type,
-      call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
-      let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base {
-      let op = member.declName.baseName.text
-      let arraySliceOp: BuiltinOp? = switch op {
-      case "dropFirst": .arrayDropFirst
-      case "prefix": .arrayPrefix
-      case "suffix": .arraySuffix
-      default: nil
-      }
-      if let arraySliceOp {
-        let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-        guard binding.moduleName == "Swift" else { return nil }
-        let seq = try memberReceiver(base)
-        let matchesElem: Bool
-        switch seq.type {
-        case .sequence(let e), .arraySlice(let e): matchesElem = (e == element)
-        default: matchesElem = false
-        }
-        guard matchesElem else { return nil }
-        let countExpr: VerificationExpression
-        if op == "dropFirst", call.arguments.isEmpty {
-          countExpr = .integer("1")
-        } else if call.arguments.count == 1, let nArg = call.arguments.first, nArg.label == nil {
-          countExpr = try expression(nArg.expression, expected: .int)
-        } else { return nil }
-        return .builtin(arraySliceOp, [seq, countExpr], type)
-      }
+      let sliceExpr = try arraySliceMethodCall(call, element: element, allowSliceReceiver: true, resultType: type) {
+      return sliceExpr
     }
     // [T]() / Array<T>() / Array(repeating:count:) / Array(slice)
-    if case .sequence = type, call.arguments.isEmpty,
-      call.calledExpression.is(ArrayExprSyntax.self)
-      || call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Array"
-      || call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Array" {
+    guard case .sequence(let element) = type, isArrayTypeCallee(call.calledExpression) else { return nil }
+    if call.arguments.isEmpty {
       return .array([], type)
     }
-    guard case .sequence(let element) = type,
-      call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
-    let isArrayType = call.calledExpression.is(ArrayExprSyntax.self)
-      || call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Array"
-      || call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Array"
-    guard isArrayType else { return nil }
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
     if call.arguments.count == 2 {
       let args = Array(call.arguments)
       if args[0].label?.text == "repeating", args[1].label?.text == "count" {
@@ -472,29 +444,8 @@ extension ExpressionTranslator {
     guard call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil else { return nil }
     let inner = arg.expression
     if let sliceCall = inner.as(FunctionCallExprSyntax.self),
-      let member = sliceCall.calledExpression.as(MemberAccessExprSyntax.self),
-      let base = member.base,
-      sliceCall.trailingClosure == nil, sliceCall.additionalTrailingClosures.isEmpty {
-      let op = member.declName.baseName.text
-      let arraySliceOp: BuiltinOp? = switch op {
-      case "dropFirst": .arrayDropFirst
-      case "prefix": .arrayPrefix
-      case "suffix": .arraySuffix
-      default: nil
-      }
-      if let arraySliceOp {
-        let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-        guard binding.moduleName == "Swift" else { return nil }
-        let seq = try memberReceiver(base)
-        guard case .sequence(let seqElem) = seq.type, seqElem == element else { return nil }
-        let countExpr: VerificationExpression
-        if op == "dropFirst", sliceCall.arguments.isEmpty {
-          countExpr = .integer("1")
-        } else if sliceCall.arguments.count == 1, let nArg = sliceCall.arguments.first, nArg.label == nil {
-          countExpr = try expression(nArg.expression, expected: .int)
-        } else { return nil }
-        return .builtin(arraySliceOp, [seq, countExpr], type)
-      }
+      let sliceExpr = try arraySliceMethodCall(sliceCall, element: element, allowSliceReceiver: false, resultType: type) {
+      return sliceExpr
     }
     if let sub = inner.as(SubscriptCallExprSyntax.self),
       sub.arguments.count == 1, let rangeArg = sub.arguments.first, rangeArg.label == nil,
@@ -507,12 +458,9 @@ extension ExpressionTranslator {
       let hiRaw = try expression(rangeExpr.rightOperand, expected: .int)
       if rangeOp == "..." {
         let rID = "#arr-init-crange:\(rangeArg.expression.positionAfterSkippingLeadingTrivia.utf8Offset)"
-        let rParam = VerificationParameter(id: rID, type: .closedRange(.int))
-        let rVar = VerificationExpression.variable(rID, .closedRange(.int))
-        let cr = VerificationExpression.builtin(.closedRangeMake, [lo, hiRaw], .closedRange(.int))
-        let loBound = VerificationExpression.builtin(.rangeLowerBound, [rVar], .int)
-        let hiBound = VerificationExpression.binary("+", .builtin(.rangeUpperBound, [rVar], .int), .integer("1"), .int)
-        return .letIn(rParam, cr, .slice(seq, loBound, hiBound, type))
+        return withClosedRangeBounds(id: rID, range: .builtin(.closedRangeMake, [lo, hiRaw], .closedRange(.int))) { loBound, hiBound in
+          .slice(seq, loBound, hiBound, type)
+        }
       }
       return .slice(seq, lo, hiRaw, type)
     }
@@ -551,21 +499,14 @@ extension ExpressionTranslator {
     guard let member = call.calledExpression.as(MemberAccessExprSyntax.self),
       let base = member.base,
       let op = member.declName.baseName.identifier?.name else { return nil }
-    if op == "uppercased", type == .text, call.arguments.isEmpty {
+    if (op == "uppercased" || op == "lowercased"), type == .text, call.arguments.isEmpty {
       let receiver = try memberReceiver(base)
       guard receiver.type == .text else { return nil }
       let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
       guard binding.moduleName == "Swift" || binding.moduleName == "Foundation" else { return nil }
-      try TextProfile(validating: textProfile).require("text.uppercased")
-      return .builtin(.textUppercased, [receiver], .text)
-    }
-    if op == "lowercased", type == .text, call.arguments.isEmpty {
-      let receiver = try memberReceiver(base)
-      guard receiver.type == .text else { return nil }
-      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-      guard binding.moduleName == "Swift" || binding.moduleName == "Foundation" else { return nil }
-      try TextProfile(validating: textProfile).require("text.lowercased")
-      return .builtin(.textLowercased, [receiver], .text)
+      let builtinOp: BuiltinOp = op == "uppercased" ? .textUppercased : .textLowercased
+      try TextProfile(validating: textProfile).require(builtinOp)
+      return .builtin(builtinOp, [receiver], .text)
     }
     if op == "distance", type == .int, call.arguments.count == 2 {
       let args = Array(call.arguments)
@@ -746,30 +687,26 @@ extension ExpressionTranslator {
     return try scope.expression(tryExpr.expression)
   }
 
-  func isExternErrorInitCall(_ call: FunctionCallExprSyntax) -> Bool {
+  private func externErrorInitSignature(_ call: FunctionCallExprSyntax) -> FunctionSignature? {
     let callee = call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression ?? call.calledExpression
     guard let token = callee.as(DeclReferenceExprSyntax.self)?.baseName
       ?? callee.as(MemberAccessExprSyntax.self)?.declName.baseName,
-      let binding = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset) else {
-      return false
+      let binding = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset),
+      let ctorSym = ([binding] + binding.secondarySymbols).first(where: {
+        guard let sig = signaturesByID[$0.usr] else { return false }
+        return sig.isInitializer && sig.isExtern && sig.resultType == .anyError
+      }) else {
+      return nil
     }
-    return ([binding] + binding.secondarySymbols).contains {
-      guard let sig = signaturesByID[$0.usr] else { return false }
-      return sig.isInitializer && sig.isExtern && sig.resultType == .anyError
-    }
+    return signaturesByID[ctorSym.usr]
+  }
+
+  func isExternErrorInitCall(_ call: FunctionCallExprSyntax) -> Bool {
+    externErrorInitSignature(call) != nil
   }
 
   func externErrorInitCall(_ call: FunctionCallExprSyntax) throws -> VerificationExpression? {
-    let callee = call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression ?? call.calledExpression
-    guard let token = callee.as(DeclReferenceExprSyntax.self)?.baseName
-      ?? callee.as(MemberAccessExprSyntax.self)?.declName.baseName else { return nil }
-    guard let binding = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset) else {
-      return nil
-    }
-    guard let ctorSym = ([binding] + binding.secondarySymbols).first(where: {
-      guard let sig = signaturesByID[$0.usr] else { return false }
-      return sig.isInitializer && sig.isExtern && sig.resultType == .anyError
-    }), let sig = signaturesByID[ctorSym.usr], let externSpecs = sig.externParamSpecs else {
+    guard let sig = externErrorInitSignature(call), let externSpecs = sig.externParamSpecs else {
       return nil
     }
     guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else {
@@ -780,6 +717,13 @@ extension ExpressionTranslator {
     }
     let args = try externCallArguments(call, sig: sig, specs: externSpecs)
     return .call(sig.id, args, .anyError)
+  }
+
+  private func resolvePropagatedErrorType(failureType: VerificationType, mismatchMessage: String) throws -> VerificationType {
+    if inTryOptional { return failureType }
+    if currentErrorType == failureType { return failureType }
+    if currentErrorType == .anyError { return .anyError }
+    throw TranslationError(mismatchMessage)
   }
 
   func resultGetCall(_ call: FunctionCallExprSyntax,
@@ -801,16 +745,10 @@ extension ExpressionTranslator {
     guard inTryContext else {
       throw TranslationError("Result.get() requires 'try'")
     }
-    let targetError: VerificationType
-    if inTryOptional {
-      targetError = failureType
-    } else if currentErrorType == failureType {
-      targetError = failureType
-    } else if currentErrorType == .anyError {
-      targetError = .anyError
-    } else {
-      throw TranslationError("Result.get() error type does not match enclosing throws/do-catch error type")
-    }
+    let targetError = try resolvePropagatedErrorType(
+      failureType: failureType,
+      mismatchMessage: "Result.get() error type does not match enclosing throws/do-catch error type"
+    )
     guard successType == type else {
       throw TranslationError("Result.get() success type mismatch")
     }
@@ -833,16 +771,10 @@ extension ExpressionTranslator {
     } else {
       resolvedError = declaredError
     }
-    let targetError: VerificationType
-    if inTryOptional {
-      targetError = resolvedError
-    } else if currentErrorType == resolvedError {
-      targetError = resolvedError
-    } else if currentErrorType == .anyError {
-      targetError = .anyError
-    } else {
-      throw TranslationError("Thrown error type from '\(sourceName)' does not match enclosing throws/do-catch error type")
-    }
+    let targetError = try resolvePropagatedErrorType(
+      failureType: resolvedError,
+      mismatchMessage: "Thrown error type from '\(sourceName)' does not match enclosing throws/do-catch error type"
+    )
     let rawCall = VerificationExpression.call(calleeID, arguments, .result(success: successType, failure: resolvedError))
     return .tryPropagate(rawCall, successType: successType, errorType: targetError)
   }
@@ -938,19 +870,7 @@ extension ExpressionTranslator {
       guard binding.moduleName == "Swift" else {
         throw TranslationError("\(op) is not the Swift.Set standard-library operation")
       }
-      let rhsRaw = try expression(arg.expression)
-      let rhsSet: VerificationExpression
-      if rhsRaw.type == receiver.type {
-        rhsSet = rhsRaw
-      } else if rhsRaw.type == .sequence(element) {
-        if case .array(let elems, _) = rhsRaw {
-          rhsSet = .builtin(.setLiteral, elems, receiver.type)
-        } else {
-          rhsSet = .builtin(.setFromSeq, [rhsRaw], receiver.type)
-        }
-      } else {
-        throw TranslationError("Set.\(op) requires a Set or Array of matching element type")
-      }
+      let rhsSet = try setOperandExpression(arg.expression, setType: receiver.type, elementType: element, operation: op)
       return .builtin(rel.builtin, [receiver, rhsSet], .bool)
     }
     let setCombineOp: BuiltinOp? = switch op {
@@ -970,20 +890,27 @@ extension ExpressionTranslator {
     if op == "contains" {
       return .builtin(.setContains, [receiver, try expression(arg.expression, expected: element)], .bool)
     }
-    let rhsRaw = try expression(arg.expression)
-    let rhsSet: VerificationExpression
-    if rhsRaw.type == receiver.type {
-      rhsSet = rhsRaw
-    } else if rhsRaw.type == .sequence(element) {
-      if case .array(let elems, _) = rhsRaw {
-        rhsSet = .builtin(.setLiteral, elems, receiver.type)
-      } else {
-        rhsSet = .builtin(.setFromSeq, [rhsRaw], receiver.type)
-      }
-    } else {
-      throw TranslationError("Set.\(op) requires a Set or Array of matching element type")
-    }
+    let rhsSet = try setOperandExpression(arg.expression, setType: receiver.type, elementType: element, operation: op)
     return .builtin(setCombineOp!, [receiver, rhsSet], receiver.type)
+  }
+
+  private func setOperandExpression(
+    _ expr: ExprSyntax,
+    setType: VerificationType,
+    elementType: VerificationType,
+    operation: String
+  ) throws -> VerificationExpression {
+    let rhsRaw = try expression(expr)
+    if rhsRaw.type == setType {
+      return rhsRaw
+    }
+    if rhsRaw.type == .sequence(elementType) {
+      if case .array(let elems, _) = rhsRaw {
+        return .builtin(.setLiteral, elems, setType)
+      }
+      return .builtin(.setFromSeq, [rhsRaw], setType)
+    }
+    throw TranslationError("Set.\(operation) requires a Set or Array of matching element type")
   }
 
   /// Extracts a trailing or inline closure argument from `call`, optionally

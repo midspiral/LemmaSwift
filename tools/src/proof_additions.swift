@@ -475,6 +475,29 @@ enum ProofAdditions {
       addedCallableLine = nil
     }
 
+    func resetAddedStatementState(firstToken: String? = nil) {
+      stmtHasVarOrConst = false
+      atStmtStart = true
+      collectingVarDeclNames = false
+      varDeclAtGenBlockLevel = false
+      varDeclTypeAngleDepth = 0
+      currentStmtFirstToken = firstToken
+    }
+
+    func reportRunImbalanceIfNeeded(line: Int) {
+      if !reportedRunImbalanceLines.contains(line) {
+        reportedRunImbalanceLines.insert(line)
+        report(line, "added lines inside a generated body must have balanced braces, parentheses, and brackets and may not wrap or split generated statements")
+      }
+    }
+
+    func reportHeaderExtensionIfNeeded(line: Int, isAdded: Bool) {
+      if inGenHeader && isAdded && !inAddedClause && !reportedExtendLines.contains(line) {
+        reportedExtendLines.insert(line)
+        report(line, "added lines in a generated declaration header must start a new ensures, modifies, reads, or decreases clause and may not extend a generated signature or clause")
+      }
+    }
+
     func finishAddedRunBeforeGeneratedToken(_ nextGeneratedText: String) {
       guard let run = activeAddedRun else { return }
       activeAddedRun = nil
@@ -482,9 +505,8 @@ enum ProofAdditions {
         || braceStack.count != run.startBrace
         || parenDepth != run.startParen
         || bracketDepth != run.startBracket
-      if unbalanced && !reportedRunImbalanceLines.contains(run.startLine) {
-        reportedRunImbalanceLines.insert(run.startLine)
-        report(run.startLine, "added lines inside a generated body must have balanced braces, parentheses, and brackets and may not wrap or split generated statements")
+      if unbalanced {
+        reportRunImbalanceIfNeeded(line: run.startLine)
       } else if enclosingGenBody() == .genFunctionBody {
         if run.sawGenExprBefore {
           report(run.startLine, "added lines inside a generated function body may not appear after or modify the generated expression")
@@ -499,12 +521,7 @@ enum ProofAdditions {
         !["invariant", "decreases", "modifies", "reads", "ensures"].contains(currentStmtFirstToken ?? "") {
         report(run.startLine, "added lines before a generated `{` block must be complete statements or loop clauses and may not attach control flow to the generated block")
       }
-      stmtHasVarOrConst = false
-      atStmtStart = true
-      collectingVarDeclNames = false
-      varDeclAtGenBlockLevel = false
-      varDeclTypeAngleDepth = 0
-      currentStmtFirstToken = nil
+      resetAddedStatementState()
     }
 
     for k in 0..<tokens.count {
@@ -530,12 +547,7 @@ enum ProofAdditions {
             firstTokenText: text,
             lastTokenText: text
           )
-          stmtHasVarOrConst = false
-          atStmtStart = true
-          collectingVarDeclNames = false
-          varDeclAtGenBlockLevel = false
-          varDeclTypeAngleDepth = 0
-          currentStmtFirstToken = text
+          resetAddedStatementState(firstToken: text)
         } else {
           activeAddedRun?.lastTokenText = text
           if atStmtStart && currentStmtFirstToken == nil {
@@ -546,10 +558,7 @@ enum ProofAdditions {
         // Exited the generated body while still inside an added run (e.g., an added `}` closed the generated body!).
         let run = activeAddedRun!
         activeAddedRun = nil
-        if !reportedRunImbalanceLines.contains(run.startLine) {
-          reportedRunImbalanceLines.insert(run.startLine)
-          report(run.startLine, "added lines inside a generated body must have balanced braces, parentheses, and brackets and may not wrap or split generated statements")
-        }
+        reportRunImbalanceIfNeeded(line: run.startLine)
       }
 
       if text == "{:" {
@@ -562,12 +571,7 @@ enum ProofAdditions {
         if parenDepth > 0 || bracketDepth > 0 || inNonContainer {
           braceStack.append(.expr)
           if currentGenBody != nil && isAdded {
-            stmtHasVarOrConst = false
-            atStmtStart = true
-            collectingVarDeclNames = false
-            varDeclAtGenBlockLevel = false
-            varDeclTypeAngleDepth = 0
-            currentStmtFirstToken = nil
+            resetAddedStatementState()
           }
         } else if pendingContainer {
           pendingContainer = false
@@ -582,10 +586,7 @@ enum ProofAdditions {
           resetHeader(endedWithBody: true)
           braceStack.append(isGenByMethod ? .genMethodBody : .addedBody)
         } else if (inGenHeader || inAddedHeader) && isHeaderExprBrace(tokens, openIdx: k, inSpecClause: inSpecClause) {
-          if inGenHeader && isAdded && !inAddedClause && !reportedExtendLines.contains(t.line) {
-            reportedExtendLines.insert(t.line)
-            report(t.line, "added lines in a generated declaration header must start a new ensures, modifies, reads, or decreases clause and may not extend a generated signature or clause")
-          }
+          reportHeaderExtensionIfNeeded(line: t.line, isAdded: isAdded)
           braceStack.append(.expr)
         } else {
           let kind: BraceKind
@@ -615,20 +616,14 @@ enum ProofAdditions {
           if braceStack.count < run.startBrace {
             run.dipped = true
             activeAddedRun = run
-            if popped?.isGenBody == true && !reportedRunImbalanceLines.contains(run.startLine) {
-              reportedRunImbalanceLines.insert(run.startLine)
-              report(run.startLine, "added lines inside a generated body must have balanced braces, parentheses, and brackets and may not wrap or split generated statements")
+            if popped?.isGenBody == true {
+              reportRunImbalanceIfNeeded(line: run.startLine)
               activeAddedRun = nil
             }
           }
         }
         if currentGenBody != nil && isAdded {
-          stmtHasVarOrConst = false
-          atStmtStart = true
-          collectingVarDeclNames = false
-          varDeclAtGenBlockLevel = false
-          varDeclTypeAngleDepth = 0
-          currentStmtFirstToken = nil
+          resetAddedStatementState()
         }
         continue
       }
@@ -641,10 +636,7 @@ enum ProofAdditions {
       let atDeclLevel = parenDepth == 0 && bracketDepth == 0 && !inNonContainer
 
       if text == "(" {
-        if inGenHeader && isAdded && !inAddedClause && !reportedExtendLines.contains(t.line) {
-          reportedExtendLines.insert(t.line)
-          report(t.line, "added lines in a generated declaration header must start a new ensures, modifies, reads, or decreases clause and may not extend a generated signature or clause")
-        }
+        reportHeaderExtensionIfNeeded(line: t.line, isAdded: isAdded)
         parenDepth += 1
         continue
       }
@@ -654,17 +646,11 @@ enum ProofAdditions {
           run.dipped = true
           activeAddedRun = run
         }
-        if inGenHeader && isAdded && !inAddedClause && !reportedExtendLines.contains(t.line) {
-          reportedExtendLines.insert(t.line)
-          report(t.line, "added lines in a generated declaration header must start a new ensures, modifies, reads, or decreases clause and may not extend a generated signature or clause")
-        }
+        reportHeaderExtensionIfNeeded(line: t.line, isAdded: isAdded)
         continue
       }
       if text == "[" {
-        if inGenHeader && isAdded && !inAddedClause && !reportedExtendLines.contains(t.line) {
-          reportedExtendLines.insert(t.line)
-          report(t.line, "added lines in a generated declaration header must start a new ensures, modifies, reads, or decreases clause and may not extend a generated signature or clause")
-        }
+        reportHeaderExtensionIfNeeded(line: t.line, isAdded: isAdded)
         bracketDepth += 1
         continue
       }
@@ -674,10 +660,7 @@ enum ProofAdditions {
           run.dipped = true
           activeAddedRun = run
         }
-        if inGenHeader && isAdded && !inAddedClause && !reportedExtendLines.contains(t.line) {
-          reportedExtendLines.insert(t.line)
-          report(t.line, "added lines in a generated declaration header must start a new ensures, modifies, reads, or decreases clause and may not extend a generated signature or clause")
-        }
+        reportHeaderExtensionIfNeeded(line: t.line, isAdded: isAdded)
         continue
       }
 
@@ -688,12 +671,7 @@ enum ProofAdditions {
         }
         if genBody == .genMethodBody && parenDepth == 0 && bracketDepth == 0 {
           if text == ";" {
-            stmtHasVarOrConst = false
-            atStmtStart = true
-            collectingVarDeclNames = false
-            varDeclAtGenBlockLevel = false
-            varDeclTypeAngleDepth = 0
-            currentStmtFirstToken = nil
+            resetAddedStatementState()
           } else if prev != ".", (text == "var" || text == "const") {
             stmtHasVarOrConst = true
             if atStmtStart, let run = activeAddedRun, braceStack.count == run.startBrace {

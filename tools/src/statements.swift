@@ -1177,14 +1177,8 @@ extension ExpressionTranslator {
   }
 
   private func externVoidOrNeverStatement(_ call: FunctionCallExprSyntax) throws -> VerificationStatement? {
-    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
-    let token: TokenSyntax
-    if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self) {
-      token = ref.baseName
-    } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
-      let base = member.base, isStaticTypeQualifier(base) {
-      token = member.declName.baseName
-    } else { return nil }
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      let token = staticCalleeToken(call.calledExpression) else { return nil }
     let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
     guard let sig = signaturesByID[binding.usr],
       let specs = sig.externParamSpecs,

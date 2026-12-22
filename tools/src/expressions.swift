@@ -380,20 +380,9 @@ struct ExpressionTranslator {
     guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
       call.arguments.count == 1,
       let arg = call.arguments.first, arg.label == nil,
-      let literal = arg.expression.as(StringLiteralExprSyntax.self) else {
-      return nil
-    }
-    let token: TokenSyntax
-    if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), ref.baseName.text == "Character" {
-      token = ref.baseName
-    } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
-      member.declName.baseName.text == "Character",
-      let base = member.base, isStaticTypeQualifier(base) {
-      token = member.declName.baseName
-    } else {
-      return nil
-    }
-    guard let binding = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset),
+      let literal = arg.expression.as(StringLiteralExprSyntax.self),
+      let token = staticCalleeToken(call.calledExpression, named: "Character"),
+      let binding = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset),
       binding.moduleName == "Swift" else {
       return nil
     }
@@ -406,16 +395,8 @@ struct ExpressionTranslator {
   }
 
   private func swiftIntegerCalleeType(_ call: FunctionCallExprSyntax) -> VerificationType? {
-    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
-    let token: TokenSyntax
-    if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self) {
-      token = ref.baseName
-    } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
-      let base = member.base, isStaticTypeQualifier(base) {
-      token = member.declName.baseName
-    } else {
-      return nil
-    }
+    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
+      let token = staticCalleeToken(call.calledExpression) else { return nil }
     let known: [String: VerificationType] = [
       "Int": .int, "UInt8": .uint8,
       "UInt16": .fixedInt(.uint16), "UInt32": .fixedInt(.uint32),
@@ -844,12 +825,11 @@ struct ExpressionTranslator {
           let hiRaw = try expression(rangeExpr.rightOperand, expected: .int)
           if rangeOp == "..." {
             let rID = "#data-crange:\(argument.expression.positionAfterSkippingLeadingTrivia.utf8Offset)"
-            let rParam = VerificationParameter(id: rID, type: .closedRange(.int))
-            let rVar = VerificationExpression.variable(rID, .closedRange(.int))
-            let cr = VerificationExpression.builtin(.closedRangeMake, [lo, hiRaw], .closedRange(.int))
-            let loBound = VerificationExpression.builtin(.rangeLowerBound, [rVar], .int)
-            let hiBound = VerificationExpression.binary("+", .builtin(.rangeUpperBound, [rVar], .int), .integer("1"), .int)
-            return withOrderedBase { b in .letIn(rParam, cr, .builtin(.dataSlice, [b, loBound, hiBound], .data)) }
+            return withOrderedBase { b in
+              withClosedRangeBounds(id: rID, range: .builtin(.closedRangeMake, [lo, hiRaw], .closedRange(.int))) { loBound, hiBound in
+                .builtin(.dataSlice, [b, loBound, hiBound], .data)
+              }
+            }
           }
           return .builtin(.dataSlice, [base, lo, hiRaw], .data)
         }
@@ -872,11 +852,11 @@ struct ExpressionTranslator {
           }
         }
         if case .closedRange(.int) = rangeVal.type {
-          let rParam = VerificationParameter(id: rID, type: .closedRange(.int))
-          let rVar = VerificationExpression.variable(rID, .closedRange(.int))
-          let lo = VerificationExpression.builtin(.rangeLowerBound, [rVar], .int)
-          let hi = VerificationExpression.binary("+", .builtin(.rangeUpperBound, [rVar], .int), .integer("1"), .int)
-          return withOrderedBase { b in .letIn(rParam, rangeVal, .builtin(.dataSlice, [b, lo, hi], .data)) }
+          return withOrderedBase { b in
+            withClosedRangeBounds(id: rID, range: rangeVal) { lo, hi in
+              .builtin(.dataSlice, [b, lo, hi], .data)
+            }
+          }
         }
       }
       let index = try expression(argument.expression, expected: .int)
@@ -894,12 +874,9 @@ struct ExpressionTranslator {
         let hiRaw = try expression(rangeExpr.rightOperand, expected: .int)
         if rangeOp == "..." {
           let rID = "#arr-crange:\(argument.expression.positionAfterSkippingLeadingTrivia.utf8Offset)"
-          let rParam = VerificationParameter(id: rID, type: .closedRange(.int))
-          let rVar = VerificationExpression.variable(rID, .closedRange(.int))
-          let cr = VerificationExpression.builtin(.closedRangeMake, [lo, hiRaw], .closedRange(.int))
-          let loBound = VerificationExpression.builtin(.rangeLowerBound, [rVar], .int)
-          let hiBound = VerificationExpression.binary("+", .builtin(.rangeUpperBound, [rVar], .int), .integer("1"), .int)
-          return .letIn(rParam, cr, .slice(base, loBound, hiBound, type))
+          return withClosedRangeBounds(id: rID, range: .builtin(.closedRangeMake, [lo, hiRaw], .closedRange(.int))) { loBound, hiBound in
+            .slice(base, loBound, hiBound, type)
+          }
         }
         return .slice(base, lo, hiRaw, type)
       }

@@ -380,8 +380,8 @@ extension ExpressionTranslator {
     return false
   }
 
-  private func scalarSwitchBound(_ expr: ExprSyntax,
-    type: VerificationType) throws -> VerificationExpression {
+  private func integerSwitchLiteral(_ expr: ExprSyntax,
+    type: VerificationType) throws -> VerificationExpression? {
     if let lit = expr.as(IntegerLiteralExprSyntax.self) {
       guard let digits = parseIntegerLiteralDigits(lit.literal.text) else {
         throw TranslationError("Only decimal, hex, or binary integer literals are supported")
@@ -397,23 +397,46 @@ extension ExpressionTranslator {
       }
       return .unary("-", type == .int ? .integer(digits) : .typedInteger(digits, type), type)
     }
+    return nil
+  }
+
+  private func staticSwitchConstant(
+    _ expr: ExprSyntax,
+    type: VerificationType,
+    allowLocalVariable: Bool = false,
+    allowPureProperty: Bool = false
+  ) throws -> VerificationExpression? {
+    let token: TokenSyntax
+    let isBareRef: Bool
     if let ref = expr.as(DeclReferenceExprSyntax.self) {
-      let binding = try session.symbol(at: ref.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-      if variables[binding.usr] == type {
-        return .variable(aliases[binding.usr] ?? binding.usr, type)
-      }
-      if let constant = try staticLetConstant(binding: binding, expected: type) {
-        return constant
-      }
+      token = ref.baseName
+      isBareRef = true
+    } else if let member = expr.as(MemberAccessExprSyntax.self),
+      member.base == nil || isStaticTypeQualifier(member.base!) {
+      token = member.declName.baseName
+      isBareRef = false
+    } else {
+      return nil
     }
-    if let member = expr.as(MemberAccessExprSyntax.self) {
-      let off = member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset
-      if member.base == nil || isStaticTypeQualifier(member.base!) {
-        let binding = try session.symbol(at: off)
-        if let constant = try staticLetConstant(binding: binding, expected: type) {
-          return constant
-        }
-      }
+    let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+    if allowLocalVariable, isBareRef, variables[binding.usr] == type {
+      return .variable(aliases[binding.usr] ?? binding.usr, type)
+    }
+    if allowPureProperty,
+      let prop = try verifiedComputedProperty(binding: binding, receiver: nil, type: type),
+      pureFunctions.contains(binding.usr) {
+      return prop
+    }
+    return try staticLetConstant(binding: binding, expected: type)
+  }
+
+  private func scalarSwitchBound(_ expr: ExprSyntax,
+    type: VerificationType) throws -> VerificationExpression {
+    if let literal = try integerSwitchLiteral(expr, type: type) {
+      return literal
+    }
+    if let constant = try staticSwitchConstant(expr, type: type, allowLocalVariable: true) {
+      return constant
     }
     if type == .uint8, let call = expr.as(FunctionCallExprSyntax.self),
       let ascii = try uint8AsciiConstant(call) {
@@ -449,39 +472,15 @@ extension ExpressionTranslator {
   private func scalarSwitchLiteral(_ expr: ExprSyntax,
     type: VerificationType) throws -> VerificationExpression {
     if type.isIntegerLike {
-      if let lit = expr.as(IntegerLiteralExprSyntax.self) {
-        guard let digits = parseIntegerLiteralDigits(lit.literal.text) else {
-          throw TranslationError("Only decimal, hex, or binary integer literals are supported")
-        }
-        return type == .int ? .integer(digits) : .typedInteger(digits, type)
-      }
-      if let prefix = expr.as(PrefixOperatorExprSyntax.self),
-        prefix.operator.text == "-",
-        (type == .int || type.fixedBounds?.isSigned == true),
-        let lit = prefix.expression.as(IntegerLiteralExprSyntax.self) {
-        guard let digits = parseIntegerLiteralDigits(lit.literal.text) else {
-          throw TranslationError("Only decimal, hex, or binary signed integer literals are supported")
-        }
-        return .unary("-", type == .int ? .integer(digits) : .typedInteger(digits, type), type)
+      if let literal = try integerSwitchLiteral(expr, type: type) {
+        return literal
       }
       if type == .uint8, let call = expr.as(FunctionCallExprSyntax.self),
         let ascii = try uint8AsciiConstant(call) {
         return ascii
       }
-      if let ref = expr.as(DeclReferenceExprSyntax.self) {
-        let binding = try session.symbol(at: ref.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-        if let constant = try staticLetConstant(binding: binding, expected: type) {
-          return constant
-        }
-      }
-      if let member = expr.as(MemberAccessExprSyntax.self) {
-        let off = member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset
-        if member.base == nil || isStaticTypeQualifier(member.base!) {
-          let binding = try session.symbol(at: off)
-          if let constant = try staticLetConstant(binding: binding, expected: type) {
-            return constant
-          }
-        }
+      if let constant = try staticSwitchConstant(expr, type: type) {
+        return constant
       }
       throw TranslationError("Scalar switch supports only literal case patterns without where clauses (and default)")
     }
@@ -508,28 +507,8 @@ extension ExpressionTranslator {
       }
     }
     // Struct or opaque(equatable) verified pure static property / extern static let / static let constant pattern.
-    if let ref = expr.as(DeclReferenceExprSyntax.self) {
-      let binding = try session.symbol(at: ref.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-      if let prop = try verifiedComputedProperty(binding: binding, receiver: nil, type: type),
-        pureFunctions.contains(binding.usr) {
-        return prop
-      }
-      if let constant = try staticLetConstant(binding: binding, expected: type) {
-        return constant
-      }
-    }
-    if let member = expr.as(MemberAccessExprSyntax.self) {
-      let off = member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset
-      if member.base == nil || isStaticTypeQualifier(member.base!) {
-        let binding = try session.symbol(at: off)
-        if let prop = try verifiedComputedProperty(binding: binding, receiver: nil, type: type),
-          pureFunctions.contains(binding.usr) {
-          return prop
-        }
-        if let constant = try staticLetConstant(binding: binding, expected: type) {
-          return constant
-        }
-      }
+    if let constant = try staticSwitchConstant(expr, type: type, allowPureProperty: true) {
+      return constant
     }
     throw TranslationError("Scalar switch supports only literal or static constant case patterns without where clauses (and default)")
   }
