@@ -11,6 +11,228 @@
 
 ---
 
+## Concrete Walkthrough: How Verification Conditions Work in Practice
+
+Before diving into the full specification below, two concrete examples show how **Dafny verification conditions (VCs)** and **LemmaSwift's frontend/SILGen gate** work together end-to-end.
+
+The core split is simple:
+1. **Dafny VCs** prove that your verified constructors/factories **always** establish the type invariant for *every possible* decoded input (or fail closed by throwing / returning `nil`).
+2. **LemmaSwift's frontend/SILGen gate** proves that `Codable`/`Decodable` (and any unverified Swift code in the module) **cannot bypass** those verified constructors.
+
+### Example 1: Invariant-Bearing Value Type (`Rational`) and Its Verification Conditions
+
+#### Swift source
+```swift
+//@ invariant denominator > 0
+//@ invariant numerator >= -9_223_372_036_854_775_807
+//@ invariant Rational.gcd(Rational.absSafe(numerator), denominator) == 1
+public struct Rational: Equatable, Hashable, Codable, Sendable {
+    public let numerator: Int
+    public let denominator: Int
+
+    private enum CodingKeys: String, CodingKey {
+        case numerator, denominator
+    }
+
+    // Private unchecked constructor: only callable inside `//@ verify` members of Rational.
+    private init(uncheckedNumerator: Int, uncheckedDenominator: Int) {
+        self.numerator = uncheckedNumerator
+        self.denominator = uncheckedDenominator
+    }
+
+    // Verified factory: NO `//@ requires` — total over EVERY (Int, Int)!
+    //@ verify
+    public static func make(_ numerator: Int, _ denominator: Int) throws(KitchenScaleError) -> Rational {
+        if denominator == 0 { throw .zeroDenominator }
+        if numerator < -9_223_372_036_854_775_807 || denominator < -9_223_372_036_854_775_807 {
+            throw .arithmeticOverflow
+        }
+        let signedNum = denominator < 0 ? -numerator : numerator
+        let posDen = denominator < 0 ? -denominator : denominator
+        if signedNum == 0 { return Rational(uncheckedNumerator: 0, uncheckedDenominator: 1) }
+        let g = gcd(absSafe(signedNum), posDen)
+        let redAbs = absSafe(signedNum) / g
+        return Rational(uncheckedNumerator: signedNum < 0 ? -redAbs : redAbs, uncheckedDenominator: posDen / g)
+    }
+
+    //@ verify
+    public func negated() -> Rational {
+        return Rational(uncheckedNumerator: -numerator, uncheckedDenominator: denominator)
+    }
+
+    // Unverified Decodable boundary: extracts raw Ints, then delegates to `Rational.make`.
+    // Note: Swift STILL synthesizes `encode(to:)` automatically for `Codable`!
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let n = try c.decode(Int.self, forKey: .numerator)
+        let d = try c.decode(Int.self, forKey: .denominator)
+        do {
+            self = try Rational.make(n, d)   // <-- ONLY way `self` is initialized
+        } catch {
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Invalid \(n)/\(d)")
+            )
+        }
+    }
+}
+```
+
+#### Generated Dafny verification conditions
+From the `//@ invariant` lines, LemmaSwift emits a predicate and attaches VCs automatically to every verified producer and consumer of `Rational` (and **no** Dafny method is emitted for `init(from:)`):
+
+```dafny
+predicate Valid_Rational(v: Rational) {
+  v.denominator > 0
+  && v.numerator >= -9223372036854775807
+  && Rational_gcd(Rational_absSafe(v.numerator), v.denominator) == 1
+}
+
+// Producer VC: NO extra `requires` — must hold for ALL 64-bit Int pairs,
+// including (1, 0), (2, 4), (Int.min, 1), (-5, -10).
+method Rational_make(numerator: SwiftInt, denominator: SwiftInt)
+  returns (res: SwiftResult<Rational, KitchenScaleError>)
+  ensures res.Ok? ==> Valid_Rational(res.value)          // <-- VC proved by Z3!
+
+// Consumer VC: `Valid_Rational(self)` is assumed on entry, proved on exit.
+method Rational_negated(self: Rational) returns (res: Rational)
+  requires Valid_Rational(self)                          // <-- Assumed automatically
+  ensures Valid_Rational(res)                            // <-- VC proved by Z3!
+```
+
+#### How each failure mode gets caught in practice
+
+| Bug you might introduce | Caught by | Why |
+| --- | --- | --- |
+| Delete custom `init(from:)` (use synthesized `Decodable`) | **Frontend / SILGen** | `sil_witness_table Rational: Decodable` resolves to compiler-synthesized `init(from:)` → **rejected** |
+| Write `init(from:)` assigning `self.numerator = n; self.denominator = d` or calling `private init(unchecked...)` | **Frontend / SILGen** | `init(from:)` directly constructs `Rational` instead of delegating to a `//@ verify` producer → **rejected** |
+| Make `init(from:)` call a verified `make(n, d)` that carries `//@ requires d != 0` | **Frontend** | Delegated target has an explicit `//@ requires` that `JSONDecoder` could violate → **rejected** |
+| Forget `if denominator == 0`, `Int.min`, or `gcd` reduction inside `Rational.make` | **Dafny VC** | `ensures res.Ok? ==> Valid_Rational(res.value)` **fails in Z3** |
+| Decode corrupted JSON `{"numerator":1,"denominator":0}` at runtime | **Runtime `DecodingError`** | `init(from:)` must call `Rational.make(1, 0)`, which is proven to throw instead of returning `Ok` |
+
+---
+
+### Example 2: Full `Codable` (`Encodable` + `Decodable`) Across Nested & Composite Types
+
+In a real iOS app (like KitchenScale's `PersistedAppState` saving recipes to JSON), three `Codable` cases appear side by side — and each needs the minimum ceremony required for soundness:
+
+1. **`Encodable` (`encode(to:)`):** Read-only; cannot forge or mutate an invalid value. Both Swift-synthesized `encode(to:)` (Swift still synthesizes `encode(to:)` automatically even when you write a custom `init(from:)`) and custom `encode(to:)` are accepted with **zero extra Dafny VCs**.
+2. **Outer `Codable` struct with NO extra `//@ invariant` of its own (`Ingredient`):** Keeps **100% standard synthesized `Codable`**. Swift's synthesized `Ingredient.init(from:)` calls `Rational.init(from:)`, so decoding an invalid quantity fails cleanly; Dafny lifts `Valid_Rational` into `Ingredient` automatically.
+3. **Outer `Codable` struct WITH its own cross-field `//@ invariant` (`Recipe`):** Rejects synthesized `Decodable`, uses a nested invariant-free `private struct Raw: Decodable` DTO + a 3-line `init(from:)` calling a total `//@ verify` `Recipe.make(...)`, and still gets Swift-synthesized `encode(to:)` (or custom `encode(to:)`).
+
+#### Swift source
+```swift
+// Case 2: No extra `//@ invariant` on Ingredient itself -> synthesized `Codable` is ALLOWED!
+public struct Ingredient: Equatable, Hashable, Codable, Sendable {
+    public let name: String
+    public let quantity: Rational          // Already validated by `Rational.init(from:)`!
+    public let gramsPerMl: Rational?       // Optional `Rational` also validated on decode!
+}
+
+// Case 3: Cross-field `//@ invariant` on Recipe -> custom `init(from:)` via Raw DTO + `Recipe.make`.
+//@ invariant baseServings.numerator > 0
+//@ invariant ingredients.allSatisfy { $0.quantity.numerator > 0 }
+public struct Recipe: Equatable, Hashable, Codable, Sendable {
+    public let title: String
+    public let baseServings: Rational
+    public let ingredients: [Ingredient]
+
+    private init(uncheckedTitle: String, baseServings: Rational, ingredients: [Ingredient]) {
+        self.title = uncheckedTitle
+        self.baseServings = baseServings
+        self.ingredients = ingredients
+    }
+
+    // Total `//@ verify` factory: NO explicit `//@ requires` (only automatic `Valid_Rational`
+    // and `Valid_Ingredient` from its parameter types!).
+    //@ verify
+    public static func make(
+        title: String,
+        baseServings: Rational,
+        ingredients: [Ingredient]
+    ) throws(KitchenScaleError) -> Recipe {
+        guard baseServings.numerator > 0 else { throw .nonPositiveQuantity }
+        var i = 0
+        while i < ingredients.count {
+            //@ invariant 0 <= i && i <= ingredients.count
+            //@ invariant forall(k: int, 0 <= k && k < i ==> ingredients[k].quantity.numerator > 0)
+            //@ decreases ingredients.count - i
+            guard ingredients[i].quantity.numerator > 0 else { throw .nonPositiveQuantity }
+            i += 1
+        }
+        return Recipe(uncheckedTitle: title, baseServings: baseServings, ingredients: ingredients)
+    }
+
+    // Invariant-free DTO: allowed to use synthesized `Decodable`, whose fields still invoke
+    // `Rational.init(from:)` and `Ingredient.init(from:)`!
+    private struct Raw: Decodable {
+        let title: String
+        let baseServings: Rational
+        let ingredients: [Ingredient]
+    }
+
+    // Admitted by the Delegation Gate: decodes `Raw`, delegates solely to total `Recipe.make`.
+    // Swift still synthesizes `encode(to:)` directly from `Recipe`'s stored properties (or you can
+    // write a custom `encode(to:)` — either is sound because encoding never constructs a `Recipe`).
+    public init(from decoder: any Decoder) throws {
+        let raw = try Raw(from: decoder)
+        do {
+            self = try Recipe.make(
+                title: raw.title,
+                baseServings: raw.baseServings,
+                ingredients: raw.ingredients
+            )
+        } catch {
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Invalid recipe: \(error)")
+            )
+        }
+    }
+}
+```
+
+#### Generated Dafny verification conditions for `Ingredient` & `Recipe`
+```dafny
+// Lifted automatically for `Ingredient` (no manual annotation needed on `Ingredient`):
+predicate Valid_Ingredient(v: Ingredient) {
+  Valid_Rational(v.quantity)
+  && (v.gramsPerMl.Some? ==> Valid_Rational(v.gramsPerMl.value))
+}
+
+// Combines `Recipe`'s own `//@ invariant` with recursive field validity:
+predicate Valid_Recipe(v: Recipe) {
+  Valid_Rational(v.baseServings)
+  && |v.ingredients| <= SwiftIntMax
+  && (forall i: int :: 0 <= i < |v.ingredients| ==> Valid_Ingredient(v.ingredients[i]))
+  && v.baseServings.numerator > 0
+  && (forall i: int :: 0 <= i < |v.ingredients| ==> v.ingredients[i].quantity.numerator > 0)
+}
+
+// Producer VC on `Recipe.make`:
+// Parameter types ALREADY guarantee `Valid_Rational(baseServings)` and every `Valid_Ingredient`,
+// because `Raw.init(from:)` decoded them through `Rational.init(from:)` and `Ingredient.init(from:)`.
+// Dafny proves that `Recipe.make` checks the remaining positivity invariants before returning `Ok`.
+method Recipe_make(title: SwiftText, baseServings: Rational, ingredients: seq<Ingredient>)
+  returns (res: SwiftResult<Recipe, KitchenScaleError>)
+  requires Valid_Rational(baseServings)
+  requires |ingredients| <= SwiftIntMax
+  requires forall i: int :: 0 <= i < |ingredients| ==> Valid_Ingredient(ingredients[i])
+  ensures res.Ok? ==> Valid_Recipe(res.value)            // <-- VC proved by Z3!
+
+// Consumer VC on any downstream verified method taking a `Recipe` (e.g., scaling):
+// No manual `//@ requires recipe.isValid` needed — guaranteed even for JSON-decoded recipes!
+method RecipeEngine_scaleByFactor(recipe: Recipe, factor: Rational)
+  returns (res: SwiftResult<Recipe, KitchenScaleError>)
+  requires Valid_Recipe(recipe)                          // <-- Assumed automatically
+  requires Valid_Rational(factor)                        // <-- Assumed automatically
+  ensures res.Ok? ==> Valid_Recipe(res.value)            // <-- VC proved by Z3!
+```
+
+#### What `Codable` enforcement proves — and what stays in unit tests
+- **Proved by LemmaSwift + Dafny:** **Invariant soundness across encode/decode boundaries.** Neither `JSONEncoder().encode(recipe)` nor `JSONDecoder().decode(Recipe.self, from: corruptedData)` can ever produce a `Rational` with `denominator == 0` / `Int.min` or a `Recipe` with non-positive servings/quantities that could crash verified methods.
+- **Not proved by Dafny (stays in Swift tests):** **Wire-format fidelity** — e.g., that JSON key `"baseServings"` matches your schema or that `JSONDecoder().decode(Recipe.self, from: JSONEncoder().encode(r)) == r`.
+
+---
+
 ## 1. Problem & Motivation
 
 Today, LemmaSwift enforces type-level validity invariants only for built-in modeled types (`SwiftInt` bounds under `swiftChecked`, fixed-width integer bounds, `SwiftData` slice bounds, `asciiNoCR` text premises). User-defined `struct` and `enum` types carry no type-level invariant in Dafny; domain invariants must be repeated as method preconditions (`//@ requires isCanonical`, `//@ requires recipe.isValid`).
@@ -69,7 +291,9 @@ public struct Rational: Equatable, Hashable, Codable, Sendable {
 
 ### 3.2 Dafny Lowering & Recursive Propagation
 
-Integrate `Valid_<T>` into the existing recursive validity infrastructure ([`DESIGN_SWIFT_CHECKED.md`](DESIGN_SWIFT_CHECKED.md), `dafny.swift` validity predicates):
+Integrate `Valid_<T>` into the existing recursive validity infrastructure ([`DESIGN_SWIFT_CHECKED.md`](DESIGN_SWIFT_CHECKED.md), [`DafnyContext.validity`](../tools/src/dafny.swift#L74-L140) and [`transform.swift:747`](../tools/src/transform.swift#L747)):
+
+> **Current codebase status:** Loop `//@ invariant` is implemented ([`annotations.swift:311-320`](../tools/src/annotations.swift#L311-L320)), whereas struct/enum `//@ invariant` is **not yet implemented** (`documentedType` in [`annotations.swift:300-309`](../tools/src/annotations.swift#L300-L309) only accepts `contract` and `extern`, rejecting nominal `//@ invariant` as an orphan specification). However, `DafnyContext.validity` in [`dafny.swift:74-140`](../tools/src/dafny.swift#L74-L140) already implements recursive validity propagation for `Optional`, `Result`, tuples, single-constructor structs, and arrays across function `requires`/`ensures`, `mutating` `selfOut`, and loop locals; extending it for nominal `//@ invariant` adds `Valid_<T>` predicates plus recursion in `mathematical` mode, `Set`/`Dictionary` elements/values, and multi-constructor `enum`s.
 
 1. **Nested containers & composite types:** Just like `SwiftData`, `Valid_<T>` propagates recursively through `T?`, `[T]`, `Set<T>`, `Dictionary<K, T>`, tuples, `Result<T, E>`, `enum` payloads, and outer `struct` fields containing `T`.
 2. **Assumed at verified entry points:** For every `//@ verify` function, method, computed property, and initializer, every input parameter (and `self_in` on instance/`mutating` methods) whose type transitively contains `T` receives an automatic `requires Valid_<T>(...)`.
@@ -126,7 +350,7 @@ A custom unverified `init(from decoder: any Decoder) throws` on an invariant-bea
 
 **Soundness argument:** Because `swiftc`'s own definite-initialization analysis guarantees `init(from:)` cannot return normally without initializing `self`, and conditions 1–4 ensure the only value `self` can hold upon normal return is the output of a total `//@ verify` producer proven to establish `Valid_<T>`, **no `Decoder` implementation — even a buggy or malicious one — can produce an instance of `T` violating `//@ invariant`**.
 
-#### Example 1 — Idiomatic Direct Delegation (Matching Plain Swift)
+#### Idiomatic Direct Delegation (Matching Plain Swift)
 
 ```swift
 // Unverified boundary method — admitted by the Verified-Factory Delegation Gate:
@@ -156,27 +380,7 @@ public init(from decoder: any Decoder) throws {
    - Suppose `Rational` (`//@ invariant isCanonical`) and `PositiveRational` (`//@ invariant rawValue.isPositive`) implement validated `init(from:)`.
    - An outer struct `struct Ingredient: Codable` containing `let quantity: PositiveRational` that declares **no extra `//@ invariant` of its own** can continue to use **normal synthesized `Codable`**. Swift's synthesized `Ingredient.init(from:)` invokes `PositiveRational.init(from:)`, automatically preserving every nested type invariant with zero manual `CodingKeys`.
 2. **The Raw DTO Pattern for Complex Invariant-Bearing Structs:**
-   - When an outer struct *does* have a cross-field `//@ invariant` (e.g., `CookingSchedule` requiring non-overlapping oven steps and valid step durations, or `Recipe` requiring `baseServings.isPositive && ingredients.allSatisfy(\.isValid)`), writing manual `CodingKeys` for 8 fields is tedious.
-   - Instead, declare a nested invariant-free `private struct Raw: Decodable` (which uses synthesized `Decodable`) and pass it to a total `//@ verify` factory in a 3-line `init(from:)`:
-     ```swift
-     private struct Raw: Decodable {
-         let id: UUID
-         let title: String
-         let baseServings: Rational
-         let notes: String
-         let ingredients: [Ingredient]
-     }
-
-     public init(from decoder: any Decoder) throws {
-         let raw = try Raw(from: decoder)
-         self = try Recipe.make(
-             id: raw.id, title: raw.title,
-             baseServings: raw.baseServings, notes: raw.notes,
-             ingredients: raw.ingredients
-         )
-     }
-     ```
-   - `Raw` has no `//@ invariant` (so synthesized `Decodable` is allowed on `Raw`), while `Recipe.init(from:)` passes the Delegation Gate (§4.3) cleanly because `Recipe.make(...)` is total and `//@ verify`.
+   - As illustrated in **Example 2** at the top of this document (`Recipe`), when an outer struct carries a cross-field `//@ invariant`, declare a nested invariant-free `private struct Raw: Decodable` (which uses synthesized `Decodable`) and pass it to a total `//@ verify` factory in a 3-line `init(from:)`. `Raw` has no `//@ invariant` (so synthesized `Decodable` is allowed on `Raw`), while `Recipe.init(from:)` passes the Delegation Gate (§4.3) cleanly because `Recipe.make(...)` is total and `//@ verify`.
 3. **Raw-Value Enums:**
    - Swift's synthesized `Decodable` for raw-value enums (`enum CulinaryUnit: String, Codable`) delegates to `init?(rawValue:)` and throws `DecodingError.dataCorrupted` for unknown values. Thus synthesized `Decodable` on enums without an explicit `//@ invariant` is already safe; an enum that adds an explicit `//@ invariant` restricting allowed cases/payloads still goes through §4.2–§4.3.
 4. **Interaction with `textProfile = "asciiNoCR"`:**
