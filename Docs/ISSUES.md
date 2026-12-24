@@ -216,6 +216,7 @@ Every non-implemented `DESIGN_*.md` document in `Docs/` (active drafts, architec
 | [DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md](DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md) | Proposal | `EN-13` | Verified `inout` copy-in/copy-out (law of exclusivity) and wrapping `&+`/`&-`/`&*` arithmetic. |
 | [DESIGN_MUTABLE_FINAL_CLASS.md](DESIGN_MUTABLE_FINAL_CLASS.md) | Proposal | `EN-13` | Scoped ownership and aliasing model for mutable `final class` state machines. |
 | [DESIGN_PROTOCOLS.md](DESIGN_PROTOCOLS.md) | Proposal | `EN-13` | Stage-4 generic protocol constraints and static witness dispatch beyond `Equatable`/`Hashable`. |
+| [DESIGN_TYPE_INVARIANTS.md](DESIGN_TYPE_INVARIANTS.md) | Proposal | `KS-09`, `EN-13` | Nominal `//@ invariant` encapsulation and SILGen-backed `Codable`/`Decodable` verified-factory delegation gate ([§4](DESIGN_TYPE_INVARIANTS.md#4-codable-and-decodable-boundary-gate)). |
 | [DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md) | Partially Implemented | — | Deferred `utf8Bytes`, `unicodeNFC`, and `grapheme` text profiles beyond implemented `opaque` and `asciiNoCR`. |
 
 ---

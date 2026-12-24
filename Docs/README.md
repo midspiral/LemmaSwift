@@ -52,6 +52,7 @@ These documents are forward-looking design proposals staged for review before im
 | [DESIGN_MUTABLE_FINAL_CLASS.md](DESIGN_MUTABLE_FINAL_CLASS.md) | ***Proposal*** | Mutable value-field `final class` types under exclusive-ownership / value-state lowering. |
 | [DESIGN_SPAN_AND_BYTE_BUFFERS.md](DESIGN_SPAN_AND_BYTE_BUFFERS.md) | ***Proposal*** | `borrowing Span<UInt8>`, `String.utf8` byte views, and bounded scratch-buffer initializers. |
 | [DESIGN_STDLIB_EXTENSIONS.md](DESIGN_STDLIB_EXTENSIONS.md) | ***Proposal*** | Verified extensions on standard-library and external modeled types (`Array`, `Int`, `Data`, `String`, etc.). |
+| [DESIGN_TYPE_INVARIANTS.md](DESIGN_TYPE_INVARIANTS.md) | ***Proposal*** | Nominal `//@ invariant` encapsulation and SILGen-backed `Codable`/`Decodable` verified-factory delegation boundary ([§4](DESIGN_TYPE_INVARIANTS.md#4-codable-and-decodable-boundary-gate)). |
 
 ---
 
