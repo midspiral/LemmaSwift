@@ -1405,7 +1405,7 @@ extension ExpressionTranslator {
       if usesCustomDescription {
         return signaturesByID.values.contains { s in
           s.ownerTypeID == typeID && s.isComputedProperty && !s.isStatic
-            && s.sourceName == "description" && s.errorType == nil && !s.isExtern
+            && s.sourceName == "description" && s.errorType == nil
             && !s.contracts.contains(where: { $0.kind == "requires" })
         }
       }

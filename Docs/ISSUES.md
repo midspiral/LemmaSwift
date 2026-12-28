@@ -12,7 +12,7 @@ Entries link to implementation or design evidence. Resolved soundness issues (wi
 
 **2026-12-08 follow-up:** Added SI-27 and EN-24, and reproduced SI-18's explicit-getter case, using a CLI freshly built from an immutable `17cfa96` snapshot, Apple Swift 6.4.2, Dafny 4.11.0, and `swiftChecked`. All 18 checks from `test-soundness.sh` cases 43–48 passed when their sources and expected diagnostics were run through configured workspaces with an explicit SDK and writable module cache. This is focused validation, not a full release-suite pass. SI-27 was reproduced with both `if` and `guard` early returns and compared with compiled Swift execution; neither example uses `extern` or `assume`.
 
-**Release priorities:** All Part I soundness issues (`SI-01`–`SI-29`) are now resolved and regression-locked in [`tools/test-soundness.sh`](../tools/test-soundness.sh) (224 checks) and [`tools/test-conformance.sh`](../tools/test-conformance.sh). Remaining open items are Part II enhancements (`EN-07`, `EN-08`, `EN-10`–`EN-13`).
+**Release priorities:** All Part I soundness issues (`SI-01`–`SI-29`) are now resolved and regression-locked in [`tools/test-soundness.sh`](../tools/test-soundness.sh) (226 checks) and [`tools/test-conformance.sh`](../tools/test-conformance.sh). Remaining open items are Part II enhancements (`EN-07`, `EN-08`, `EN-10`–`EN-13`).
 
 ---
 

@@ -540,16 +540,19 @@ extension DafnyContext {
       let bodyExpr = try scope.expression(body)
       return "seq(|\(seqExpr)|, \(idx) requires 0 <= \(idx) < |\(seqExpr)| => var \(paramName) := (\(seqExpr))[\(idx)]; \(bodyExpr))"
     case .compactMap:
-      let idx = scope.fresh("i")
-      let paramName = scope.fresh("x")
-      scope.substitutions[parameter.id] = paramName
-      let bodyExpr = try scope.expression(body)
       let typeArg: String
       if case .sequence(let elemType) = resultType {
         typeArg = "<\(scope.type(elemType))>"
       } else {
         typeArg = ""
       }
+      if case .variable(let vid, _) = body, vid == parameter.id {
+        return "SeqCompact\(typeArg)(\(seqExpr))"
+      }
+      let idx = scope.fresh("i")
+      let paramName = scope.fresh("x")
+      scope.substitutions[parameter.id] = paramName
+      let bodyExpr = try scope.expression(body)
       return "SeqCompact\(typeArg)(seq(|\(seqExpr)|, \(idx) requires 0 <= \(idx) < |\(seqExpr)| => var \(paramName) := (\(seqExpr))[\(idx)]; \(bodyExpr)))"
     case .filter:
       let paramName = scope.fresh("x")

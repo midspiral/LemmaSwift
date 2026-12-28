@@ -3824,4 +3824,27 @@ func scaleUnbounded(_ nums: [Int]) -> [Int] {
 }
 EOF
 
-echo "Soundness regression suite passed (224 checks)."
+expect_pass en25-pure-identity-compactmap <<'EOF'
+//@ verify
+//@ pure
+//@ ensures \result.count <= xs.count
+func unwrapAll(_ xs: [Int?]) -> [Int] {
+  return xs.compactMap { $0 }
+}
+EOF
+
+expect_pass si19-audited-extern-custom-string-convertible <<'EOF'
+struct AuditedDesc: CustomStringConvertible {
+  var code: Int
+  //@ extern
+  var description: String { "code=\(code)" }
+}
+//@ extern
+func log(_ msg: @autoclosure () -> String) {}
+//@ verify
+func check(_ d: AuditedDesc) {
+  log("audited \(d)")
+}
+EOF
+
+echo "Soundness regression suite passed (226 checks)."
