@@ -43,7 +43,7 @@ All built-in support models in `__LemmaSwiftSupport.dfy` are **constructive and 
 | `Foundation.UUID` | `type SwiftUUID(==, !new)` (zero-axiom abstract value type) | Opaque equality & value semantics | `Core/dafny-support.swift` |
 | `String` (`opaque`) | `datatype SwiftText = OpaqueText(canonical: string)` | Compile-time NFC normalization of literals; zero caller premise; only `==`, `!=`, `.isEmpty`, `Set`/`Dictionary`/`contains` admitted | `Core/text.swift` |
 | `String` (`asciiNoCR`) | `type SwiftText = s: string \| IsASCIIWithoutCR(s) && \|s\| <= Int64Max` | Caller premise: ASCII scalars `< 128`, no `\r` (`13`), so scalars = graphemes and `.count` is additive | `Core/text.swift` |
-| `String.Index` (`asciiNoCR`) | `datatype SwiftTextIndex = SwiftTextIndex(source: SwiftText, origin: int, offset: int)` | Per-binding / per-mutation provenance `origin` prevents cross-string, `Substring`-vs-`String(sub)`, and stale-mutation index aliasing (`SI-09`) | `Core/dafny-support.swift`, `Core/transform.swift` |
+| `String.Index` (`asciiNoCR`) | `datatype SwiftTextIndex = SwiftTextIndex(source: SwiftText, origin: int, offset: int)` | Indices stay local to a function. Direct comparisons require a shared positive origin and matching source text. Mutation gives the binding a fresh origin (`SI-09`, `SI-31`). | `Core/dafny-support.swift`, `Core/transform.swift` |
 | `Character` (`asciiNoCR`) | `type SwiftCharacter = c: char \| c < 128 && c != 13` | Single non-CR ASCII scalar | `Core/text.swift` |
 | `[T]` / `Array<T>` | `SwiftArray<T>` (`checked`) / `seq<T>` (`mathematical`) | `\|s\| <= Int64Max` + recursive element validity | `Core/dafny.swift` |
 | `ArraySlice<T>` | `SwiftArray<T>` / `seq<T>` (distinct `.arraySlice` IR type) | Direct indexing fails closed to prevent unsound 0-origin assumptions | `Core/ir.swift`, `Frontend/expressions.swift` |
@@ -88,9 +88,16 @@ All built-in support models in `__LemmaSwiftSupport.dfy` are **constructive and 
 
 ## 5. Proof Integrity & Audit Gate (`Trust/proof_additions.swift`, `Trust/workspace.swift`)
 
-Configured workspaces enforce four independent integrity layers:
+Review authored proof additions against the generated baseline. The structural
+checks can miss edits that change which statements execute, which variables
+they read, or what an axiom promises. Dafny verifies the merged program, so a
+clean audit alone cannot establish that it still models the Swift source.
+See [SI-35](ISSUES.md#si-35-proofadditions-structural-gate-bypasses-deferred-design-pass).
+
+A configured `check` proceeds in four stages.
+
 1. **Snapshot Pinning:** Hashes `lemmaswift.toml`, Swift sources, `compilationSources`, `stubModules`, `proofFiles`, and compiler dependency paths (`-I`, `-F`, `-sdk`, `-resource-dir`, `-Xcc`) before and after verification.
-2. **Additions-Only Structural Gate (`ProofAdditions`):** Lexes Dafny (including nested `/* */` comments and `@"..."` strings), rejects non-`\n` line breaks, verifies every generated baseline line appears unmodified with identical tokens, bans bypass constructs (`assume`, `expect`, `decreases *`, `{:axiom}`, `@Axiom`, `{:verify false}`, `{:only}`, `{:extern}`, `include`) on added lines, forbids adding `requires` or bodyless authored callables, forbids wrapping generated statements or inserting `return`/`break`/`continue`/bare assignments/shadowing identifiers inside generated bodies, and locks `__LemmaSwiftSupport.dfy` immutable.
+2. **Additions-Only Structural Gate (`ProofAdditions`):** Checks that generated lines retain their order and tokens, screens additions for changes to contracts, control flow and bindings, and protects `__LemmaSwiftSupport.dfy` from edits.
 3. **Staged Verify + `dafny audit` Reconciliation:** Runs `dafny verify` and `dafny audit` in a clean temp directory, reconciling every single `dafny audit` finding line-by-line against Swift-originated `{:axiom}` / `assume {:axiom}` lines. Any unexpected audit finding aborts the commit.
 4. **Atomic Manifest Commit:** Writes `proof-manifest.json` (recording per-module `verified: Bool`) only after all checks pass.
 

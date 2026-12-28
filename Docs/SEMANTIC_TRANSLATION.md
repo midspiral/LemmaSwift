@@ -13,6 +13,10 @@ satisfying the function's preconditions and type/profile restrictions, under
 any explicit assumptions. It does not verify unselected application code or
 insert runtime validation into Swift.
 
+For workspaces with hand-written Dafny additions, the claim also assumes
+that the additions preserve the generated program and its trusted contracts.
+This requires review of the merged proof files ([SI-35](ISSUES.md#si-35-proofadditions-structural-gate-bypasses-deferred-design-pass)).
+
 The integer model is part of that claim:
 
 | Model | Meaning |

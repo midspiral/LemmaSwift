@@ -64,7 +64,7 @@ reported by `swift build --package-path tools --show-bin-path` to your `PATH`.
   `& | ^ << >>`, and zero-axiom `T.random(in:)`), `Bool`, `Foundation.Data`
   (preserving slice `startIndex`), `Foundation.UUID`, `Range`/`ClosedRange`,
   `String` (`opaque` canonical Unicode or `asciiNoCR` with `Character`,
-  `String.Index`, lexicographic `<`/`<=`/`>`/`>=`, and radix parsing), arrays
+  function-local `String.Index`, lexicographic `<`/`<=`/`>`/`>=`, and radix parsing), arrays
   (`[T]` + fail-closed `ArraySlice`), `Set<T>`, `Dictionary<K, V>`, tuples
   (positional and labeled), optionals (`T?`), `Result<T, E>`, local stored
   `struct`s, and `enum`s (fieldless, associated-value, raw-value, generic, and
@@ -157,6 +157,11 @@ Configured proofs use `.dfy.gen` generated baselines, editable `.dfy` files for
 proof additions, shared support, a Dafny project, and a freshness manifest.
 Keep authored additions in `.dfy`; do not edit `.dfy.gen` or discard additions
 to resolve a regeneration conflict.
+
+**Review any hand-written Dafny additions.** Compare each edited `.dfy` file
+with its `.dfy.gen` baseline. A change can alter the meaning of generated code
+even when `check` succeeds and `dafny audit` reports zero findings.
+See [SI-35](Docs/ISSUES.md#si-35-proofadditions-structural-gate-bypasses-deferred-design-pass).
 
 The root `lemmaswift.toml` verifies the Wordle attempt-number rule and has a
 module/proof-preservation regression test. The full
