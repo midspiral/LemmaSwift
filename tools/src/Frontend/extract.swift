@@ -62,13 +62,15 @@ private func validateDeclaration(_ function: FunctionDeclSyntax, selected: Bool,
     }
   }
   if !isExtern {
-    for parameter in function.signature.parameterClause.parameters {
-      guard parameter.attributes.isEmpty, parameter.modifiers.isEmpty,
-        parameter.ellipsis == nil,
-        !parameter.type.is(AttributedTypeSyntax.self)
-      else {
-        throw TranslationError("parameter attributes, ownership, inout, and variadics are unsupported")
-      }
+    try validatePlainParameters(function.signature.parameterClause.parameters)
+  }
+}
+
+private func validatePlainParameters(_ parameters: FunctionParameterListSyntax) throws {
+  for parameter in parameters {
+    guard parameter.attributes.isEmpty, parameter.modifiers.isEmpty,
+      parameter.ellipsis == nil, !parameter.type.is(AttributedTypeSyntax.self) else {
+      throw TranslationError("parameter attributes, ownership, inout, and variadics are unsupported")
     }
   }
 }
@@ -181,13 +183,7 @@ func extractModule(source: String, file: String = "<input>") throws -> RawModule
         }
       }
       if !isExtern {
-        for parameter in initializer.signature.parameterClause.parameters {
-          guard parameter.attributes.isEmpty, parameter.modifiers.isEmpty,
-            parameter.ellipsis == nil,
-            !parameter.type.is(AttributedTypeSyntax.self) else {
-            throw TranslationError("parameter attributes, ownership, inout, and variadics are unsupported")
-          }
-        }
+        try validatePlainParameters(initializer.signature.parameterClause.parameters)
         let unsupported = UnsupportedSyntax()
         unsupported.walk(initializer)
         if let reason = unsupported.reason { throw TranslationError(reason) }
@@ -216,32 +212,21 @@ func extractModule(source: String, file: String = "<input>") throws -> RawModule
           throw TranslationError("//@ extern opaque(...) cannot be declared inside a function or conditional block")
         }
         typeName = ext.extendedType.trimmedDescription
-      } else if let s = decl.as(StructDeclSyntax.self) {
-        guard s.genericParameterClause == nil, s.genericWhereClause == nil else {
-          throw TranslationError("//@ extern opaque(...) does not support generic types")
-        }
-        guard !isInsideFunctionOrCondition(decl) else {
-          throw TranslationError("//@ extern opaque(...) cannot be declared inside a function or conditional block")
-        }
-        typeName = sourceOwner(decl).map { "\($0).\(s.name.text)" } ?? s.name.text
-      } else if let e = decl.as(EnumDeclSyntax.self) {
-        guard e.genericParameterClause == nil, e.genericWhereClause == nil else {
-          throw TranslationError("//@ extern opaque(...) does not support generic types")
-        }
-        guard !isInsideFunctionOrCondition(decl) else {
-          throw TranslationError("//@ extern opaque(...) cannot be declared inside a function or conditional block")
-        }
-        typeName = sourceOwner(decl).map { "\($0).\(e.name.text)" } ?? e.name.text
-      } else if let c = decl.as(ClassDeclSyntax.self) {
-        guard c.genericParameterClause == nil, c.genericWhereClause == nil else {
-          throw TranslationError("//@ extern opaque(...) does not support generic types")
-        }
-        guard !isInsideFunctionOrCondition(decl) else {
-          throw TranslationError("//@ extern opaque(...) cannot be declared inside a function or conditional block")
-        }
-        typeName = sourceOwner(decl).map { "\($0).\(c.name.text)" } ?? c.name.text
       } else {
-        throw TranslationError("//@ extern opaque(...) can only annotate a struct, enum, class, or empty extension")
+        let nominal: (name: String, generics: GenericParameterClauseSyntax?, whereClause: GenericWhereClauseSyntax?)? =
+          decl.as(StructDeclSyntax.self).map { ($0.name.text, $0.genericParameterClause, $0.genericWhereClause) }
+          ?? decl.as(EnumDeclSyntax.self).map { ($0.name.text, $0.genericParameterClause, $0.genericWhereClause) }
+          ?? decl.as(ClassDeclSyntax.self).map { ($0.name.text, $0.genericParameterClause, $0.genericWhereClause) }
+        guard let nominal else {
+          throw TranslationError("//@ extern opaque(...) can only annotate a struct, enum, class, or empty extension")
+        }
+        guard nominal.generics == nil, nominal.whereClause == nil else {
+          throw TranslationError("//@ extern opaque(...) does not support generic types")
+        }
+        guard !isInsideFunctionOrCondition(decl) else {
+          throw TranslationError("//@ extern opaque(...) cannot be declared inside a function or conditional block")
+        }
+        typeName = sourceOwner(decl).map { "\($0).\(nominal.name)" } ?? nominal.name
       }
       opaqueTypes.append(RawOpaqueType(syntax: decl, typeName: typeName, capability: capability))
     }
@@ -400,12 +385,12 @@ func propertyHelperOwner(_ node: some SyntaxProtocol, isStatic: Bool) -> (owner:
   var parts: [(name: String, isPrivate: Bool)] = []
   var parent = node.parent
   while let current = parent {
-    if let type = current.as(StructDeclSyntax.self) {
-      parts.insert((type.name.text, type.modifiers.contains { $0.name.text == "private" }), at: 0)
-    } else if let type = current.as(EnumDeclSyntax.self) {
-      parts.insert((type.name.text, type.modifiers.contains { $0.name.text == "private" }), at: 0)
-    } else if let type = current.as(ClassDeclSyntax.self) {
-      parts.insert((type.name.text, type.modifiers.contains { $0.name.text == "private" }), at: 0)
+    let nominal: (String, DeclModifierListSyntax)? =
+      current.as(StructDeclSyntax.self).map { ($0.name.text, $0.modifiers) }
+      ?? current.as(EnumDeclSyntax.self).map { ($0.name.text, $0.modifiers) }
+      ?? current.as(ClassDeclSyntax.self).map { ($0.name.text, $0.modifiers) }
+    if let (name, modifiers) = nominal {
+      parts.insert((name, modifiers.contains { $0.name.text == "private" }), at: 0)
     } else if let extended = current.as(ExtensionDeclSyntax.self) {
       parts.insert((extended.extendedType.trimmedDescription, false), at: 0)
     }

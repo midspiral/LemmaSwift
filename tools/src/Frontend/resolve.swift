@@ -351,152 +351,178 @@ private func enclosingExtensionConstraints(_ node: some SyntaxProtocol, ownerGen
   return (sameType, equatable, hashable)
 }
 
+private struct ResolvedCallableOwner {
+  let effectiveOwnerID: String?
+  let externalOwner: (id: String, type: VerificationType)?
+  let selfType: VerificationType?
+  let generics: [String]
+  let equatableGenerics: Set<String>
+  let hashableGenerics: Set<String>
+  let sameTypeSubst: [String: VerificationType]
+
+  func receiverParam(symbolUSR: String, isStatic: Bool) -> (id: String, param: VerificationParameter)? {
+    guard !isStatic, let selfType else { return nil }
+    let id = "self#\(symbolUSR)"
+    return (id, VerificationParameter(id: id, type: selfType))
+  }
+}
+
+private func resolveCallableOwner(
+  node: some SyntaxProtocol,
+  symbolUSR: String,
+  needsSelfType: Bool,
+  session: CompilerSession,
+  nominals: NominalModels
+) throws -> ResolvedCallableOwner {
+  let rawOwnerTypeID = nominals.catalog.owners[symbolUSR]
+  let opaqueOwner = rawOwnerTypeID.flatMap { nominals.opaqueTypesByID[$0] }
+  let ownerTypeID = opaqueOwner == nil ? rawOwnerTypeID.flatMap { nominals.catalog.types[$0] != nil ? $0 : nil } : nil
+  let externalOwner: (id: String, type: VerificationType)? = opaqueOwner.map {
+    ($0.id, .opaque($0.id, $0.capability))
+  } ?? (ownerTypeID == nil ? externalExtensionOwnerType(node, session: session, nominals: nominals) : nil)
+  let effectiveOwnerID = ownerTypeID ?? externalOwner?.id
+  if isInsideExtension(node) && effectiveOwnerID == nil {
+    throw TranslationError("Extensions on unmodeled types, classes, or protocols are unsupported")
+  }
+  var extSameType: [String: VerificationType] = [:]
+  var ownerGenerics: [String] = []
+  var equatable: Set<String> = []
+  var hashable: Set<String> = []
+  let selfType: VerificationType?
+  if let ownerTypeID, let ownerDecl = nominals.catalog.types[ownerTypeID] {
+    let extConstraints = try enclosingExtensionConstraints(node, ownerGenerics: ownerDecl.genericParameters,
+      session: session, nominals: nominals)
+    extSameType = extConstraints.sameType
+    ownerGenerics = ownerDecl.genericParameters.filter { extSameType[$0] == nil }
+    equatable = ownerDecl.equatableGenerics.union(extConstraints.equatable).filter { extSameType[$0] == nil }
+    hashable = ownerDecl.hashableGenerics.union(extConstraints.hashable).filter { extSameType[$0] == nil }
+    if needsSelfType {
+      selfType = try nominals.withSameTypeSubst(extSameType) {
+        let args = ownerDecl.genericParameters.map { extSameType[$0] ?? VerificationType.parameter($0) }
+        return try nominals.reference(ownerTypeID, arguments: args)
+      }
+    } else {
+      selfType = nil
+    }
+  } else {
+    selfType = needsSelfType ? externalOwner?.type : nil
+  }
+  return ResolvedCallableOwner(effectiveOwnerID: effectiveOwnerID, externalOwner: externalOwner,
+    selfType: selfType, generics: ownerGenerics, equatableGenerics: equatable,
+    hashableGenerics: hashable, sameTypeSubst: extSameType)
+}
+
+private func probeResultType(
+  owner: Int,
+  specifications: SpecificationSource,
+  session: CompilerSession,
+  generics: Set<String>,
+  nominals: NominalModels,
+  allowBodyLetFallback: Bool = false,
+  missingMessage: String
+) throws -> VerificationType {
+  let collector = FunctionSyntaxCollector()
+  collector.walk(try parseSwiftSyntax(specifications.source))
+  guard let probe = specifications.helpers.first(where: { $0.owner == owner && $0.annotation.offset < 0 }),
+    let declaration = collector.functions.first(where: { $0.name.text == probe.name }) else {
+    throw TranslationError(missingMessage)
+  }
+  let token: TokenSyntax
+  if let result = declaration.signature.parameterClause.parameters.last {
+    token = result.secondName ?? result.firstName
+  } else if allowBodyLetFallback,
+    let letDecl = declaration.body?.statements.first?.item.as(VariableDeclSyntax.self),
+    let pat = letDecl.bindings.first?.pattern.as(IdentifierPatternSyntax.self) {
+    token = pat.identifier
+  } else {
+    throw TranslationError(missingMessage)
+  }
+  let resultSymbol = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+  return try verificationType(resultSymbol.type, generics: generics, nominals: nominals)
+}
+
 func signature(_ raw: RawFunction, owner: Int, specifications: SpecificationSource,
   session: CompilerSession, nominals: NominalModels) throws -> FunctionSignature {
   let syntax = raw.syntax
   var generics = try syntax.genericParameterClause?.parameters.map { try swiftIdentifier($0.name) } ?? []
   let fnConstraints = try resolvedGenericConstraints(syntax.genericParameterClause,
     whereClause: syntax.genericWhereClause, session: session, requireKnownSwiftProtocol: true)
-  var equatableGenerics = fnConstraints.equatable
-  var hashableGenerics = fnConstraints.hashable
   let function = try session.symbol(at: syntax.name.positionAfterSkippingLeadingTrivia.utf8Offset)
   let isStatic = syntax.modifiers.contains { $0.name.text == "static" }
   let isMutating = syntax.modifiers.contains { $0.name.text == "mutating" }
-  let rawOwnerTypeID = nominals.catalog.owners[function.usr]
-  let opaqueOwner = rawOwnerTypeID.flatMap { nominals.opaqueTypesByID[$0] }
-  let ownerTypeID = opaqueOwner == nil ? rawOwnerTypeID.flatMap { nominals.catalog.types[$0] != nil ? $0 : nil } : nil
-  let externalOwner: (id: String, type: VerificationType)?
-  if let opaqueOwner {
-    externalOwner = (opaqueOwner.id, .opaque(opaqueOwner.id, opaqueOwner.capability))
-  } else if ownerTypeID == nil {
-    externalOwner = externalExtensionOwnerType(syntax, session: session, nominals: nominals)
-  } else {
-    externalOwner = nil
-  }
-  var extSameType: [String: VerificationType] = [:]
-  if let ownerTypeID, let ownerDecl = nominals.catalog.types[ownerTypeID] {
-    let extConstraints = try enclosingExtensionConstraints(syntax, ownerGenerics: ownerDecl.genericParameters,
-      session: session, nominals: nominals)
-    extSameType = extConstraints.sameType
-    for gp in ownerDecl.genericParameters where extSameType[gp] == nil && !generics.contains(gp) {
-      generics.append(gp)
-    }
-    equatableGenerics.formUnion(ownerDecl.equatableGenerics.filter { extSameType[$0] == nil })
-    equatableGenerics.formUnion(extConstraints.equatable.filter { extSameType[$0] == nil })
-    hashableGenerics.formUnion(ownerDecl.hashableGenerics.filter { extSameType[$0] == nil })
-    hashableGenerics.formUnion(extConstraints.hashable.filter { extSameType[$0] == nil })
-  }
-  let effectiveOwnerID = ownerTypeID ?? externalOwner?.id
-  if isInsideExtension(syntax) && effectiveOwnerID == nil {
-    throw TranslationError("Extensions on unmodeled types, classes, or protocols are unsupported")
-  }
+  let resolvedOwner = try resolveCallableOwner(node: syntax, symbolUSR: function.usr,
+    needsSelfType: !isStatic, session: session, nominals: nominals)
+  for gp in resolvedOwner.generics where !generics.contains(gp) { generics.append(gp) }
+  let equatableGenerics = fnConstraints.equatable.union(resolvedOwner.equatableGenerics)
+  let hashableGenerics = fnConstraints.hashable.union(resolvedOwner.hashableGenerics)
   let scope = Set(generics)
   let isExtern = raw.contracts.contains { $0.kind == "extern" }
   let isPure = raw.contracts.contains { $0.kind == "pure" }
   if isMutating {
-    if isExtern {
-      throw TranslationError("mutating //@ extern methods are unsupported")
-    }
-    if let externalOwner, case .opaque = externalOwner.type {
+    if isExtern { throw TranslationError("mutating //@ extern methods are unsupported") }
+    if let ext = resolvedOwner.externalOwner, case .opaque = ext.type {
       throw TranslationError("mutating methods are not supported on opaque types")
     }
-    if let externalOwner, externalOwner.type == .uuid {
+    if resolvedOwner.externalOwner?.type == .uuid {
       throw TranslationError("mutating methods are not supported on Foundation.UUID")
     }
-    if effectiveOwnerID == nil {
+    if resolvedOwner.effectiveOwnerID == nil {
       throw TranslationError("mutating requires a modeled struct, enum, or Foundation.Data owner")
     }
   }
-  if isMutating && isPure {
-    throw TranslationError("a mutating method cannot be annotated //@ pure")
-  }
-  return try nominals.withSameTypeSubst(extSameType) {
-  var parameters: [VerificationParameter] = []
-  var receiverID: String? = nil
-  if let ownerTypeID, !isStatic {
-    let ownerArgs = (nominals.catalog.types[ownerTypeID]?.genericParameters ?? []).map { extSameType[$0] ?? VerificationType.parameter($0) }
-    let selfType = try nominals.reference(ownerTypeID, arguments: ownerArgs)
-    let id = "self#\(function.usr)"
-    receiverID = id
-    parameters.append(VerificationParameter(id: id, type: selfType))
-  } else if let externalOwner, !isStatic {
-    let id = "self#\(function.usr)"
-    receiverID = id
-    parameters.append(VerificationParameter(id: id, type: externalOwner.type))
-  }
-  var externSpecs: [ExternParamSpec]? = isExtern ? [] : nil
-  for parameter in syntax.signature.parameterClause.parameters {
-    if isExtern {
-      let classified = try classifyExternParameter(
-        parameter, generics: scope, session: session, nominals: nominals, ignoreTextParam: false)
-      if let param = classified.param {
-        parameters.append(param)
+  if isMutating && isPure { throw TranslationError("a mutating method cannot be annotated //@ pure") }
+  return try nominals.withSameTypeSubst(resolvedOwner.sameTypeSubst) {
+    var parameters: [VerificationParameter] = []
+    let receiver = resolvedOwner.receiverParam(symbolUSR: function.usr, isStatic: isStatic)
+    if let receiver { parameters.append(receiver.param) }
+    var externSpecs: [ExternParamSpec]? = isExtern ? [] : nil
+    for parameter in syntax.signature.parameterClause.parameters {
+      if isExtern {
+        let classified = try classifyExternParameter(
+          parameter, generics: scope, session: session, nominals: nominals, ignoreTextParam: false)
+        if let param = classified.param { parameters.append(param) }
+        externSpecs?.append(classified.spec)
+      } else {
+        let name = parameter.secondName ?? parameter.firstName
+        guard name.identifier != nil else { throw TranslationError("Parameters must be named") }
+        let binding = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
+        parameters.append(VerificationParameter(id: binding.usr,
+          type: try verificationType(binding.type, generics: scope, nominals: nominals)))
       }
-      externSpecs?.append(classified.spec)
+    }
+    if isExtern && isPure && externSpecs?.contains(where: { !$0.isModeled }) == true {
+      throw TranslationError("//@ extern //@ pure functions cannot omit unmodeled or defaulted parameters")
+    }
+    let hasThrows = syntax.signature.effectSpecifiers?.throwsClause != nil
+    let isNeverExtern = isExtern && !hasThrows
+      && ["Never", "Swift.Never"].contains(syntax.signature.returnClause?.type.trimmedDescription ?? "")
+    if isNeverExtern && isPure { throw TranslationError("//@ extern //@ pure functions cannot return Never") }
+    let resultType: VerificationType
+    let errorType: VerificationType?
+    if isNeverExtern || (!hasThrows && syntax.signature.returnClause == nil) {
+      resultType = .void; errorType = nil
+    } else if hasThrows {
+      let probed = try probeResultType(owner: owner, specifications: specifications, session: session,
+        generics: scope, nominals: nominals, missingMessage: "Missing compiler result-type probe for throwing function")
+      guard case .result(let success, let failure) = probed else {
+        throw TranslationError("Compiler probe for throwing function did not resolve to Swift.Result")
+      }
+      resultType = success; errorType = failure
     } else {
-      let name = parameter.secondName ?? parameter.firstName
-      guard name.identifier != nil else { throw TranslationError("Parameters must be named") }
-      let binding = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
-      parameters.append(VerificationParameter(id: binding.usr,
-        type: try verificationType(binding.type, generics: scope, nominals: nominals)))
+      resultType = try probeResultType(owner: owner, specifications: specifications, session: session,
+        generics: scope, nominals: nominals, missingMessage: "Missing compiler result-type probe")
+      errorType = nil
     }
-  }
-  if isExtern && isPure && externSpecs?.contains(where: { !$0.isModeled }) == true {
-    throw TranslationError("//@ extern //@ pure functions cannot omit unmodeled or defaulted parameters")
-  }
-  let hasThrows = syntax.signature.effectSpecifiers?.throwsClause != nil
-  let isNeverExtern = isExtern && !hasThrows
-    && ["Never", "Swift.Never"].contains(syntax.signature.returnClause?.type.trimmedDescription ?? "")
-  if isNeverExtern && isPure {
-    throw TranslationError("//@ extern //@ pure functions cannot return Never")
-  }
-  let resultType: VerificationType
-  let errorType: VerificationType?
-  if isNeverExtern {
-    resultType = .void
-    errorType = nil
-  } else if hasThrows {
-    let collector = FunctionSyntaxCollector()
-    collector.walk(try parseSwiftSyntax(specifications.source))
-    guard let probe = specifications.helpers.first(where: { $0.owner == owner && $0.annotation.offset < 0 }),
-      let declaration = collector.functions.first(where: { $0.name.text == probe.name }),
-      let result = declaration.signature.parameterClause.parameters.last else {
-      throw TranslationError("Missing compiler result-type probe for throwing function")
+    let operatorNames: [String: String] = ["<": "op_lt", "-": "op_sub", "+": "op_add", "^": "op_xor"]
+    let defaults = syntax.signature.parameterClause.parameters.map {
+      DefaultArgSpec(label: $0.firstName.text == "_" ? nil : $0.firstName.text, defaultExpr: $0.defaultValue?.value)
     }
-    let resultName = result.secondName ?? result.firstName
-    let resultSymbol = try session.symbol(at: resultName.positionAfterSkippingLeadingTrivia.utf8Offset)
-    let probed = try verificationType(resultSymbol.type, generics: scope, nominals: nominals)
-    guard case .result(let success, let failure) = probed else {
-      throw TranslationError("Compiler probe for throwing function did not resolve to Swift.Result")
-    }
-    resultType = success
-    errorType = failure
-  } else if syntax.signature.returnClause == nil {
-    resultType = .void
-    errorType = nil
-  } else {
-    let collector = FunctionSyntaxCollector()
-    collector.walk(try parseSwiftSyntax(specifications.source))
-    guard let probe = specifications.helpers.first(where: { $0.owner == owner && $0.annotation.offset < 0 }),
-      let declaration = collector.functions.first(where: { $0.name.text == probe.name }),
-      let result = declaration.signature.parameterClause.parameters.last else {
-      throw TranslationError("Missing compiler result-type probe")
-    }
-    let resultName = result.secondName ?? result.firstName
-    let resultSymbol = try session.symbol(at: resultName.positionAfterSkippingLeadingTrivia.utf8Offset)
-    resultType = try verificationType(resultSymbol.type, generics: scope, nominals: nominals)
-    errorType = nil
-  }
-  let operatorNames: [String: String] = ["<": "op_lt", "-": "op_sub", "+": "op_add", "^": "op_xor"]
-  let resolvedSourceName = operatorNames[syntax.name.text] ?? syntax.name.text
-  let defaults = syntax.signature.parameterClause.parameters.map { param in
-    DefaultArgSpec(label: param.firstName.text == "_" ? nil : param.firstName.text, defaultExpr: param.defaultValue?.value)
-  }
-  return FunctionSignature(raw: raw, rawProperty: nil, id: function.usr, sourceName: resolvedSourceName,
-    generics: generics, equatableGenerics: equatableGenerics, hashableGenerics: hashableGenerics, parameters: parameters,
-    resultType: resultType, errorType: errorType, ownerTypeID: effectiveOwnerID, isStatic: isStatic, isMutating: isMutating,
-    isComputedProperty: false, isNever: isNeverExtern, externParamSpecs: externSpecs, paramDefaults: defaults,
-    declSession: session, sameTypeSubst: extSameType, receiverID: receiverID, contracts: raw.contracts)
+    return FunctionSignature(raw: raw, rawProperty: nil, id: function.usr,
+      sourceName: operatorNames[syntax.name.text] ?? syntax.name.text,
+      generics: generics, equatableGenerics: equatableGenerics, hashableGenerics: hashableGenerics, parameters: parameters,
+      resultType: resultType, errorType: errorType, ownerTypeID: resolvedOwner.effectiveOwnerID, isStatic: isStatic, isMutating: isMutating,
+      isComputedProperty: false, isNever: isNeverExtern, externParamSpecs: externSpecs, paramDefaults: defaults,
+      declSession: session, sameTypeSubst: resolvedOwner.sameTypeSubst, receiverID: receiver?.id, contracts: raw.contracts)
   }
 }
 
@@ -506,15 +532,9 @@ func externalExtensionOwnerType(_ node: some SyntaxProtocol, session: CompilerSe
   while let current = parent {
     if let ext = current.as(ExtensionDeclSyntax.self) {
       let spelling = ext.extendedType.trimmedDescription
-      if spelling == "Data" || spelling == "Foundation.Data" {
-        return ("#ext:Foundation.Data", .data)
-      }
-      if spelling == "UUID" || spelling == "Foundation.UUID" {
-        return ("#ext:Foundation.UUID", .uuid)
-      }
-      if spelling == "String" || spelling == "Swift.String" {
-        return ("#ext:Swift.String", .text)
-      }
+      if spelling == "Data" || spelling == "Foundation.Data" { return ("#ext:Foundation.Data", .data) }
+      if spelling == "UUID" || spelling == "Foundation.UUID" { return ("#ext:Foundation.UUID", .uuid) }
+      if spelling == "String" || spelling == "Swift.String" { return ("#ext:Swift.String", .text) }
       let leafToken: TokenSyntax? = ext.extendedType.as(MemberTypeSyntax.self)?.name
         ?? ext.extendedType.as(IdentifierTypeSyntax.self)?.name
       if let leafToken,
@@ -534,75 +554,27 @@ func propertySignature(_ raw: RawComputedProperty, owner: Int, specifications: S
   session: CompilerSession, nominals: NominalModels) throws -> FunctionSignature {
   let property = try session.symbol(at: raw.name.positionAfterSkippingLeadingTrivia.utf8Offset)
   let isStatic = raw.decl.modifiers.contains { $0.name.text == "static" }
-  let rawOwnerTypeID = nominals.catalog.owners[property.usr]
-  let opaqueOwner = rawOwnerTypeID.flatMap { nominals.opaqueTypesByID[$0] }
-  let ownerTypeID = opaqueOwner == nil ? rawOwnerTypeID.flatMap { nominals.catalog.types[$0] != nil ? $0 : nil } : nil
-  let externalOwner: (id: String, type: VerificationType)?
-  if let opaqueOwner {
-    externalOwner = (opaqueOwner.id, .opaque(opaqueOwner.id, opaqueOwner.capability))
-  } else if ownerTypeID == nil {
-    externalOwner = externalExtensionOwnerType(raw.decl, session: session, nominals: nominals)
-  } else {
-    externalOwner = nil
-  }
-  let effectiveOwnerID = ownerTypeID ?? externalOwner?.id
-  if isInsideExtension(raw.decl) && effectiveOwnerID == nil {
-    throw TranslationError("Extensions on unmodeled types, classes, or protocols are unsupported")
-  }
-  let rawOwnerGenerics = ownerTypeID.flatMap { nominals.catalog.types[$0]?.genericParameters } ?? []
-  let extConstraints = try enclosingExtensionConstraints(raw.decl, ownerGenerics: rawOwnerGenerics,
-    session: session, nominals: nominals)
-  let ownerGenerics = rawOwnerGenerics.filter { extConstraints.sameType[$0] == nil }
-  let ownerEquatableGenerics = (ownerTypeID.flatMap { nominals.catalog.types[$0]?.equatableGenerics } ?? [])
-    .union(extConstraints.equatable)
-    .filter { extConstraints.sameType[$0] == nil }
-  let ownerHashableGenerics = (ownerTypeID.flatMap { nominals.catalog.types[$0]?.hashableGenerics } ?? [])
-    .union(extConstraints.hashable)
-    .filter { extConstraints.sameType[$0] == nil }
-  let scope = Set(ownerGenerics)
-  var parameters: [VerificationParameter] = []
-  var receiverID: String? = nil
-  if let ownerTypeID, !isStatic {
-    let selfType = try nominals.reference(ownerTypeID, arguments: rawOwnerGenerics.map { extConstraints.sameType[$0] ?? .parameter($0) })
-    let id = "self#\(property.usr)"
-    receiverID = id
-    parameters.append(VerificationParameter(id: id, type: selfType))
-  } else if let externalOwner, !isStatic {
-    let id = "self#\(property.usr)"
-    receiverID = id
-    parameters.append(VerificationParameter(id: id, type: externalOwner.type))
-  }
-  let collector = FunctionSyntaxCollector()
-  collector.walk(try parseSwiftSyntax(specifications.source))
-  guard let probe = specifications.helpers.first(where: { $0.owner == owner && $0.annotation.offset < 0 }),
-    let declaration = collector.functions.first(where: { $0.name.text == probe.name }) else {
-    throw TranslationError("Missing compiler result-type probe for computed property")
-  }
-  let resultToken: TokenSyntax
-  if let result = declaration.signature.parameterClause.parameters.last {
-    resultToken = result.secondName ?? result.firstName
-  } else if let letDecl = declaration.body?.statements.first?.item.as(VariableDeclSyntax.self),
-    let pat = letDecl.bindings.first?.pattern.as(IdentifierPatternSyntax.self) {
-    resultToken = pat.identifier
-  } else {
-    throw TranslationError("Missing compiler result-type probe for computed property")
-  }
-  return try nominals.withSameTypeSubst(extConstraints.sameType) {
-    let resultSymbol = try session.symbol(at: resultToken.positionAfterSkippingLeadingTrivia.utf8Offset)
-    let mappedType = try verificationType(resultSymbol.type, generics: scope, nominals: nominals)
+  let resolvedOwner = try resolveCallableOwner(node: raw.decl, symbolUSR: property.usr,
+    needsSelfType: !isStatic, session: session, nominals: nominals)
+  let scope = Set(resolvedOwner.generics)
+  let receiver = resolvedOwner.receiverParam(symbolUSR: property.usr, isStatic: isStatic)
+  return try nominals.withSameTypeSubst(resolvedOwner.sameTypeSubst) {
+    let mappedType = try probeResultType(owner: owner, specifications: specifications, session: session,
+      generics: scope, nominals: nominals, allowBodyLetFallback: true,
+      missingMessage: "Missing compiler result-type probe for computed property")
     let resultType: VerificationType
     let errorType: VerificationType?
     if propertyThrowsClause(raw.binding) != nil, case .result(let ok, let err) = mappedType {
-      resultType = ok
-      errorType = err
+      resultType = ok; errorType = err
     } else {
-      resultType = mappedType
-      errorType = nil
+      resultType = mappedType; errorType = nil
     }
     return FunctionSignature(raw: nil, rawProperty: raw, id: property.usr, sourceName: raw.name.text,
-      generics: ownerGenerics, equatableGenerics: ownerEquatableGenerics, hashableGenerics: ownerHashableGenerics, parameters: parameters, resultType: resultType,
-      errorType: errorType, ownerTypeID: effectiveOwnerID, isStatic: isStatic, isMutating: false,
-      isComputedProperty: true, sameTypeSubst: extConstraints.sameType, receiverID: receiverID, contracts: raw.contracts)
+      generics: resolvedOwner.generics, equatableGenerics: resolvedOwner.equatableGenerics,
+      hashableGenerics: resolvedOwner.hashableGenerics, parameters: receiver.map { [$0.param] } ?? [],
+      resultType: resultType, errorType: errorType, ownerTypeID: resolvedOwner.effectiveOwnerID,
+      isStatic: isStatic, isMutating: false, isComputedProperty: true,
+      sameTypeSubst: resolvedOwner.sameTypeSubst, receiverID: receiver?.id, contracts: raw.contracts)
   }
 }
 
@@ -630,9 +602,7 @@ func initializerSignature(_ raw: RawInitializer, owner: Int, specifications: Spe
     for parameter in syntax.signature.parameterClause.parameters {
       let classified = try classifyExternParameter(
         parameter, generics: [], session: session, nominals: nominals, ignoreTextParam: !hasContracts)
-      if let param = classified.param {
-        parameters.append(param)
-      }
+      if let param = classified.param { parameters.append(param) }
       externSpecs.append(classified.spec)
     }
     return FunctionSignature(raw: nil, rawProperty: nil, rawInitializer: raw, id: initSym.usr, sourceName: "init",
@@ -644,57 +614,35 @@ func initializerSignature(_ raw: RawInitializer, owner: Int, specifications: Spe
   if let rawOwnerTypeID, nominals.opaqueTypesByID[rawOwnerTypeID] != nil {
     throw TranslationError("Verified initializers are not supported on opaque types")
   }
-  let ownerDecl = rawOwnerTypeID.flatMap { nominals.catalog.types[$0] }
-  let isModeledNominal = ownerDecl.map { $0.kind == .structure || $0.kind == .enumeration } ?? false
-  let externalOwner = isModeledNominal ? nil : externalExtensionOwnerType(syntax, session: session, nominals: nominals)
-  let ownerTypeID: String
-  let rawGenerics: [String]
-  let ownerEquatableBase: Set<String>
-  let ownerHashableBase: Set<String>
-  let extConstraints: (sameType: [String: VerificationType], equatable: Set<String>, hashable: Set<String>)
-  let selfType: VerificationType
-  if isModeledNominal, let id = rawOwnerTypeID, let decl = ownerDecl {
-    ownerTypeID = id
-    rawGenerics = decl.genericParameters
-    ownerEquatableBase = decl.equatableGenerics
-    ownerHashableBase = decl.hashableGenerics
-    extConstraints = try enclosingExtensionConstraints(syntax, ownerGenerics: rawGenerics,
-      session: session, nominals: nominals)
-    selfType = try nominals.reference(ownerTypeID, arguments: rawGenerics.map { extConstraints.sameType[$0] ?? .parameter($0) })
-  } else if let ext = externalOwner, ext.type == .data {
-    ownerTypeID = ext.id
-    rawGenerics = []
-    ownerEquatableBase = []
-    ownerHashableBase = []
-    extConstraints = (sameType: [:], equatable: [], hashable: [])
-    selfType = .data
+  let resolvedOwner = try resolveCallableOwner(node: syntax, symbolUSR: initSym.usr,
+    needsSelfType: true, session: session, nominals: nominals)
+  let validOwner: Bool = if let id = resolvedOwner.effectiveOwnerID, let decl = nominals.catalog.types[id] {
+    decl.kind == .structure || decl.kind == .enumeration
   } else {
+    resolvedOwner.externalOwner?.type == .data
+  }
+  guard validOwner, let ownerTypeID = resolvedOwner.effectiveOwnerID, let selfType = resolvedOwner.selfType else {
     throw TranslationError("Verified initializers require a modeled struct, enum, or Foundation.Data owner")
   }
-  let generics = rawGenerics.filter { extConstraints.sameType[$0] == nil }
-  let equatableGenerics = ownerEquatableBase.union(extConstraints.equatable)
-    .filter { extConstraints.sameType[$0] == nil }
-  let hashableGenerics = ownerHashableBase.union(extConstraints.hashable)
-    .filter { extConstraints.sameType[$0] == nil }
-  let scope = Set(generics)
+  let scope = Set(resolvedOwner.generics)
   let isFailable = syntax.optionalMark != nil
-  let resultType: VerificationType = isFailable ? .optional(selfType) : selfType
-  let receiverID = "self#\(initSym.usr)"
-  return try nominals.withSameTypeSubst(extConstraints.sameType) {
+  return try nominals.withSameTypeSubst(resolvedOwner.sameTypeSubst) {
     let parameters = try syntax.signature.parameterClause.parameters.map { parameter -> VerificationParameter in
       let name = parameter.secondName ?? parameter.firstName
       guard name.identifier != nil else { throw TranslationError("Parameters must be named") }
       let binding = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
       return VerificationParameter(id: binding.usr, type: try verificationType(binding.type, generics: scope, nominals: nominals))
     }
-    let defaults = syntax.signature.parameterClause.parameters.map { param in
-      DefaultArgSpec(label: param.firstName.text == "_" ? nil : param.firstName.text, defaultExpr: param.defaultValue?.value)
+    let defaults = syntax.signature.parameterClause.parameters.map {
+      DefaultArgSpec(label: $0.firstName.text == "_" ? nil : $0.firstName.text, defaultExpr: $0.defaultValue?.value)
     }
     return FunctionSignature(raw: nil, rawProperty: nil, rawInitializer: raw, id: initSym.usr, sourceName: "init",
-      generics: generics, equatableGenerics: equatableGenerics, hashableGenerics: hashableGenerics, parameters: parameters, resultType: resultType,
-      errorType: nil, ownerTypeID: ownerTypeID, isStatic: true, isMutating: false,
-      isComputedProperty: false, isInitializer: true, isFailableInit: isFailable, paramDefaults: defaults,
-      declSession: session, sameTypeSubst: extConstraints.sameType, receiverID: receiverID, contracts: raw.contracts)
+      generics: resolvedOwner.generics, equatableGenerics: resolvedOwner.equatableGenerics,
+      hashableGenerics: resolvedOwner.hashableGenerics, parameters: parameters,
+      resultType: isFailable ? .optional(selfType) : selfType, errorType: nil,
+      ownerTypeID: ownerTypeID, isStatic: true, isMutating: false, isComputedProperty: false,
+      isInitializer: true, isFailableInit: isFailable, paramDefaults: defaults, declSession: session,
+      sameTypeSubst: resolvedOwner.sameTypeSubst, receiverID: "self#\(initSym.usr)", contracts: raw.contracts)
   }
 }
 
@@ -1061,7 +1009,9 @@ private func enforceStubModuleIsolation(
       tokens.append(node.name); return .visitChildren
     }
   }
-  func checkNode(_ node: some SyntaxProtocol, startOffset: Int, endOffset: Int, inOriginal: Bool) throws {
+  func checkNode(_ node: some SyntaxProtocol, inOriginal: Bool) throws {
+    let startOffset = node.positionAfterSkippingLeadingTrivia.utf8Offset
+    let endOffset = node.endPositionBeforeTrailingTrivia.utf8Offset
     let collector = TokenCollector()
     collector.walk(node)
     for token in collector.tokens {
@@ -1095,38 +1045,19 @@ private func enforceStubModuleIsolation(
     }
   }
   for fn in raw.functions {
-    let isExtern = fn.contracts.contains { $0.kind == "extern" }
-    let sigStart = fn.syntax.signature.positionAfterSkippingLeadingTrivia.utf8Offset
-    let sigEnd = fn.syntax.signature.endPositionBeforeTrailingTrivia.utf8Offset
-    try checkNode(fn.syntax.signature, startOffset: sigStart, endOffset: sigEnd, inOriginal: true)
-    if !isExtern, let body = fn.syntax.body {
-      try checkNode(body,
-        startOffset: body.positionAfterSkippingLeadingTrivia.utf8Offset,
-        endOffset: body.endPositionBeforeTrailingTrivia.utf8Offset, inOriginal: true)
+    try checkNode(fn.syntax.signature, inOriginal: true)
+    if !fn.contracts.contains(where: { $0.kind == "extern" }), let body = fn.syntax.body {
+      try checkNode(body, inOriginal: true)
     }
   }
   for prop in raw.computedProperties {
-    let isExtern = prop.contracts.contains { $0.kind == "extern" }
-    if let typeAnn = prop.binding.typeAnnotation {
-      try checkNode(typeAnn,
-        startOffset: typeAnn.positionAfterSkippingLeadingTrivia.utf8Offset,
-        endOffset: typeAnn.endPositionBeforeTrailingTrivia.utf8Offset, inOriginal: true)
-    }
-    if !isExtern {
-      try checkNode(prop.getter,
-        startOffset: prop.getter.positionAfterSkippingLeadingTrivia.utf8Offset,
-        endOffset: prop.getter.endPositionBeforeTrailingTrivia.utf8Offset, inOriginal: true)
-    }
+    if let typeAnn = prop.binding.typeAnnotation { try checkNode(typeAnn, inOriginal: true) }
+    if !prop.contracts.contains(where: { $0.kind == "extern" }) { try checkNode(prop.getter, inOriginal: true) }
   }
   for ini in raw.initializers {
-    let isExtern = ini.contracts.contains { $0.kind == "extern" }
-    try checkNode(ini.syntax.signature,
-      startOffset: ini.syntax.signature.positionAfterSkippingLeadingTrivia.utf8Offset,
-      endOffset: ini.syntax.signature.endPositionBeforeTrailingTrivia.utf8Offset, inOriginal: true)
-    if !isExtern, let body = ini.syntax.body {
-      try checkNode(body,
-        startOffset: body.positionAfterSkippingLeadingTrivia.utf8Offset,
-        endOffset: body.endPositionBeforeTrailingTrivia.utf8Offset, inOriginal: true)
+    try checkNode(ini.syntax.signature, inOriginal: true)
+    if !ini.contracts.contains(where: { $0.kind == "extern" }), let body = ini.syntax.body {
+      try checkNode(body, inOriginal: true)
     }
   }
   // Also check synthesized specification helpers (covering //@ requires/ensures/invariant/assert/ghost).
@@ -1135,9 +1066,7 @@ private func enforceStubModuleIsolation(
   helperCollector.walk(specTree)
   let helperNames = Set(specifications.helpers.map(\.name))
   for helperFn in helperCollector.functions where helperNames.contains(helperFn.name.text) {
-    try checkNode(helperFn,
-      startOffset: helperFn.positionAfterSkippingLeadingTrivia.utf8Offset,
-      endOffset: helperFn.endPositionBeforeTrailingTrivia.utf8Offset, inOriginal: false)
+    try checkNode(helperFn, inOriginal: false)
   }
 }
 
@@ -1374,30 +1303,53 @@ private func unwrapParens(_ expr: ExprSyntax) -> ExprSyntax {
   return current
 }
 
-private func isMagicSourceLocationDefault(_ expr: ExprSyntax) -> Bool {
+private let stdlibSignedIntTypes: Set<String> = [
+  "Swift.Int", "Swift.Int64", "Swift.Int32", "Swift.Int16", "Swift.Int8",
+]
+private let stdlibAllIntTypes: Set<String> = stdlibSignedIntTypes.union([
+  "Swift.UInt", "Swift.UInt64", "Swift.UInt32", "Swift.UInt16", "Swift.UInt8",
+])
+private let stdlibFloatTypes: Set<String> = ["Swift.Double", "Swift.Float"]
+
+private func plainMacroName(_ expr: ExprSyntax) -> String? {
   guard let macro = unwrapParens(expr).as(MacroExpansionExprSyntax.self),
-    macro.genericArgumentClause == nil,
-    macro.arguments.isEmpty,
-    macro.trailingClosure == nil,
-    macro.additionalTrailingClosures.isEmpty else {
-    return false
-  }
-  return ["file", "fileID", "filePath", "function", "line", "column"].contains(macro.macroName.text)
+    macro.genericArgumentClause == nil, macro.arguments.isEmpty,
+    macro.trailingClosure == nil, macro.additionalTrailingClosures.isEmpty else { return nil }
+  return macro.macroName.text
 }
 
-private func containsAutoclosure(_ list: AttributeListSyntax) -> Bool {
-  list.contains { element in
-    guard case .attribute(let attr) = element else { return false }
-    return attr.attributeName.trimmedDescription == "autoclosure"
+private func isMagicSourceLocationDefault(_ expr: ExprSyntax) -> Bool {
+  plainMacroName(expr).map { ["file", "fileID", "filePath", "function", "line", "column"].contains($0) } ?? false
+}
+
+private func isAutoclosureParameter(_ parameter: FunctionParameterSyntax) -> Bool {
+  func hasAttr(_ list: AttributeListSyntax) -> Bool {
+    list.contains {
+      if case .attribute(let attr) = $0 { return attr.attributeName.trimmedDescription == "autoclosure" }
+      return false
+    }
   }
+  return hasAttr(parameter.attributes)
+    || (parameter.type.as(AttributedTypeSyntax.self).map { hasAttr($0.attributes) } ?? false)
 }
 
 private func unwrapAttributedType(_ syntax: TypeSyntax) -> TypeSyntax {
   var current = syntax
-  while let attributed = current.as(AttributedTypeSyntax.self) {
-    current = attributed.baseType
-  }
+  while let attributed = current.as(AttributedTypeSyntax.self) { current = attributed.baseType }
   return current
+}
+
+private func parseExternTargetType(_ bindingType: String?, isAutoclosure: Bool) -> TypeSyntax? {
+  guard let bindingType else { return nil }
+  let parsed = Parser.parse(source: "typealias __LemmaType = \(bindingType)")
+  guard !parsed.hasError, parsed.statements.count == 1,
+    let decl = parsed.statements.first?.item.as(TypeAliasDeclSyntax.self) else { return nil }
+  var target = unwrapAttributedType(decl.initializer.value)
+  if isAutoclosure, let fn = target.as(FunctionTypeSyntax.self),
+    fn.parameters.isEmpty, fn.effectSpecifiers == nil {
+    target = unwrapAttributedType(fn.returnClause.type)
+  }
+  return target
 }
 
 private func unwrapOptionalStdlibType(_ syntax: TypeSyntax) -> (inner: TypeSyntax, isOptional: Bool) {
@@ -1405,19 +1357,13 @@ private func unwrapOptionalStdlibType(_ syntax: TypeSyntax) -> (inner: TypeSynta
   var wasOptional = false
   while true {
     if let optional = current.as(OptionalTypeSyntax.self) {
-      current = unwrapAttributedType(optional.wrappedType)
-      wasOptional = true
-      continue
+      current = unwrapAttributedType(optional.wrappedType); wasOptional = true; continue
     }
     if let member = current.as(MemberTypeSyntax.self),
-      member.baseType.trimmedDescription == "Swift",
-      member.name.text == "Optional",
-      let args = member.genericArgumentClause?.arguments,
-      args.count == 1,
+      member.baseType.trimmedDescription == "Swift", member.name.text == "Optional",
+      let args = member.genericArgumentClause?.arguments, args.count == 1,
       let inner = args.first?.argument.as(TypeSyntax.self) {
-      current = unwrapAttributedType(inner)
-      wasOptional = true
-      continue
+      current = unwrapAttributedType(inner); wasOptional = true; continue
     }
     break
   }
@@ -1426,101 +1372,63 @@ private func unwrapOptionalStdlibType(_ syntax: TypeSyntax) -> (inner: TypeSynta
 
 private func isCanonicalStdlibType(_ syntax: TypeSyntax, in allowed: Set<String>) -> Bool {
   let inner = unwrapOptionalStdlibType(syntax).inner
-  if let member = inner.as(MemberTypeSyntax.self),
-    member.genericArgumentClause == nil,
-    member.baseType.trimmedDescription == "Swift" {
-    return allowed.contains("Swift.\(member.name.text)")
-  }
-  return false
+  guard let member = inner.as(MemberTypeSyntax.self),
+    member.genericArgumentClause == nil, member.baseType.trimmedDescription == "Swift" else { return false }
+  return allowed.contains("Swift.\(member.name.text)")
 }
 
 private func isCanonicalStdlibCollection(_ syntax: TypeSyntax, names: Set<String>,
   allowArraySugar: Bool, allowDictSugar: Bool) -> Bool {
   let inner = unwrapOptionalStdlibType(syntax).inner
-  if allowArraySugar && inner.is(ArrayTypeSyntax.self) { return true }
-  if allowDictSugar && inner.is(DictionaryTypeSyntax.self) { return true }
-  if let member = inner.as(MemberTypeSyntax.self),
-    member.baseType.trimmedDescription == "Swift" {
-    return names.contains("Swift.\(member.name.text)")
+  if (allowArraySugar && inner.is(ArrayTypeSyntax.self)) || (allowDictSugar && inner.is(DictionaryTypeSyntax.self)) {
+    return true
   }
-  return false
+  guard let member = inner.as(MemberTypeSyntax.self), member.baseType.trimmedDescription == "Swift" else { return false }
+  return names.contains("Swift.\(member.name.text)")
 }
 
 private func isSafeOmittedExternDefault(
   _ expr: ExprSyntax,
-  parameter: FunctionParameterSyntax,
-  bindingType: String?
+  targetType: TypeSyntax?
 ) -> Bool {
-  guard let bindingType else { return false }
-  let parsed = Parser.parse(source: "typealias __LemmaType = \(bindingType)")
-  guard !parsed.hasError, parsed.statements.count == 1,
-    let decl = parsed.statements.first?.item.as(TypeAliasDeclSyntax.self) else {
-    return false
-  }
-  var targetType = unwrapAttributedType(decl.initializer.value)
-  let isAutoclosure = containsAutoclosure(parameter.attributes)
-    || (parameter.type.as(AttributedTypeSyntax.self).map { containsAutoclosure($0.attributes) } ?? false)
-  if isAutoclosure,
-    let fn = targetType.as(FunctionTypeSyntax.self),
-    fn.parameters.isEmpty,
-    fn.effectSpecifiers == nil {
-    targetType = unwrapAttributedType(fn.returnClause.type)
-  }
+  guard let targetType else { return false }
   let value = unwrapParens(expr)
-  if let macro = value.as(MacroExpansionExprSyntax.self),
-    macro.genericArgumentClause == nil,
-    macro.arguments.isEmpty,
-    macro.trailingClosure == nil,
-    macro.additionalTrailingClosures.isEmpty {
-    switch macro.macroName.text {
+  if let name = plainMacroName(value) {
+    switch name {
     case "file", "fileID", "filePath", "function":
       return isCanonicalStdlibType(targetType, in: ["Swift.String", "Swift.StaticString"])
     case "line", "column":
-      return isCanonicalStdlibType(targetType, in: [
-        "Swift.Int", "Swift.UInt", "Swift.Int64", "Swift.Int32", "Swift.Int16", "Swift.Int8",
-        "Swift.UInt64", "Swift.UInt32", "Swift.UInt16", "Swift.UInt8",
-      ])
-    default:
-      return false
+      return isCanonicalStdlibType(targetType, in: stdlibAllIntTypes)
+    default: return false
     }
   }
-  if let stringLiteral = value.as(StringLiteralExprSyntax.self),
-    stringLiteral.segments.allSatisfy({ $0.is(StringSegmentSyntax.self) }) {
+  if let str = value.as(StringLiteralExprSyntax.self),
+    str.segments.allSatisfy({ $0.is(StringSegmentSyntax.self) }) {
     return isCanonicalStdlibType(targetType, in: ["Swift.String", "Swift.StaticString", "Swift.Substring"])
   }
   if value.is(IntegerLiteralExprSyntax.self) {
-    return isCanonicalStdlibType(targetType, in: [
-      "Swift.Int", "Swift.UInt", "Swift.Int64", "Swift.Int32", "Swift.Int16", "Swift.Int8",
-      "Swift.UInt64", "Swift.UInt32", "Swift.UInt16", "Swift.UInt8", "Swift.Double", "Swift.Float",
-    ])
+    return isCanonicalStdlibType(targetType, in: stdlibAllIntTypes.union(stdlibFloatTypes))
   }
   if value.is(FloatLiteralExprSyntax.self) {
-    return isCanonicalStdlibType(targetType, in: ["Swift.Double", "Swift.Float"])
+    return isCanonicalStdlibType(targetType, in: stdlibFloatTypes)
   }
   if let prefix = value.as(PrefixOperatorExprSyntax.self),
     prefix.operator.text == "-" || prefix.operator.text == "+" {
     let operand = unwrapParens(prefix.expression)
     if operand.is(IntegerLiteralExprSyntax.self) {
-      return isCanonicalStdlibType(targetType, in: [
-        "Swift.Int", "Swift.Int64", "Swift.Int32", "Swift.Int16", "Swift.Int8", "Swift.Double", "Swift.Float",
-      ])
+      return isCanonicalStdlibType(targetType, in: stdlibSignedIntTypes.union(stdlibFloatTypes))
     }
     if operand.is(FloatLiteralExprSyntax.self) {
-      return isCanonicalStdlibType(targetType, in: ["Swift.Double", "Swift.Float"])
+      return isCanonicalStdlibType(targetType, in: stdlibFloatTypes)
     }
   }
-  if value.is(BooleanLiteralExprSyntax.self) {
-    return isCanonicalStdlibType(targetType, in: ["Swift.Bool"])
-  }
-  if value.is(NilLiteralExprSyntax.self) {
-    return unwrapOptionalStdlibType(targetType).isOptional
-  }
+  if value.is(BooleanLiteralExprSyntax.self) { return isCanonicalStdlibType(targetType, in: ["Swift.Bool"]) }
+  if value.is(NilLiteralExprSyntax.self) { return unwrapOptionalStdlibType(targetType).isOptional }
   if let array = value.as(ArrayExprSyntax.self), array.elements.isEmpty {
     return isCanonicalStdlibCollection(targetType, names: ["Swift.Array", "Swift.Set"],
       allowArraySugar: true, allowDictSugar: false)
   }
-  if let dict = value.as(DictionaryExprSyntax.self),
-    dict.content.as(DictionaryElementListSyntax.self) == nil {
+  if let dict = value.as(DictionaryExprSyntax.self), dict.content.as(DictionaryElementListSyntax.self) == nil {
     return isCanonicalStdlibCollection(targetType, names: ["Swift.Dictionary"],
       allowArraySugar: false, allowDictSugar: true)
   }
@@ -1545,32 +1453,16 @@ private func classifyExternParameter(
   let binding: CompilerSymbol? = name.identifier != nil
     ? (try? session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset))
     : nil
-  let safeOmittedDefault = defaultExpr.map {
-    isSafeOmittedExternDefault($0, parameter: parameter, bindingType: binding?.type)
-  } ?? false
-  let isAutoclosure = containsAutoclosure(parameter.attributes)
-    || (parameter.type.as(AttributedTypeSyntax.self).map { containsAutoclosure($0.attributes) } ?? false)
-  let acceptsOptional: Bool = {
-    if let bindingType = binding?.type {
-      let parsed = Parser.parse(source: "typealias __LemmaType = \(bindingType)")
-      if !parsed.hasError, parsed.statements.count == 1,
-        let decl = parsed.statements.first?.item.as(TypeAliasDeclSyntax.self) {
-        var targetType = unwrapAttributedType(decl.initializer.value)
-        if isAutoclosure,
-          let fn = targetType.as(FunctionTypeSyntax.self),
-          fn.parameters.isEmpty, fn.effectSpecifiers == nil {
-          targetType = unwrapAttributedType(fn.returnClause.type)
-        }
-        return unwrapOptionalStdlibType(targetType).isOptional
-      }
-    }
-    return unwrapOptionalStdlibType(unwrapAttributedType(parameter.type)).isOptional
-  }()
-  if hasMagicDefault || hasAttr || name.identifier == nil {
-    return (nil, ExternParamSpec(label: labelText, isModeled: false, type: nil,
+  let isAutoclosure = isAutoclosureParameter(parameter)
+  let parsedTarget = parseExternTargetType(binding?.type, isAutoclosure: isAutoclosure)
+  let safeOmittedDefault = defaultExpr.map { isSafeOmittedExternDefault($0, targetType: parsedTarget) } ?? false
+  let acceptsOptional = unwrapOptionalStdlibType(parsedTarget ?? unwrapAttributedType(parameter.type)).isOptional
+  func ignoredSpec() -> (VerificationParameter?, ExternParamSpec) {
+    (nil, ExternParamSpec(label: labelText, isModeled: false, type: nil,
       defaultExpr: defaultExpr, hasSafeOmittedDefault: safeOmittedDefault,
       isAutoclosure: isAutoclosure, acceptsOptional: acceptsOptional))
   }
+  if hasMagicDefault || hasAttr || name.identifier == nil { return ignoredSpec() }
   if let binding,
     let mapped = try? verificationType(binding.type, generics: generics, nominals: nominals),
     !(ignoreTextParam && mapped == .text) {
@@ -1581,8 +1473,6 @@ private func classifyExternParameter(
         isAutoclosure: isAutoclosure, acceptsOptional: acceptsOptional)
     )
   }
-  return (nil, ExternParamSpec(label: labelText, isModeled: false, type: nil,
-    defaultExpr: defaultExpr, hasSafeOmittedDefault: safeOmittedDefault,
-    isAutoclosure: isAutoclosure, acceptsOptional: acceptsOptional))
+  return ignoredSpec()
 }
 

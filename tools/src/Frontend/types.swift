@@ -646,38 +646,31 @@ final class NominalModels {
 
   func supportsStructuralEquality(_ typeID: String, arguments: [VerificationType] = [],
     equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
-    let visitKey = arguments.isEmpty ? typeID : "\(typeID)<\(arguments)>"
-    if visiting.contains(visitKey) { return true }
-    if building.contains(typeID) {
-      guard let shape = try? catalog.shape(for: typeID), shape.equalityReason == nil else { return false }
-      return verifyStructuralWitness(shape, forHashable: false)
-    }
-    guard let shape = try? catalog.shape(for: typeID), shape.equalityReason == nil,
-      verifyStructuralWitness(shape, forHashable: false),
-      let constructors = try? substitutedConstructors(for: typeID, arguments: arguments) else { return false }
-    let nextVisiting = visiting.union([visitKey])
-    return constructors.allSatisfy { constructor in
-      constructor.fields.allSatisfy {
-        supportsEquality($0.type, nominals: self, equatableGenerics: equatableGenerics, visiting: nextVisiting)
-      }
-    }
+    supportsStructuralTrait(typeID, arguments: arguments, traitGenerics: equatableGenerics,
+      forHashable: false, visiting: visiting)
   }
 
   func supportsStructuralHashability(_ typeID: String, arguments: [VerificationType] = [],
     hashableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
+    supportsStructuralTrait(typeID, arguments: arguments, traitGenerics: hashableGenerics,
+      forHashable: true, visiting: visiting)
+  }
+
+  private func supportsStructuralTrait(_ typeID: String, arguments: [VerificationType],
+    traitGenerics: Set<String>, forHashable: Bool, visiting: Set<String>) -> Bool {
     let visitKey = arguments.isEmpty ? typeID : "\(typeID)<\(arguments)>"
     if visiting.contains(visitKey) { return true }
-    if building.contains(typeID) {
-      guard let shape = try? catalog.shape(for: typeID), shape.hashabilityReason == nil else { return false }
-      return verifyStructuralWitness(shape, forHashable: true)
-    }
-    guard let shape = try? catalog.shape(for: typeID), shape.hashabilityReason == nil,
-      verifyStructuralWitness(shape, forHashable: true),
-      let constructors = try? substitutedConstructors(for: typeID, arguments: arguments) else { return false }
+    guard let shape = try? catalog.shape(for: typeID),
+      (forHashable ? shape.hashabilityReason : shape.equalityReason) == nil,
+      verifyStructuralWitness(shape, forHashable: forHashable) else { return false }
+    if building.contains(typeID) { return true }
+    guard let constructors = try? substitutedConstructors(for: typeID, arguments: arguments) else { return false }
     let nextVisiting = visiting.union([visitKey])
     return constructors.allSatisfy { constructor in
       constructor.fields.allSatisfy {
-        supportsHashability($0.type, nominals: self, hashableGenerics: hashableGenerics, visiting: nextVisiting)
+        forHashable
+          ? supportsHashability($0.type, nominals: self, hashableGenerics: traitGenerics, visiting: nextVisiting)
+          : supportsEquality($0.type, nominals: self, equatableGenerics: traitGenerics, visiting: nextVisiting)
       }
     }
   }

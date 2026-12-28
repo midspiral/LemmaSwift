@@ -380,26 +380,6 @@ extension ExpressionTranslator {
     return false
   }
 
-  private func integerSwitchLiteral(_ expr: ExprSyntax,
-    type: VerificationType) throws -> VerificationExpression? {
-    if let lit = expr.as(IntegerLiteralExprSyntax.self) {
-      guard let digits = parseIntegerLiteralDigits(lit.literal.text) else {
-        throw TranslationError("Only decimal, hex, or binary integer literals are supported")
-      }
-      return type == .int ? .integer(digits) : .typedInteger(digits, type)
-    }
-    if let prefix = expr.as(PrefixOperatorExprSyntax.self),
-      prefix.operator.text == "-",
-      (type == .int || type.fixedBounds?.isSigned == true),
-      let lit = prefix.expression.as(IntegerLiteralExprSyntax.self) {
-      guard let digits = parseIntegerLiteralDigits(lit.literal.text) else {
-        throw TranslationError("Only decimal, hex, or binary signed integer literals are supported")
-      }
-      return .unary("-", type == .int ? .integer(digits) : .typedInteger(digits, type), type)
-    }
-    return nil
-  }
-
   private func staticSwitchConstant(
     _ expr: ExprSyntax,
     type: VerificationType,
@@ -432,9 +412,7 @@ extension ExpressionTranslator {
 
   private func scalarSwitchBound(_ expr: ExprSyntax,
     type: VerificationType) throws -> VerificationExpression {
-    if let literal = try integerSwitchLiteral(expr, type: type) {
-      return literal
-    }
+    if let literal = try integerLiteralExpression(expr, type: type) { return literal }
     if let constant = try staticSwitchConstant(expr, type: type, allowLocalVariable: true) {
       return constant
     }
@@ -472,9 +450,7 @@ extension ExpressionTranslator {
   private func scalarSwitchLiteral(_ expr: ExprSyntax,
     type: VerificationType) throws -> VerificationExpression {
     if type.isIntegerLike {
-      if let literal = try integerSwitchLiteral(expr, type: type) {
-        return literal
-      }
+      if let literal = try integerLiteralExpression(expr, type: type) { return literal }
       if type == .uint8, let call = expr.as(FunctionCallExprSyntax.self),
         let ascii = try uint8AsciiConstant(call) {
         return ascii

@@ -123,30 +123,6 @@ func resolvedGenericConstraints(
   return (equatable, hashable)
 }
 
-func equatableGenericParameters(
-  _ clause: GenericParameterClauseSyntax?,
-  whereClause: GenericWhereClauseSyntax?
-) -> Set<String> {
-  let allowed: Set<String> = ["Equatable", "Swift.Equatable", "Hashable", "Swift.Hashable"]
-  var result = Set<String>()
-  for p in clause?.parameters ?? [] {
-    if let inherited = p.inheritedType?.trimmedDescription, allowed.contains(inherited),
-      let name = try? swiftIdentifier(p.name) {
-      result.insert(name)
-    }
-  }
-  for req in whereClause?.requirements ?? [] {
-    if let conformance = req.requirement.as(ConformanceRequirementSyntax.self),
-      let left = conformance.leftType.as(IdentifierTypeSyntax.self),
-      left.genericArgumentClause == nil,
-      allowed.contains(conformance.rightType.trimmedDescription),
-      let name = try? swiftIdentifier(left.name) {
-      result.insert(name)
-    }
-  }
-  return result
-}
-
 func whereClauseSupportsOnlyEquatable(_ whereClause: GenericWhereClauseSyntax?, generics: Set<String>) -> Bool {
   guard let whereClause else { return true }
   let allowed: Set<String> = ["Equatable", "Swift.Equatable", "Hashable", "Swift.Hashable"]
@@ -384,32 +360,25 @@ final class NominalCatalog {
 
   private func collect(_ syntax: DeclSyntax, session: CompilerSession, parent: String?, genericParent: Bool,
     externalParentModule: String? = nil) throws {
-    if let structure = syntax.as(StructDeclSyntax.self) {
-      let gp = try structure.genericParameterClause?.parameters.map { try swiftIdentifier($0.name) } ?? []
-      let constraints = try resolvedGenericConstraints(structure.genericParameterClause,
-        whereClause: structure.genericWhereClause, session: session)
-      try add(syntax, name: structure.name, kind: .structure, members: structure.memberBlock.members,
-        inherited: structure.inheritanceClause, generic: genericParent || !gp.isEmpty,
+    let nominal: (name: TokenSyntax, kind: NominalKind, members: MemberBlockItemListSyntax,
+      inherited: InheritanceClauseSyntax?, generics: GenericParameterClauseSyntax?,
+      whereClause: GenericWhereClauseSyntax?)? =
+      syntax.as(StructDeclSyntax.self).map { ($0.name, .structure, $0.memberBlock.members, $0.inheritanceClause, $0.genericParameterClause, $0.genericWhereClause) }
+      ?? syntax.as(EnumDeclSyntax.self).map { ($0.name, .enumeration, $0.memberBlock.members, $0.inheritanceClause, $0.genericParameterClause, $0.genericWhereClause) }
+    if let nominal {
+      let gp = try nominal.generics?.parameters.map { try swiftIdentifier($0.name) } ?? []
+      let constraints = try resolvedGenericConstraints(nominal.generics, whereClause: nominal.whereClause, session: session)
+      try add(syntax, name: nominal.name, kind: nominal.kind, members: nominal.members,
+        inherited: nominal.inherited, generic: genericParent || !gp.isEmpty,
         genericParameters: gp, equatableGenerics: constraints.equatable,
         hashableGenerics: constraints.hashable, session: session, parent: parent,
         externalParentModule: externalParentModule)
-    } else if let enumeration = syntax.as(EnumDeclSyntax.self) {
-      let gp = try enumeration.genericParameterClause?.parameters.map { try swiftIdentifier($0.name) } ?? []
-      let constraints = try resolvedGenericConstraints(enumeration.genericParameterClause,
-        whereClause: enumeration.genericWhereClause, session: session)
-      try add(syntax, name: enumeration.name, kind: .enumeration, members: enumeration.memberBlock.members,
-        inherited: enumeration.inheritanceClause, generic: genericParent || !gp.isEmpty,
-        genericParameters: gp, equatableGenerics: constraints.equatable,
-        hashableGenerics: constraints.hashable, session: session, parent: parent,
-        externalParentModule: externalParentModule)
-    } else if let owner = syntax.as(ClassDeclSyntax.self) {
-      try unsupported(syntax, name: owner.name, members: owner.memberBlock.members,
-        generic: genericParent || owner.genericParameterClause != nil, session: session)
-    } else if let owner = syntax.as(ActorDeclSyntax.self) {
-      try unsupported(syntax, name: owner.name, members: owner.memberBlock.members,
-        generic: genericParent || owner.genericParameterClause != nil, session: session)
-    } else if let owner = syntax.as(ProtocolDeclSyntax.self) {
-      try unsupported(syntax, name: owner.name, members: owner.memberBlock.members, generic: true, session: session)
+    } else if let unsupportedOwner: (TokenSyntax, MemberBlockItemListSyntax, Bool) =
+      syntax.as(ClassDeclSyntax.self).map({ ($0.name, $0.memberBlock.members, genericParent || $0.genericParameterClause != nil) })
+      ?? syntax.as(ActorDeclSyntax.self).map({ ($0.name, $0.memberBlock.members, genericParent || $0.genericParameterClause != nil) })
+      ?? syntax.as(ProtocolDeclSyntax.self).map({ ($0.name, $0.memberBlock.members, true) }) {
+      try unsupported(syntax, name: unsupportedOwner.0, members: unsupportedOwner.1,
+        generic: unsupportedOwner.2, session: session)
     } else if let alias = syntax.as(TypeAliasDeclSyntax.self), alias.genericParameterClause == nil, !genericParent {
       registerTypeAlias(alias, parent: parent, session: session, externalParentModule: externalParentModule)
     } else if let parent {
