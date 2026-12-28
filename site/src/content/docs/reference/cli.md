@@ -90,9 +90,8 @@ textProfile = "asciiNoCR"
 
 Paths in configuration are relative to the configuration file. Module names and proof roots must be
 unique; multiple modules may share a `sourceRoot` when their explicit `sources` sets are pairwise
-disjoint. A proof root must not overlap any configured `sources` or `compilationSources`. The parser
-supports this limited TOML surface: `version`, module tables, quoted strings, and one-line arrays.
-Unknown and duplicate keys are errors.
+disjoint. A proof root must not overlap any configured `sources` or `compilationSources`. The parser supports this limited TOML surface: `version`, module tables, quoted strings, and
+single- or multi-line arrays. Unknown and duplicate keys are errors.
 
 | Module key | Meaning |
 |---|---|
@@ -121,8 +120,10 @@ Workspace generation writes:
 
 Never edit `.dfy.gen`. Add proof material on separate lines in `.dfy`; do not change, remove, or
 reorder generated lines. `regen` and configured `check` preserve additions with a three-way merge
-and refuse conflicts. Block-comment proof additions are rejected because they could hide generated
-obligations.
+and refuse conflicts. The additions-only gate lexes Dafny (including nested `/* ... */` comments)
+and verifies every generated line token-for-token, so no comment or wrapper can hide or alter
+generated obligations, and bypass constructs such as `assume`, `expect`, `{:axiom}`, or
+`{:verify false}` are rejected on added lines.
 
 ## Exit behavior
 

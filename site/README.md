@@ -13,7 +13,7 @@ between surfaced documents to their site routes.
 Missing repository targets fail the site build in CI.
 
 Generated pages under `src/content/docs/` are git-ignored. The homepage, installation guide,
-workflow overview, CLI reference, and first tutorial are site-owned pages and remain tracked.
+workflow overview, CLI reference, and tutorials are site-owned pages and remain tracked.
 Keep these guides and `public/llms.txt` aligned with `tools/src/`, `tools/Package.swift`, and
 `.github/workflows/ci.yml`. Publish implemented behavior, supported commands, and tested
 limits. Design proposals remain in the repository rather than in the usage guide.
