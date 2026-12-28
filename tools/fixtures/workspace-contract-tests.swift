@@ -433,6 +433,30 @@ func translateModule(sources: [TranslationInput], moduleName: String,
     try write("Proofs/Core/__LemmaSwiftSupport.dfy", "// deterministic support\nlemma {:axiom} Sneaky() ensures false\n")
     try fails { _ = try planWorkspace(config) }
 
+    // 9. Config/CLI hygiene: proofFiles reports proofRoot, symlinked owner/selection resolves, inapplicable flags rejected
+    try write("bad-proof-files/lemmaswift.toml", """
+      version = 1
+      [[modules]]
+      name = "BadProof"
+      sourceRoot = "Sources"
+      proofRoot = "Proofs"
+      proofFiles = ["../escape.dfy"]
+      """)
+    do {
+      _ = try WorkspaceConfiguration(url: root.appendingPathComponent("bad-proof-files/lemmaswift.toml"))
+      throw TranslationError("Expected proofFiles outside proofRoot to fail")
+    } catch let error as TranslationError {
+      try expect(error.description.contains("inside proofRoot"))
+    }
+    let symlinkRoot = root.appendingPathComponent("symlink-root")
+    try FileManager.default.createSymbolicLink(at: symlinkRoot, withDestinationURL: root.appendingPathComponent("Sources"))
+    let symlinkedFile = symlinkRoot.appendingPathComponent("Selected/First.swift")
+    try expect(config.owner(of: symlinkedFile)?.name == "Core")
+    let symlinkOpts = try WorkspaceOptions([symlinkRoot.path], command: "check")
+    try expect(try symlinkOpts.selection(in: config) == Set(["Core"]))
+    try fails { _ = try WorkspaceOptions(["--emit-only"], command: "regen") }
+    try fails { _ = try WorkspaceOptions(["--timeout", "30"], command: "freshness") }
+
     print("Workspace contract tests passed: selection, defaults, fresh rendering, merge, freshness, atomic planning, concurrent edit guards, proof addition soundness.")
   }
 }

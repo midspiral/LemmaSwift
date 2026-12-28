@@ -83,7 +83,7 @@ struct ExpressionTranslator {
   // Control flow and error propagation state
   var breakTargetsSwitch = false
   var activeForIndexID: String? = nil
-  var iifeTarget: (varID: String, label: String)? = nil
+  var iifeTarget: (varID: String?, label: String)? = nil
   var currentErrorType: VerificationType? = nil
   var implicitCatchError: (id: String, type: VerificationType)? = nil
   var inTryContext = false
@@ -1637,6 +1637,12 @@ struct ExpressionTranslator {
       let equal = VerificationExpression.builtin(.textEqual, [lhs, rhs], .bool)
       return spelling == "==" ? equal : .unary("!", equal, .bool)
     }
+    if lhs.type == .textIndex, rhs.type == .textIndex, type == .bool {
+      try requireSwiftOperator(op)
+      try TextProfile(validating: textProfile).require(.textIndexEqual)
+      let equal = VerificationExpression.builtin(.textIndexEqual, [lhs, rhs], .bool)
+      return spelling == "==" ? equal : .unary("!", equal, .bool)
+    }
     guard lhs.type == rhs.type,
       supportsEquality(lhs.type, nominals: nominals, equatableGenerics: equatableGenerics),
       type == .bool else {
@@ -1674,7 +1680,11 @@ struct ExpressionTranslator {
       }
       return false
     }
-    return matches.count == 1 ? matches.first : nil
+    guard matches.count == 1, let ltSig = matches.first,
+      nominals.verifyComparableDefaultWitnesses(for: typeID, ltUSR: ltSig.id) else {
+      return nil
+    }
+    return ltSig
   }
 
   private func ordinaryBinaryExpression(_ syntax: InfixOperatorExprSyntax, op: TokenSyntax,
@@ -1801,7 +1811,7 @@ struct ExpressionTranslator {
     return .binary(spelling, lhs, rhs, type)
   }
 
-  private func requireSwiftOperator(_ token: TokenSyntax) throws {
+  func requireSwiftOperator(_ token: TokenSyntax) throws {
     let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
     // Extensions of Swift types also have s:S USRs; the declaring module
     // distinguishes an application operator from the standard-library one.

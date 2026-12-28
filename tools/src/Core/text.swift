@@ -130,6 +130,7 @@ func dafnyTextOperation(_ operation: BuiltinOp, _ arguments: [String], profile: 
   case .textStartIndex: return "SwiftTextIndex(\(value), \(textOrigin), 0)"
   case .textEndIndex: return "SwiftTextIndex(\(value), \(textOrigin), |\(value)|)"
   case .textIndexOffset: return "SwiftTextIndex(\(arguments[0]), \(textOrigin), (\(arguments[1])).offset + \(arguments[2]))"
+  case .textIndexEqual: return "SwiftTextIndexEq(\(value), \(other))"
   case .textSlicePrefix: return "(\(arguments[0]))[..(\(arguments[1])).offset]"
   case .textSliceSuffix: return "(\(arguments[0]))[(\(arguments[1])).offset..]"
   case .textSliceRange: return "(\(arguments[0]))[(\(arguments[1])).offset..(\(arguments[2])).offset]"

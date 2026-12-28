@@ -58,10 +58,13 @@ extension ExpressionTranslator {
   static func isStdlibCollectionConstructorUSR(_ usr: String) -> Bool {
     usr == "s:S2ayxGycfc"
       || usr == "s:S2Dyxq_Gycfc"
+      || usr == "s:S2hyxGycfc"
       || usr == "s:Sa9repeating5countSayxGx_Sitcfc"
       || usr.hasPrefix("s:Say")
       || usr.hasPrefix("s:Sas")
       || usr.hasPrefix("s:SDs")
+      || usr.hasPrefix("s:Shy")
+      || usr.hasPrefix("s:Shs")
       || usr.hasPrefix("s:Sls")
       || usr.hasPrefix("s:Sms")
       || usr.hasPrefix("s:STs")
@@ -888,16 +891,8 @@ extension ExpressionTranslator {
           return m.declName.baseName
         })
       let isSetCtor: Bool
-      if let token = calleeToken,
-        let sym = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset) {
-        let allSyms = [sym] + sym.secondarySymbols
-        let ctors = allSyms.filter { $0.kind.hasSuffix(".function.constructor") }
-        if !ctors.isEmpty {
-          isSetCtor = ctors.allSatisfy { $0.moduleName == "Swift" }
-        } else {
-          isSetCtor = (sym.kind.hasSuffix(".struct") && sym.moduleName == "Swift" && sym.usr == "s:Sh")
-            || sym.kind.hasSuffix(".typealias")
-        }
+      if let token = calleeToken {
+        isSetCtor = isStdlibConstructor(at: token, modules: ["Swift"], allowedSugarTypeAlias: true)
       } else {
         isSetCtor = false
       }
@@ -1383,19 +1378,31 @@ extension ExpressionTranslator {
     let mapped = spelling.flatMap { try? verificationType($0, generics: generics, nominals: nominals) }
     if let mapped, isPrimitiveInterpolatedType(mapped) { return true }
     if let mapped, case .nominal(let typeID, _) = mapped {
-      let usesCustomDescription = appendSym.map {
-        $0.type.contains("CustomStringConvertible")
-          || $0.type.contains("CustomDebugStringConvertible")
-          || $0.type.contains("TextOutputStreamable")
-      } ?? true
-      if usesCustomDescription {
-        return signaturesByID.values.contains { s in
+      // TextOutputStreamable takes dispatch priority over CustomStringConvertible and
+      // executes unverified write(to:); always reject it fail-closed.
+      if appendSym?.type.contains("TextOutputStreamable") == true { return false }
+      guard let shape = try? nominals.catalog.shape(for: typeID) else { return false }
+      if shape.inheritedIdentities.contains("s:s20TextOutputStreamableP")
+        || shape.protocolWitnessReason != nil {
+        return false
+      }
+      func hasVerifiedTotalProp(_ propName: String) -> Bool {
+        signaturesByID.values.contains { s in
           s.ownerTypeID == typeID && s.isComputedProperty && !s.isStatic
-            && s.sourceName == "description" && s.errorType == nil
+            && s.sourceName == propName && s.errorType == nil
             && !s.contracts.contains(where: { $0.kind == "requires" })
         }
       }
-      guard let shape = try? nominals.catalog.shape(for: typeID) else { return false }
+      let conformsCustomString = shape.inheritedIdentities.contains("s:s23CustomStringConvertibleP")
+        || shape.inheritedIdentities.contains("s:s25LosslessStringConvertibleP")
+        || (appendSym?.type.contains("CustomStringConvertible") == true)
+      let conformsDebugString = shape.inheritedIdentities.contains("s:s28CustomDebugStringConvertibleP")
+        || (appendSym?.type.contains("CustomDebugStringConvertible") == true)
+      if conformsCustomString || conformsDebugString {
+        if conformsCustomString && !hasVerifiedTotalProp("description") { return false }
+        if conformsDebugString && !hasVerifiedTotalProp("debugDescription") { return false }
+        return true
+      }
       let fieldTypes = shape.fields.compactMap { try? verificationType($0.compilerType, generics: generics, nominals: nominals) }
       let payloadTypes = shape.cases.flatMap(\.payloads).compactMap {
         try? verificationType($0.compilerType, generics: generics, nominals: nominals)

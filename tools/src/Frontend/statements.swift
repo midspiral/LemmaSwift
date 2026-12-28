@@ -220,10 +220,16 @@ extension ExpressionTranslator {
   private mutating func returnStatements(_ returned: ReturnStmtSyntax,
     resultType: VerificationType) throws -> [VerificationStatement] {
     if let iife = iifeTarget {
-      guard let value = returned.expression else {
-        throw TranslationError("Immediately-invoked closure return requires a value")
+      if let varID = iife.varID {
+        guard let value = returned.expression else {
+          throw TranslationError("Immediately-invoked closure return requires a value")
+        }
+        return [.assign(varID, try expression(value, expected: resultType)), .breakLabel(iife.label)]
       }
-      return [.assign(iife.varID, try expression(value, expected: resultType)), .breakLabel(iife.label)]
+      guard returned.expression == nil else {
+        throw TranslationError("Void closure return cannot carry a value")
+      }
+      return [.breakLabel(iife.label)]
     }
     guard let value = returned.expression else {
       if let ctx = structInitContext {
@@ -387,14 +393,17 @@ extension ExpressionTranslator {
       return try assignmentStatement(assignment)
     }
     if let compound = syntax.as(InfixOperatorExprSyntax.self),
-      let op = compound.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
-      ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="].contains(op) {
-      return try compoundAssignmentStatement(compound, op: String(op.dropLast()))
+      let opToken = compound.operator.as(BinaryOperatorExprSyntax.self)?.operator,
+      ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="].contains(opToken.text) {
+      return try compoundAssignmentStatement(compound, op: String(opToken.text.dropLast()), opToken: opToken)
     }
     if implicitReturn {
       func finishImplicitReturn(_ prelude: [VerificationStatement], _ value: VerificationExpression) -> [VerificationStatement] {
         if let iife = iifeTarget {
-          return prelude + [.assign(iife.varID, value), .breakLabel(iife.label)]
+          if let varID = iife.varID {
+            return prelude + [.assign(varID, value), .breakLabel(iife.label)]
+          }
+          return prelude + [.discard(value), .breakLabel(iife.label)]
         }
         return prelude + [.returned(value)]
       }
@@ -1209,7 +1218,9 @@ extension ExpressionTranslator {
     return store(value, using: steps)
   }
 
-  private func compoundAssignmentStatement(_ assignment: InfixOperatorExprSyntax, op: String) throws -> [VerificationStatement] {
+  private func compoundAssignmentStatement(_ assignment: InfixOperatorExprSyntax, op: String,
+    opToken: TokenSyntax) throws -> [VerificationStatement] {
+    try requireSwiftOperator(opToken)
     let (rootID, rootType, steps, targetType) = try mutablePath(assignment.leftOperand)
     guard targetType.isIntegerLike else {
       throw TranslationError("Compound assignment '\(op)=' is supported only on integer types")
@@ -1911,8 +1922,12 @@ extension ExpressionTranslator {
       closure, types: [elemType],
       shorthandIDs: ["#foreach_elem:\(off)"],
       operation: "Collection.forEach")
+    let stepLabel = "foreach_step_\(off)"
+    inner.breakTargetsSwitch = false
+    inner.iifeTarget = (nil, stepLabel)
     let bodyStmts = try inner.statements(closure.statements, resultType: .void, implicitReturn: false)
-    return [.forSequence(paramIDs[0], type: elemType, sequence: seqExpr, invariants: [], body: bodyStmts)]
+    return [.forSequence(paramIDs[0], type: elemType, sequence: seqExpr, invariants: [],
+      body: [.labeledBlock(label: stepLabel, body: bodyStmts)])]
   }
 }
 

@@ -404,7 +404,15 @@ private func emitTextAndDataSupport(options: DafnyOptions, needs: DafnySupportNe
   result += try dafnyTextSupport(profile: options.textProfile, literals: options.textLiterals,
     includeCharacters: needs.characters)
   if needs.textIndex {
+    result += "type SwiftTextOrigin = n: int | n >= 1 witness 1\n"
     result += "datatype SwiftTextIndex = SwiftTextIndex(source: SwiftText, origin: int, offset: int)\n"
+    result += """
+      function SwiftTextIndexEq(a: SwiftTextIndex, b: SwiftTextIndex): bool
+        requires a.origin > 0 && a.source == b.source && a.origin == b.origin
+      {
+        a == b
+      }
+      """ + "\n"
   }
   func asciiCaseSupport(tag: String, range: String, shift: String) -> String {
     """

@@ -901,11 +901,14 @@ struct WorkspaceOptions {
   var emitOnly = false
   var timeout = 120
 
-  init(_ arguments: [String]) throws {
+  init(_ arguments: [String], command: String = "check") throws {
     var index = 0
     while index < arguments.count {
       let argument = arguments[index]
       if argument == "--config" || argument == "--timeout" {
+        if argument == "--timeout", command != "check" {
+          throw TranslationError("--timeout is only supported with 'check'")
+        }
         guard index + 1 < arguments.count, !arguments[index + 1].hasPrefix("-") else {
           throw TranslationError("\(argument) requires a value")
         }
@@ -919,6 +922,9 @@ struct WorkspaceOptions {
         }
         index += 2
       } else if argument == "--emit-only" {
+        guard command == "check" else {
+          throw TranslationError("--emit-only is only supported with 'check'")
+        }
         emitOnly = true
         index += 1
       } else if argument.hasPrefix("-") {
@@ -945,9 +951,10 @@ struct WorkspaceOptions {
       guard FileManager.default.fileExists(atPath: path.path) else {
         throw TranslationError("Selected source path does not exist: \(path.path)")
       }
+      let resolved = path.resolvingSymlinksInPath().standardizedFileURL
       let matching = config.modules.filter { module in
-        let root = config.absolute(module.sourceRoot)
-        return root.path == path.path || root.path.hasPrefix(path.path + "/")
+        let root = config.absolute(module.sourceRoot).resolvingSymlinksInPath().standardizedFileURL
+        return root.path == resolved.path || root.path.hasPrefix(resolved.path + "/")
       }
       if let owner = config.owner(of: path) { names.insert(owner.name) }
       names.formUnion(matching.map(\.name))
@@ -970,7 +977,7 @@ func shouldUseWorkspace(command: String, arguments: [String]) throws -> Bool {
 
 
 func runWorkspace(command: String, arguments: [String]) throws {
-  var options = try WorkspaceOptions(arguments)
+  var options = try WorkspaceOptions(arguments, command: command)
   if options.configuration == nil, let path = options.paths.first {
     let directory = path.pathExtension == "swift" ? path.deletingLastPathComponent() : path
     options.configuration = WorkspaceConfiguration.discover(from: directory)

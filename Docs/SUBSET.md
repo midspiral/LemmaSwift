@@ -274,5 +274,5 @@ bindings, positive/negative verification fixtures (including
 [value-core.swift](../tools/fixtures/value-core.swift)), naming, annotations,
 workspace planning/merge/freshness, compiler contexts, root proofs, nominals,
 structs, enums, optionals, `contains`, `allSatisfy`, and `asciiNoCR`/`opaque` text.
-Validated on 64-bit macOS with Apple Swift 6.4.2, SwiftSyntax 603.0.2, and
-Dafny 4.11.0.
+Validated on 64-bit macOS with Xcode 26.5 / Apple Swift 6.3.2 (and exercised on
+Apple Swift 6.4.x), SwiftSyntax 603.0.2, and Dafny 4.11.0.

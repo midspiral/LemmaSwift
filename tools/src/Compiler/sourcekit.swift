@@ -78,6 +78,10 @@ struct NominalWitnessTargets: Equatable, Sendable {
   var hashValueCallee: String?
   var rawHashValueCallee: String?
   var rawValueGetterCallee: String?
+  var lessThanCallee: String?
+  var lessOrEqualCallee: String?
+  var greaterOrEqualCallee: String?
+  var greaterThanCallee: String?
 }
 
 struct WitnessTableEvidence: Sendable {
@@ -87,6 +91,10 @@ struct WitnessTableEvidence: Sendable {
     case hashValue
     case rawHashValue
     case rawValueGetter
+    case lessThan
+    case lessOrEqual
+    case greaterOrEqual
+    case greaterThan
   }
 
   /// Each entry maps a witness thunk symbol (starting with `$s`) to its requirement kind and callee (`$s...`).
@@ -106,6 +114,10 @@ struct WitnessTableEvidence: Sendable {
       ("method #Hashable.hashValue!getter:", .hashValue),
       ("method #Hashable._rawHashValue:", .rawHashValue),
       ("method #RawRepresentable.rawValue!getter:", .rawValueGetter),
+      ("method #Comparable.\"<\":", .lessThan),
+      ("method #Comparable.\"<=\":", .lessOrEqual),
+      ("method #Comparable.\">=\":", .greaterOrEqual),
+      ("method #Comparable.\">\":", .greaterThan),
     ]
     var pendingThunks: [String: RequirementKind] = [:]
     var thunkOrder: [(thunk: String, kind: RequirementKind)] = []
@@ -188,6 +200,7 @@ struct WitnessTableEvidence: Sendable {
       case .equals: protoTag = "SQ"
       case .hashInto, .hashValue, .rawHashValue: protoTag = "SH"
       case .rawValueGetter: protoTag = "SY"
+      case .lessThan, .lessOrEqual, .greaterOrEqual, .greaterThan: protoTag = "SL"
       }
       let matchesProto = remainder.hasPrefix(protoTag)
         || (remainder.hasPrefix("y") && remainder.contains("G" + protoTag))
@@ -203,6 +216,14 @@ struct WitnessTableEvidence: Sendable {
         if result.rawHashValueCallee == nil { result.rawHashValueCallee = entry.callee }
       case .rawValueGetter:
         if result.rawValueGetterCallee == nil { result.rawValueGetterCallee = entry.callee }
+      case .lessThan:
+        if result.lessThanCallee == nil { result.lessThanCallee = entry.callee }
+      case .lessOrEqual:
+        if result.lessOrEqualCallee == nil { result.lessOrEqualCallee = entry.callee }
+      case .greaterOrEqual:
+        if result.greaterOrEqualCallee == nil { result.greaterOrEqualCallee = entry.callee }
+      case .greaterThan:
+        if result.greaterThanCallee == nil { result.greaterThanCallee = entry.callee }
       }
     }
     return result
@@ -363,7 +384,8 @@ enum SwiftCompiler {
     // introduce a second action, response file, output, or plugin invocation.
     let flag = argument.split(separator: "=", maxSplits: 1).first.map(String.init) ?? argument
     let forbidden: Set<String> = ["-o", "-c", "-S", "-E", "-cc1", "-cc1as", "-emit-ast", "-Xclang",
-      "-load", "-plugin", "-add-plugin", "-fpass-plugin", "-working-directory", "--"]
+      "-load", "-plugin", "-add-plugin", "-fpass-plugin", "-working-directory", "--",
+      "-M", "-MM", "-MD", "-MMD", "-MF", "-MG", "-MP", "-MT", "-MQ"]
     guard !forbidden.contains(flag), !argument.hasPrefix("-fplugin"),
       !argument.hasPrefix("-o") || argument.hasPrefix("-objc") else {
       throw SwiftCompilerError("unsupported Clang compiler-context flag: \(argument)")

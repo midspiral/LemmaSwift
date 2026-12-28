@@ -118,16 +118,34 @@ struct DafnyContext {
     case .nominal(let id, let args):
       guard !visited.contains(id),
             let shape = options.datatypes.first(where: { $0.id == id }),
-            shape.constructors.count == 1,
             shape.generics.count == args.count else { return nil }
       let subst = Dictionary(uniqueKeysWithValues: zip(shape.generics, args))
       let nextVisited = visited.union([id])
-      let clauses = shape.constructors[0].fields.compactMap { field -> String? in
-        let fieldType = subst.isEmpty ? field.type : field.type.substituting(subst)
-        let fieldName = names.name(.declaration(field.id))
-        return validity("(\(value)).\(fieldName)", type: fieldType, nested: true, visited: nextVisited)
+      if shape.constructors.count == 1 {
+        let clauses = shape.constructors[0].fields.compactMap { field -> String? in
+          let fieldType = subst.isEmpty ? field.type : field.type.substituting(subst)
+          let fieldName = names.name(.declaration(field.id))
+          return validity("(\(value)).\(fieldName)", type: fieldType, nested: true, visited: nextVisited)
+        }
+        return clauses.isEmpty ? nil : "(\(clauses.joined(separator: " && ")))"
       }
-      return clauses.isEmpty ? nil : "(\(clauses.joined(separator: " && ")))"
+      guard shape.constructors.count > 1 else { return nil }
+      var hasAny = false
+      var arms: [String] = []
+      for ctor in shape.constructors {
+        let ctorName = constructor(ctor.id)
+        var scope = self
+        let binders = ctor.fields.map { _ in scope.fresh("v") }
+        let clauses = zip(ctor.fields, binders).compactMap { field, binder -> String? in
+          let fieldType = subst.isEmpty ? field.type : field.type.substituting(subst)
+          return scope.validity(binder, type: fieldType, nested: true, visited: nextVisited)
+        }
+        if !clauses.isEmpty { hasAny = true }
+        let body = clauses.isEmpty ? "true" : clauses.joined(separator: " && ")
+        let pat = binders.isEmpty ? ctorName : "\(ctorName)(\(binders.joined(separator: ", ")))"
+        arms.append("case \(pat) => \(body)")
+      }
+      return hasAny ? "(match \(value) { \(arms.joined(separator: " ")) })" : nil
     case .set(let element):
       var clauses: [String] = []
       if checked { clauses.append("(|\(value)| <= \(swiftIntMaximum))") }
@@ -335,7 +353,7 @@ private let dafnyKeywords: Set<String> = [
   "IsASCIIWithoutCR", "ConcatString", "StringChars", "SwiftText", "SwiftCharacter", "TextSequenceContains",
   "DropFirst", "DropLast", "PrefixSeq", "SuffixSeq", "ReverseSeq", "SeqToSet", "ParseAsciiDigits", "ParseAsciiSigned", "ParseAsciiUnsigned", "ParseAsciiRadixUnsigned",
   "AsciiDigitValue", "ParseAsciiRadixDigits", "ParseAsciiRadixSigned", "AsciiUpperChar", "AsciiUppercased", "AsciiLowerChar", "AsciiLowercased", "ByteSwapUInt16", "ByteSwapUInt32", "ByteSwapUInt64", "AsciiLexLess", "AsciiLexLessStrictTotalOrder",
-  "SwiftTextIndex", "SeqCompact", "MapFromSeq", "MapKeysUnionBound", "SeqFilter", "SeqFirst", "SeqFirstIndex", "SeqFirstIndexFrom", "Perm", "OpaqueText",
+  "SwiftTextOrigin", "SwiftTextIndex", "SwiftTextIndexEq", "SeqCompact", "MapFromSeq", "MapKeysUnionBound", "SeqFilter", "SeqFirst", "SeqFirstIndex", "SeqFirstIndexFrom", "Perm", "OpaqueText",
 ]
 
 func isReservedDafnyIdentifier(_ name: String) -> Bool {
@@ -388,6 +406,22 @@ func dafnyOperator(_ operation: String) throws -> String {
 }
 
 extension DafnyContext {
+  /// Renders a positive assertion clause (`invariant`, `ensures`, `assert`), allowing
+  /// top-level positive `String.Index == String.Index` conjuncts to assert full
+  /// provenance+offset equality (`(a).origin > 0 && (a) == (b)`) so loop invariants
+  /// on `String.Index` variables stay well-formed before Dafny assumes the invariant.
+  func positiveClause(_ expr: VerificationExpression) throws -> String {
+    if case .binary("&&", let lhs, let rhs, .bool) = expr {
+      return "(\(try positiveClause(lhs)) && \(try positiveClause(rhs)))"
+    }
+    if case .builtin(.textIndexEqual, let args, .bool) = expr, args.count == 2 {
+      let a = try self.expression(args[0])
+      let b = try self.expression(args[1])
+      return "((\(a)).origin > 0 && (\(a)) == (\(b)))"
+    }
+    return try self.expression(expr)
+  }
+
   // Logical / specification expressions always use mathematical integer semantics;
   // executable code lowers through DafnyLowering in transform.swift.
   func expression(_ expression: VerificationExpression) throws -> String {
@@ -1364,7 +1398,10 @@ private func collectPostconditionClauses(_ function: VerificationFunction, heade
     clauses.append("  ensures false")
   }
   for postcondition in function.ensures {
-    clauses.append("  ensures \(try contractContext.expression(postcondition))")
+    let rendered = function.isExtern
+      ? try contractContext.expression(postcondition)
+      : try contractContext.positiveClause(postcondition)
+    clauses.append("  ensures \(rendered)")
   }
   return clauses
 }

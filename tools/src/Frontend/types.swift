@@ -297,7 +297,6 @@ final class NominalModels {
     "$ss6UInt64V2eeoiySbAB_ABtFZ",                        // Swift.UInt64.==
     "$sSb2eeoiyS2b_SbtFZ",                                // Swift.Bool.==
     "$sSS2eeoiySbSS_SStFZ",                               // Swift.String.==
-    "$sSS5IndexV2eeoiySbAB_ABtFZ",                        // Swift.String.Index.==
     "$sSJ2eeoiySbSJ_SJtFZ",                               // Swift.Character.==
     "$ss7UnicodeO6ScalarV2eeoiySbAD_ADtFZ",               // Swift.Unicode.Scalar.==
     "$s10Foundation4UUIDV2eeoiySbAC_ACtFZ",               // Foundation.UUID.==
@@ -576,9 +575,36 @@ final class NominalModels {
     }
   }
 
+  func isBuilding(_ id: String) -> Bool {
+    building.contains(id)
+  }
+
+  /// Verify via `swiftc -emit-silgen` witness tables and SourceKit `indexsource`
+  /// that a `Comparable` nominal's `<` witness matches `ltUSR` and that its `<=`, `>=`,
+  /// and `>` witnesses use the Swift stdlib defaults (never custom unverified overrides).
+  func verifyComparableDefaultWitnesses(for typeID: String, ltUSR: String) -> Bool {
+    guard let shape = try? catalog.shape(for: typeID) else { return false }
+    let explicit = catalog.explicitWitnessDeclarations[typeID] ?? []
+    if explicit.contains("<=(_:_:)") || explicit.contains(">=(_:_:)") || explicit.contains(">(_:_:)") {
+      return false
+    }
+    guard witnessLoader != nil else { return shape.protocolWitnessReason == nil }
+    guard let evidence = witnessEvidence(),
+      let mangled = shape.declaration.mangledNominal else { return false }
+    let targets = evidence.targets(forNominalUSR: "s:" + mangled)
+    guard ltUSR.hasPrefix("s:"),
+      targets.lessThanCallee == "$s" + ltUSR.dropFirst(2),
+      targets.lessOrEqualCallee == "$sSLsE2leoiySbx_xtFZ",
+      targets.greaterOrEqualCallee == "$sSLsE2geoiySbx_xtFZ",
+      targets.greaterThanCallee == "$sSLsE1goiySbx_xtFZ" else {
+      return false
+    }
+    return true
+  }
+
   func model(_ id: String) throws -> VerificationDatatype {
     if let model = models[id] { return model }
-    return try withSameTypeSubst([:]) {
+    let built: VerificationDatatype = try withSameTypeSubst([:]) {
       building.insert(id)
       defer { building.remove(id) }
       let shape = try catalog.shape(for: id)
@@ -627,6 +653,24 @@ final class NominalModels {
       names[id] = shape.declaration.name
       return model
     }
+    // Re-validate Set/Dictionary key hashability now that recursive `building` has completed.
+    if building.isEmpty {
+      let hashableParams = catalog.types[id]?.hashableGenerics ?? []
+      func revalidateKeys(_ type: VerificationType) throws {
+        switch type {
+        case .set(let elem):
+          try validateHashableKeyType(elem, context: "Set element", generics: hashableParams, nominals: self)
+        case .dictionary(let key, _):
+          try validateHashableKeyType(key, context: "Dictionary key", generics: hashableParams, nominals: self)
+        default: break
+        }
+        for child in type.children { try revalidateKeys(child) }
+      }
+      for ctor in built.constructors {
+        for field in ctor.fields { try revalidateKeys(field.type) }
+      }
+    }
+    return built
   }
 
   func enumCase(at member: MemberAccessExprSyntax, typeID: String, arguments: [VerificationType] = [], session: CompilerSession) throws -> VerificationConstructor? {
@@ -705,7 +749,7 @@ final class NominalModels {
 func supportsEquality(_ type: VerificationType, nominals: NominalModels? = nil,
   equatableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
   switch type {
-  case .void, .anyError, .data: false
+  case .void, .anyError, .data, .textIndex: false
   case .opaque(_, let capability): capability.supportsEquatable
   case .set(let element):
     element == .data || supportsEquality(element, nominals: nominals, equatableGenerics: equatableGenerics, visiting: visiting)
@@ -724,7 +768,7 @@ func supportsEquality(_ type: VerificationType, nominals: NominalModels? = nil,
 func supportsHashability(_ type: VerificationType, nominals: NominalModels? = nil,
   hashableGenerics: Set<String> = [], visiting: Set<String> = []) -> Bool {
   switch type {
-  case .void, .anyError, .data: false
+  case .void, .anyError, .data, .textIndex: false
   case .opaque(_, let capability): capability.supportsHashable
   case .parameter(let name): hashableGenerics.contains(name)
   case .nominal(let id, let args):
@@ -737,7 +781,7 @@ func supportsHashability(_ type: VerificationType, nominals: NominalModels? = ni
 private func containsNonHashableOpaque(_ type: VerificationType, nominals: NominalModels, visiting: Set<String> = []) -> Bool {
   if case .opaque(_, let capability) = type { return !capability.supportsHashable }
   if type.children.contains(where: { containsNonHashableOpaque($0, nominals: nominals, visiting: visiting) }) { return true }
-  if case .nominal(let id, let args) = type, !visiting.contains(id),
+  if case .nominal(let id, let args) = type, !visiting.contains(id), !nominals.isBuilding(id),
     let constructors = try? nominals.substitutedConstructors(for: id, arguments: args) {
     let next = visiting.union([id])
     return constructors.contains { $0.fields.contains { containsNonHashableOpaque($0.type, nominals: nominals, visiting: next) } }

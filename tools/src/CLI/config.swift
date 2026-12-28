@@ -89,15 +89,15 @@ struct WorkspaceConfiguration {
   }
 
   func owner(of source: URL) -> ModuleConfiguration? {
-    modules.filter { module in
-      let root = absolute(module.sourceRoot).path
-      let path = source.standardizedFileURL.path
+    let path = source.standardizedFileURL.resolvingSymlinksInPath().path
+    return modules.filter { module in
+      let root = absolute(module.sourceRoot).resolvingSymlinksInPath().path
       guard path == root || path.hasPrefix(root + "/") else { return false }
       return module.sources?.contains(where: {
-        let selected = absolute(module.sourceRoot).appendingPathComponent($0).standardizedFileURL.path
+        let selected = absolute(module.sourceRoot).appendingPathComponent($0).standardizedFileURL.resolvingSymlinksInPath().path
         return path == selected || path.hasPrefix(selected + "/")
       }) ?? true
-    }.max { absolute($0.sourceRoot).path.count < absolute($1.sourceRoot).path.count }
+    }.max { absolute($0.sourceRoot).resolvingSymlinksInPath().path.count < absolute($1.sourceRoot).resolvingSymlinksInPath().path.count }
   }
 
   static func discover(from directory: URL) -> URL? {
@@ -219,13 +219,13 @@ func parseWorkspaceConfiguration(_ source: String) throws -> [ModuleConfiguratio
     guard ["asciiNoCR", "opaque"].contains(text) else {
       throw TranslationError("Unsupported textProfile '\(text)' (supported: asciiNoCR, opaque)")
     }
-    func strings(_ key: String, insideSourceRoot: Bool = false) throws -> [String]? {
+    func strings(_ key: String, insideRoot rootLabel: String? = nil) throws -> [String]? {
       guard let raw = table[key] else { return nil }
       guard let entries = try? JSONDecoder().decode([String].self, from: Data(raw.utf8)),
         entries.allSatisfy({ !$0.isEmpty && !$0.contains("\0") }),
-        !insideSourceRoot || (!entries.isEmpty && entries.allSatisfy(safeRelativePath)) else {
+        rootLabel == nil || (!entries.isEmpty && entries.allSatisfy(safeRelativePath)) else {
         throw TranslationError("Module '\(name)' \(key) must be an array of nonempty strings"
-          + (insideSourceRoot ? " with paths inside sourceRoot" : ""))
+          + (rootLabel.map { " with paths inside \($0)" } ?? ""))
       }
       return entries
     }
@@ -240,11 +240,11 @@ func parseWorkspaceConfiguration(_ source: String) throws -> [ModuleConfiguratio
       }
     }
     return ModuleConfiguration(name: name, sourceRoot: try string("sourceRoot"), proofRoot: try string("proofRoot"),
-      integerModel: integer, textProfile: text, sources: try strings("sources", insideSourceRoot: true),
-      compilationSources: try strings("compilationSources", insideSourceRoot: true),
+      integerModel: integer, textProfile: text, sources: try strings("sources", insideRoot: "sourceRoot"),
+      compilationSources: try strings("compilationSources", insideRoot: "sourceRoot"),
       stubModules: stubModules,
       compilerArguments: try strings("compilerArguments"), dependencies: try strings("dependencies"),
-      proofFiles: try strings("proofFiles", insideSourceRoot: true))
+      proofFiles: try strings("proofFiles", insideRoot: "proofRoot"))
   }
   guard Set(modules.map(\.name)).count == modules.count else {
     throw TranslationError("Module names must be unique")

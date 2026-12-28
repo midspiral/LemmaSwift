@@ -25,11 +25,11 @@ struct DafnyLowering {
   mutating func emitTextOriginPrologue(for function: VerificationFunction) {
     guard usesTextIndex && usesTextOriginCounter else { return }
     textOriginCounterName = context.fresh("textOriginCounter")
-    write("var \(textOriginCounterName): int := \(context.nextTextOrigin);")
+    write("var \(textOriginCounterName): SwiftTextOrigin := \(context.nextTextOrigin);")
     for param in function.parameters where param.type == .text && mutableTextVars.contains(param.id) {
-      let initOrigin = context.textOrigins[param.id] ?? "0"
+      let initOrigin = context.textOrigins[param.id] ?? "1"
       let originVar = context.fresh("\(context.variable(param.id))_origin")
-      write("var \(originVar): int := \(initOrigin);")
+      write("var \(originVar): SwiftTextOrigin := \(initOrigin);")
       context.textOrigins[param.id] = originVar
     }
   }
@@ -39,10 +39,10 @@ struct DafnyLowering {
     if loopDepth > 0 || mutableTextVars.contains(id) {
       let originVar = context.fresh("\(context.variable(id))_origin")
       if declaredOnly {
-        write("var \(originVar): int := 0;")
+        write("var \(originVar): SwiftTextOrigin := 1;")
       } else {
         write("\(textOriginCounterName) := \(textOriginCounterName) + 1;")
-        write("var \(originVar): int := \(textOriginCounterName);")
+        write("var \(originVar): SwiftTextOrigin := \(textOriginCounterName);")
       }
       context.textOrigins[id] = originVar
     } else {
@@ -244,7 +244,7 @@ struct DafnyLowering {
       case .dictionaryRemove(let id, let key):
         let normKey = normalizeDataKey(try expression(key), type: key.type)
         write("\(context.variable(id)) := \(context.variable(id)) - {\(normKey)};")
-      case .asserted(let value): write("assert \(try context.expression(value));")
+      case .asserted(let value): write("assert \(try context.positiveClause(value));")
       case .runtimeAssert(let value):
         let lowered = try expression(value)
         write("assert \(lowered);")
@@ -526,7 +526,7 @@ struct DafnyLowering {
     }
     var arguments: [String] = []
     for value in values { arguments.append(try expression(value)) }
-    let textOrigin = desc.support.contains(.textIndex)
+    let textOrigin = operation != .textIndexEqual && desc.support.contains(.textIndex)
       ? dynamicTextOrigin(of: values.first) : "0"
     emitBuiltinPreconditions(operation, arguments: arguments, type: type, textOrigin: textOrigin)
     let result = temporary()
@@ -695,7 +695,7 @@ extension DafnyLowering {
     let prevIndexSub = indexID.flatMap { context.substitutions[$0] }
     if let indexID { context.substitutions[indexID] = "(\(iterator) - \(start))" }
     write("for \(iterator): int := \(start) to \(end)")
-    for invariant in invariants { write("  invariant \(try context.expression(invariant))") }
+    for invariant in invariants { write("  invariant \(try context.positiveClause(invariant))") }
     write("{")
     indentation += 1
     if context.checked { write("assert \(swiftIntMinimum) <= \(iterator) <= \(swiftIntMaximum);") }
@@ -724,7 +724,7 @@ extension DafnyLowering {
     let prevIndexSub = indexID.flatMap { context.substitutions[$0] }
     if let indexID { context.substitutions[indexID] = iterator }
     write("for \(iterator): int := 0 to |\(snapshot)|")
-    for invariant in invariants { write("  invariant \(try context.expression(invariant))") }
+    for invariant in invariants { write("  invariant \(try context.positiveClause(invariant))") }
     write("{")
     indentation += 1
     let savedOrigins = context.textOrigins
@@ -745,7 +745,7 @@ extension DafnyLowering {
     decreases: [VerificationExpression], body: [VerificationStatement]) throws {
     let saved = saveScope()
     write("while true")
-    for invariant in invariants { write("  invariant \(try context.expression(invariant))") }
+    for invariant in invariants { write("  invariant \(try context.positiveClause(invariant))") }
     for id in localTypes.keys.sorted() where !uninitializedLocals.contains(id) {
       if let type = localTypes[id], let validity = context.validity(context.variable(id), type: type) {
         write("  invariant \(validity)")

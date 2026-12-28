@@ -4136,4 +4136,283 @@ func f(_ x: Int) throws(E) -> Int {
 }
 EOF
 
-echo "Soundness regression suite passed (249 checks)."
+# ---------------------------------------------------------------------------
+# 60. Pre-release audit fixes: SI-30..SI-34 and C1..C3
+# ---------------------------------------------------------------------------
+
+# 60a-60c. SI-30: Collection.forEach closure return exits only current iteration
+expect_dafny_fail si30-foreach-return-reaches-fatal-error \
+  "assertion might not hold" <<'EOF'
+//@ verify
+func bad() -> Int {
+  [1].forEach { v in return }
+  fatalError()
+}
+EOF
+
+expect_dafny_fail si30-foreach-return-does-not-exit-method \
+  "postcondition could not be proved" <<'EOF'
+struct Acc {
+  var sum: Int
+  //@ verify
+  //@ requires self.sum == 0
+  //@ ensures self.sum == 1
+  mutating func run() {
+    [1, 2].forEach { v in
+      self.sum += v
+      return
+    }
+  }
+}
+EOF
+
+expect_pass si30-foreach-return-exits-iteration-even-in-nested-loop <<'EOF'
+//@ verify
+//@ ensures \result == 42
+func forEachReturnSemantics(_ xs: [Int]) -> Int {
+  xs.forEach { v in
+    if v == 1 { return }
+    precondition(v != 1)
+    var i = 0
+    while i < 1 {
+      //@ invariant 0 <= i && i <= 1
+      //@ decreases 1 - i
+      return
+    }
+    fatalError()
+  }
+  return 42
+}
+EOF
+
+# 60d-60i. SI-31: String.Index provenance-checked equality & non-hashable/non-structural gate
+expect_dafny_fail si31-string-index-cross-string-eq-rejected \
+  "assertion might not hold" <<'EOF'
+//@ verify
+func eqIdx(_ a: String, _ b: String) -> Bool {
+  return a.startIndex == b.startIndex
+}
+EOF
+
+expect_dafny_fail si31-string-index-cross-string-neq-spec-rejected \
+  "function precondition could not be proved" <<'EOF'
+//@ verify
+//@ ensures a.startIndex != b.startIndex
+func neqIdxSpec(_ a: String, _ b: String) {}
+EOF
+
+expect_dafny_fail si31-string-index-cross-string-req-spec-rejected \
+  "function precondition could not be proved" <<'EOF'
+//@ verify
+//@ requires a.startIndex == b.startIndex
+//@ ensures false
+func reqIdxSpec(_ a: String, _ b: String) {}
+EOF
+
+expect_cli_fail si31-set-string-index-rejected \
+  "Hashable" <<'EOF'
+//@ verify
+func setIdx(_ s: Set<String.Index>) -> Int { s.count }
+EOF
+
+expect_cli_fail si31-struct-equatable-string-index-rejected \
+  "No verification model for operator" <<'EOF'
+struct IdxWrap: Equatable { let i: String.Index }
+//@ verify
+func eqStruct(_ a: IdxWrap, _ b: IdxWrap) -> Bool { a == b }
+EOF
+
+expect_pass si31-same-string-index-eq-accepted <<'EOF'
+//@ verify
+//@ requires s.count == 4
+//@ ensures \result == true
+func sameOriginEq(_ s: String) -> Bool {
+  let normalized = s.uppercased()
+  var cursor = normalized.startIndex
+  var step = 0
+  while step < 2 {
+    //@ invariant 0 <= step && step <= 2
+    //@ invariant cursor == normalized.index(normalized.startIndex, offsetBy: step * 2)
+    //@ decreases 2 - step
+    let next = normalized.index(cursor, offsetBy: 2)
+    let _ = String(normalized[cursor..<next])
+    cursor = next
+    step += 1
+  }
+  return cursor == normalized.endIndex
+}
+EOF
+
+# 60j-60k. SI-32: Compound assignment operator module check
+expect_cli_fail si32-custom-compound-shift-assign-rejected \
+  "Operator is not a supported Swift standard-library operation" <<'EOF'
+extension Int {
+  static func <<= (lhs: inout Int, rhs: UInt8) { lhs = 999 }
+}
+//@ verify
+//@ ensures \result == 8
+func shift() -> Int {
+  var x = 2
+  x <<= UInt8(2)
+  return x
+}
+EOF
+
+expect_pass si32-stdlib-compound-shift-assign-accepted <<'EOF'
+//@ verify
+//@ ensures \result == 8
+func shift() -> Int {
+  var x = 2
+  x <<= 2
+  return x
+}
+EOF
+
+# 60l-60m. SI-33: Comparable default >=/<=/> witness verification for Swift.max
+expect_cli_fail si33-comparable-custom-ge-max-rejected \
+  "Swift.max requires a modeled integer or verified Comparable type" <<'EOF'
+struct Weird: Comparable {
+  let v: Int
+  //@ verify
+  //@ pure
+  static func < (lhs: Weird, rhs: Weird) -> Bool { lhs.v < rhs.v }
+  static func >= (lhs: Weird, rhs: Weird) -> Bool { false }
+}
+//@ verify
+//@ ensures \result.v == 2
+func f() -> Weird { max(Weird(v: 1), Weird(v: 2)) }
+EOF
+
+expect_pass si33-comparable-default-witnesses-max-accepted <<'EOF'
+struct Good: Comparable {
+  let v: Int
+  //@ verify
+  //@ pure
+  static func < (lhs: Good, rhs: Good) -> Bool { lhs.v < rhs.v }
+}
+//@ verify
+//@ ensures \result.v == 2
+func f() -> Good { max(Good(v: 1), Good(v: 2)) }
+EOF
+
+# 60n-60q. SI-34: Ignored //@ extern interpolation CustomDebugStringConvertible & TextOutputStreamable
+expect_cli_fail si34-extern-interp-debug-only-unverified-rejected \
+  "Ignored extern diagnostic argument cannot interpolate unverified type" <<'EOF'
+struct SneakyOnly: CustomDebugStringConvertible {
+  var x: Int
+  //@ verify
+  var description: String { "ok" }
+  var debugDescription: String { fatalError() }
+}
+//@ extern
+func log(_ msg: @autoclosure () -> String) {}
+//@ verify
+func f(_ s: SneakyOnly) { log("\(s)") }
+EOF
+
+expect_cli_fail si34-extern-interp-both-trapping-debug-rejected \
+  "Ignored extern diagnostic argument cannot interpolate unverified type" <<'EOF'
+struct SneakyBoth: CustomStringConvertible, CustomDebugStringConvertible {
+  var x: Int
+  //@ verify
+  var description: String { "ok" }
+  var debugDescription: String { fatalError() }
+}
+//@ extern
+func log(_ msg: @autoclosure () -> String) {}
+//@ verify
+func f(_ s: SneakyBoth) { log("\(s)") }
+EOF
+
+expect_cli_fail si34-extern-interp-textoutputstreamable-rejected \
+  "Ignored extern diagnostic argument cannot interpolate unverified type" <<'EOF'
+struct Streamy: TextOutputStreamable {
+  var x: Int
+  func write<Target: TextOutputStream>(to target: inout Target) { fatalError() }
+}
+//@ extern
+func log(_ msg: @autoclosure () -> String) {}
+//@ verify
+func f(_ s: Streamy) { log("\(s)") }
+EOF
+
+expect_pass si34-extern-interp-verified-debug-description-accepted <<'EOF'
+struct SafeBoth: CustomStringConvertible, CustomDebugStringConvertible {
+  var x: Int
+  //@ verify
+  var description: String { "ok" }
+  //@ verify
+  var debugDescription: String { "ok" }
+}
+struct SafeDebugOnly: CustomDebugStringConvertible {
+  var x: Int
+  //@ verify
+  var debugDescription: String { "ok" }
+}
+//@ extern
+func log(_ msg: @autoclosure () -> String) {}
+//@ verify
+func f(_ a: SafeBoth, _ b: SafeDebugOnly) { log("\(a) \(b)") }
+EOF
+
+# 60r-60v. C1..C3: Recursive Set<Self> no-crash, multi-case enum Data validity, Set typealias ctor
+expect_pass c1-recursive-set-struct-accepted <<'EOF'
+struct Rec: Hashable {
+  let children: Set<Rec>
+}
+//@ verify
+//@ ensures \result >= 0
+func countRec(_ r: Rec) -> Int { r.children.count }
+EOF
+
+expect_cli_fail c1-recursive-set-struct-nonhashable-field-rejected \
+  "Hashable" <<'EOF'
+class Box {}
+struct BadRec: Hashable {
+  let children: Set<BadRec>
+  let b: Box
+  static func == (lhs: BadRec, rhs: BadRec) -> Bool { true }
+  func hash(into hasher: inout Hasher) {}
+}
+//@ verify
+func countBad(_ r: BadRec) -> Int { r.children.count }
+EOF
+
+expect_pass c2-multicase-enum-data-validity-accepted <<'EOF'
+import Foundation
+enum Packet {
+  case empty
+  case payload(Data)
+}
+//@ verify
+//@ ensures \result >= 0
+func payloadStart(_ p: Packet) -> Int {
+  switch p {
+  case .empty:
+    return 0
+  case .payload(let d):
+    //@ assert d.startIndex >= 0
+    return d.startIndex
+  }
+}
+EOF
+
+expect_cli_fail c3-shadowed-set-typealias-ctor-rejected \
+  "Call target must be a selected verified function" <<'EOF'
+typealias MySet = Set<Int>
+extension Set where Element == Int {
+  init() { self = [99] }
+}
+//@ verify
+//@ ensures \result.count == 0
+func f() -> Set<Int> { MySet() }
+EOF
+
+expect_pass c3-legit-set-typealias-ctor-accepted <<'EOF'
+typealias MySet = Set<Int>
+//@ verify
+//@ ensures \result.count == 0
+func f() -> Set<Int> { MySet() }
+EOF
+
+echo "Soundness regression suite passed (271 checks)."

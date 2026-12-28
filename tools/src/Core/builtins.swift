@@ -236,7 +236,7 @@ extension BuiltinOp {
       return BuiltinDescriptor(arity: 2, textProfile: .asciiNoCROnly, support: [.characters])
     case .textLess, .textGreater, .textLessOrEqual, .textGreaterOrEqual:
       return BuiltinDescriptor(arity: 2, textProfile: .asciiNoCROnly, support: [.asciiLexLess])
-    case .textSlicePrefix, .textSliceSuffix:
+    case .textSlicePrefix, .textSliceSuffix, .textIndexEqual:
       return BuiltinDescriptor(arity: 2, closureSafety: trappingInClosure(), textProfile: .asciiNoCROnly, support: [.textIndex])
     case .textCharAtIndex:
       return BuiltinDescriptor(arity: 2, closureSafety: trappingInClosure(), textProfile: .asciiNoCROnly, support: [.characters, .textIndex])
@@ -265,6 +265,10 @@ extension BuiltinOp {
       return [
         "assert (\(a[1])).source == \(a[0]) && (\(a[1])).origin == \(textOrigin);",
         "assert 0 <= (\(a[1])).offset + \(a[2]) <= |\(a[0])|;",
+      ]
+    case .textIndexEqual where a.count == 2:
+      return [
+        "assert (\(a[0])).origin > 0 && (\(a[0])).source == (\(a[1])).source && (\(a[0])).origin == (\(a[1])).origin;",
       ]
     case .textSlicePrefix, .textSliceSuffix:
       guard a.count == 2 else { return [] }
@@ -384,7 +388,7 @@ extension BuiltinOp {
          .textEqual, .textLess, .textGreater, .textLessOrEqual, .textGreaterOrEqual,
          .textSequenceContains, .textHasPrefix, .textHasSuffix, .textParseInt,
          // Unmatched arity / `!checked` fall-throughs for cases guarded above:
-         .textAppendChar, .textConcat, .textParseIntRadix, .textIndexOffset, .textSliceRange, .textCharAtIndex,
+         .textAppendChar, .textConcat, .textParseIntRadix, .textIndexOffset, .textIndexEqual, .textSliceRange, .textCharAtIndex,
          .arrayConcat, .arrayRepeating, .arrayInsertAt, .arrayRemoveAt, .setUnion, .dictionaryUpdateKey,
          .fixedConvert, .fixedAdvanced,
          .dataZeroFilled, .dataIndex, .dataSlice, .dataConcatSeq, .dataAppendByte, .dataInsertByte, .dataRemoveFirstN:

@@ -288,6 +288,17 @@ func badArrayIndexAfter() -> Int {
 #endif
 EOF
 
+check_trap_pair foreach_return_reaches_fatal_error <<'EOF'
+//@ verify
+func badForEachReturn() -> Int {
+  [1].forEach { v in return }
+  fatalError()
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badForEachReturn() } }
+#endif
+EOF
+
 check_trap_pair array_distance_from_trap_before_to_throw <<'EOF'
 enum E: Error { case stop }
 //@ verify

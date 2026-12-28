@@ -297,6 +297,7 @@ enum BuiltinOp: String, Equatable, Hashable {
   case textStartIndex = "text.startIndex"
   case textEndIndex = "text.endIndex"
   case textIndexOffset = "text.indexOffset"
+  case textIndexEqual = "text.indexEqual"
   case textSlicePrefix = "text.slicePrefix"
   case textSliceSuffix = "text.sliceSuffix"
   case textSliceRange = "text.sliceRange"

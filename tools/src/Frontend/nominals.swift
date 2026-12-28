@@ -246,6 +246,9 @@ final class NominalCatalog {
       "_rawHashValue(seed:)",
       "rawValue",
       "getter:rawValue",
+      "<=(_:_:)",
+      ">=(_:_:)",
+      ">(_:_:)",
     ]
     var prefixToID: [(prefix: String, id: String)] = knownIdentities.map { ($0, $0) }
     for (id, decl) in types {
