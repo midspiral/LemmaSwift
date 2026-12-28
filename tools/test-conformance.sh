@@ -611,4 +611,20 @@ func f() -> Int {
 #endif
 EOF
 
+check_false_spec wrong_substring_same_start <<'EOF'
+//@ verify
+//@ ensures \result == true
+func sameStart() -> Bool {
+  let s = "aa"
+  let first = s.prefix(1)
+  var second = s.dropFirst()
+  let equal = first.startIndex == second.startIndex
+  second = first
+  return equal
+}
+#if RUN_MUT_MAIN
+@main struct M { static func main() { precondition(sameStart() == true) } }
+#endif
+EOF
+
 echo "ALL SWIFT-VS-DAFNY CONFORMANCE ORACLE CHECKS PASSED!"

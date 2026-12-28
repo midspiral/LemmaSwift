@@ -4243,6 +4243,86 @@ func sameOriginEq(_ s: String) -> Bool {
 }
 EOF
 
+expect_dafny_fail si31-same-start-let-var-origin-collision-rejected \
+  "assertion might not hold" <<'EOF'
+//@ verify
+//@ ensures \result == true
+func sameStart() -> Bool {
+  let s = "aa"
+  let first = s.prefix(1)
+  var second = s.dropFirst()
+  let equal = first.startIndex == second.startIndex
+  second = first
+  return equal
+}
+EOF
+
+expect_cli_fail si31-cross-function-index-return-rejected \
+  "String.Index cannot cross function boundaries" <<'EOF'
+//@ verify
+//@ pure
+//@ ensures \result == t.startIndex
+func startOf(_ t: Substring) -> String.Index {
+  return t.startIndex
+}
+//@ verify
+//@ requires a == "a"
+//@ ensures \result == true
+func crossCall(_ a: String) -> Bool {
+  let s = "aa"
+  let sub = s.dropFirst()
+  return a.startIndex == startOf(sub)
+}
+EOF
+
+expect_cli_fail si31-cross-function-index-param-rejected \
+  "String.Index cannot cross function boundaries" <<'EOF'
+//@ verify
+func takeIdx(_ a: String, _ idx: String.Index) -> Character {
+  return a[idx]
+}
+//@ verify
+//@ requires a == "a" && sub == "a"
+func caller(_ sub: Substring, _ a: String) -> Character {
+  return takeIdx(a, sub.startIndex)
+}
+EOF
+
+expect_cli_fail si31-generic-call-index-rejected \
+  "String.Index cannot be passed to or returned from function calls" <<'EOF'
+//@ verify
+//@ pure
+func id<T>(_ x: T) -> T { x }
+//@ verify
+func useId(_ s: String) -> Bool {
+  let i = id(s.startIndex)
+  return i == s.startIndex
+}
+EOF
+
+expect_cli_fail si31-generic-struct-index-rejected \
+  "String.Index cannot be stored in struct fields or enum payloads" <<'EOF'
+struct Box<T> { let value: T }
+//@ verify
+func wrapIdx(_ s: String) -> Bool {
+  let b = Box(value: s.startIndex)
+  return b.value == s.startIndex
+}
+EOF
+
+expect_pass si31-same-var-with-mutated-sibling-accepted <<'EOF'
+//@ verify
+//@ ensures \result == true
+func sameVarWithMutatedSibling() -> Bool {
+  let s = "aa"
+  let first = s.prefix(1)
+  var second = s.dropFirst()
+  let equal = first.startIndex == first.index(first.startIndex, offsetBy: 0)
+  second = first
+  return equal && second == "a"
+}
+EOF
+
 # 60j-60k. SI-32: Compound assignment operator module check
 expect_cli_fail si32-custom-compound-shift-assign-rejected \
   "Operator is not a supported Swift standard-library operation" <<'EOF'
@@ -4293,6 +4373,19 @@ struct Good: Comparable {
 //@ verify
 //@ ensures \result.v == 2
 func f() -> Good { max(Good(v: 1), Good(v: 2)) }
+EOF
+
+expect_pass si33-comparable-unrelated-ge-overload-accepted <<'EOF'
+struct Score: Comparable {
+  let v: Int
+  //@ verify
+  //@ pure
+  static func < (lhs: Score, rhs: Score) -> Bool { lhs.v < rhs.v }
+  static func >= (lhs: Score, rhs: Int) -> Bool { lhs.v >= rhs }
+}
+//@ verify
+//@ ensures \result.v == 2
+func f() -> Score { max(Score(v: 1), Score(v: 2)) }
 EOF
 
 # 60n-60q. SI-34: Ignored //@ extern interpolation CustomDebugStringConvertible & TextOutputStreamable
@@ -4378,6 +4471,64 @@ struct BadRec: Hashable {
 func countBad(_ r: BadRec) -> Int { r.children.count }
 EOF
 
+expect_cli_fail c1-wrapper-recursive-set-data-rejected \
+  "Hashable" <<'EOF'
+import Foundation
+struct Rec: Hashable {
+  let children: Set<Rec>
+  let payload: [Data]
+}
+struct Wrapper {
+  let rec: Rec
+}
+//@ verify
+func f(_ w: Wrapper) -> Int { w.rec.children.count }
+EOF
+
+expect_cli_fail c1-wrapper-recursive-set-nonhashable-opaque-rejected \
+  "opaque(hashable)" <<'EOF'
+//@ extern opaque(equatable)
+struct OpaqueToken: Hashable {}
+struct Rec: Hashable {
+  let children: Set<Rec>
+  let tok: OpaqueToken
+}
+struct Wrapper {
+  let rec: Rec
+}
+//@ verify
+func f(_ w: Wrapper) -> Int { w.rec.children.count }
+EOF
+
+expect_cli_fail c1-mutually-recursive-set-data-rejected \
+  "Hashable" <<'EOF'
+import Foundation
+struct A: Hashable {
+  let bs: Set<B>
+}
+struct B: Hashable {
+  let as_: Set<A>
+  let payload: [Data]
+}
+struct Outer {
+  let a: A
+}
+//@ verify
+func f(_ o: Outer) -> Int { o.a.bs.count }
+EOF
+
+expect_pass c1-wrapper-valid-recursive-set-accepted <<'EOF'
+struct Rec: Hashable {
+  let children: Set<Rec>
+}
+struct Wrapper {
+  let rec: Rec
+}
+//@ verify
+//@ ensures \result >= 0
+func f(_ w: Wrapper) -> Int { w.rec.children.count }
+EOF
+
 expect_pass c2-multicase-enum-data-validity-accepted <<'EOF'
 import Foundation
 enum Packet {
@@ -4415,4 +4566,4 @@ typealias MySet = Set<Int>
 func f() -> Set<Int> { MySet() }
 EOF
 
-echo "Soundness regression suite passed (271 checks)."
+echo "Soundness regression suite passed (282 checks)."

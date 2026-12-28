@@ -397,14 +397,32 @@ extension BuiltinOp {
   }
 }
 
+func typeContainsTextIndex(_ type: VerificationType) -> Bool {
+  if type == .textIndex { return true }
+  return type.children.contains(where: typeContainsTextIndex)
+}
+
 /// Validates structural Core-boundary invariants on lowered IR before Dafny emission:
 /// - `BuiltinDescriptor` arity, text-profile admissibility, and spec/nondeterminism placement
 /// - `.construct` `fieldOrder` permutation validity
+/// - `String.Index` provenance boundary isolation (function-local only; never in signatures, calls, or nominals)
 /// - effect/error isolation (no `tryPropagate`/`tryOptional` in specs or collection closures;
 ///   no `throw`/`tryPropagate` outside throwing or `do/catch` scope)
 /// - lexical scope closure for every synthetic (`#...`) binder
-func validateVerificationFunctions(_ functions: [VerificationFunction], textProfile: String) throws {
+func validateVerificationFunctions(
+  _ functions: [VerificationFunction],
+  datatypes: [VerificationDatatype] = [],
+  textProfile: String
+) throws {
   let profile = try TextProfile(validating: textProfile)
+
+  for datatype in datatypes {
+    for constructor in datatype.constructors {
+      for field in constructor.fields where typeContainsTextIndex(field.type) {
+        throw TranslationError("String.Index cannot be stored in struct fields or enum payloads")
+      }
+    }
+  }
 
   func validateExpr(
     _ expr: VerificationExpression,
@@ -433,7 +451,15 @@ func validateVerificationFunctions(_ functions: [VerificationFunction], textProf
       if desc.evaluation == .nondeterministic && (inSpec || inClosure || inPureBody) {
         throw TranslationError("Core IR invariant violation: nondeterministic builtin '\(op.rawValue)' in pure/specification context")
       }
-    case .construct(_, let args, _, let fieldOrder):
+    case .call(_, let args, let resultType):
+      if typeContainsTextIndex(resultType) || args.contains(where: { typeContainsTextIndex($0.type) }) {
+        throw TranslationError("String.Index cannot be passed to or returned from function calls")
+      }
+    case .construct(_, let args, let resultType, let fieldOrder):
+      if case .nominal = resultType,
+        typeContainsTextIndex(resultType) || args.contains(where: { typeContainsTextIndex($0.type) }) {
+        throw TranslationError("String.Index cannot be stored in struct fields or enum payloads")
+      }
       if let order = fieldOrder {
         guard order.count == args.count, Set(order) == Set(0..<args.count) else {
           throw TranslationError("Core IR invariant violation: invalid constructor fieldOrder permutation")
@@ -519,6 +545,10 @@ func validateVerificationFunctions(_ functions: [VerificationFunction], textProf
       case .pathUpdate(_, let steps, let e):
         try checkSteps(steps); try checkExec(e)
       case .mutatingCall(_, let steps, _, let args, let bindResult):
+        if args.contains(where: { typeContainsTextIndex($0.type) })
+          || (bindResult.map { typeContainsTextIndex($0.type) } ?? false) {
+          throw TranslationError("String.Index cannot be passed to or returned from function calls")
+        }
         try checkSteps(steps)
         for arg in args { try checkExec(arg) }
         if let bindResult { bound.insert(bindResult.id) }
@@ -566,6 +596,11 @@ func validateVerificationFunctions(_ functions: [VerificationFunction], textProf
   }
 
   for fn in functions {
+    if fn.parameters.contains(where: { typeContainsTextIndex($0.type) })
+      || typeContainsTextIndex(fn.resultType)
+      || (fn.errorType.map { typeContainsTextIndex($0) } ?? false) {
+      throw TranslationError("String.Index cannot cross function boundaries (parameters, return values, or thrown errors)")
+    }
     let paramBound = Set(fn.parameters.map(\.id))
     for req in fn.requires {
       try validateExpr(req, inSpec: true, inClosure: false, inPureBody: fn.isPure, canThrow: false, bound: paramBound)

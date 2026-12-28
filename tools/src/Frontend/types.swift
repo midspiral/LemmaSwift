@@ -246,6 +246,7 @@ final class NominalModels {
   let catalog: NominalCatalog
   private var models: [String: VerificationDatatype] = [:]
   private var building = Set<String>()
+  private var pendingKeyValidation: [VerificationDatatype] = []
   private(set) var declarations: [VerificationDatatype] = []
   private(set) var opaqueDeclarations: [VerificationOpaqueType] = []
   private(set) var opaqueTypesByID: [String: VerificationOpaqueType] = [:]
@@ -579,16 +580,18 @@ final class NominalModels {
     building.contains(id)
   }
 
-  /// Verify via `swiftc -emit-silgen` witness tables and SourceKit `indexsource`
-  /// that a `Comparable` nominal's `<` witness matches `ltUSR` and that its `<=`, `>=`,
-  /// and `>` witnesses use the Swift stdlib defaults (never custom unverified overrides).
+  /// Verify via `swiftc -emit-silgen` witness tables that a `Comparable` nominal's
+  /// `<` witness matches `ltUSR` and that its `<=`, `>=`, and `>` witnesses use the
+  /// Swift stdlib defaults (without rejecting unrelated overloads such as `>=(Self, Int)`).
   func verifyComparableDefaultWitnesses(for typeID: String, ltUSR: String) -> Bool {
     guard let shape = try? catalog.shape(for: typeID) else { return false }
-    let explicit = catalog.explicitWitnessDeclarations[typeID] ?? []
-    if explicit.contains("<=(_:_:)") || explicit.contains(">=(_:_:)") || explicit.contains(">(_:_:)") {
-      return false
+    guard witnessLoader != nil else {
+      let explicit = catalog.explicitWitnessDeclarations[typeID] ?? []
+      if explicit.contains("<=(_:_:)") || explicit.contains(">=(_:_:)") || explicit.contains(">(_:_:)") {
+        return false
+      }
+      return shape.protocolWitnessReason == nil
     }
-    guard witnessLoader != nil else { return shape.protocolWitnessReason == nil }
     guard let evidence = witnessEvidence(),
       let mangled = shape.declaration.mangledNominal else { return false }
     let targets = evidence.targets(forNominalUSR: "s:" + mangled)
@@ -650,27 +653,48 @@ final class NominalModels {
         equatableGenerics: shape.declaration.equatableGenerics, constructors: constructors)
       models[id] = model
       declarations.append(model)
+      pendingKeyValidation.append(model)
       names[id] = shape.declaration.name
       return model
     }
-    // Re-validate Set/Dictionary key hashability now that recursive `building` has completed.
-    if building.isEmpty {
-      let hashableParams = catalog.types[id]?.hashableGenerics ?? []
-      func revalidateKeys(_ type: VerificationType) throws {
-        switch type {
-        case .set(let elem):
-          try validateHashableKeyType(elem, context: "Set element", generics: hashableParams, nominals: self)
-        case .dictionary(let key, _):
-          try validateHashableKeyType(key, context: "Dictionary key", generics: hashableParams, nominals: self)
-        default: break
-        }
-        for child in type.children { try revalidateKeys(child) }
-      }
-      for ctor in built.constructors {
-        for field in ctor.fields { try revalidateKeys(field.type) }
-      }
+    // Re-validate Set/Dictionary key hashability across every nominal completed in this
+    // cycle once `building` is empty, so recursive nominals reached through outer wrappers
+    // cannot skip validation. Roll back cached models on failure.
+    if building.isEmpty && !pendingKeyValidation.isEmpty {
+      try validatePendingNominalKeys()
     }
     return built
+  }
+
+  private func validatePendingNominalKeys() throws {
+    while !pendingKeyValidation.isEmpty {
+      let batch = pendingKeyValidation
+      pendingKeyValidation.removeAll()
+      do {
+        for dt in batch {
+          let hashableParams = catalog.types[dt.id]?.hashableGenerics ?? []
+          func revalidateKeys(_ type: VerificationType) throws {
+            switch type {
+            case .set(let elem):
+              try validateHashableKeyType(elem, context: "Set element", generics: hashableParams, nominals: self)
+            case .dictionary(let key, _):
+              try validateHashableKeyType(key, context: "Dictionary key", generics: hashableParams, nominals: self)
+            default: break
+            }
+            for child in type.children { try revalidateKeys(child) }
+          }
+          for ctor in dt.constructors {
+            for field in ctor.fields { try revalidateKeys(field.type) }
+          }
+        }
+      } catch {
+        let failedIDs = Set(batch.map(\.id))
+        for failedID in failedIDs { models.removeValue(forKey: failedID) }
+        declarations.removeAll { failedIDs.contains($0.id) }
+        verificationTypeCache.removeAll()
+        throw error
+      }
+    }
   }
 
   func enumCase(at member: MemberAccessExprSyntax, typeID: String, arguments: [VerificationType] = [], session: CompilerSession) throws -> VerificationConstructor? {

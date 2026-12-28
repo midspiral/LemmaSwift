@@ -34,16 +34,14 @@ struct DafnyLowering {
     }
   }
 
-  private mutating func registerTextBinding(_ id: String, declaredOnly: Bool = false) {
+  private mutating func registerTextBinding(_ id: String) {
     guard usesTextIndex else { return }
-    if loopDepth > 0 || mutableTextVars.contains(id) {
+    // Use a single monotonic origin allocator per function so immutable `let`
+    // and mutable `var` / loop bindings can never draw overlapping provenance IDs.
+    if usesTextOriginCounter {
       let originVar = context.fresh("\(context.variable(id))_origin")
-      if declaredOnly {
-        write("var \(originVar): SwiftTextOrigin := 1;")
-      } else {
-        write("\(textOriginCounterName) := \(textOriginCounterName) + 1;")
-        write("var \(originVar): SwiftTextOrigin := \(textOriginCounterName);")
-      }
+      write("\(textOriginCounterName) := \(textOriginCounterName) + 1;")
+      write("var \(originVar): SwiftTextOrigin := \(textOriginCounterName);")
       context.textOrigins[id] = originVar
     } else {
       _ = context.allocateConstantTextOrigin(for: id)
@@ -112,7 +110,7 @@ struct DafnyLowering {
         localTypes[id] = type
         uninitializedLocals.insert(id)
         write("var \(context.variable(id)): \(context.type(type));")
-        if type == .text { registerTextBinding(id, declaredOnly: true) }
+        if type == .text { registerTextBinding(id) }
       case .bind(let id, let type, let value), .refinedBind(let id, let type, let value):
         let lowered = try expression(value)
         localTypes[id] = type
@@ -138,10 +136,12 @@ struct DafnyLowering {
         if let bindResult {
           localTypes[bindResult.id] = bindResult.type
           write("var \(newSelf): \(context.type(selfType)), \(context.variable(bindResult.id)): \(context.type(bindResult.type)) := \(context.callable(calleeID))(\(callArgs));")
+          if bindResult.type == .text { registerTextBinding(bindResult.id) }
         } else {
           write("var \(newSelf): \(context.type(selfType)) := \(context.callable(calleeID))(\(callArgs));")
         }
         applyPathWrite(rootID: targetID, loweredSteps: loweredSteps, newValue: newSelf)
+        if path.isEmpty { bumpTextOriginOnAssign(targetID) }
       case .update(let id, let index, let value):
         let position = try expression(index)
         let replacement = try expression(value)
@@ -252,8 +252,10 @@ struct DafnyLowering {
       case .ghostBind(let id, let type, let value):
         localTypes[id] = type
         write("ghost var \(context.variable(id)): \(context.type(type)) := \(try context.expression(value));")
+        if type == .text { registerTextBinding(id) }
       case .ghostAssign(let id, let value):
         write("\(context.variable(id)) := \(try context.expression(value));")
+        bumpTextOriginOnAssign(id)
       case .broken: write("break;")
       case .continued: write("continue;")
       case .loop(let condition, let invariants, let decreases, let body):
@@ -346,12 +348,15 @@ struct DafnyLowering {
       let bound = temporary()
       let previous = context.substitutions[param.id]
       let previousLocalType = localTypes[param.id]
+      let previousOrigin = context.textOrigins[param.id]
       localTypes[param.id] = param.type
       context.substitutions[param.id] = bound
       write("var \(bound): \(context.type(param.type)) := \(lowered);")
+      if param.type == .text { registerTextBinding(param.id) }
       let result = try expression(body)
       context.substitutions[param.id] = previous
       localTypes[param.id] = previousLocalType
+      context.textOrigins[param.id] = previousOrigin
       return result
     case .optionalMatch(let match):
       let result = temporary()
@@ -826,11 +831,6 @@ extension DafnyLowering {
   }
 }
 
-private func typeContainsTextIndex(_ type: VerificationType) -> Bool {
-  if type == .textIndex { return true }
-  return type.children.contains(where: typeContainsTextIndex)
-}
-
 private func expressionUsesTextIndex(_ expr: VerificationExpression) -> Bool {
   if typeContainsTextIndex(expr.type) { return true }
   if case .builtin(let op, _, _) = expr, op.descriptor.support.contains(.textIndex) { return true }
@@ -875,13 +875,26 @@ private func analyzeTextVariables(in statements: [VerificationStatement], inLoop
   var declared: Set<String> = []
   var mutated: Set<String> = []
   var hasLoopBound = false
+  func exprHasTextLetIn(_ expr: VerificationExpression) -> Bool {
+    if case .letIn(let param, _, _) = expr, param.type == .text { return true }
+    var found = false
+    expr.forEachChild { child, _ in
+      if !found && exprHasTextLetIn(child) { found = true }
+    }
+    return found
+  }
   func visit(_ stmts: [VerificationStatement], inLoop: Bool) {
     for stmt in stmts {
       var childInLoop = inLoop
       switch stmt {
       case .declare(let id, .text): declared.insert(id)
-      case .bind(_, .text, _), .refinedBind(_, .text, _): if inLoop { hasLoopBound = true }
-      case .assign(let id, _): mutated.insert(id)
+      case .bind(_, .text, _), .refinedBind(_, .text, _), .ghostBind(_, .text, _):
+        if inLoop { hasLoopBound = true }
+      case .assign(let id, let val), .ghostAssign(let id, let val):
+        if val.type == .text { mutated.insert(id) }
+      case .mutatingCall(let targetID, let path, _, _, let bindResult):
+        if path.isEmpty { mutated.insert(targetID) }
+        if inLoop && bindResult?.type == .text { hasLoopBound = true }
       case .matched(let m):
         if inLoop && m.cases.contains(where: { $0.bindings.compactMap({ $0 }).contains(where: { $0.type == .text }) }) {
           hasLoopBound = true
@@ -893,6 +906,9 @@ private func analyzeTextVariables(in statements: [VerificationStatement], inLoop
         childInLoop = true
       case .loop, .forRange: childInLoop = true
       default: break
+      }
+      if inLoop && !hasLoopBound {
+        stmt.forEachDirectPart(onExpression: { if !hasLoopBound && exprHasTextLetIn($0) { hasLoopBound = true } })
       }
       stmt.forEachDirectPart(onBlock: { visit($0, inLoop: childInLoop) })
     }

@@ -1505,7 +1505,7 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
   guard Set(functions.map(\.id)).count == functions.count else {
     throw TranslationError("duplicate compiler identity in verification input")
   }
-  try validateVerificationFunctions(functions, textProfile: requested.textProfile)
+  try validateVerificationFunctions(functions, datatypes: requested.datatypes, textProfile: requested.textProfile)
   var options = requested
   var names: [String: String] = [:]
   for function in functions + requested.functions { names.merge(function.names) { _, new in new } }
