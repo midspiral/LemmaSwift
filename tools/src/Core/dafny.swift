@@ -19,7 +19,24 @@ struct DafnyContext {
   var result = "res"
   var substitutions: [String: String] = [:]
   var oldSelfSubstitution: (id: String, name: String)? = nil
+  var textOrigins: [String: String] = [:]
+  var nextTextOrigin = 1
   var checked: Bool { options.integerModel == .swiftChecked }
+
+  func textOrigin(of expr: VerificationExpression?) -> String {
+    guard let expr else { return "0" }
+    if case .variable(let id, _) = expr, let origin = textOrigins[id] {
+      return origin
+    }
+    return "0"
+  }
+
+  mutating func allocateConstantTextOrigin(for id: String) -> String {
+    let value = "\(nextTextOrigin)"
+    nextTextOrigin += 1
+    textOrigins[id] = value
+    return value
+  }
 
   init(options: DafnyOptions, names: DafnyNameAllocator? = nil) {
     self.options = options
@@ -139,8 +156,15 @@ struct DafnyContext {
 
   mutating func prepare(_ function: VerificationFunction) {
     names.resetCounter()
+    textOrigins = [:]
+    nextTextOrigin = 1
     for generic in function.generics { names.allocate(.typeParameter(generic), preferred: generic) }
-    for parameter in function.parameters { bind(parameter.id) }
+    for parameter in function.parameters {
+      bind(parameter.id)
+      if parameter.type == .text {
+        _ = allocateConstantTextOrigin(for: parameter.id)
+      }
+    }
     bind(function.body)
     result = fresh("res")
   }
@@ -529,7 +553,7 @@ extension DafnyContext {
         return try oldCtx.expression(arguments[0])
       }
       return try builtin(operation, arguments: arguments.map { try self.expression($0) },
-        argumentTypes: arguments.map(\.type), type: type)
+        argumentTypes: arguments.map(\.type), type: type, textOrigin: textOrigin(of: arguments.first))
     case .tryPropagate:
       throw TranslationError("try propagation requires statement-level lowering")
     case .tryOptional(let inner, _, let flatten):
@@ -544,8 +568,8 @@ extension DafnyContext {
 
 extension DafnyContext {
   func builtin(_ operation: BuiltinOp, arguments a: [String], argumentTypes: [VerificationType] = [], type: VerificationType,
-    execution: Bool = false, evaluatedArgs: Bool = false) throws -> String {
-    if let text = try dafnyTextOperation(operation, a, profile: options.textProfile) { return text }
+    execution: Bool = false, evaluatedArgs: Bool = false, textOrigin: String = "0") throws -> String {
+    if let text = try dafnyTextOperation(operation, a, profile: options.textProfile, textOrigin: textOrigin) { return text }
     if let fixed = try fixedIntBuiltin(operation, arguments: a, type: type, execution: execution) { return fixed }
     if let data = dataBuiltin(operation, arguments: a, execution: execution) { return data }
     if let collection = try collectionBuiltin(operation, arguments: a, argumentTypes: argumentTypes,
@@ -1091,9 +1115,17 @@ func derivedLogicalBody(_ body: [VerificationStatement], context: DafnyContext,
     }
   case .declare:
     break
-  case .bind(let id, _, let value), .refinedBind(let id, _, let value), .assign(let id, let value):
+  case .bind(let id, let bindType, let value), .refinedBind(let id, let bindType, let value):
     return try lowerPureExpression(value, context: scope) { rhs, ctx in
-      try bindValue(id, rhs: rhs, atomic: isAtomicLogicalExpression(value), inScope: ctx)
+      var next = ctx
+      if bindType == .text { _ = next.allocateConstantTextOrigin(for: id) }
+      return try bindValue(id, rhs: rhs, atomic: isAtomicLogicalExpression(value), inScope: next)
+    }
+  case .assign(let id, let value):
+    return try lowerPureExpression(value, context: scope) { rhs, ctx in
+      var next = ctx
+      if value.type == .text { _ = next.allocateConstantTextOrigin(for: id) }
+      return try bindValue(id, rhs: rhs, atomic: isAtomicLogicalExpression(value), inScope: next)
     }
   case .pathUpdate(let id, let steps, let value):
     return try lowerPureExpression(value, context: scope) { rhs, ctx in
@@ -1349,12 +1381,14 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
     }
     var lowering = DafnyLowering(context: context, directReturns: function.isPure, wrappingOk: function.errorType != nil)
     lowering.localTypes = Dictionary(uniqueKeysWithValues: function.parameters.map { ($0.id, $0.type) })
+    lowering.configureTextOrigins(for: function)
     if function.isPure && function.isOpaque {
       lowering.write("reveal \(name)();")
     }
     if function.isMutating, let receiverID = function.receiverID, let mutatingInSelf {
       lowering.write("\(context.variable(receiverID)) := \(mutatingInSelf);")
     }
+    lowering.emitTextOriginPrologue(for: function)
     try lowering.statements(function.body)
     if function.errorType != nil && function.resultType == .void {
       if function.isPure { lowering.write("return Ok(());") }

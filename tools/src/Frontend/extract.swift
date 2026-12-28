@@ -503,5 +503,8 @@ final class LocalSyntaxCollector: SyntaxVisitor {
     identifiers.append(node.identifier)
     return .visitChildren
   }
-  override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
+  override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
+    identifiers.append(contentsOf: node.signature.parameterClause.parameters.map { $0.secondName ?? $0.firstName })
+    return .visitChildren
+  }
 }

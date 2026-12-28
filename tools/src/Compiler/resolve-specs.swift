@@ -910,7 +910,7 @@ struct ProofContext {
         guard let type = original.variables[binding.usr] else { continue }
         let cloned = try original.session.symbol(at: clonedOffset)
         translator.variables[cloned.usr] = type
-        translator.aliases[cloned.usr] = binding.usr
+        translator.aliases[cloned.usr] = original.aliases[binding.usr] ?? binding.usr
       }
     }
     // Bind previously declared ghost variables injected into this helper clone.

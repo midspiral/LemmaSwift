@@ -248,7 +248,8 @@ extension BuiltinOp {
 
   /// Exhaustive executable safety assertions emitted by `DafnyLowering` before
   /// applying this builtin in method bodies and quantified closure safety blocks.
-  func executablePreconditions(arguments a: [String], type: VerificationType, checked: Bool) -> [String] {
+  func executablePreconditions(arguments a: [String], type: VerificationType, checked: Bool,
+    textOrigin: String = "0") -> [String] {
     switch self {
     // Text length & index preconditions
     case .textAppendChar where a.count == 2:
@@ -259,23 +260,23 @@ extension BuiltinOp {
       return ["assert 2 <= \(a[1]) <= 36;"]
     case .textIndexOffset where a.count == 3:
       return [
-        "assert (\(a[1])).source == \(a[0]);",
+        "assert (\(a[1])).source == \(a[0]) && (\(a[1])).origin == \(textOrigin);",
         "assert 0 <= (\(a[1])).offset + \(a[2]) <= |\(a[0])|;",
       ]
     case .textSlicePrefix, .textSliceSuffix:
       guard a.count == 2 else { return [] }
       return [
-        "assert (\(a[1])).source == \(a[0]);",
+        "assert (\(a[1])).source == \(a[0]) && (\(a[1])).origin == \(textOrigin);",
         "assert 0 <= (\(a[1])).offset <= |\(a[0])|;",
       ]
     case .textSliceRange where a.count == 3:
       return [
-        "assert (\(a[1])).source == \(a[0]) && (\(a[2])).source == \(a[0]);",
+        "assert (\(a[1])).source == \(a[0]) && (\(a[1])).origin == \(textOrigin) && (\(a[2])).source == \(a[0]) && (\(a[2])).origin == \(textOrigin);",
         "assert 0 <= (\(a[1])).offset <= (\(a[2])).offset <= |\(a[0])|;",
       ]
     case .textCharAtIndex where a.count == 2:
       return [
-        "assert (\(a[1])).source == \(a[0]);",
+        "assert (\(a[1])).source == \(a[0]) && (\(a[1])).origin == \(textOrigin);",
         "assert 0 <= (\(a[1])).offset < |\(a[0])|;",
       ]
 

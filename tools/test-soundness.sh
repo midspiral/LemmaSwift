@@ -3261,4 +3261,282 @@ func f(_ d: Data) -> Bool {
 }
 EOF
 
-echo "Soundness regression suite passed (190 checks)."
+# 53a-53g. SI-09: String.Index / Substring provenance tracking
+expect_dafny_fail si09-substring-copy-index-aliasing \
+  "assertion might not hold" <<'EOF'
+//@ verify
+func f() -> Character {
+  let full = "xxabc"
+  let idx2 = full.index(full.startIndex, offsetBy: 2)
+  let sub: Substring = full[idx2...]
+  let copy: String = String(sub)
+  return sub[copy.startIndex]
+}
+EOF
+
+expect_dafny_fail si09-inline-string-copy-index-aliasing \
+  "assertion might not hold" <<'EOF'
+//@ verify
+func f() -> Character {
+  let full = "xxabc"
+  let idx2 = full.index(full.startIndex, offsetBy: 2)
+  let sub: Substring = full[idx2...]
+  return sub[String(sub).startIndex]
+}
+EOF
+
+expect_dafny_fail si09-equal-content-distinct-strings \
+  "assertion might not hold" <<'EOF'
+//@ verify
+func f() -> Character {
+  let a = "abc"
+  let b = "abc"
+  return a[b.startIndex]
+}
+EOF
+
+expect_dafny_fail si09-stale-index-after-reassign \
+  "assertion might not hold" <<'EOF'
+//@ verify
+func f() -> Character {
+  var s = "abc"
+  let i = s.startIndex
+  s = "abc"
+  return s[i]
+}
+EOF
+
+expect_dafny_fail si09-stale-index-after-branch-append \
+  "assertion might not hold" <<'EOF'
+//@ verify
+func f(_ cond: Bool) -> Character {
+  var s = "abc"
+  let i = s.startIndex
+  if cond {
+    s.append("d")
+  }
+  return s[i]
+}
+EOF
+
+expect_dafny_fail si09-stale-index-across-loop-iteration \
+  "assertion might not hold" <<'EOF'
+//@ verify
+func f() -> Character {
+  var saved: String.Index? = nil
+  var k = 0
+  while k < 2 {
+    //@ invariant 0 <= k && k <= 2
+    //@ decreases 2 - k
+    let sub = "abc"[...]
+    if let i = saved {
+      return sub[i]
+    }
+    saved = sub.startIndex
+    k += 1
+  }
+  return "x"
+}
+EOF
+
+expect_pass si09-valid-string-index-loop-invariant <<'EOF'
+//@ verify
+//@ requires s.count == 4
+//@ ensures \result == true
+func f(_ s: String) -> Bool {
+  let normalized = s.uppercased()
+  var cursor = normalized.startIndex
+  var step = 0
+  while step < 2 {
+    //@ invariant 0 <= step && step <= 2
+    //@ invariant cursor == normalized.index(normalized.startIndex, offsetBy: step * 2)
+    //@ decreases 2 - step
+    let next = normalized.index(cursor, offsetBy: 2)
+    let _ = String(normalized[cursor..<next])
+    cursor = next
+    step += 1
+  }
+  return true
+}
+EOF
+
+# 54a-54f. SI-18: specification dialect hygiene & nested local function annotations
+expect_pass si18-undefined-param-not-rewritten <<'EOF'
+//@ verify
+//@ ensures \result == undefined
+func f(_ undefined: Int) -> Int {
+  return undefined
+}
+EOF
+
+expect_dafny_fail si18-undefined-param-not-nil \
+  "postcondition could not be proved" <<'EOF'
+//@ verify
+//@ requires undefined == 5
+//@ ensures undefined == nil
+func f(_ undefined: Int?) -> Int? {
+  return undefined
+}
+EOF
+
+expect_cli_fail si18-triple-equals-not-rewritten \
+  "error:" <<'EOF'
+//@ verify
+//@ ensures \result === x
+func f(_ x: Int) -> Int { x }
+EOF
+
+expect_cli_fail si18-local-func-decl-annotation-rejected \
+  "Declaration annotations (//@ requires, //@ ensures, //@ verify, ...) are not supported on nested local functions" <<'EOF'
+//@ verify
+func outer(_ x: Int) -> Int {
+  //@ requires y > 0
+  func inner(_ y: Int) -> Int { return y }
+  return inner(x)
+}
+EOF
+
+expect_dafny_fail si18-local-func-body-assert-fail \
+  "assertion might not hold" <<'EOF'
+//@ verify
+func outer(_ x: Int) -> Int {
+  func inner(_ y: Int) -> Int {
+    //@ assert y > 100
+    return y
+  }
+  return inner(x)
+}
+EOF
+
+expect_pass si18-local-func-body-assert-valid <<'EOF'
+//@ verify
+//@ requires x >= 0
+func outer(_ x: Int) -> Int {
+  func inner(_ y: Int) -> Int {
+    //@ assert y >= 0
+    return y
+  }
+  return inner(x)
+}
+EOF
+
+# 55a-55h. SI-19: compiler-checked allowlist for ignored //@ extern arguments
+expect_cli_fail si19-reject-computed-property \
+  "Ignored extern diagnostic argument cannot access unverified property 'label'" <<'EOF'
+struct Bomb {
+  var label: String { fatalError() }
+}
+struct MyErr: Error {
+  //@ extern
+  init(code: Int, reason: String) {}
+}
+//@ verify
+func check(_ b: Bomb) throws -> Int {
+  throw MyErr(code: 1, reason: b.label)
+}
+EOF
+
+expect_cli_fail si19-reject-bare-computed-property \
+  "Ignored extern diagnostic argument cannot access unverified property 'label'" <<'EOF'
+//@ extern
+func log(_ msg: @autoclosure () -> String) {}
+struct Bomb {
+  var x: Int
+  var label: String { fatalError() }
+  //@ verify
+  func check() -> Int {
+    log(label)
+    return x
+  }
+}
+EOF
+
+expect_cli_fail si19-reject-postfix-operator \
+  "Ignored extern diagnostic argument cannot contain postfix operator '+++'" <<'EOF'
+postfix operator +++
+postfix func +++ (_ s: String) -> String { fatalError() }
+//@ extern
+func log(_ msg: @autoclosure () -> String) {}
+//@ verify
+func check(_ s: String) {
+  log(s+++)
+}
+EOF
+
+expect_cli_fail si19-reject-unverified-custom-string-convertible \
+  "Ignored extern diagnostic argument cannot interpolate unverified type" <<'EOF'
+struct Bomb: CustomStringConvertible {
+  var x: Int
+  var description: String { fatalError() }
+}
+//@ extern
+func log(_ msg: @autoclosure () -> String) {}
+//@ verify
+func check(_ b: Bomb) {
+  log("bad \(b)")
+}
+EOF
+
+expect_cli_fail si19-reject-iuo-coercion \
+  "Ignored extern diagnostic argument cannot implicitly unwrap an optional (IUO)" <<'EOF'
+//@ extern
+func log(_ msg: @autoclosure () -> String) {}
+//@ verify
+func check() {
+  let s: String! = nil
+  log(s)
+}
+EOF
+
+expect_cli_fail si19-reject-iuo-member-deref \
+  "Ignored extern diagnostic argument cannot implicitly unwrap an optional (IUO)" <<'EOF'
+//@ extern
+func log(_ msg: @autoclosure () -> String) {}
+//@ verify
+func check() {
+  let s: String! = nil
+  log("\(s.count)")
+}
+EOF
+
+expect_cli_fail si19-reject-custom-string-interpolation \
+  "Ignored extern diagnostic argument cannot contain complex string interpolation" <<'EOF'
+extension DefaultStringInterpolation {
+  mutating func appendInterpolation(boom x: Int) { fatalError() }
+}
+//@ extern
+func log(_ msg: @autoclosure () -> String) {}
+//@ verify
+func check(_ x: Int) {
+  log("\(boom: x)")
+}
+EOF
+
+expect_pass si19-valid-safe-ignored-extern-args <<'EOF'
+enum Mode: Int { case a = 1, b = 2 }
+struct SafeDesc: CustomStringConvertible {
+  var code: Int
+  //@ verify
+  var description: String {
+    code == 0 ? "zero" : "nonzero"
+  }
+}
+//@ extern
+func log(_ msg: @autoclosure () -> String) {}
+//@ extern
+//@ requires cond
+func myPrecond(_ cond: Bool, _ msg: @autoclosure () -> String = "") {}
+struct MyErr: Error {
+  //@ extern
+  init(code: Int, reason: String) {}
+}
+//@ verify
+func check<T>(_ x: Int, _ s: String, _ m: Mode, _ d: SafeDesc, _ k: T) throws -> Int {
+  log("x=\(x), s=\(s), m=\(m.rawValue), d=\(d), code=\(d.code), len=\(s.count)")
+  myPrecond(true, "generic key \(k)")
+  if x < 0 { throw MyErr(code: 1, reason: "neg \(x)") }
+  return x
+}
+EOF
+
+echo "Soundness regression suite passed (211 checks)."

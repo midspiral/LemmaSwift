@@ -212,11 +212,7 @@ extension ExpressionTranslator {
           if spec.isModeled, let expected = spec.type {
             modeled.append(try expression(supplied.expression, expected: expected))
           } else {
-            let validator = IgnoredExternArgValidator()
-            validator.walk(supplied.expression)
-            if let reason = validator.violation {
-              throw TranslationError("Ignored extern diagnostic argument cannot contain \(reason)")
-            }
+            try validateIgnoredExternArgument(supplied.expression, spec: spec, sig: sig)
           }
           argIdx += 1
           continue
@@ -553,7 +549,12 @@ extension ExpressionTranslator {
       (token.text == "String" || token.text == "Substring"),
       isStdlibConstructor(at: token, modules: ["Swift"]) {
       let inner = try expression(arg.expression)
-      if inner.type == .text { return inner }
+      if inner.type == .text {
+        // Materialize a distinct expression identity so `sub[String(sub).startIndex]`
+        // cannot alias `sub`'s index provenance (SI-09).
+        let copyID = "#text-copy:\(call.positionAfterSkippingLeadingTrivia.utf8Offset)"
+        return .letIn(VerificationParameter(id: copyID, type: .text), inner, .variable(copyID, .text))
+      }
       if token.text == "String", inner.type == .character {
         try TextProfile(validating: textProfile).require(.textFromChar)
         return .builtin(.textFromChar, [inner], .text)
@@ -1309,52 +1310,254 @@ extension ExpressionTranslator {
     try expr.forEachChild { child, _ in try requireTotalClosureBody(child) }
   }
 
-}
+  // MARK: - Strict Compiler-Checked Allowlist for Ignored Extern Arguments (SI-19)
 
-private final class IgnoredExternArgValidator: SyntaxVisitor {
-  var violation: String?
-  init() { super.init(viewMode: .sourceAccurate) }
+  private func compilerExpressionTypeSpelling(_ expr: ExprSyntax) -> String? {
+    let start = expr.positionAfterSkippingLeadingTrivia.utf8Offset
+    let length = expr.endPositionBeforeTrailingTrivia.utf8Offset - start
+    return session.type(at: start, length: length)
+  }
 
-  override func visit(_ node: SubscriptCallExprSyntax) -> SyntaxVisitorContinueKind {
-    violation = violation ?? "subscripting (potentially trapping)"; return .skipChildren
+  private func isOptionalTypeSpelling(_ spelling: String) -> Bool {
+    let trimmed = spelling.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.hasSuffix("?") || trimmed.hasSuffix("!") { return true }
+    return trimmed.hasPrefix("Optional<") || trimmed.hasPrefix("Swift.Optional<")
   }
-  override func visit(_ node: ForceUnwrapExprSyntax) -> SyntaxVisitorContinueKind {
-    violation = violation ?? "force-unwrap (potentially trapping)"; return .skipChildren
+
+  private func isUnreachableExtern(_ sig: FunctionSignature) -> Bool {
+    sig.contracts.contains { $0.kind == "requires" && $0.text.trimmingCharacters(in: .whitespaces) == "false" }
   }
-  override func visit(_ node: TryExprSyntax) -> SyntaxVisitorContinueKind {
-    violation = violation ?? "'try' expressions"; return .skipChildren
-  }
-  override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
-    violation = violation ?? "function calls (potentially trapping or mutating)"; return .skipChildren
-  }
-  override func visit(_ node: ClosureExprSyntax) -> SyntaxVisitorContinueKind {
-    violation = violation ?? "closures"; return .skipChildren
-  }
-  override func visit(_ node: AssignmentExprSyntax) -> SyntaxVisitorContinueKind {
-    violation = violation ?? "assignments"; return .skipChildren
-  }
-  override func visit(_ node: InOutExprSyntax) -> SyntaxVisitorContinueKind {
-    violation = violation ?? "inout arguments"; return .skipChildren
-  }
-  override func visit(_ node: AsExprSyntax) -> SyntaxVisitorContinueKind {
-    violation = violation ?? "type casts"; return .skipChildren
-  }
-  override func visit(_ node: DictionaryExprSyntax) -> SyntaxVisitorContinueKind {
-    violation = violation ?? "dictionary literals (potentially trapping on duplicate keys)"; return .skipChildren
-  }
-  override func visit(_ node: PrefixOperatorExprSyntax) -> SyntaxVisitorContinueKind {
-    if node.operator.text != "!" {
-      violation = violation ?? "prefix operator '\(node.operator.text)'"
-      return .skipChildren
+
+  private func isPrimitiveInterpolatedType(_ type: VerificationType) -> Bool {
+    switch type {
+    case .int, .natural, .uint8, .fixedInt, .bool, .text, .character, .data, .uuid:
+      return true
+    case .optional(let inner), .sequence(let inner), .arraySlice(let inner),
+         .range(let inner), .closedRange(let inner):
+      return isPrimitiveInterpolatedType(inner)
+    case .tuple(let elems):
+      return elems.allSatisfy(isPrimitiveInterpolatedType)
+    default:
+      return false
     }
-    return .visitChildren
   }
-  override func visit(_ node: InfixOperatorExprSyntax) -> SyntaxVisitorContinueKind {
-    if let op = node.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
-       ["/", "%", "+", "-", "*", "<<", ">>", "..<", "...", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="].contains(op) {
-      violation = violation ?? "potentially trapping or mutating operator '\(op)'"
-      return .skipChildren
+
+  private func isSafeIgnoredProperty(_ binding: CompilerSymbol, name: String,
+    baseTypeSpelling: String? = nil) -> Bool {
+    if binding.kind.hasSuffix(".enumelement") { return true }
+    if let ownerID = nominals.catalog.owners[binding.usr],
+      let ownerDecl = nominals.catalog.types[ownerID] {
+      if ownerDecl.kind == .structure,
+        let shape = try? nominals.catalog.shape(for: ownerID),
+        shape.fields.contains(where: { $0.id == binding.usr }) {
+        return true
+      }
     }
-    return .visitChildren
+    if name == "rawValue", nominals.catalog.members[binding.usr] == nil {
+      let resolvedOwnerID: String? = nominals.catalog.owners[binding.usr]
+        ?? baseTypeSpelling.flatMap { try? nominals.catalog.identity(forCompilerSpelling: $0) }
+      if let ownerID = resolvedOwnerID,
+        nominals.catalog.types[ownerID]?.kind == .enumeration,
+        (try? enumRawValues(for: ownerID)) != nil {
+        return true
+      }
+    }
+    if let sig = signaturesByID[binding.usr], sig.isComputedProperty,
+      sig.errorType == nil,
+      !sig.contracts.contains(where: { $0.kind == "requires" }) {
+      return true
+    }
+    if let mod = binding.moduleName, (mod == "Swift" || mod == "Foundation") {
+      let safeStdlibProps: Set<String> = [
+        "count", "isEmpty", "startIndex", "endIndex",
+        "lowerBound", "upperBound", "first", "last", "bitWidth",
+      ]
+      if safeStdlibProps.contains(name) { return true }
+    }
+    return false
+  }
+
+  private func isSafeInterpolatedExpression(
+    _ expr: ExprSyntax,
+    leftParen: TokenSyntax,
+    sig: FunctionSignature,
+    spec: ExternParamSpec
+  ) throws -> Bool {
+    if isUnreachableExtern(sig) { return true }
+    let appendSym = try? session.symbol(at: leftParen.positionAfterSkippingLeadingTrivia.utf8Offset)
+    if let appendSym, appendSym.moduleName != "Swift" {
+      throw TranslationError("Ignored extern diagnostic argument cannot use custom string interpolation '\(appendSym.name)'")
+    }
+    let spelling = compilerExpressionTypeSpelling(expr)
+    let mapped = spelling.flatMap { try? verificationType($0, generics: generics, nominals: nominals) }
+    if let mapped, isPrimitiveInterpolatedType(mapped) { return true }
+    if let mapped, case .nominal(let typeID, _) = mapped {
+      let usesCustomDescription = appendSym.map {
+        $0.type.contains("CustomStringConvertible")
+          || $0.type.contains("CustomDebugStringConvertible")
+          || $0.type.contains("TextOutputStreamable")
+      } ?? true
+      if usesCustomDescription {
+        return signaturesByID.values.contains { s in
+          s.ownerTypeID == typeID && s.isComputedProperty && !s.isStatic
+            && s.sourceName == "description" && s.errorType == nil && !s.isExtern
+            && !s.contracts.contains(where: { $0.kind == "requires" })
+        }
+      }
+      guard let shape = try? nominals.catalog.shape(for: typeID) else { return false }
+      let fieldTypes = shape.fields.compactMap { try? verificationType($0.compilerType, generics: generics, nominals: nominals) }
+      let payloadTypes = shape.cases.flatMap(\.payloads).compactMap {
+        try? verificationType($0.compilerType, generics: generics, nominals: nominals)
+      }
+      return fieldTypes.count == shape.fields.count
+        && payloadTypes.count == shape.cases.flatMap(\.payloads).count
+        && (fieldTypes + payloadTypes).allSatisfy(isPrimitiveInterpolatedType)
+    }
+    if let mapped, case .parameter = mapped,
+      spec.isAutoclosure, sig.contracts.contains(where: { $0.kind == "requires" }) {
+      return true
+    }
+    return false
+  }
+
+  func validateIgnoredExternArgument(_ expr: ExprSyntax, spec: ExternParamSpec, sig: FunctionSignature) throws {
+    if !spec.acceptsOptional,
+      let spelling = compilerExpressionTypeSpelling(expr),
+      isOptionalTypeSpelling(spelling) {
+      throw TranslationError("Ignored extern diagnostic argument cannot implicitly unwrap an optional (IUO)")
+    }
+    try validateIgnoredExternExpr(expr, spec: spec, sig: sig)
+  }
+
+  private func validateIgnoredExternExpr(_ expr: ExprSyntax, spec: ExternParamSpec, sig: FunctionSignature) throws {
+    if expr.is(BooleanLiteralExprSyntax.self)
+      || expr.is(IntegerLiteralExprSyntax.self)
+      || expr.is(FloatLiteralExprSyntax.self)
+      || expr.is(NilLiteralExprSyntax.self) {
+      return
+    }
+    if let macro = expr.as(MacroExpansionExprSyntax.self) {
+      let allowed: Set<String> = ["file", "fileID", "filePath", "function", "line", "column"]
+      guard macro.genericArgumentClause == nil, macro.arguments.isEmpty,
+        macro.trailingClosure == nil, macro.additionalTrailingClosures.isEmpty,
+        allowed.contains(macro.macroName.text) else {
+        throw TranslationError("Ignored extern diagnostic argument cannot contain macro '#\(macro.macroName.text)'")
+      }
+      return
+    }
+    if let ref = expr.as(DeclReferenceExprSyntax.self) {
+      if let binding = try? session.symbol(at: ref.baseName.positionAfterSkippingLeadingTrivia.utf8Offset),
+        (binding.kind.hasSuffix(".var.instance") || binding.kind.hasSuffix(".var.static") || binding.kind.hasSuffix(".var.global")) {
+        guard isSafeIgnoredProperty(binding, name: ref.baseName.text) else {
+          throw TranslationError("Ignored extern diagnostic argument cannot access unverified property '\(ref.baseName.text)'")
+        }
+      }
+      return
+    }
+    if let tuple = expr.as(TupleExprSyntax.self) {
+      for elem in tuple.elements {
+        try validateIgnoredExternExpr(elem.expression, spec: spec, sig: sig)
+      }
+      return
+    }
+    if let arr = expr.as(ArrayExprSyntax.self) {
+      for elem in arr.elements {
+        try validateIgnoredExternExpr(elem.expression, spec: spec, sig: sig)
+      }
+      return
+    }
+    if let ternary = expr.as(TernaryExprSyntax.self) {
+      try validateIgnoredExternExpr(ternary.condition, spec: spec, sig: sig)
+      try validateIgnoredExternExpr(ternary.thenExpression, spec: spec, sig: sig)
+      try validateIgnoredExternExpr(ternary.elseExpression, spec: spec, sig: sig)
+      return
+    }
+    if let prefix = expr.as(PrefixOperatorExprSyntax.self) {
+      guard prefix.operator.text == "!",
+        try isStdlibSymbol(at: prefix.operator, modules: ["Swift"]) else {
+        throw TranslationError("Ignored extern diagnostic argument cannot contain prefix operator '\(prefix.operator.text)'")
+      }
+      try validateIgnoredExternExpr(prefix.expression, spec: spec, sig: sig)
+      return
+    }
+    if let infix = expr.as(InfixOperatorExprSyntax.self) {
+      if infix.operator.is(AssignmentExprSyntax.self) {
+        throw TranslationError("Ignored extern diagnostic argument cannot contain assignments")
+      }
+      guard let binOp = infix.operator.as(BinaryOperatorExprSyntax.self) else {
+        throw TranslationError("Ignored extern diagnostic argument cannot contain operator '\(infix.operator.trimmedDescription)'")
+      }
+      let opText = binOp.operator.text
+      let safeOps: Set<String> = ["==", "!=", "<", "<=", ">", ">=", "&&", "||", "??"]
+      guard safeOps.contains(opText),
+        try isStdlibSymbol(at: binOp.operator, modules: ["Swift", "Foundation"]) else {
+        throw TranslationError("Ignored extern diagnostic argument cannot contain potentially trapping or mutating operator '\(opText)'")
+      }
+      try validateIgnoredExternExpr(infix.leftOperand, spec: spec, sig: sig)
+      try validateIgnoredExternExpr(infix.rightOperand, spec: spec, sig: sig)
+      return
+    }
+    if let member = expr.as(MemberAccessExprSyntax.self) {
+      var baseSpelling: String? = nil
+      if let base = member.base, !isStaticTypeQualifier(base) {
+        try validateIgnoredExternExpr(base, spec: spec, sig: sig)
+        baseSpelling = compilerExpressionTypeSpelling(base)
+        if let baseSpelling, isOptionalTypeSpelling(baseSpelling) {
+          throw TranslationError("Ignored extern diagnostic argument cannot implicitly unwrap an optional (IUO)")
+        }
+      }
+      let name = member.declName.baseName.text
+      let offset = member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset
+      guard let binding = try? session.symbol(at: offset),
+        isSafeIgnoredProperty(binding, name: name, baseTypeSpelling: baseSpelling) else {
+        throw TranslationError("Ignored extern diagnostic argument cannot access unverified property '\(name)'")
+      }
+      return
+    }
+    if let str = expr.as(StringLiteralExprSyntax.self) {
+      for segment in str.segments {
+        if segment.is(StringSegmentSyntax.self) { continue }
+        guard let interp = segment.as(ExpressionSegmentSyntax.self),
+          interp.expressions.count == 1,
+          let item = interp.expressions.first,
+          item.label == nil else {
+          throw TranslationError("Ignored extern diagnostic argument cannot contain complex string interpolation")
+        }
+        try validateIgnoredExternExpr(item.expression, spec: spec, sig: sig)
+        guard try isSafeInterpolatedExpression(item.expression, leftParen: interp.leftParen, sig: sig, spec: spec) else {
+          let desc = compilerExpressionTypeSpelling(item.expression) ?? item.expression.trimmedDescription
+          throw TranslationError("Ignored extern diagnostic argument cannot interpolate unverified type '\(desc)'")
+        }
+      }
+      return
+    }
+    if let postfix = expr.as(PostfixOperatorExprSyntax.self) {
+      throw TranslationError("Ignored extern diagnostic argument cannot contain postfix operator '\(postfix.operator.text)'")
+    }
+    if expr.is(SubscriptCallExprSyntax.self) {
+      throw TranslationError("Ignored extern diagnostic argument cannot contain subscripting (potentially trapping)")
+    }
+    if expr.is(ForceUnwrapExprSyntax.self) {
+      throw TranslationError("Ignored extern diagnostic argument cannot contain force-unwrap (potentially trapping)")
+    }
+    if expr.is(TryExprSyntax.self) {
+      throw TranslationError("Ignored extern diagnostic argument cannot contain 'try' expressions")
+    }
+    if expr.is(FunctionCallExprSyntax.self) {
+      throw TranslationError("Ignored extern diagnostic argument cannot contain function calls (potentially trapping or mutating)")
+    }
+    if expr.is(ClosureExprSyntax.self) {
+      throw TranslationError("Ignored extern diagnostic argument cannot contain closures")
+    }
+    if expr.is(InOutExprSyntax.self) {
+      throw TranslationError("Ignored extern diagnostic argument cannot contain inout arguments")
+    }
+    if expr.is(AsExprSyntax.self) {
+      throw TranslationError("Ignored extern diagnostic argument cannot contain type casts")
+    }
+    if expr.is(DictionaryExprSyntax.self) {
+      throw TranslationError("Ignored extern diagnostic argument cannot contain dictionary literals (potentially trapping on duplicate keys)")
+    }
+    throw TranslationError("Ignored extern diagnostic argument cannot contain unsupported expression '\(expr.trimmedDescription)'")
   }
 }

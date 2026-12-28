@@ -172,11 +172,29 @@ final class AnnotationScanner: SyntaxVisitor {
     super.init(viewMode: .sourceAccurate)
   }
 
+  private func isNestedLocalFunction(_ node: FunctionDeclSyntax) -> Bool {
+    var current = node.parent
+    while let parent = current {
+      if parent.is(CodeBlockSyntax.self) || parent.is(AccessorBlockSyntax.self) { return true }
+      if parent.is(StructDeclSyntax.self) || parent.is(EnumDeclSyntax.self)
+        || parent.is(ClassDeclSyntax.self) || parent.is(ExtensionDeclSyntax.self)
+        || parent.is(ProtocolDeclSyntax.self) || parent.is(ActorDeclSyntax.self) {
+        return false
+      }
+      current = parent.parent
+    }
+    return false
+  }
+
   override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
     record {
       let leading = annotations.take(annotations.attached(to: node.firstToken(viewMode: .sourceAccurate)), kinds: declarationKinds)
       let prefix = annotations.take(bodyPrefix(node.body), kinds: declarationKinds)
       let combined = leading + prefix
+      if isNestedLocalFunction(node), !combined.isEmpty {
+        let span = sourceSpan(at: combined[0].offset, in: node.root.cast(SourceFileSyntax.self), file: file)
+        throw TranslationError("Declaration annotations (//@ requires, //@ ensures, //@ verify, ...) are not supported on nested local functions; place //@ assert inside the body instead", span: span)
+      }
       try SourceAnnotations.validate(combined)
       if combined.contains(where: { $0.kind == "verify" }), node.body == nil {
         throw TranslationError("verified declarations require an implementation body")
@@ -322,6 +340,9 @@ final class AnnotationScanner: SyntaxVisitor {
 
   private func bodyPrefix(_ body: CodeBlockSyntax?) -> [SourceAnnotation] {
     guard let body else { return [] }
+    if let first = body.statements.first, first.item.is(FunctionDeclSyntax.self) {
+      return []
+    }
     return annotations.attached(to: body.statements.first?.firstToken(viewMode: .sourceAccurate) ?? body.rightBrace)
   }
 

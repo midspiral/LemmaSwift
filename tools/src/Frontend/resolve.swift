@@ -13,6 +13,8 @@ struct ExternParamSpec {
   let type: VerificationType?
   let defaultExpr: ExprSyntax?
   let hasSafeOmittedDefault: Bool
+  let isAutoclosure: Bool
+  let acceptsOptional: Bool
 }
 
 struct FunctionSignature {
@@ -1768,9 +1770,28 @@ private func classifyExternParameter(
   let safeOmittedDefault = defaultExpr.map {
     isSafeOmittedExternDefault($0, parameter: parameter, bindingType: binding?.type)
   } ?? false
+  let isAutoclosure = containsAutoclosure(parameter.attributes)
+    || (parameter.type.as(AttributedTypeSyntax.self).map { containsAutoclosure($0.attributes) } ?? false)
+  let acceptsOptional: Bool = {
+    if let bindingType = binding?.type {
+      let parsed = Parser.parse(source: "typealias __LemmaType = \(bindingType)")
+      if !parsed.hasError, parsed.statements.count == 1,
+        let decl = parsed.statements.first?.item.as(TypeAliasDeclSyntax.self) {
+        var targetType = unwrapAttributedType(decl.initializer.value)
+        if isAutoclosure,
+          let fn = targetType.as(FunctionTypeSyntax.self),
+          fn.parameters.isEmpty, fn.effectSpecifiers == nil {
+          targetType = unwrapAttributedType(fn.returnClause.type)
+        }
+        return unwrapOptionalStdlibType(targetType).isOptional
+      }
+    }
+    return unwrapOptionalStdlibType(unwrapAttributedType(parameter.type)).isOptional
+  }()
   if hasMagicDefault || hasAttr || name.identifier == nil {
     return (nil, ExternParamSpec(label: labelText, isModeled: false, type: nil,
-      defaultExpr: defaultExpr, hasSafeOmittedDefault: safeOmittedDefault))
+      defaultExpr: defaultExpr, hasSafeOmittedDefault: safeOmittedDefault,
+      isAutoclosure: isAutoclosure, acceptsOptional: acceptsOptional))
   }
   if let binding,
     let mapped = try? verificationType(binding.type, generics: generics, nominals: nominals),
@@ -1778,10 +1799,12 @@ private func classifyExternParameter(
     return (
       VerificationParameter(id: binding.usr, type: mapped),
       ExternParamSpec(label: labelText, isModeled: true, type: mapped,
-        defaultExpr: defaultExpr, hasSafeOmittedDefault: safeOmittedDefault)
+        defaultExpr: defaultExpr, hasSafeOmittedDefault: safeOmittedDefault,
+        isAutoclosure: isAutoclosure, acceptsOptional: acceptsOptional)
     )
   }
   return (nil, ExternParamSpec(label: labelText, isModeled: false, type: nil,
-    defaultExpr: defaultExpr, hasSafeOmittedDefault: safeOmittedDefault))
+    defaultExpr: defaultExpr, hasSafeOmittedDefault: safeOmittedDefault,
+    isAutoclosure: isAutoclosure, acceptsOptional: acceptsOptional))
 }
 

@@ -1,6 +1,6 @@
 # Catalogue of Known Issues & Enhancements
 
-> **Last audited:** `main` at `c9446ac`, 2026-12-08 (`tools/src/`, release tooling, and design-doc audits)
+> **Last audited:** `lemmaswift-redux`, 2026-12-27 (`tools/src/`, conformance oracle, and 31-project validation suite)
 >
 > **Organization:** This document strictly separates **Part I: Soundness Issues (`SI-*`)** — cases where `swiftc` + LemmaSwift + Dafny accept a Swift program whose runtime behavior can trap or contradict the verified contract, or where an isolation guardrail can be bypassed — from **Part II: Non-Soundness Bugs & Enhancements (`EN-*`)** — fail-closed lowering bugs, false rejections, tooling/documentation defects, and testing or maintainability improvements.
 >
@@ -12,7 +12,7 @@ Entries link to implementation or design evidence. Resolved soundness issues (wi
 
 **2026-12-08 follow-up:** Added SI-27 and EN-24, and reproduced SI-18's explicit-getter case, using a CLI freshly built from an immutable `17cfa96` snapshot, Apple Swift 6.4.2, Dafny 4.11.0, and `swiftChecked`. All 18 checks from `test-soundness.sh` cases 43–48 passed when their sources and expected diagnostics were run through configured workspaces with an explicit SDK and writable module cache. This is focused validation, not a full release-suite pass. SI-27 was reproduced with both `if` and `guard` early returns and compared with compiled Swift execution; neither example uses `extern` or `assume`.
 
-**Release priorities:** Resolve the remaining Part I items (SI-09, SI-18 #1–#2, SI-19, SI-28), add Swift/model comparison coverage (EN-17), and follow up with EN-18 to make builtin evaluation, symbol-origin, and representation obligations explicit. (SI-27, SI-18 #3, and EN-24 were resolved in `7b0ac10`; EN-16 in `813e0e0`.)
+**Release priorities:** All Part I soundness issues (`SI-01`–`SI-29`) are now resolved and regression-locked in [`tools/test-soundness.sh`](../tools/test-soundness.sh) (211 checks) and [`tools/test-conformance.sh`](../tools/test-conformance.sh). Remaining open items are Part II enhancements (`EN-07`, `EN-08`, `EN-10`–`EN-13`, `EN-25`).
 
 ---
 
@@ -20,12 +20,7 @@ Entries link to implementation or design evidence. Resolved soundness issues (wi
 
 ## Summary Table (Open Soundness Issues)
 
-| ID | Severity | Area | Summary | Status |
-| --- | --- | --- | --- | --- |
-| [SI-09](#si-09-substring-stringindex-aliasing-on-equal-content-strings) | **Medium** | Strings / `String.Index` | `SwiftTextIndex` tracks source by string value (`s1 == s2`) rather than identity/offset, allowing cross-string or stale `Substring` index reuse | Open |
-| [SI-18](#si-18-specification-dialect-and-nested-local-function-edge-cases) | **Low** | Specifications | `undefined` unconditionally rewrites to `nil`; `requires`/`ensures` annotations on nested local `func` ignored (`\old(localVar)`, local-func trailing `assert`, and explicit-getter body/trailing `assert` fixed) | Open (partial) |
-| [SI-19](#si-19-remaining-extern-ignored-argument-validation-gaps) | **Medium** | `//@ extern` | `IgnoredExternArgValidator` still permits `PostfixOperatorExprSyntax`, trapping `MemberAccessExprSyntax`, string interpolation, and IUO coercions (`inout`, `//@ pure` dropped params, `as!`, prefix ops, dict literals, `..<`/`...`, unmatched args, and omitted trapping defaults fixed) | Open (partial) |
-| [SI-28](#si-28-residual-stdlibfoundation-builtin-dispatch-without-modulename-checks) | **Medium** | Builtin Dispatch | Several builtin lowering paths (`Data.prefix`/`dropFirst`, `Data` constructors/properties/mutations/`+`, `Array`/`Dictionary`/`String` constructors, `Range` properties, collection subscripts) still match by name/type without checking `moduleName`, letting user extensions shadow modeled stdlib behavior | Open |
+*(None — **0 open Part I soundness issues**. All previously tracked `SI-01`–`SI-29` issues are resolved and recorded in [§8](#8-selected-resolved-soundness-issues).)*
 
 ---
 
@@ -37,40 +32,19 @@ Entries link to implementation or design evidence. Resolved soundness issues (wi
 
 ## 2. Arithmetic, Ranges, Strings, and Expression Lowering
 
-### SI-09: `Substring` `String.Index` aliasing on equal-content strings
-- **Severity:** Medium
-- **Design Doc:** [DESIGN_SLICES_AND_INDICES.md](DESIGN_SLICES_AND_INDICES.md)
-- **Code:** [`tools/src/dafny-support.swift`](../tools/src/dafny-support.swift), [`tools/src/expressions.swift`](../tools/src/expressions.swift)
-- **Cause:** `SwiftTextIndex` identifies its owning string by character content (`source: string`) rather than buffer identity/offset, so an index from a `Substring` (whose Swift offset is relative to the base `String`) can pass `idx.source == copy` against an equal-content `String` or reassigned `Substring`.
-
-### SI-28: Residual stdlib/Foundation builtin dispatch without `moduleName` checks
-- **Severity:** Medium
-- **Design Doc:** [DESIGN_BUILTIN_MODELING.md](DESIGN_BUILTIN_MODELING.md) (§3.1)
-- **Code:** [`tools/src/expressions-stdlib.swift`](../tools/src/expressions-stdlib.swift), [`tools/src/expressions.swift`](../tools/src/expressions.swift), [`tools/src/statements.swift`](../tools/src/statements.swift)
-- **Cause:** Follow-up to `SI-26`. While newer builtins verify `session.symbol(at:).moduleName` is `"Swift"`/`"Foundation"`, several older paths still match syntactically by name and type alone: `Data` constructors/`self.init`, `Data.prefix`/`dropFirst`, `Data` properties (`dataMemberAccess` ignores `binding.moduleName`), `Data` mutations (`collectionMutationCall` drops `binding` before `dataMutationCall`), `Data + Data`/`[UInt8]`, `Array(...)`/`Dictionary()`/`String(...)`/`Substring(...)`/`Set(dict.keys)`/`dict.keys.contains`/`zip(...).map`, `Range`/`ClosedRange` properties, and `Dictionary`/`String`/`Data`/`Array[range]` subscripts.
-- **Reproduction:** Adding `extension Data { func prefix(_ maxLength: Int) -> Data { return Data() } }` in a verified module lets `lemmaswift check` (Apple Swift 6.4.2, Dafny 4.11.0, `swiftChecked`) verify `//@ requires d.count >= 2` / `//@ ensures \result.count == 1` for `return d.prefix(1)` (`21 verified, 0 errors`), whereas compiled Swift executes the extension and returns count `0`.
+*(All previously tracked issues — `SI-05`, `SI-06`, `SI-09`, `SI-12`, `SI-24`, `SI-25`, `SI-26`, `SI-28`, `SI-29` — are resolved; see §8 below.)*
 
 ---
 
 ## 3. Annotations, Specifications, and Ghost State
 
-### SI-18: Specification dialect and nested local function edge cases
-- **Severity:** Low
-- **Design Doc:** [DESIGN_SPECIFICATIONS_AND_GHOSTS.md](DESIGN_SPECIFICATIONS_AND_GHOSTS.md)
-- **Code:** [`tools/src/spec.swift:164-167`](../tools/src/spec.swift), [`AnnotationScanner`](../tools/src/annotations.swift#L175), [`registerLocalFunction`](../tools/src/statements.swift#L1733).
-- **Cause:** (`\old(localVar)` and trailing `//@ assert` on local functions were fixed in `b47e27c`; explicit-getter body and trailing `//@ assert` were fixed on `main` with regression coverage in [`tools/test-soundness.sh`](../tools/test-soundness.sh) checks 50a–50c.) Remaining edge cases:
-  1. `SpecificationRewriter` unconditionally rewrites any identifier named `undefined` to `nil` (and `===`/`!==` to `==`/`!=`), even when a real parameter/local is named `undefined`.
-  2. Declaration-level annotations (`requires`/`ensures`/`decreases`) on nested local `func` declarations are consumed by `AnnotationScanner` and ignored by `registerLocalFunction`.
+*(Previously tracked `SI-18` is resolved; see §8 below.)*
 
 ---
 
 ## 4. Trust Boundaries (`//@ extern`)
 
-### SI-19: Remaining `extern` ignored-argument validation gaps
-- **Severity:** Medium
-- **Design Doc:** [DESIGN_EXTERN.md](DESIGN_EXTERN.md)
-- **Code:** [`tools/src/expressions-stdlib.swift:1314-1360`](../tools/src/expressions-stdlib.swift)
-- **Cause:** Commit `b47e27c` rejected `inout` on `//@ extern`, `//@ extern //@ pure` with omitted/defaulted params, `//@ extern //@ pure -> Never`, `mutating //@ extern`, unmatched trailing args, and added `InOutExprSyntax`, `AsExprSyntax`, `DictionaryExprSyntax`, `PrefixOperatorExprSyntax`, and `..<`/`...` to `IgnoredExternArgValidator`. Omitted default arguments on `//@ extern` parameters are now validated (modeled defaulted parameters are preserved and lowered at call sites; ignored omitted defaults must be compile-time stdlib literals or source-location macros `#file`/`#fileID`/`#filePath`/`#function`/`#line`/`#column`, covered by [`tools/test-soundness.sh`](../tools/test-soundness.sh) checks 51a–51g). Still unchecked in supplied ignored diagnostic arguments: `PostfixOperatorExprSyntax`, trapping `MemberAccessExprSyntax` computed properties, string interpolation (`CustomStringConvertible.description`), and IUO coercions.
+*(Previously tracked `SI-19`, `SI-20`, and `SI-21` are resolved; see §8 below.)*
 
 ---
 
@@ -106,6 +80,9 @@ Major soundness issues already fixed in `tools/src/` (retained here as regressio
 
 | Commit | Issue Resolved |
 | --- | --- |
+| `lemmaswift-redux` (`SI-09`, `SI-18`, `SI-19`) | **Resolved SI-09, SI-18, & SI-19 (211 checks in [`tools/test-soundness.sh`](../tools/test-soundness.sh), checks 53a–55h + `substring_stale_copy_index` trap pair in [`tools/test-conformance.sh`](../tools/test-conformance.sh)):** Added per-binding / per-mutation `origin: int` provenance to `SwiftTextIndex` (with dynamic monotonic origin counters on mutable and loop-bound text variables and distinct expression identity for `String(sub)`/`s[...]`), closing cross-string, `Substring`-vs-`String(sub)`, and stale-mutation index aliasing (`SI-09`); removed legacy `undefined`→`nil` and `===`/`!==` spec rewrites, rejected declaration annotations on nested local `func` declarations fail-closed, and wired `LocalSyntaxCollector` + `ProofContext` alias chaining for local-function body `//@ assert`s (`SI-18`); replaced `IgnoredExternArgValidator`'s syntactic blocklist with a strict compiler-checked allowlist rejecting `PostfixOperatorExprSyntax`, unverified computed properties, unverified `CustomStringConvertible.description` / custom string interpolations, and IUO coercions (`SI-19`). |
+| `336dee8` (`SI-28`, `EN-18`) | **Resolved SI-28 & EN-18 (checks 52a–52p in [`tools/test-soundness.sh`](../tools/test-soundness.sh)):** Consolidated all 118 `BuiltinOp` contracts into exhaustive [`tools/src/Core/builtins.swift`](../tools/src/Core/builtins.swift) driving `DafnyLowering.emitBuiltinPreconditions`, `DafnySupportNeeds`, `TextProfile.require`, and `requireTotalClosureBody`; added `requireStdlibSymbol`/`isStdlibConstructor`/`isStdlibSugarConstructorCall` (backed by `CompilerSession.constructorRefUSRs`) closing all residual missing `moduleName` checks across `Data` constructors/`self.init`/`prefix`/`dropFirst`/properties/mutations/`+`, `[T]()`/`Array(...)`/`[K:V]()`/`Dictionary()`/`MyDict()`/`String(...)`/`Substring(...)`, `Set(dict.keys)`/`dict.keys.contains`, `zip.map`, `Range` properties, and collection subscripts. |
+| `fd1cff3` (`SI-29`, `EN-17`) | **Resolved SI-29 & EN-17 ([`tools/test-conformance.sh`](../tools/test-conformance.sh)):** Added the Swift-vs-Dafny differential conformance oracle (`86` value-conformance + `18` opaque NFC + child-process `SIGTRAP` trap pairs + anti-vacuity mutations); caught and fixed `SI-29` where `ParseAsciiUnsigned` / `ParseAsciiRadixUnsigned` rejected `UInt8("-0")` even though Apple Swift 6.4 returns `Optional(0)`. |
 | `7b0ac10` (`SI-27` / `SI-18 #3`) | **Resolved SI-27 & SI-18 #3 (164 checks in [`tools/test-soundness.sh`](../tools/test-soundness.sh), checks 49a–50c):** In `lowerInitializerBody` ([`tools/src/resolve.swift`](../tools/src/resolve.swift)), determined delegation (`initKind.callsSelfInit`) before emitting any prelude statements and evaluated each stored-property default once, in declaration order, before non-delegating preludes — reusing bound default temporaries in `lowerStoredFieldInit` for retained fields without double evaluation while keeping delegation semantics intact; wired explicit `get { ... }` `CodeBlockSyntax` (`getterBlock`) and `ProofSites(property:)` through [`tools/src/ir.swift`](../tools/src/ir.swift), [`tools/src/extract.swift`](../tools/src/extract.swift), [`tools/src/resolve.swift`](../tools/src/resolve.swift), and [`tools/src/resolve-specs.swift`](../tools/src/resolve-specs.swift) so body and trailing `//@ assert` clauses in computed getters reach Dafny. |
 | `main` (`SI-24`/`SI-25`) | **Resolved SI-24 & SI-25 (115 checks in [`tools/test-soundness.sh`](../tools/test-soundness.sh), checks 37a–38d):** Replaced `Data.insert(_:at:)`'s `.dataFromBytes` rewrite with a dedicated `startIndex`-preserving `.dataInsertByte` builtin ([`tools/src/ir.swift`](../tools/src/ir.swift), [`tools/src/statements.swift`](../tools/src/statements.swift), [`tools/src/transform.swift`](../tools/src/transform.swift), [`tools/src/dafny.swift`](../tools/src/dafny.swift)) with `startIndex <= idx <= startIndex + |bytes|` bounds and `swiftChecked` `endIndex` overflow checks; updated `runtimeAssertStatements` ([`tools/src/statements.swift`](../tools/src/statements.swift)) to eagerly lower explicit `line:` arguments as `UInt` before `.runtimeAssert`, accept only plain non-interpolated string literals for explicit `file:`, reject unknown/duplicate labels, and keep the lazy `@autoclosure () -> String` `message` distinct. |
 | `fix/si01-structural-equality-gate` | **Resolved SI-01 & SI-03 (101 checks in [`tools/test-soundness.sh`](../tools/test-soundness.sh), design in [`DESIGN_STRUCTURAL_EQUALITY_GATE.md`](DESIGN_STRUCTURAL_EQUALITY_GATE.md)):** Upgraded `NominalCatalog` extension resolution in [`tools/src/nominals.swift`](../tools/src/nominals.swift) to resolve `typealias` and `#if`-wrapped extensions via SourceKit `indexsource` + `cursorinfo`, collected explicit witness declarations across all compilation sources, and added a lazy `swiftc -emit-silgen -whole-module-optimization` witness-table oracle ([`tools/src/sourcekit.swift`](../tools/src/sourcekit.swift), [`tools/src/types.swift`](../tools/src/types.swift), [`tools/src/resolve.swift`](../tools/src/resolve.swift)) running on immutable copies of the original module sources. The oracle validates `Equatable.==`, `Hashable.hash(into:)`, `Hashable.hashValue`, `Hashable._rawHashValue(seed:)`, and `RawRepresentable.rawValue!getter`, and audits `function_ref` callees inside synthesized `__derived_*_equals` / `hash(into:)` / `rawValue.getter` bodies (blocking local/imported protocol extensions, `typealias`/`#if` overrides, field-level free `==` hijacks, custom `_rawHashValue(seed:)`, custom enum `var rawValue`, and decoy `__derived_*`). Also split `equatableGenerics` vs `hashableGenerics` and verified `Swift.Equatable` (`s:SQ`) / `Swift.Hashable` (`s:SH`) USRs (`SI-03`). |
@@ -139,11 +116,9 @@ Major soundness issues already fixed in `tools/src/` (retained here as regressio
 | [EN-11](#en-11-custom-equatable-and-hashable-law-checking) | **Design Proposal** | Equality / Hashable | Verified custom `static func ==`, expression-pattern `switch`, lifted container equality, and automatic equivalence-relation law checking | [DESIGN_CUSTOM_EQUATABLE.md](DESIGN_CUSTOM_EQUATABLE.md) (`swift-http-types`, `swift-package-manager`, `wireguard-apple`) |
 | [EN-12](#en-12-startindex-preserving-arrayslice-and-stringutf8view-byte-slices) | **Design Proposal** | Byte Slices | Sound `startIndex`-preserving `ArraySlice<T>` & `String.UTF8View` indexing, `popFirst()`, `prefix(while:)`, `firstIndex(where:)`, and range slicing (mirroring `SwiftData`) | [DESIGN_SLICES_AND_INDICES.md](DESIGN_SLICES_AND_INDICES.md) (`swift-asn1`, `swift-certificates`, `swift-http-structured-headers`) |
 | [EN-13](#en-13-throwing-initializers-custom-subscripts-property-observers-and-higher-order-closures) | **Design Proposal** | Language Core | `init(...) throws`, verified `subscript` getters/setters, `didSet`/`willSet` observers, `rethrows`/non-escaping closures, CoW storage, `Span`/byte buffers, `inout`, and mutable classes | [DESIGN_INITIALIZERS.md](DESIGN_INITIALIZERS.md), [DESIGN_COLLECTION_CLOSURES.md](DESIGN_COLLECTION_CLOSURES.md), [DESIGN_COW_STORAGE.md](DESIGN_COW_STORAGE.md), [DESIGN_SPAN_AND_BYTE_BUFFERS.md](DESIGN_SPAN_AND_BYTE_BUFFERS.md), [DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md](DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md), [DESIGN_MUTABLE_FINAL_CLASS.md](DESIGN_MUTABLE_FINAL_CLASS.md), [DESIGN_PROTOCOLS.md](DESIGN_PROTOCOLS.md) |
-| [EN-17](#en-17-add-swiftmodel-conformance-tests-for-modeled-operations) | **Test Coverage** | Semantic models | Check supported operations against compiled Swift, including observable indices and eager argument evaluation | SI-24, SI-25 |
-| [EN-18](#en-18-make-builtin-evaluation-and-representation-obligations-explicit) | **Maintainability** | Frontend / IR / backend | Make argument evaluation, symbol-origin checks (`SI-28`), safety checks, and representation invariants explicit; clean up 5 dead `BuiltinOp`s and `dafnyKeywords` drift | [DESIGN_BUILTIN_MODELING.md](DESIGN_BUILTIN_MODELING.md) (`SI-24`, `SI-25`, `SI-26`, `SI-28`) |
 | [EN-25](#en-25-fail-closed-initializer-specification-and-mathematical-mode-edge-bugs) | **Small Bug** | Initializers / Specs / `Data` | Fix fail-closed edge bugs in `initFieldLocals`/`init!`/`SelfInitFinder`, `LocalSyntaxCollector`/`try? derivedLogicalBody`/ghost IDs, and `mathematical`-mode nested `Data`/`Set<Data>` validity | [DESIGN_INITIALIZERS.md](DESIGN_INITIALIZERS.md), [DESIGN_SPECIFICATIONS_AND_GHOSTS.md](DESIGN_SPECIFICATIONS_AND_GHOSTS.md), [DESIGN_SLICES_AND_INDICES.md](DESIGN_SLICES_AND_INDICES.md) |
 
-*(Previously tracked `EN-01`–`EN-06` and `EN-09` were resolved in `feat/en01-en09-quick-wins`; `EN-14` was resolved in `7837dae`; `EN-15` was resolved in `92eb616`; `EN-19`, `EN-20`, and `EN-08`'s `T(truncatingIfNeeded:)` were resolved in `b3af91c`; `EN-21` was resolved in `47df070`; `SI-26` and `EN-22` were resolved in `17cfa96` (deferred `StringRepeat`/`StringReplaceAll`/`Data` Base64 work from `EN-23` remains off `main` on branch `wip/keepassium-broad-models`); `EN-16` was resolved in `813e0e0`; `EN-24` was resolved in `7b0ac10` (`SwiftCompiler.output` now separates stdout and stderr pipes with unit tests in [`tools/fixtures/nominal-catalog-tests.swift`](../tools/fixtures/nominal-catalog-tests.swift)).)*
+*(Previously tracked `EN-01`–`EN-06`, `EN-09`, `EN-14`–`EN-22`, and `EN-24` have been resolved; `EN-17` and `EN-18` were resolved on `lemmaswift-redux` in `fd1cff3` and `336dee8`. Deferred `StringRepeat`/`StringReplaceAll`/`Data` Base64 work from `EN-23` remains off `main` on branch `wip/keepassium-broad-models`.)*
 
 ---
 

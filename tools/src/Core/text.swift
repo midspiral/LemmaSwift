@@ -101,7 +101,8 @@ func dafnyTextLiteral(_ value: String, profile: String = "asciiNoCR") -> String 
   return chunks.dropFirst().reduce(chunks[0]) { "ConcatString(\($0), \($1))" }
 }
 
-func dafnyTextOperation(_ operation: BuiltinOp, _ arguments: [String], profile: String) throws -> String? {
+func dafnyTextOperation(_ operation: BuiltinOp, _ arguments: [String], profile: String,
+  textOrigin: String = "0") throws -> String? {
   let desc = operation.descriptor
   guard desc.textProfile != .none, operation != .textParseInt, operation != .textParseIntRadix else {
     return nil
@@ -126,9 +127,9 @@ func dafnyTextOperation(_ operation: BuiltinOp, _ arguments: [String], profile: 
   case .textUppercased: return "AsciiUppercased(\(value))"
   case .textLowercased: return "AsciiLowercased(\(value))"
   case .textFirst: return "(if |\(value)| == 0 then None else Some(\(value)[0] as SwiftCharacter))"
-  case .textStartIndex: return "SwiftTextIndex(\(value), 0)"
-  case .textEndIndex: return "SwiftTextIndex(\(value), |\(value)|)"
-  case .textIndexOffset: return "SwiftTextIndex(\(arguments[0]), (\(arguments[1])).offset + \(arguments[2]))"
+  case .textStartIndex: return "SwiftTextIndex(\(value), \(textOrigin), 0)"
+  case .textEndIndex: return "SwiftTextIndex(\(value), \(textOrigin), |\(value)|)"
+  case .textIndexOffset: return "SwiftTextIndex(\(arguments[0]), \(textOrigin), (\(arguments[1])).offset + \(arguments[2]))"
   case .textSlicePrefix: return "(\(arguments[0]))[..(\(arguments[1])).offset]"
   case .textSliceSuffix: return "(\(arguments[0]))[(\(arguments[1])).offset..]"
   case .textSliceRange: return "(\(arguments[0]))[(\(arguments[1])).offset..(\(arguments[2])).offset]"

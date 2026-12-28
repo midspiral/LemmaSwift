@@ -28,7 +28,7 @@ assuming the explicit trust boundaries in §6 hold (64-bit little-endian Swift r
 
 ---
 
-## 2. Value Domains & Representation Invariants (`Core/ir.swift`, `Core/dafny.swift`, `Core/dafny-support.swift`, `Core/text.swift`)
+## 2. Value Domains & Representation Invariants (`Core/ir.swift`, `Core/builtins.swift`, `Core/dafny.swift`, `Core/dafny-support.swift`, `Core/text.swift`)
 
 All built-in support models in `__LemmaSwiftSupport.dfy` are **constructive and axiom-free** (`0` `{:axiom}` declarations). Dafny itself verifies their consistency and postconditions.
 
@@ -41,6 +41,7 @@ All built-in support models in `__LemmaSwiftSupport.dfy` are **constructive and 
 | `Foundation.UUID` | `type SwiftUUID(==, !new)` (zero-axiom abstract value type) | Opaque equality & value semantics | `Core/dafny-support.swift` |
 | `String` (`opaque`) | `datatype SwiftText = OpaqueText(canonical: string)` | Compile-time NFC normalization of literals; zero caller premise; only `==`, `!=`, `.isEmpty`, `Set`/`Dictionary`/`contains` admitted | `Core/text.swift` |
 | `String` (`asciiNoCR`) | `type SwiftText = s: string \| IsASCIIWithoutCR(s) && \|s\| <= Int64Max` | Caller premise: ASCII scalars `< 128`, no `\r` (`13`), so scalars = graphemes and `.count` is additive | `Core/text.swift` |
+| `String.Index` (`asciiNoCR`) | `datatype SwiftTextIndex = SwiftTextIndex(source: SwiftText, origin: int, offset: int)` | Per-binding / per-mutation provenance `origin` prevents cross-string, `Substring`-vs-`String(sub)`, and stale-mutation index aliasing (`SI-09`) | `Core/dafny-support.swift`, `Core/transform.swift` |
 | `Character` (`asciiNoCR`) | `type SwiftCharacter = c: char \| c < 128 && c != 13` | Single non-CR ASCII scalar | `Core/text.swift` |
 | `[T]` / `Array<T>` | `SwiftArray<T>` (`checked`) / `seq<T>` (`mathematical`) | `\|s\| <= Int64Max` + recursive element validity | `Core/dafny.swift` |
 | `ArraySlice<T>` | `SwiftArray<T>` / `seq<T>` (distinct `.arraySlice` IR type) | Direct indexing fails closed to prevent unsound 0-origin assumptions | `Core/ir.swift`, `Frontend/expressions.swift` |

@@ -191,6 +191,20 @@ func badUnwrap(_ x: Int?) -> Int { x! }
 #endif
 EOF
 
+check_trap_pair substring_stale_copy_index <<'EOF'
+//@ verify
+func badSubstringIndex() -> Character {
+  let full = "xxabc"
+  let idx2 = full.index(full.startIndex, offsetBy: 2)
+  let sub: Substring = full[idx2...]
+  let copy: String = String(sub)
+  return sub[copy.startIndex]
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badSubstringIndex() } }
+#endif
+EOF
+
 echo "==> [4/4] Anti-vacuity mutation checks: false specs rejected by BOTH Swift & Dafny"
 check_false_spec() {
   local name="$1"

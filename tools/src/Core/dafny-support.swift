@@ -477,7 +477,7 @@ private func emitTextAndDataSupport(options: DafnyOptions, needs: DafnySupportNe
   result += try dafnyTextSupport(profile: options.textProfile, literals: options.textLiterals,
     includeCharacters: needs.characters)
   if needs.textIndex {
-    result += "datatype SwiftTextIndex = SwiftTextIndex(source: SwiftText, offset: int)\n"
+    result += "datatype SwiftTextIndex = SwiftTextIndex(source: SwiftText, origin: int, offset: int)\n"
   }
   if needs.asciiUppercased {
     result += """

@@ -132,8 +132,6 @@ private final class SpecificationTokens: SyntaxRewriter {
       previous.endPositionBeforeTrailingTrivia == token.positionAfterSkippingLeadingTrivia {
       return token.with(\.tokenKind, .identifier("\(helperPrefix)_index"))
     }
-    if token.tokenKind == .binaryOperator("===") { return token.with(\.tokenKind, .binaryOperator("==")) }
-    if token.tokenKind == .binaryOperator("!==") { return token.with(\.tokenKind, .binaryOperator("!=")) }
     return token
   }
 }
@@ -159,11 +157,6 @@ final class SpecificationRewriter: SyntaxRewriter {
       return expression("(!(!\(parenthesized(lhs)))) == (!(!\(parenthesized(rhs))))", fallback: rewritten)
     default: return rewritten
     }
-  }
-
-  override func visit(_ node: DeclReferenceExprSyntax) -> ExprSyntax {
-    if node.baseName.text == "undefined" { return expression("nil", fallback: ExprSyntax(node)) }
-    return super.visit(node)
   }
 
   override func visit(_ node: FunctionCallExprSyntax) -> ExprSyntax {

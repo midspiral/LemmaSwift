@@ -791,7 +791,8 @@ struct ExpressionTranslator {
       if type == .text {
         if argument.expression.trimmedDescription == "..." {
           try TextProfile(validating: textProfile).require(.textCount)
-          return base
+          let sliceID = "#text-slice-all:\(subscriptCall.positionAfterSkippingLeadingTrivia.utf8Offset)"
+          return .letIn(VerificationParameter(id: sliceID, type: .text), base, .variable(sliceID, .text))
         }
         if let rangeExpr = argument.expression.as(InfixOperatorExprSyntax.self),
           let rangeOp = rangeExpr.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
@@ -1369,7 +1370,7 @@ struct ExpressionTranslator {
     return .construct(constructor.id, arguments, .nominal(typeID, typeArguments), fieldOrder: order)
   }
 
-  private func enumRawValues(for typeID: String) throws -> (rawType: VerificationType, pairs: [(caseID: String, expr: VerificationExpression)])? {
+  func enumRawValues(for typeID: String) throws -> (rawType: VerificationType, pairs: [(caseID: String, expr: VerificationExpression)])? {
     guard let shape = try? nominals.catalog.shape(for: typeID),
       shape.declaration.kind == .enumeration,
       let rawSyntax = shape.rawType,
