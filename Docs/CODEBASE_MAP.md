@@ -1,39 +1,64 @@
 # LemmaSwift codebase map
 
-This map describes the flat `tools/` implementation.
-[SUBSET.md](SUBSET.md) lists its current source-to-proof support and exclusions.
+This map describes the layered `tools/` implementation.
+[SEMANTICS.md](SEMANTICS.md) defines the semantic contract and trust model;
+[SUBSET.md](SUBSET.md) lists current source-to-proof support and exclusions.
 Language support requires a complete source-to-proof translation, not just a
 model, catalog, or unit test.
 
 ## Where the code lives
 
 The executable package is [tools/Package.swift](../tools/Package.swift).
-Production Swift files live together in `tools/src/`; fixtures live together in
-`tools/fixtures/`. Files follow responsibilities, without line-count or
-file-count limits.
+Production Swift files are organized into five dependency-layered directories
+under `tools/src/` (`Core/` -> `Trust/` -> `Compiler/` -> `Frontend/` -> `CLI/`);
+fixtures live together in `tools/fixtures/`.
+
+### Layer 1: `tools/src/Core/` (Verification IR, Builtin Contracts, & Dafny Backend)
 
 | File | Responsibility |
 |---|---|
-| [cli.swift](../tools/src/cli.swift) | Commands, arguments, single-file output, and workspace dispatch. |
-| [config.swift](../tools/src/config.swift) | `lemmaswift.toml`, configuration discovery, module roots, and defaults. |
-| [workspace.swift](../tools/src/workspace.swift) | Module source selection, fresh rendering, additions-only proof merging, manifest hashes, freshness, verification staging, and write planning. |
-| [sourcekit.swift](../tools/src/sourcekit.swift) | Official compiler invocation and sourcekitd requests; index, cursor identities, canonical type facts, and source-snapshot guards. |
-| [spec.swift](../tools/src/spec.swift) | Official Swift parsing/operator folding and the small proof-dialect rewrite into compiler-checkable Swift. |
-| [annotations.swift](../tools/src/annotations.swift) | Attach `//@` annotations using SwiftSyntax positions and diagnose misplaced/unconsumed annotations. |
-| [extract.swift](../tools/src/extract.swift) | Select declarations and check source syntax against the verification boundary. |
-| [resolve.swift](../tools/src/resolve.swift) | Coordinate module sessions, source-backed declaration/signature facts, initializer lowering, `stubModules` isolation, and module translation into verification IR. |
-| [resolve-specs.swift](../tools/src/resolve-specs.swift) | Synthesize compiler-checked specification helpers (`SpecificationSource`, `ProofContext`, `NestedTypeScopeTable`) and map compiler bindings back to source. |
-| [nominals.swift](../tools/src/nominals.swift) | Catalog compiler-bound local structs/enums, members, cases, and extensions; validate structural shape and selected initializer behavior. |
-| [types.swift](../tools/src/types.swift) | Convert compiler-reported types into verification types. `NominalModels` checks the structs/enums used by selected functions and builds their Dafny datatype descriptions: one constructor per struct or enum case, with stored fields or associated values. |
-| [expressions.swift](../tools/src/expressions.swift) | Translate core compiler-typed Swift expressions (references, calls, member access, subscripts, literals, nominals, operators, quantifiers) into IR. |
-| [expressions-stdlib.swift](../tools/src/expressions-stdlib.swift) | Translate standard-library, Foundation (`Data`, `UUID`, `String`, `Range`), collection-closure, `try`/`Result`, and `//@ extern` argument expressions into IR. |
-| [statements.swift](../tools/src/statements.swift) | Translate statements, local state, loops, `do`/`catch`, conditionals, mutations, local functions, and `reduce` desugaring. |
-| [statements-switch.swift](../tools/src/statements-switch.swift) | Translate exhaustive `switch` statements/expressions, tuple-pattern switches, and `if case`/`guard case` pattern matching. |
-| [ir.swift](../tools/src/ir.swift) | Verification types, typed `BuiltinOp` opcodes, declarations, expressions, statements, and source-located diagnostics. |
-| [dafny.swift](../tools/src/dafny.swift) | Emit Dafny declarations, expressions, contracts, pure logical bodies, and invoke Dafny verification. |
-| [dafny-support.swift](../tools/src/dafny-support.swift) | Collect module support needs (`DafnySupportNeeds`) and emit on-demand `__LemmaSwiftSupport.dfy` models. |
-| [transform.swift](../tools/src/transform.swift) | Lower executable bodies and maintain the distinction between execution and logical expressions. |
-| [text.swift](../tools/src/text.swift) | String-profile admission (`asciiNoCR` and `opaque`) and the corresponding Dafny text-model support. |
+| [Core/ir.swift](../tools/src/Core/ir.swift) | Verification types, typed `BuiltinOp` opcodes, declarations, expressions, statements, and source-located diagnostics. |
+| [Core/builtins.swift](../tools/src/Core/builtins.swift) | Single exhaustive source of truth (`BuiltinDescriptor` + `executablePreconditions`) for all 118 `BuiltinOp` contracts: operand roles, support needs, text-profile requirements, closure totality, and executable Dafny safety assertions. |
+| [Core/text.swift](../tools/src/Core/text.swift) | String-profile admission (`asciiNoCR` and `opaque`), profile capability gating, and Dafny text-model support. |
+| [Core/dafny-support.swift](../tools/src/Core/dafny-support.swift) | Collect module support needs (`DafnySupportNeeds`) and emit on-demand `__LemmaSwiftSupport.dfy` models (zero hidden axioms). |
+| [Core/dafny.swift](../tools/src/Core/dafny.swift) | Emit Dafny declarations, expressions, contracts, pure logical bodies, and invoke Dafny verification. |
+| [Core/transform.swift](../tools/src/Core/transform.swift) | Lower executable bodies (including closure runtime checks and `SwiftTextIndex` origin tracking) and maintain the distinction between execution and logical expressions. |
+
+### Layer 2: `tools/src/Trust/` (Workspace Governance & Proof-Additions Gate)
+
+| File | Responsibility |
+|---|---|
+| [Trust/config.swift](../tools/src/Trust/config.swift) | `lemmaswift.toml`, configuration discovery, module roots, and defaults. |
+| [Trust/proof_additions.swift](../tools/src/Trust/proof_additions.swift) | Full Dafny lexer and additions-only proof validator: verifies kept baseline lines token-for-token, rejects bypass attributes/keywords, guards generated headers/bodies, and reconciles `dafny audit` output against Swift-emitted axioms. |
+| [Trust/workspace.swift](../tools/src/Trust/workspace.swift) | Module source selection, fresh rendering, additions-only proof merging, manifest hashes, freshness, verification staging, and write planning. |
+
+### Layer 3: `tools/src/Compiler/` (Official Swift Compiler, SourceKit, & Spec Helpers)
+
+| File | Responsibility |
+|---|---|
+| [Compiler/sourcekit.swift](../tools/src/Compiler/sourcekit.swift) | Official compiler invocation, SILGen witness-table oracle, and in-process `sourcekitd` requests; index, cursor identities, canonical type facts, and source-snapshot guards. |
+| [Compiler/spec.swift](../tools/src/Compiler/spec.swift) | Official Swift parsing/operator folding and the small proof-dialect rewrite into compiler-checkable Swift. |
+| [Compiler/annotations.swift](../tools/src/Compiler/annotations.swift) | Attach `//@` annotations using SwiftSyntax positions and diagnose misplaced/unconsumed annotations. |
+| [Compiler/resolve-specs.swift](../tools/src/Compiler/resolve-specs.swift) | Synthesize compiler-checked specification helpers (`SpecificationSource`, `ProofContext`, `NestedTypeScopeTable`) and map compiler bindings and offset-keyed ghosts back to source. |
+
+### Layer 4: `tools/src/Frontend/` (Swift-to-IR Translation)
+
+| File | Responsibility |
+|---|---|
+| [Frontend/extract.swift](../tools/src/Frontend/extract.swift) | Select declarations and check source syntax against the verification boundary. |
+| [Frontend/nominals.swift](../tools/src/Frontend/nominals.swift) | Catalog compiler-bound local structs/enums, members, cases, and extensions; validate structural shape and synthesized `Equatable`/`Hashable`/`RawRepresentable` boundaries. |
+| [Frontend/types.swift](../tools/src/Frontend/types.swift) | Convert compiler-reported types into verification types and build `NominalModels` datatype descriptions with SILGen witness verification. |
+| [Frontend/expressions.swift](../tools/src/Frontend/expressions.swift) | Translate core compiler-typed Swift expressions (references, calls, member access, subscripts, literals, nominals, operators, quantifiers) into IR. |
+| [Frontend/expressions-stdlib.swift](../tools/src/Frontend/expressions-stdlib.swift) | Translate standard-library, Foundation (`Data`, `UUID`, `String`, `Range`), collection-closure, `try`/`Result`, and allowlist-validated ignored `//@ extern` arguments into IR. |
+| [Frontend/statements.swift](../tools/src/Frontend/statements.swift) | Translate statements, local state, loops, `do`/`catch`, conditionals, mutations, unified struct/enum/Data initializer delegation, local functions, and `reduce` desugaring. |
+| [Frontend/statements-switch.swift](../tools/src/Frontend/statements-switch.swift) | Translate exhaustive `switch` statements/expressions, tuple-pattern switches, and `if case`/`guard case` pattern matching. |
+| [Frontend/resolve.swift](../tools/src/Frontend/resolve.swift) | Coordinate module sessions, source-backed declaration/signature facts, unified per-field initializer lowering (`lowerInitializerBody`), `stubModules` isolation, and module translation into verification IR. |
+
+### Layer 5: `tools/src/CLI/` (Entry Point)
+
+| File | Responsibility |
+|---|---|
+| [CLI/cli.swift](../tools/src/CLI/cli.swift) | Commands, arguments, single-file output, and workspace dispatch. |
 
 The small [sourcekit/](../tools/sourcekit/) directory exposes the official
 sourcekitd C API to Swift.

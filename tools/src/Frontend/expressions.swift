@@ -29,6 +29,28 @@ struct TranslationFunctionContext {
   var initialParameterIDs: Set<String> = []
 }
 
+struct StructInitContext {
+  let ownerTypeID: String
+  let constructor: VerificationConstructor
+  let selfType: VerificationType
+  let fieldLocals: [String: String]
+  let isFailable: Bool
+
+  func constructedSelf() -> VerificationExpression {
+    .construct(constructor.id,
+      constructor.fields.map { .variable(fieldLocals[$0.id]!, $0.type) },
+      selfType)
+  }
+
+  func unpack(_ value: VerificationExpression, offset: Int) -> [VerificationStatement] {
+    let tmpID = "#init_unpack:\(offset)"
+    let tmpVar = VerificationExpression.variable(tmpID, selfType)
+    return [.bind(tmpID, selfType, value)] + constructor.fields.map { field in
+      .assign(fieldLocals[field.id]!, .project(tmpVar, field.id, field.type))
+    }
+  }
+}
+
 struct ExpressionTranslator {
   let session: CompilerSession
   let module: TranslationModuleContext
@@ -40,6 +62,7 @@ struct ExpressionTranslator {
   var refinements: [String: VerificationType] = [:]
   var implicitUnwraps: Set<String>
   var ghostNames: [String: String] = [:]
+  var initFieldNames: [String: String] = [:]
   var localFunctions: [String: LocalFunctionDef] = [:]
   var activeLocalFunctions: Set<String> = []
 
@@ -51,8 +74,9 @@ struct ExpressionTranslator {
   var shorthandClosureParam2: (id: String, type: VerificationType)? = nil
   var chainBindings: [SyntaxIdentifier: VerificationExpression] = [:]
   var visitedConstants: Set<String> = []
-  var initFieldLocals: [String: String] = [:]
-  var inWholeSelfInit = false
+  var ghostIDsByName: [String: String] = [:]
+  var structInitContext: StructInitContext? = nil
+  var enumInitTarget: (ownerTypeID: String, receiverID: String, selfType: VerificationType, isFailable: Bool)? = nil
   var dataInitTarget: (receiverID: String, isFailable: Bool)? = nil
 
   // Control flow and error propagation state
@@ -284,6 +308,9 @@ struct ExpressionTranslator {
       return .variable(shorthand2.id, shorthand2.type)
     }
     if name.baseName.text == "self", let selfParam {
+      if let ctx = structInitContext {
+        return ctx.constructedSelf()
+      }
       return .variable(selfParam.id, selfParam.type)
     }
     if name.baseName.text == "error", let catchErr = implicitCatchError, type == catchErr.type {
@@ -304,12 +331,12 @@ struct ExpressionTranslator {
       return .variable(aliases[binding.usr] ?? binding.usr, type)
     }
     if let selfParam {
-      let selfExpr = VerificationExpression.variable(selfParam.id, selfParam.type)
+      let selfExpr = structInitContext?.constructedSelf() ?? VerificationExpression.variable(selfParam.id, selfParam.type)
       if case .nominal(let ownerID, let ownerArgs) = selfParam.type,
         nominals.catalog.types[ownerID]?.kind == .structure,
         let constructors = try? nominals.substitutedConstructors(for: ownerID, arguments: ownerArgs),
         let field = constructors[0].fields.first(where: { $0.id == binding.usr }) {
-        if let localID = initFieldLocals[field.id] {
+        if let localID = structInitContext?.fieldLocals[field.id] {
           return .variable(localID, field.type)
         }
         return .project(selfExpr, field.id, field.type)
@@ -587,6 +614,13 @@ struct ExpressionTranslator {
       if let expr = try staticMemberAccess(binding: binding, type: type) {
         return expr
       }
+    }
+    if let ctx = structInitContext,
+      let baseRef = base.as(DeclReferenceExprSyntax.self), baseRef.baseName.text == "self",
+      let binding = try? session.symbol(at: memberOffset),
+      let field = ctx.constructor.fields.first(where: { $0.id == binding.usr }),
+      let localID = ctx.fieldLocals[field.id] {
+      return .variable(localID, field.type)
     }
     let value = try memberReceiver(base)
     let propName = member.declName.baseName.text
@@ -1039,12 +1073,17 @@ struct ExpressionTranslator {
     if let tuple = syntax.as(TupleExprSyntax.self), tuple.elements.count == 1, let value = tuple.elements.first {
       return try allowsImplicitUnwrap(value.expression)
     }
-    let reference = syntax.as(FunctionCallExprSyntax.self)?.calledExpression ?? syntax
+    let rawRef = syntax.as(FunctionCallExprSyntax.self)?.calledExpression ?? syntax
+    let reference = rawRef.as(GenericSpecializationExprSyntax.self)?.expression ?? rawRef
     let token = reference.as(DeclReferenceExprSyntax.self)?.baseName
       ?? reference.as(MemberAccessExprSyntax.self)?.declName.baseName
     guard let token else { return false }
     let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
     if implicitUnwraps.contains(aliases[binding.usr] ?? binding.usr) { return true }
+    if syntax.is(FunctionCallExprSyntax.self),
+      binding.secondarySymbols.contains(where: { implicitUnwraps.contains($0.usr) }) {
+      return true
+    }
     if let owner = nominals.catalog.owners[binding.usr] {
       return try nominals.catalog.shape(for: owner).fields.first(where: { $0.id == binding.usr })?
         .type?.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true
@@ -1344,13 +1383,18 @@ struct ExpressionTranslator {
       throw TranslationError("Structural construction does not accept trailing closures")
     }
     if let ctorSym = ([binding] + binding.secondarySymbols).first(where: { signaturesByID[$0.usr]?.isInitializer == true }),
-      let sig = signaturesByID[ctorSym.usr], !sig.isFailableInit {
+      let sig = signaturesByID[ctorSym.usr],
+      (!sig.isFailableInit || implicitUnwraps.contains(sig.id)) {
       guard !inSpecification || pureFunctions.contains(sig.id) else {
         throw TranslationError("Only verified pure initializers are callable in specifications")
       }
       let fnType = try compilerFunctionType(call.calledExpression)
       let args = try matchCallArguments(call, sig: sig, fnType: fnType)
-      return .call(sig.id, args, .nominal(typeID, typeArguments))
+      let nominalType = VerificationType.nominal(typeID, typeArguments)
+      if sig.isFailableInit {
+        return .builtin(.optionalValue, [.call(sig.id, args, .optional(nominalType))], nominalType)
+      }
+      return .call(sig.id, args, nominalType)
     }
     let construction = try nominals.catalog.construction(at: offset, session: session,
       argumentCount: call.arguments.count, resultTypeID: typeID)

@@ -26,11 +26,9 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
     return try mapType(attributed.baseType, generics: generics, nominals: nominals, visitedAliases: visitedAliases, aliasModule: aliasModule)
   }
   if let someOrAny = syntax.as(SomeOrAnyTypeSyntax.self),
-    someOrAny.someOrAnySpecifier.text == "any" {
-    let constraint = someOrAny.constraint.trimmedDescription
-    if constraint == "Error" || constraint == "Swift.Error" {
-      return .anyError
-    }
+    someOrAny.someOrAnySpecifier.text == "any",
+    ["Error", "Swift.Error"].contains(someOrAny.constraint.trimmedDescription) {
+    return .anyError
   }
   if let tuple = syntax.as(TupleTypeSyntax.self) {
     if tuple.elements.isEmpty { return .void }
@@ -39,84 +37,12 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
     }
     return .tuple(try tuple.elements.map { try mapType($0.type, generics: generics, nominals: nominals, visitedAliases: visitedAliases, aliasModule: aliasModule) })
   }
-  let trimmed = syntax.trimmedDescription
-  if nominals.catalog.ambiguousTypeAliases.contains(trimmed)
-    || (aliasModule.map { nominals.catalog.ambiguousTypeAliases.contains("\($0).\(trimmed)") } ?? false) {
-    throw TranslationError("Ambiguous typealias '\(trimmed)' is defined differently across files")
+  if let resolved = try resolveNominalOrAliasType(syntax, generics: generics, nominals: nominals,
+    visitedAliases: visitedAliases, aliasModule: aliasModule) {
+    return resolved
   }
-  if !visitedAliases.contains(trimmed), let entry = nominals.catalog.typeAliases[trimmed] {
-    let parsed = Parser.parse(source: "typealias __LemmaType = \(entry.target)")
-    if !parsed.hasError, parsed.statements.count == 1,
-       let decl = parsed.statements.first?.item.as(TypeAliasDeclSyntax.self) {
-      return try mapType(decl.initializer.value, generics: generics, nominals: nominals,
-        visitedAliases: visitedAliases.union([trimmed]), aliasModule: entry.module)
-    }
-  }
-  if let opaque = nominals.opaqueType(forSpelling: trimmed, aliasModule: aliasModule) {
-    return .opaque(opaque.id, opaque.capability)
-  }
-  if let id = try nominals.catalog.identity(forCompilerSpelling: trimmed) {
-    return try nominals.reference(id)
-  }
-  if let aliasModule, !trimmed.hasPrefix(aliasModule + "."),
-    let id = try nominals.catalog.identity(forCompilerSpelling: "\(aliasModule).\(trimmed)") {
-    return try nominals.reference(id)
-  }
-  if let member = syntax.as(MemberTypeSyntax.self), let args = member.genericArgumentClause {
-    let baseSpelling = member.with(\.genericArgumentClause, nil).trimmedDescription
-    let resolvedID = try nominals.catalog.identity(forCompilerSpelling: baseSpelling)
-      ?? aliasModule.flatMap { try nominals.catalog.identity(forCompilerSpelling: "\($0).\(baseSpelling)") }
-    if let id = resolvedID {
-      let mapped = try args.arguments.map { arg -> VerificationType in
-        guard let t = arg.argument.as(TypeSyntax.self) else {
-          throw TranslationError("Generic type argument must be a type")
-        }
-        return try mapType(t, generics: generics, nominals: nominals, aliasModule: aliasModule)
-      }
-      return try nominals.reference(id, arguments: mapped)
-    }
-  }
-  if let ident = syntax.as(IdentifierTypeSyntax.self), let args = ident.genericArgumentClause {
-    let baseSpelling = ident.with(\.genericArgumentClause, nil).trimmedDescription
-    let resolvedID = try nominals.catalog.identity(forCompilerSpelling: baseSpelling)
-      ?? aliasModule.flatMap { try nominals.catalog.identity(forCompilerSpelling: "\($0).\(baseSpelling)") }
-    if let id = resolvedID {
-      let mapped = try args.arguments.map { arg -> VerificationType in
-        guard let t = arg.argument.as(TypeSyntax.self) else {
-          throw TranslationError("Generic type argument must be a type")
-        }
-        return try mapType(t, generics: generics, nominals: nominals, aliasModule: aliasModule)
-      }
-      return try nominals.reference(id, arguments: mapped)
-    }
-  }
-  if let member = syntax.as(MemberTypeSyntax.self), member.genericArgumentClause == nil,
-    let memberName = member.name.identifier?.name,
-    memberName == "SubSequence" || memberName == "Index" || memberName == "Element" || memberName == "Bound",
-    let base = try? mapType(member.baseType, generics: generics, nominals: nominals) {
-    if memberName == "Index" {
-      if base.isSequenceOrSlice || base == .data { return .int }
-      if case .range(let elem) = base { return elem }
-    }
-    if memberName == "Bound" {
-      if case .range(let elem) = base { return elem }
-      if case .closedRange(let elem) = base { return elem }
-    }
-    if memberName == "Element" {
-      if base == .data { return .uint8 }
-      if base == .text { return .character }
-      if case .sequence(let elem) = base { return elem }
-      if case .arraySlice(let elem) = base { return elem }
-      if case .set(let elem) = base { return elem }
-      if case .range(let elem) = base { return elem }
-      if case .closedRange(let elem) = base { return elem }
-    }
-    if memberName == "SubSequence" {
-      if base == .data { return .data }
-      if base == .text { return .text }
-      if case .sequence(let elem) = base { return .arraySlice(elem) }
-      if case .arraySlice(let elem) = base { return .arraySlice(elem) }
-    }
+  if let associated = mapAssociatedMemberType(syntax, generics: generics, nominals: nominals) {
+    return associated
   }
   if let array = syntax.as(ArrayTypeSyntax.self) {
     return .sequence(try mapType(array.element, generics: generics, nominals: nominals, visitedAliases: visitedAliases, aliasModule: aliasModule))
@@ -133,60 +59,146 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
   }
   if let member = syntax.as(MemberTypeSyntax.self),
     member.genericArgumentClause == nil,
-    member.name.identifier?.name == "Index" {
-    let baseDesc = member.baseType.trimmedDescription
-    if ["String", "Swift.String", "Substring", "Swift.Substring"].contains(baseDesc) {
-      return .textIndex
-    }
+    member.name.identifier?.name == "Index",
+    ["String", "Swift.String", "Substring", "Swift.Substring"].contains(member.baseType.trimmedDescription) {
+    return .textIndex
   }
-  let name: String
-  let arguments: GenericArgumentClauseSyntax?
-  let qualified: Bool
-  if let identifier = syntax.as(IdentifierTypeSyntax.self) {
-    name = try swiftIdentifier(identifier.name)
-    arguments = identifier.genericArgumentClause
-    qualified = false
-  } else if let member = syntax.as(MemberTypeSyntax.self),
-    let module = member.baseType.as(IdentifierTypeSyntax.self),
-    module.genericArgumentClause == nil,
-    (module.name.identifier?.name == "Swift" || module.name.identifier?.name == "Foundation") {
-    name = try swiftIdentifier(member.name)
-    arguments = member.genericArgumentClause
-    qualified = true
-  } else {
-    throw TranslationError("No verification model for type '\(syntax.trimmedDescription)'")
-  }
+  let (name, arguments, qualified) = try extractStdlibTypeName(syntax)
   if !qualified, generics.contains(name) {
     guard arguments == nil else { throw TranslationError("Generic parameters cannot have type arguments") }
     return .parameter(name)
   }
-  if ["Array", "ArraySlice", "Optional", "Set", "Range", "ClosedRange"].contains(name), let arguments, arguments.arguments.count == 1 {
+  if let arguments, let stdlibGeneric = try mapStdlibGenericType(name: name, arguments: arguments,
+    generics: generics, nominals: nominals) {
+    return stdlibGeneric
+  }
+  guard arguments == nil else { throw TranslationError("Generic nominal types are not supported") }
+  return try mapPrimitiveType(name: name)
+}
+
+private func resolveNominalOrAliasType(_ syntax: TypeSyntax, generics: Set<String>, nominals: NominalModels,
+  visitedAliases: Set<String>, aliasModule: String?) throws -> VerificationType? {
+  let trimmed = syntax.trimmedDescription
+  if nominals.catalog.ambiguousTypeAliases.contains(trimmed)
+    || (aliasModule.map { nominals.catalog.ambiguousTypeAliases.contains("\($0).\(trimmed)") } ?? false) {
+    throw TranslationError("Ambiguous typealias '\(trimmed)' is defined differently across files")
+  }
+  if !visitedAliases.contains(trimmed), let entry = nominals.catalog.typeAliases[trimmed] {
+    let parsed = Parser.parse(source: "typealias __LemmaType = \(entry.target)")
+    if !parsed.hasError, parsed.statements.count == 1,
+      let decl = parsed.statements.first?.item.as(TypeAliasDeclSyntax.self) {
+      return try mapType(decl.initializer.value, generics: generics, nominals: nominals,
+        visitedAliases: visitedAliases.union([trimmed]), aliasModule: entry.module)
+    }
+  }
+  if let opaque = nominals.opaqueType(forSpelling: trimmed, aliasModule: aliasModule) {
+    return .opaque(opaque.id, opaque.capability)
+  }
+  if let id = try nominals.catalog.identity(forCompilerSpelling: trimmed) {
+    return try nominals.reference(id)
+  }
+  if let aliasModule, !trimmed.hasPrefix(aliasModule + "."),
+    let id = try nominals.catalog.identity(forCompilerSpelling: "\(aliasModule).\(trimmed)") {
+    return try nominals.reference(id)
+  }
+  let genericPair: (baseSpelling: String, args: GenericArgumentClauseSyntax)?
+  if let member = syntax.as(MemberTypeSyntax.self), let args = member.genericArgumentClause {
+    genericPair = (member.with(\.genericArgumentClause, nil).trimmedDescription, args)
+  } else if let ident = syntax.as(IdentifierTypeSyntax.self), let args = ident.genericArgumentClause {
+    genericPair = (ident.with(\.genericArgumentClause, nil).trimmedDescription, args)
+  } else {
+    genericPair = nil
+  }
+  if let (baseSpelling, args) = genericPair {
+    let resolvedID = try nominals.catalog.identity(forCompilerSpelling: baseSpelling)
+      ?? aliasModule.flatMap { try nominals.catalog.identity(forCompilerSpelling: "\($0).\(baseSpelling)") }
+    if let id = resolvedID {
+      let mapped = try args.arguments.map { arg -> VerificationType in
+        guard let t = arg.argument.as(TypeSyntax.self) else {
+          throw TranslationError("Generic type argument must be a type")
+        }
+        return try mapType(t, generics: generics, nominals: nominals, aliasModule: aliasModule)
+      }
+      return try nominals.reference(id, arguments: mapped)
+    }
+  }
+  return nil
+}
+
+private func mapAssociatedMemberType(_ syntax: TypeSyntax, generics: Set<String>,
+  nominals: NominalModels) -> VerificationType? {
+  guard let member = syntax.as(MemberTypeSyntax.self), member.genericArgumentClause == nil,
+    let memberName = member.name.identifier?.name,
+    ["SubSequence", "Index", "Element", "Bound"].contains(memberName),
+    let base = try? mapType(member.baseType, generics: generics, nominals: nominals) else {
+    return nil
+  }
+  switch memberName {
+  case "Index":
+    if base.isSequenceOrSlice || base == .data { return .int }
+    if case .range(let elem) = base { return elem }
+  case "Bound":
+    if case .range(let elem) = base { return elem }
+    if case .closedRange(let elem) = base { return elem }
+  case "Element":
+    if base == .data { return .uint8 }
+    if base == .text { return .character }
+    if case .sequence(let elem) = base { return elem }
+    if case .arraySlice(let elem) = base { return elem }
+    if case .set(let elem) = base { return elem }
+    if case .range(let elem) = base { return elem }
+    if case .closedRange(let elem) = base { return elem }
+  case "SubSequence":
+    if base == .data { return .data }
+    if base == .text { return .text }
+    if case .sequence(let elem) = base { return .arraySlice(elem) }
+    if case .arraySlice(let elem) = base { return .arraySlice(elem) }
+  default: break
+  }
+  return nil
+}
+
+private func extractStdlibTypeName(_ syntax: TypeSyntax) throws -> (name: String, arguments: GenericArgumentClauseSyntax?, qualified: Bool) {
+  if let identifier = syntax.as(IdentifierTypeSyntax.self) {
+    return (try swiftIdentifier(identifier.name), identifier.genericArgumentClause, false)
+  }
+  if let member = syntax.as(MemberTypeSyntax.self),
+    let module = member.baseType.as(IdentifierTypeSyntax.self),
+    module.genericArgumentClause == nil,
+    ["Swift", "Foundation"].contains(module.name.identifier?.name ?? "") {
+    return (try swiftIdentifier(member.name), member.genericArgumentClause, true)
+  }
+  throw TranslationError("No verification model for type '\(syntax.trimmedDescription)'")
+}
+
+private func mapStdlibGenericType(name: String, arguments: GenericArgumentClauseSyntax,
+  generics: Set<String>, nominals: NominalModels) throws -> VerificationType? {
+  if ["Array", "ArraySlice", "Optional", "Set", "Range", "ClosedRange"].contains(name), arguments.arguments.count == 1 {
     guard let element = arguments.arguments.first?.argument.as(TypeSyntax.self) else {
       throw TranslationError("\(name) requires a type argument")
     }
     let value = try mapType(element, generics: generics, nominals: nominals)
-    if name == "Array" { return .sequence(value) }
-    if name == "ArraySlice" { return .arraySlice(value) }
-    if name == "Set" {
+    switch name {
+    case "Array": return .sequence(value)
+    case "ArraySlice": return .arraySlice(value)
+    case "Set":
       try validateHashableKeyType(value, context: "Set element", generics: generics, nominals: nominals)
       return .set(value)
+    case "Range": return .range(value)
+    case "ClosedRange": return .closedRange(value)
+    default: return .optional(value)
     }
-    if name == "Range" { return .range(value) }
-    if name == "ClosedRange" { return .closedRange(value) }
-    return .optional(value)
   }
-  if name == "Dictionary", let arguments, arguments.arguments.count == 2 {
+  if name == "Dictionary", arguments.arguments.count == 2 {
     let args = Array(arguments.arguments)
     guard let k = args[0].argument.as(TypeSyntax.self), let v = args[1].argument.as(TypeSyntax.self) else {
       throw TranslationError("Dictionary requires key and value type arguments")
     }
     let keyType = try mapType(k, generics: generics, nominals: nominals)
     try validateHashableKeyType(keyType, context: "Dictionary key", generics: generics, nominals: nominals)
-    return .dictionary(
-      key: keyType,
-      value: try mapType(v, generics: generics, nominals: nominals))
+    return .dictionary(key: keyType, value: try mapType(v, generics: generics, nominals: nominals))
   }
-  if name == "Result", let arguments, arguments.arguments.count == 2 {
+  if name == "Result", arguments.arguments.count == 2 {
     let args = Array(arguments.arguments)
     guard let s = args[0].argument.as(TypeSyntax.self), let f = args[1].argument.as(TypeSyntax.self) else {
       throw TranslationError("Result requires success and failure type arguments")
@@ -195,7 +207,10 @@ private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: Nomi
       success: try mapType(s, generics: generics, nominals: nominals),
       failure: try mapType(f, generics: generics, nominals: nominals))
   }
-  guard arguments == nil else { throw TranslationError("Generic nominal types are not supported") }
+  return nil
+}
+
+private func mapPrimitiveType(name: String) throws -> VerificationType {
   switch name {
   case "Int": return .int
   case "UInt8": return .uint8

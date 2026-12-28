@@ -331,22 +331,20 @@ private func emitCoreSequenceSupport(needs: DafnySupportNeeds) -> String {
   }
   if needs.seqCompactMap {
     result += """
-      function SeqCompactMap<T, U>(s: seq<T>, f: T -> Option<U>): seq<U>
-        ensures |SeqCompactMap(s, f)| <= |s|
-        ensures |SeqCompactMap(s, f)| == |s| <==> (forall i :: 0 <= i < |s| ==> f(s[i]).Some?)
-        ensures |SeqCompactMap(s, f)| == |s| ==>
-          forall i :: 0 <= i < |s| ==> f(s[i]).Some? && SeqCompactMap(s, f)[i] == f(s[i]).value
-        ensures forall v :: v in SeqCompactMap(s, f) ==> exists x :: x in s && f(x) == Some(v)
+      function SeqCompact<U>(s: seq<Option<U>>): seq<U>
+        ensures |SeqCompact(s)| <= |s|
+        ensures |SeqCompact(s)| == |s| <==> (forall i :: 0 <= i < |s| ==> s[i].Some?)
+        ensures |SeqCompact(s)| == |s| ==>
+          forall i :: 0 <= i < |s| ==> s[i].Some? && SeqCompact(s)[i] == s[i].value
+        ensures forall v :: v in SeqCompact(s) ==> Some(v) in s
         decreases |s|
       {
         if |s| == 0 then []
         else if |s| == 1 then
-          var mapped := f(s[0]);
-          if mapped.Some? then [mapped.value] else []
+          if s[0].Some? then [s[0].value] else []
         else
-          var rest := SeqCompactMap(s[1..], f);
-          var mapped := f(s[0]);
-          if mapped.Some? then [mapped.value] + rest else rest
+          var rest := SeqCompact(s[1..]);
+          if s[0].Some? then [s[0].value] + rest else rest
       }
       """ + "\n"
   }

@@ -319,12 +319,17 @@ extension ExpressionTranslator {
           ?? call.calledExpression.as(MemberAccessExprSyntax.self)?.declName.baseName {
         if let binding = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset),
           let ctorSym = ([binding] + binding.secondarySymbols).first(where: { signaturesByID[$0.usr]?.isInitializer == true }),
-          let sig = signaturesByID[ctorSym.usr], !sig.isFailableInit, sig.ownerTypeID == "#ext:Foundation.Data" {
+          let sig = signaturesByID[ctorSym.usr],
+          (!sig.isFailableInit || implicitUnwraps.contains(sig.id)),
+          sig.ownerTypeID == "#ext:Foundation.Data" {
           guard !inSpecification || pureFunctions.contains(sig.id) else {
             throw TranslationError("Only verified pure initializers are callable in specifications")
           }
           let fnType = try compilerFunctionType(call.calledExpression)
           let args = try matchCallArguments(call, sig: sig, fnType: fnType)
+          if sig.isFailableInit {
+            return .builtin(.optionalValue, [.call(sig.id, args, .optional(.data))], .data)
+          }
           return .call(sig.id, args, .data)
         }
         guard isStdlibConstructor(at: token, modules: ["Foundation", "Swift"]) else {

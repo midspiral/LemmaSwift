@@ -3539,4 +3539,289 @@ func check<T>(_ x: Int, _ s: String, _ m: Mode, _ d: SafeDesc, _ k: T) throws ->
 }
 EOF
 
-echo "Soundness regression suite passed (211 checks)."
+# ---------------------------------------------------------------------------
+# 56. EN-25 & unified struct/enum initializers, ghost scoping, pure errors,
+#     mathematical-mode nested Data validity, and checked compactMap arithmetic.
+# ---------------------------------------------------------------------------
+
+expect_pass en25-init-field-read-after-branching-write <<'EOF'
+struct Pair {
+  var a: Int
+  var b: Int
+  //@ verify
+  //@ ensures \result.a == (flag ? 10 : 20)
+  //@ ensures \result.b == \result.a + 1
+  init(flag: Bool) {
+    if flag {
+      self.a = 10
+    } else {
+      self.a = 20
+    }
+    self.b = self.a + 1
+  }
+}
+EOF
+
+expect_pass en25-init-early-bare-return-in-branch <<'EOF'
+struct FastBox {
+  var a: Int = 1
+  var b: Int
+  //@ verify
+  //@ ensures fast ==> \result.a == 1 && \result.b == 10
+  //@ ensures !fast ==> \result.a == 2 && \result.b == 20
+  init(fast: Bool) {
+    self.b = 10
+    if fast {
+      return
+    }
+    self.a = 2
+    self.b = 20
+  }
+}
+EOF
+
+expect_pass en25-init-whole-self-and-mutating-call <<'EOF'
+struct Counter {
+  var a: Int
+  var b: Int
+
+  //@ verify
+  //@ pure
+  //@ requires a >= 0 && a <= 1000 && b >= 0 && b <= 1000
+  func sum() -> Int { a + b }
+
+  //@ verify
+  //@ requires a >= 0 && a <= 100 && b >= 0 && b <= 100
+  //@ ensures self.a == \old(self.a) + 1 && self.b == \old(self.b)
+  mutating func bumpA() {
+    self.a += 1
+  }
+
+  //@ verify
+  //@ requires x >= 0 && x <= 50
+  //@ ensures \result.a == (flag ? x + 1 : 2)
+  //@ ensures \result.b == (flag ? x + 5 : 4)
+  init(flag: Bool, x: Int) {
+    if flag {
+      self.a = x
+      self.b = x + 5
+    } else {
+      self.a = 1
+      self.b = 4
+    }
+    self.bumpA()
+    //@ assert self.sum() == self.a + self.b
+  }
+
+  //@ verify
+  //@ ensures \result == other
+  init(copy other: Counter) {
+    self = other
+  }
+}
+extension Counter: Equatable {}
+EOF
+
+expect_pass en25-init-guard-let-and-branching-self-init <<'EOF'
+struct Delegated {
+  var a: Int
+  var b: Int
+
+  //@ verify
+  //@ ensures \result.a == a && \result.b == b
+  init(a: Int, b: Int) {
+    self.a = a
+    self.b = b
+  }
+
+  //@ verify
+  //@ ensures opt == nil ==> \result == nil
+  //@ ensures opt != nil ==> \result != nil
+  init?(from opt: Int?) {
+    guard let v = opt else { return nil }
+    if v > 0 {
+      self.init(a: v, b: 1)
+    } else {
+      self.init(a: 0, b: 0)
+    }
+  }
+}
+EOF
+
+expect_pass en25-init-iuo-implicit-unwrap-valid <<'EOF'
+struct PosBox {
+  var x: Int
+  //@ verify
+  //@ ensures x > 0 ==> \result != nil && \result!.x == x
+  //@ ensures x <= 0 ==> \result == nil
+  init!(positive x: Int) {
+    if x <= 0 { return nil }
+    self.x = x
+  }
+}
+//@ verify
+//@ requires n > 0
+//@ ensures \result == n
+func makePos(_ n: Int) -> Int {
+  let b: PosBox = PosBox(positive: n)
+  let opt: PosBox? = PosBox(positive: -1)
+  //@ assert opt == nil
+  return b.x
+}
+EOF
+
+expect_dafny_fail en25-init-iuo-implicit-unwrap-traps-on-nil \
+  "destructor 'value' can only be applied to datatype values constructed by 'Some'" <<'EOF'
+struct PosBox {
+  var x: Int
+  //@ verify
+  //@ ensures x > 0 ==> \result != nil && \result!.x == x
+  //@ ensures x <= 0 ==> \result == nil
+  init!(positive x: Int) {
+    if x <= 0 { return nil }
+    self.x = x
+  }
+}
+//@ verify
+func badPos(_ n: Int) -> Int {
+  let b: PosBox = PosBox(positive: n)
+  return b.x
+}
+EOF
+
+expect_pass en25-enum-delegating-self-init <<'EOF'
+enum Level: Int {
+  case low = 1
+  case high = 2
+
+  //@ verify
+  //@ ensures code == 1 ==> \result == .low
+  //@ ensures code == 2 ==> \result == .high
+  //@ ensures code != 1 && code != 2 ==> \result == nil
+  init?(code: Int) {
+    self.init(rawValue: code)
+  }
+
+  //@ verify
+  //@ ensures isHigh ==> \result == .high
+  //@ ensures !isHigh ==> \result == .low
+  init(isHigh: Bool) {
+    if isHigh {
+      self = .high
+    } else {
+      self = .low
+    }
+  }
+
+  //@ verify
+  //@ ensures \result == (flag ? .high : .low)
+  init(fromFlag flag: Bool) {
+    self.init(isHigh: flag)
+  }
+}
+EOF
+
+expect_pass en25-self-init-finder-skips-nested-scope <<'EOF'
+struct Inner {
+  var k: Int
+  init(k: Int) { self.k = k }
+  init() { self.init(k: 0) }
+}
+struct Outer {
+  var base: Int = 7
+  var value: Int
+  //@ verify
+  //@ requires x >= 0 && x <= 100
+  //@ ensures \result.base == 7 && \result.value == x + 1
+  init(x: Int) {
+    func helper(_ v: Int) -> Int {
+      return v + 1
+    }
+    self.value = helper(x)
+  }
+}
+EOF
+
+expect_pass en25-sibling-branch-same-name-ghosts <<'EOF'
+//@ verify
+//@ ensures \result == (flag ? 1 : 2)
+func branchGhosts(_ flag: Bool) -> Int {
+  if flag {
+    //@ ghost let g: Int = 10
+    //@ assert g == 10
+    return 1
+  } else {
+    //@ ghost let g: Bool = true
+    //@ assert g == true
+    return 2
+  }
+}
+EOF
+
+expect_cli_fail en25-pure-reports-nonpure-error \
+  "a logical expression cannot call a non-pure method" <<'EOF'
+//@ verify
+func helper(_ x: Int) -> Int { return x }
+
+//@ verify
+//@ pure
+func caller(_ x: Int) -> Int {
+  return helper(x)
+}
+EOF
+
+ws_en25_math="$tmp/ws_en25_math"
+mkdir -p "$ws_en25_math/Sources/Mod"
+cat >"$ws_en25_math/lemmaswift.toml" <<'EOF'
+version = 1
+
+[[modules]]
+name = "Mod"
+sourceRoot = "Sources/Mod"
+proofRoot = "Proofs"
+sources = ["MathData.swift"]
+integerModel = "mathematical"
+EOF
+cat >"$ws_en25_math/Sources/Mod/MathData.swift" <<'EOF'
+import Foundation
+struct DataHolder {
+  var d: Data
+  var bag: Set<Data>
+  var table: [Data: Data]
+}
+//@ verify
+//@ requires h.d.count >= 2
+//@ requires h.bag.contains(Data([h.d[h.d.startIndex + 1]]))
+//@ requires h.table[Data([h.d[h.d.startIndex + 1]])] != nil
+//@ ensures \result == true
+func checkMathNestedData(_ h: DataHolder) -> Bool {
+  let lo = h.d.startIndex + 1
+  let slice = h.d[lo..<(lo + 1)]
+  //@ assert h.d.startIndex >= 0
+  //@ assert slice.startIndex >= 0
+  //@ assert slice == Data([h.d[lo]])
+  let val = h.table[slice]!
+  //@ assert val.startIndex >= 0
+  return h.bag.contains(slice)
+}
+EOF
+expect_ws_pass en25-mathematical-nested-data-validity "$ws_en25_math/lemmaswift.toml"
+
+expect_pass en25-checked-compactmap-arithmetic <<'EOF'
+//@ verify
+//@ requires forall(i: int, 0 <= i && i < nums.count ==> nums[i] >= -1000 && nums[i] <= 1000)
+//@ ensures \result.count <= nums.count
+func scalePositive(_ nums: [Int]) -> [Int] {
+  return nums.compactMap { $0 > 0 ? $0 * 10 : nil }
+}
+EOF
+
+expect_dafny_fail en25-checked-compactmap-overflow-rejected \
+  "assertion might not hold" <<'EOF'
+//@ verify
+func scaleUnbounded(_ nums: [Int]) -> [Int] {
+  return nums.compactMap { $0 > 0 ? $0 * 10 : nil }
+}
+EOF
+
+echo "Soundness regression suite passed (224 checks)."

@@ -191,9 +191,15 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
   let specLengthUSRs = Set(try specifications.specLengthOffsets.map { try session.symbol(at: $0).usr })
   let pureFunctions = Set(allSignatures.filter { $0.contracts.contains { $0.kind == "pure" } }.map(\.id))
   let implicitUnwraps = Set(allSignatures.compactMap { sig -> String? in
-    guard let fn = sig.raw?.syntax,
-      fn.signature.returnClause?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true else { return nil }
-    return sig.id
+    if let fn = sig.raw?.syntax,
+      fn.signature.returnClause?.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) == true {
+      return sig.id
+    }
+    if let initDecl = sig.rawInitializer?.syntax,
+      initDecl.optionalMark?.tokenKind == .exclamationMark {
+      return sig.id
+    }
+    return nil
   })
   let moduleContext = TranslationModuleContext(
     nominals: nominals, functions: ids, signaturesByID: signaturesByID,
@@ -275,6 +281,7 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
       result.refinements = translator.refinements
       var boundNames = try bindingNames(function, session: session).merging(names) { _, functionName in functionName }
       for (gid, gname) in translator.ghostNames { boundNames[gid] = gname }
+      for (fid, fname) in translator.initFieldNames { boundNames[fid] = fname }
       if let receiverID = function.receiverID { boundNames[receiverID] = "self" }
       result.names = boundNames
       return result
@@ -691,10 +698,9 @@ func initializerSignature(_ raw: RawInitializer, owner: Int, specifications: Spe
   }
 }
 
-private func initReturnExpression(receiverID: String, selfType: VerificationType,
+func initReturnExpression(value: VerificationExpression, selfType: VerificationType,
   isFailable: Bool) -> VerificationExpression {
-  let selfRef = VerificationExpression.variable(receiverID, selfType)
-  return isFailable ? .builtin(.optionalSome, [selfRef], .optional(selfType)) : selfRef
+  isFailable ? .builtin(.optionalSome, [value], .optional(selfType)) : value
 }
 
 func isSelfInitCall(_ expr: ExprSyntax?) -> (call: FunctionCallExprSyntax, token: TokenSyntax)? {
@@ -715,190 +721,32 @@ private func lowerDataInitializerBody(_ body: CodeBlockSyntax, receiverID: Strin
   translator.variables[receiverID] = .data
   var output: [VerificationStatement] = [.declare(receiverID, .data)]
   output += try translator.blockStatements(body, resultType: returnType, implicitReturn: false)
-  output.append(.returned(initReturnExpression(receiverID: receiverID, selfType: .data, isFailable: isFailable)))
+  output.append(.returned(initReturnExpression(value: .variable(receiverID, .data), selfType: .data, isFailable: isFailable)))
   return output
 }
 
-private func lowerDelegatingSelfInit(
-  call: FunctionCallExprSyntax, initToken: TokenSyntax, item: CodeBlockItemSyntax,
-  isLastItem: Bool, body: CodeBlockSyntax,
-  ownerTypeID: String, receiverID: String, selfType: VerificationType,
-  constructor: VerificationConstructor, isFailable: Bool,
-  output: inout [VerificationStatement], translator: inout ExpressionTranslator
-) throws -> [VerificationStatement]? {
-  output += try translator.statementAnnotations(item)
-  let offset = initToken.positionAfterSkippingLeadingTrivia.utf8Offset
-  let binding = try translator.session.symbol(at: offset)
-  if let sig = translator.signaturesByID[binding.usr], sig.isInitializer {
-    let fnType = try translator.compilerFunctionType(call.calledExpression)
-    guard fnType.parameters.count == call.arguments.count else {
-      throw TranslationError("Delegating self.init argument count differs from compiler signature")
-    }
-    let args = try zip(call.arguments, fnType.parameters).map { argument, parameter in
-      try translator.expression(argument.expression, expected: verificationType(parameter.type.trimmedDescription,
-        generics: translator.generics, nominals: translator.nominals))
-    }
-    if sig.isFailableInit {
-      guard isFailable else { throw TranslationError("Non-failable init cannot delegate to failable init?") }
-      let optID = "#init_delegate:\(offset)"
-      let optExpr = VerificationExpression.call(sig.id, args, .optional(selfType))
-      output.append(.bind(optID, .optional(selfType), optExpr))
-      output.append(.optionalMatch(VerificationOptionalMatch(
-        input: .variable(optID, .optional(selfType)),
-        binding: VerificationParameter(id: receiverID, type: selfType),
-        present: [],
-        absent: [.returned(.builtin(.optionalNone, [], .optional(selfType)))])))
-      if isLastItem {
-        let trailing = try translator.trailingAnnotations(body)
-        if trailing.isEmpty {
-          return Array(output.dropLast(2)) + [.returned(optExpr)]
-        }
-        return output + trailing + [.returned(initReturnExpression(receiverID: receiverID, selfType: selfType, isFailable: true))]
-      }
-      throw TranslationError("Statements after delegating failable self.init are unsupported")
-    }
-    output.append(.bind(receiverID, selfType, .call(sig.id, args, selfType)))
-  } else {
-    let construction = try translator.nominals.catalog.construction(at: offset, session: translator.session,
-      argumentCount: call.arguments.count, resultTypeID: ownerTypeID)
-    let arguments = try zip(call.arguments, construction.argumentFieldIDs).map { argument, fieldID in
-      guard let field = constructor.fields.first(where: { $0.id == fieldID }) else {
-        throw TranslationError("Delegating self.init argument lacks its stored field")
-      }
-      return try translator.expression(argument.expression, expected: field.type)
-    }
-    let order = try constructor.fields.map { field -> Int in
-      guard let index = construction.argumentFieldIDs.firstIndex(of: field.id) else {
-        throw TranslationError("Delegating self.init arguments do not match stored fields")
-      }
-      return index
-    }
-    output.append(.bind(receiverID, selfType, .construct(constructor.id, arguments, selfType, fieldOrder: order)))
-  }
-  return nil
-}
-
-private func lowerStoredFieldInit(
-  items: [CodeBlockItemSyntax], consumed: inout Int, body: CodeBlockSyntax,
-  shape: NominalShape, constructor: VerificationConstructor,
-  defaultValues: [String: VerificationExpression],
-  receiverID: String, selfType: VerificationType, isFailable: Bool,
-  output: inout [VerificationStatement], translator: inout ExpressionTranslator
-) throws -> [VerificationStatement]? {
-  // Collect leading direct stored-field assignments (`field = expr` or `self.field = expr`).
-  var assigned: [String: VerificationExpression] = [:]
-  var leadingOutput: [VerificationStatement] = []
-  let fieldsByID = Dictionary(uniqueKeysWithValues: constructor.fields.map { ($0.id, $0) })
-  while consumed < items.count {
-    let item = items[consumed]
-    guard let expr = item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression,
-      let assignment = expr.as(InfixOperatorExprSyntax.self),
-      assignment.operator.is(AssignmentExprSyntax.self) else { break }
-    let fieldToken: TokenSyntax?
-    if let ref = assignment.leftOperand.as(DeclReferenceExprSyntax.self) {
-      fieldToken = ref.baseName
-    } else if let member = assignment.leftOperand.as(MemberAccessExprSyntax.self),
-      let baseRef = member.base?.as(DeclReferenceExprSyntax.self), baseRef.baseName.text == "self" {
-      fieldToken = member.declName.baseName
-    } else {
-      fieldToken = nil
-    }
-    guard let token = fieldToken,
-      let sym = try? translator.session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset),
-      let field = fieldsByID[sym.usr], assigned[field.id] == nil else { break }
-    leadingOutput += try translator.statementAnnotations(item)
-    let rhs = try translator.expression(assignment.rightOperand, expected: field.type)
-    let tmpID = "#init_f:\(token.positionAfterSkippingLeadingTrivia.utf8Offset)"
-    leadingOutput.append(.bind(tmpID, field.type, rhs))
-    assigned[field.id] = .variable(tmpID, field.type)
-    consumed += 1
-  }
-  output += leadingOutput
-  // Fill any remaining stored fields from their pre-evaluated default initializers.
-  var fieldExprs: [VerificationExpression] = []
-  var missingFields = false
-  for field in constructor.fields {
-    if let expr = assigned[field.id] {
-      fieldExprs.append(expr)
-    } else if let defaultExpr = defaultValues[field.id] {
-      fieldExprs.append(defaultExpr)
-    } else {
-      missingFields = true
-      break
-    }
-  }
-  if missingFields {
-    let remaining = items.dropFirst(consumed)
-    guard !remaining.isEmpty else {
-      throw TranslationError("Verified initializer did not initialize all stored fields")
-    }
-    var fieldLocals: [String: String] = [:]
-    for field in constructor.fields {
-      let localID = "#init_field:\(field.id)"
-      fieldLocals[field.id] = localID
-      translator.variables[localID] = field.type
-      if let expr = assigned[field.id] {
-        output.append(.bind(localID, field.type, expr))
-      } else if let defaultExpr = defaultValues[field.id] {
-        output.append(.bind(localID, field.type, defaultExpr))
-      } else {
-        output.append(.declare(localID, field.type))
-      }
-    }
-    translator.initFieldLocals = fieldLocals
-    let resultType: VerificationType = isFailable ? .optional(selfType) : selfType
-    output += try translator.statements(remaining, resultType: resultType, implicitReturn: false, trailingBlock: body)
-    translator.initFieldLocals = [:]
-    let built = VerificationExpression.construct(
-      constructor.id,
-      constructor.fields.map { .variable(fieldLocals[$0.id]!, $0.type) },
-      selfType)
-    output.append(.bind(receiverID, selfType, built))
-    output.append(.returned(initReturnExpression(receiverID: receiverID, selfType: selfType, isFailable: isFailable)))
-    return output
-  }
-  output.append(.bind(receiverID, selfType, .construct(constructor.id, fieldExprs, selfType)))
-  return nil
-}
-
-private final class StructInitKindDetector: SyntaxVisitor {
-  let storedFieldIDs: Set<String>
-  let session: CompilerSession
-  var assignsWholeSelf = false
-  var assignsStoredField = false
+private final class SelfInitDetector: SyntaxVisitor {
   var callsSelfInit = false
-  init(storedFieldIDs: Set<String>, session: CompilerSession) {
-    self.storedFieldIDs = storedFieldIDs
-    self.session = session
-    super.init(viewMode: .sourceAccurate)
-  }
+  init() { super.init(viewMode: .sourceAccurate) }
   override func visit(_ node: ClosureExprSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
   override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
   override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
   override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
   override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
-  override func visit(_ node: InfixOperatorExprSyntax) -> SyntaxVisitorContinueKind {
-    if node.operator.is(AssignmentExprSyntax.self) {
-      if let ref = node.leftOperand.as(DeclReferenceExprSyntax.self) {
-        if ref.baseName.text == "self" {
-          assignsWholeSelf = true
-        } else if let sym = try? session.symbol(at: ref.baseName.positionAfterSkippingLeadingTrivia.utf8Offset),
-          storedFieldIDs.contains(sym.usr) {
-          assignsStoredField = true
-        }
-      } else if let member = node.leftOperand.as(MemberAccessExprSyntax.self),
-        let baseRef = member.base?.as(DeclReferenceExprSyntax.self), baseRef.baseName.text == "self" {
-        assignsStoredField = true
-      }
-    }
-    return .visitChildren
-  }
   override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
     if isSelfInitCall(ExprSyntax(node)) != nil { callsSelfInit = true }
     return .visitChildren
   }
 }
 
+/// Unified per-field definite-initialization lowering for structs (`DESIGN_INITIALIZERS.md` Alternative 2),
+/// plus enum and `Foundation.Data` initializers.
+///
+/// Swift's compiler guarantees every struct initializer is either delegating (`self.init(...)`)
+/// on all non-nil paths or non-delegating on all paths, and proves definite initialization at every
+/// field read, whole-`self` read, and `return`. Evaluating stored-property default initializers once
+/// in declaration order before non-delegating bodies preserves SI-15 and SI-27 uniformly across
+/// direct field assignments, branching field assignments, whole-`self` assignments, and `self.init`.
 func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID: String,
   selfType: VerificationType, isFailable: Bool, translator: inout ExpressionTranslator) throws -> [VerificationStatement] {
   guard let body = raw.syntax.body else { throw TranslationError("A verified initializer needs a body") }
@@ -906,117 +754,46 @@ func lowerInitializerBody(_ raw: RawInitializer, ownerTypeID: String, receiverID
     return try lowerDataInitializerBody(body, receiverID: receiverID, isFailable: isFailable, translator: &translator)
   }
   guard case .nominal(_, let ownerArgs) = selfType else {
-    throw TranslationError("Initializer owner must be a modeled struct")
+    throw TranslationError("Initializer owner must be a modeled struct or enum")
   }
   let shape = try translator.nominals.catalog.shape(for: ownerTypeID)
+  let initReturnType: VerificationType = isFailable ? .optional(selfType) : selfType
   if shape.declaration.kind == .enumeration {
-    let initReturnType: VerificationType = isFailable ? .optional(selfType) : selfType
+    translator.enumInitTarget = (ownerTypeID, receiverID, selfType, isFailable)
+    translator.variables[receiverID] = selfType
+    defer { translator.enumInitTarget = nil }
     var enumOut: [VerificationStatement] = [.declare(receiverID, selfType)]
     enumOut += try translator.blockStatements(body, resultType: initReturnType, implicitReturn: false)
-    enumOut.append(.returned(initReturnExpression(receiverID: receiverID, selfType: selfType, isFailable: isFailable)))
+    enumOut.append(.returned(initReturnExpression(value: .variable(receiverID, selfType), selfType: selfType, isFailable: isFailable)))
     return enumOut
   }
   let constructor = try translator.nominals.substitutedConstructors(for: ownerTypeID, arguments: ownerArgs)[0]
-  let storedFieldIDs = Set(constructor.fields.map(\.id))
-  let initKind = StructInitKindDetector(storedFieldIDs: storedFieldIDs, session: translator.session)
-  initKind.walk(body)
-  if initKind.assignsWholeSelf && !initKind.callsSelfInit && (!initKind.assignsStoredField || constructor.fields.count == 1) {
-    let initReturnType: VerificationType = isFailable ? .optional(selfType) : selfType
-    var wholeSelfOut: [VerificationStatement] = []
-    let defaultTranslator = translator.subtranslator(session: shape.declaration.session)
-    for field in constructor.fields {
-      guard let shapeField = shape.fields.first(where: { $0.id == field.id }),
-        let defaultInit = shapeField.initializer else { continue }
-      wholeSelfOut.append(.discard(try defaultTranslator.expression(defaultInit, expected: field.type)))
-    }
-    wholeSelfOut.append(.declare(receiverID, selfType))
-    translator.variables[receiverID] = selfType
-    translator.inWholeSelfInit = true
-    defer { translator.inWholeSelfInit = false }
-    wholeSelfOut += try translator.blockStatements(body, resultType: initReturnType, implicitReturn: false)
-    wholeSelfOut.append(.returned(initReturnExpression(receiverID: receiverID, selfType: selfType, isFailable: isFailable)))
-    return wholeSelfOut
-  }
-  let items = Array(body.statements)
+  let detector = SelfInitDetector()
+  detector.walk(body)
   var output: [VerificationStatement] = []
-  var consumed = 0
-
-  // Swift evaluates stored property default initializers once, in declaration order,
-  // before entering a non-delegating initializer body (even if a prelude returns nil
-  // early or a later statement overwrites the field). Delegating initializers leave
-  // default evaluation to the delegated-to initializer.
-  var defaultValues: [String: VerificationExpression] = [:]
-  if !initKind.callsSelfInit {
-    let defaultTranslator = translator.subtranslator(session: shape.declaration.session)
-    for field in constructor.fields {
-      guard let shapeField = shape.fields.first(where: { $0.id == field.id }),
-        let defaultInit = shapeField.initializer else { continue }
-      let defID = "#init_default:\(field.id)"
-      output.append(.bind(defID, field.type, try defaultTranslator.expression(defaultInit, expected: field.type)))
-      defaultValues[field.id] = .variable(defID, field.type)
+  var fieldLocals: [String: String] = [:]
+  let defaultTranslator = translator.subtranslator(session: shape.declaration.session)
+  for field in constructor.fields {
+    let localID = "#init_field:\(field.id)"
+    fieldLocals[field.id] = localID
+    translator.variables[localID] = field.type
+    let shapeField = shape.fields.first(where: { $0.id == field.id })
+    if let shapeField {
+      translator.initFieldNames[localID] = "self_\(shapeField.name)"
     }
-  }
-
-  // Allow leading prelude statements before `self.init(...)` or stored-field initialization.
-  while consumed < items.count {
-    let item = items[consumed]
-    let expr = item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression
-    if isSelfInitCall(expr) != nil { break }
-    if let assignment = expr?.as(InfixOperatorExprSyntax.self),
-      assignment.operator.is(AssignmentExprSyntax.self) { break }
-    let isBoolGuard = item.item.as(GuardStmtSyntax.self).map { g in
-      g.conditions.allSatisfy { $0.condition.is(ExprSyntax.self) }
-    } ?? false
-    let isPureControlPrelude: Bool = {
-      guard expr?.is(SwitchExprSyntax.self) == true || expr?.is(IfExprSyntax.self) == true else { return false }
-      let d = StructInitKindDetector(storedFieldIDs: storedFieldIDs, session: translator.session)
-      d.walk(item)
-      return !d.assignsWholeSelf && !d.assignsStoredField && !d.callsSelfInit
-    }()
-    if item.item.is(VariableDeclSyntax.self) || isBoolGuard || expr?.is(FunctionCallExprSyntax.self) == true || isPureControlPrelude {
-      output += try translator.statements([item],
-        resultType: isFailable ? .optional(selfType) : selfType, implicitReturn: false)
-      consumed += 1
+    if !detector.callsSelfInit, let defaultInit = shapeField?.initializer {
+      output.append(.bind(localID, field.type, try defaultTranslator.expression(defaultInit, expected: field.type)))
     } else {
-      break
+      output.append(.declare(localID, field.type))
     }
   }
-
-  if consumed < items.count,
-    let expr = items[consumed].item.as(ExprSyntax.self) ?? items[consumed].item.as(ExpressionStmtSyntax.self)?.expression,
-    let (call, initToken) = isSelfInitCall(expr) {
-    if let early = try lowerDelegatingSelfInit(
-      call: call, initToken: initToken, item: items[consumed],
-      isLastItem: consumed + 1 == items.count, body: body,
-      ownerTypeID: ownerTypeID, receiverID: receiverID, selfType: selfType,
-      constructor: constructor, isFailable: isFailable,
-      output: &output, translator: &translator) {
-      return early
-    }
-    consumed += 1
-  } else {
-    guard !initKind.callsSelfInit else {
-      throw TranslationError("Delegating self.init(...) must appear as a top-level initializer statement")
-    }
-    if let early = try lowerStoredFieldInit(
-      items: items, consumed: &consumed, body: body,
-      shape: shape, constructor: constructor,
-      defaultValues: defaultValues,
-      receiverID: receiverID, selfType: selfType, isFailable: isFailable,
-      output: &output, translator: &translator) {
-      return early
-    }
-  }
-
-  translator.variables[receiverID] = selfType
-  let resultType: VerificationType = isFailable ? .optional(selfType) : selfType
-  let remaining = items.dropFirst(consumed)
-  if !remaining.isEmpty {
-    output += try translator.statements(remaining, resultType: resultType, implicitReturn: false, trailingBlock: body)
-  } else {
-    output += try translator.trailingAnnotations(body)
-  }
-  output.append(.returned(initReturnExpression(receiverID: receiverID, selfType: selfType, isFailable: isFailable)))
+  let ctx = StructInitContext(
+    ownerTypeID: ownerTypeID, constructor: constructor, selfType: selfType,
+    fieldLocals: fieldLocals, isFailable: isFailable)
+  translator.structInitContext = ctx
+  defer { translator.structInitContext = nil }
+  output += try translator.blockStatements(body, resultType: initReturnType, implicitReturn: false)
+  output.append(.returned(initReturnExpression(value: ctx.constructedSelf(), selfType: selfType, isFailable: isFailable)))
   return output
 }
 
@@ -1370,6 +1147,87 @@ private struct ModuleTranslation {
   let nominals: NominalModels
 }
 
+private func compileStubModules(_ stubModules: [StubModuleInput], in directory: URL,
+  baseContext: SwiftCompilationContext) throws -> SwiftCompilationContext {
+  guard !stubModules.isEmpty else { return baseContext }
+  let stubDir = directory.appendingPathComponent("__LemmaSwiftStubModules")
+  try FileManager.default.createDirectory(at: stubDir, withIntermediateDirectories: true)
+  let resolvedArgs = try SwiftCompiler.resolvedContextArguments(baseContext)
+  for stub in stubModules {
+    let stubExtensions = try collectStubExtensions(in: stub.source)
+    try validateStubModuleExtensionsSyntactic(stub, extensions: stubExtensions)
+    let stubSourceURL = stubDir.appendingPathComponent("\(stub.name).swift")
+    try stub.source.write(to: stubSourceURL, atomically: true, encoding: .utf8)
+    try SwiftCompiler.emitStubModule(name: stub.name, sourcePath: stubSourceURL.path,
+      outputDirectory: stubDir.path, contextArguments: resolvedArgs)
+    try validateStubModuleExtensionsSemantic(stub, extensions: stubExtensions,
+      stubSourcePath: stubSourceURL.path, stubDirectory: stubDir.path,
+      baseContext: baseContext)
+  }
+  return SwiftCompilationContext(
+    arguments: ["-I", stubDir.path] + baseContext.arguments,
+    workingDirectory: baseContext.workingDirectory)
+}
+
+private func typecheckOriginalModuleWithProbes(
+  inputs: [TranslationInput], raw: [RawModule], paths: [String],
+  moduleName: String, compilerContext: SwiftCompilationContext
+) throws {
+  guard let first = paths.first else { return }
+  try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: first, moduleName: moduleName,
+    sourcePaths: paths, context: compilerContext))
+  let opaqueProbes = raw.indices.map { i in
+    raw[i].opaqueTypes.isEmpty ? "" : opaqueProbeDeclarations(for: raw[i].opaqueTypes, prefix: "__lemma_opaque_check_\(i)").source
+  }
+  let errInitProbes = raw.indices.map { i in
+    externErrorInitProbeDeclarations(for: raw[i].initializers, prefix: "__lemma_err_init_check_\(i)")
+  }
+  let hasOpaqueProbes = opaqueProbes.contains { !$0.isEmpty }
+  let hasErrInitProbes = errInitProbes.contains { !$0.isEmpty }
+  guard hasOpaqueProbes || hasErrInitProbes else { return }
+  var modifiedIndices: [Int] = []
+  for index in inputs.indices where !opaqueProbes[index].isEmpty || !errInitProbes[index].isEmpty {
+    try (inputs[index].source + opaqueProbes[index] + errInitProbes[index]).write(
+      to: URL(fileURLWithPath: paths[index]), atomically: true, encoding: .utf8)
+    modifiedIndices.append(index)
+  }
+  do {
+    try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: first, moduleName: moduleName,
+      sourcePaths: paths, context: compilerContext))
+  } catch let error as SwiftCompilerError {
+    let label = hasErrInitProbes && !hasOpaqueProbes
+      ? "//@ extern error initializer requires an Error-conforming owner type"
+      : "Opaque type conformance check failed"
+    throw TranslationError("\(label): \(error.description)")
+  }
+  for index in modifiedIndices {
+    try inputs[index].source.write(to: URL(fileURLWithPath: paths[index]), atomically: true, encoding: .utf8)
+  }
+}
+
+private func validateStubIsolationOnDatatypes(_ nominals: NominalModels,
+  stubModuleNames: Set<String>) throws {
+  guard !stubModuleNames.isEmpty else { return }
+  let allowedOpaqueSpellings = nominals.allOpaqueCanonicalSpellings
+  for datatype in nominals.declarations {
+    guard let shape = try? nominals.catalog.shape(for: datatype.id) else { continue }
+    for field in shape.fields {
+      if let mod = typeMentionsStubModule(field.compilerType, stubModules: stubModuleNames,
+        allowedOpaqueSpellings: allowedOpaqueSpellings) {
+        throw TranslationError("Modeled type '\(datatype.name)' field '\(field.name)' uses type '\(field.compilerType)' from stub module '\(mod)'")
+      }
+    }
+    for c in shape.cases {
+      for p in c.payloads {
+        if let mod = typeMentionsStubModule(p.compilerType, stubModules: stubModuleNames,
+          allowedOpaqueSpellings: allowedOpaqueSpellings) {
+          throw TranslationError("Modeled enum '\(datatype.name)' case '\(c.name)' uses payload type '\(p.compilerType)' from stub module '\(mod)'")
+        }
+      }
+    }
+  }
+}
+
 private func translateModuleCore(
   sources: [TranslationInput],
   displayPaths: [String: String] = [:],
@@ -1386,28 +1244,7 @@ private func translateModuleCore(
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent("LemmaSwiftModule-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
   defer { try? FileManager.default.removeItem(at: directory) }
-  let compilerContext: SwiftCompilationContext
-  if !stubModules.isEmpty {
-    let stubDir = directory.appendingPathComponent("__LemmaSwiftStubModules")
-    try FileManager.default.createDirectory(at: stubDir, withIntermediateDirectories: true)
-    let resolvedArgs = try SwiftCompiler.resolvedContextArguments(baseContext)
-    for stub in stubModules {
-      let stubExtensions = try collectStubExtensions(in: stub.source)
-      try validateStubModuleExtensionsSyntactic(stub, extensions: stubExtensions)
-      let stubSourceURL = stubDir.appendingPathComponent("\(stub.name).swift")
-      try stub.source.write(to: stubSourceURL, atomically: true, encoding: .utf8)
-      try SwiftCompiler.emitStubModule(name: stub.name, sourcePath: stubSourceURL.path,
-        outputDirectory: stubDir.path, contextArguments: resolvedArgs)
-      try validateStubModuleExtensionsSemantic(stub, extensions: stubExtensions,
-        stubSourcePath: stubSourceURL.path, stubDirectory: stubDir.path,
-        baseContext: baseContext)
-    }
-    compilerContext = SwiftCompilationContext(
-      arguments: ["-I", stubDir.path] + baseContext.arguments,
-      workingDirectory: baseContext.workingDirectory)
-  } else {
-    compilerContext = baseContext
-  }
+  let compilerContext = try compileStubModules(stubModules, in: directory, baseContext: baseContext)
   let stubModuleNames = Set(stubModules.map(\.name))
   let inputs = sources.sorted { $0.path < $1.path }
   guard Set(inputs.map(\.path)).count == inputs.count else { throw TranslationError("Duplicate module source paths") }
@@ -1416,8 +1253,6 @@ private func translateModuleCore(
     throw TranslationError("Verification source paths must belong to the compilation source set")
   }
   let displayPath: (TranslationInput) -> String = { displayPaths[$0.path] ?? $0.path }
-  // Non-selected sources provide compiler bindings and nominal declarations,
-  // but their annotations are not interpreted as verification instructions.
   let raw = try inputs.map { input in
     try selectedPaths.contains(input.path) ? extractModule(source: input.source, file: displayPath(input))
       : RawModule(source: input.source, functions: [])
@@ -1429,40 +1264,8 @@ private func translateModuleCore(
     try input.source.write(to: file, atomically: true, encoding: .utf8)
     return file.path
   }
-  // Check the original module once, including files without selected functions.
-  // Only then replace these owned temporary copies with SourceKit helper input.
-  if let first = paths.first {
-    try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: first, moduleName: moduleName,
-      sourcePaths: paths, context: compilerContext))
-    let opaqueProbes = raw.indices.map { i in
-      raw[i].opaqueTypes.isEmpty ? "" : opaqueProbeDeclarations(for: raw[i].opaqueTypes, prefix: "__lemma_opaque_check_\(i)").source
-    }
-    let errInitProbes = raw.indices.map { i in
-      externErrorInitProbeDeclarations(for: raw[i].initializers, prefix: "__lemma_err_init_check_\(i)")
-    }
-    let hasOpaqueProbes = opaqueProbes.contains { !$0.isEmpty }
-    let hasErrInitProbes = errInitProbes.contains { !$0.isEmpty }
-    if hasOpaqueProbes || hasErrInitProbes {
-      var modifiedIndices: [Int] = []
-      for index in inputs.indices where !opaqueProbes[index].isEmpty || !errInitProbes[index].isEmpty {
-        try (inputs[index].source + opaqueProbes[index] + errInitProbes[index]).write(
-          to: URL(fileURLWithPath: paths[index]), atomically: true, encoding: .utf8)
-        modifiedIndices.append(index)
-      }
-      do {
-        try SwiftCompiler.typecheck(arguments: SwiftCompiler.arguments(sourcePath: first, moduleName: moduleName,
-          sourcePaths: paths, context: compilerContext))
-      } catch let error as SwiftCompilerError {
-        let label = hasErrInitProbes && !hasOpaqueProbes
-          ? "//@ extern error initializer requires an Error-conforming owner type"
-          : "Opaque type conformance check failed"
-        throw TranslationError("\(label): \(error.description)")
-      }
-      for index in modifiedIndices {
-        try inputs[index].source.write(to: URL(fileURLWithPath: paths[index]), atomically: true, encoding: .utf8)
-      }
-    }
-  }
+  try typecheckOriginalModuleWithProbes(inputs: inputs, raw: raw, paths: paths,
+    moduleName: moduleName, compilerContext: compilerContext)
   let nestedTypes = try NestedTypeScopeTable(files: inputs.map { (displayPath($0), $0.source) })
   let specifications: [SpecificationSource?] = try inputs.indices.map { index in
     selectedPaths.contains(inputs[index].path)
@@ -1474,9 +1277,6 @@ private func translateModuleCore(
     try specification.source.write(to: URL(fileURLWithPath: paths[index]), atomically: true, encoding: .utf8)
   }
   var sessions: [Int: CompilerSession] = [:]
-  var signatures: [Int: [FunctionSignature]] = [:]
-  // Types may live in files without any selected functions. Collect the whole
-  // compiler-checked module before mapping any function boundary.
   for index in inputs.indices {
     sessions[index] = try CompilerSession(sourcePath: paths[index], moduleName: moduleName,
       sourcePaths: paths, context: compilerContext)
@@ -1499,14 +1299,12 @@ private func translateModuleCore(
   for index in inputs.indices {
     guard let session = sessions[index], let specification = specifications[index] else { continue }
     try registerOpaqueTypes(specifications: specification, session: session, nominals: nominals, file: displayPath(inputs[index]))
-  }
-  if !stubModuleNames.isEmpty {
-    for index in inputs.indices {
-      guard let session = sessions[index], let specification = specifications[index] else { continue }
+    if !stubModuleNames.isEmpty {
       try enforceStubModuleIsolation(raw: raw[index], specifications: specification,
         session: session, stubModules: stubModuleNames, nominals: nominals, file: displayPath(inputs[index]))
     }
   }
+  var signatures: [Int: [FunctionSignature]] = [:]
   for index in inputs.indices {
     guard let session = sessions[index], let specification = specifications[index] else { continue }
     let file = displayPath(inputs[index])
@@ -1536,27 +1334,7 @@ private func translateModuleCore(
       session: session, signatures: own, allSignatures: allSignatures, nominals: nominals,
       textProfile: textProfile, file: displayPath(inputs[index]))
   }
-  if !stubModuleNames.isEmpty {
-    let allowedOpaqueSpellings = nominals.allOpaqueCanonicalSpellings
-    for datatype in nominals.declarations {
-      if let shape = try? nominals.catalog.shape(for: datatype.id) {
-        for field in shape.fields {
-          if let mod = typeMentionsStubModule(field.compilerType, stubModules: stubModuleNames,
-            allowedOpaqueSpellings: allowedOpaqueSpellings) {
-            throw TranslationError("Modeled type '\(datatype.name)' field '\(field.name)' uses type '\(field.compilerType)' from stub module '\(mod)'")
-          }
-        }
-        for c in shape.cases {
-          for p in c.payloads {
-            if let mod = typeMentionsStubModule(p.compilerType, stubModules: stubModuleNames,
-              allowedOpaqueSpellings: allowedOpaqueSpellings) {
-              throw TranslationError("Modeled enum '\(datatype.name)' case '\(c.name)' uses payload type '\(p.compilerType)' from stub module '\(mod)'")
-            }
-          }
-        }
-      }
-    }
-  }
+  try validateStubIsolationOnDatatypes(nominals, stubModuleNames: stubModuleNames)
   for session in sessions.values { try session.validateSnapshot() }
   return ModuleTranslation(inputs: inputs, functionsByIndex: functions, nominals: nominals)
 }

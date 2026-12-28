@@ -12,7 +12,7 @@ Entries link to implementation or design evidence. Resolved soundness issues (wi
 
 **2026-12-08 follow-up:** Added SI-27 and EN-24, and reproduced SI-18's explicit-getter case, using a CLI freshly built from an immutable `17cfa96` snapshot, Apple Swift 6.4.2, Dafny 4.11.0, and `swiftChecked`. All 18 checks from `test-soundness.sh` cases 43–48 passed when their sources and expected diagnostics were run through configured workspaces with an explicit SDK and writable module cache. This is focused validation, not a full release-suite pass. SI-27 was reproduced with both `if` and `guard` early returns and compared with compiled Swift execution; neither example uses `extern` or `assume`.
 
-**Release priorities:** All Part I soundness issues (`SI-01`–`SI-29`) are now resolved and regression-locked in [`tools/test-soundness.sh`](../tools/test-soundness.sh) (211 checks) and [`tools/test-conformance.sh`](../tools/test-conformance.sh). Remaining open items are Part II enhancements (`EN-07`, `EN-08`, `EN-10`–`EN-13`, `EN-25`).
+**Release priorities:** All Part I soundness issues (`SI-01`–`SI-29`) are now resolved and regression-locked in [`tools/test-soundness.sh`](../tools/test-soundness.sh) (224 checks) and [`tools/test-conformance.sh`](../tools/test-conformance.sh). Remaining open items are Part II enhancements (`EN-07`, `EN-08`, `EN-10`–`EN-13`).
 
 ---
 
@@ -116,15 +116,14 @@ Major soundness issues already fixed in `tools/src/` (retained here as regressio
 | [EN-11](#en-11-custom-equatable-and-hashable-law-checking) | **Design Proposal** | Equality / Hashable | Verified custom `static func ==`, expression-pattern `switch`, lifted container equality, and automatic equivalence-relation law checking | [DESIGN_CUSTOM_EQUATABLE.md](DESIGN_CUSTOM_EQUATABLE.md) (`swift-http-types`, `swift-package-manager`, `wireguard-apple`) |
 | [EN-12](#en-12-startindex-preserving-arrayslice-and-stringutf8view-byte-slices) | **Design Proposal** | Byte Slices | Sound `startIndex`-preserving `ArraySlice<T>` & `String.UTF8View` indexing, `popFirst()`, `prefix(while:)`, `firstIndex(where:)`, and range slicing (mirroring `SwiftData`) | [DESIGN_SLICES_AND_INDICES.md](DESIGN_SLICES_AND_INDICES.md) (`swift-asn1`, `swift-certificates`, `swift-http-structured-headers`) |
 | [EN-13](#en-13-throwing-initializers-custom-subscripts-property-observers-and-higher-order-closures) | **Design Proposal** | Language Core | `init(...) throws`, verified `subscript` getters/setters, `didSet`/`willSet` observers, `rethrows`/non-escaping closures, CoW storage, `Span`/byte buffers, `inout`, and mutable classes | [DESIGN_INITIALIZERS.md](DESIGN_INITIALIZERS.md), [DESIGN_COLLECTION_CLOSURES.md](DESIGN_COLLECTION_CLOSURES.md), [DESIGN_COW_STORAGE.md](DESIGN_COW_STORAGE.md), [DESIGN_SPAN_AND_BYTE_BUFFERS.md](DESIGN_SPAN_AND_BYTE_BUFFERS.md), [DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md](DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md), [DESIGN_MUTABLE_FINAL_CLASS.md](DESIGN_MUTABLE_FINAL_CLASS.md), [DESIGN_PROTOCOLS.md](DESIGN_PROTOCOLS.md) |
-| [EN-25](#en-25-fail-closed-initializer-specification-and-mathematical-mode-edge-bugs) | **Small Bug** | Initializers / Specs / `Data` | Fix fail-closed edge bugs in `initFieldLocals`/`init!`/`SelfInitFinder`, `LocalSyntaxCollector`/`try? derivedLogicalBody`/ghost IDs, and `mathematical`-mode nested `Data`/`Set<Data>` validity | [DESIGN_INITIALIZERS.md](DESIGN_INITIALIZERS.md), [DESIGN_SPECIFICATIONS_AND_GHOSTS.md](DESIGN_SPECIFICATIONS_AND_GHOSTS.md), [DESIGN_SLICES_AND_INDICES.md](DESIGN_SLICES_AND_INDICES.md) |
 
-*(Previously tracked `EN-01`–`EN-06`, `EN-09`, `EN-14`–`EN-22`, and `EN-24` have been resolved; `EN-17` and `EN-18` were resolved on `lemmaswift-redux` in `fd1cff3` and `336dee8`. Deferred `StringRepeat`/`StringReplaceAll`/`Data` Base64 work from `EN-23` remains off `main` on branch `wip/keepassium-broad-models`.)*
+*(Previously tracked `EN-01`–`EN-06`, `EN-09`, `EN-14`–`EN-22`, `EN-24`, and `EN-25` have been resolved; `EN-17`, `EN-18`, and `EN-25` were resolved on `lemmaswift-redux`. Deferred `StringRepeat`/`StringReplaceAll`/`Data` Base64 work from `EN-23` remains off `main` on branch `wip/keepassium-broad-models`.)*
 
 ---
 
 ## 9. Small, General Frontend & Stdlib Enhancements
 
-*(Previously tracked `EN-01`–`EN-06` and `EN-09` have been resolved.)*
+*(Previously tracked `EN-01`–`EN-06`, `EN-09`, and `EN-25` have been resolved.)*
 
 ### EN-07: Ignored diagnostic `reason: String` on `extern` error factory `static func`s
 - **Code:** [`tools/src/resolve.swift:402-432`](../tools/src/resolve.swift) vs. [`tools/src/resolve.swift:610-633`](../tools/src/resolve.swift)
@@ -136,14 +135,6 @@ Major soundness issues already fixed in `tools/src/` (retained here as regressio
 - **Candidates (each small and 1-to-1 with existing builtins):**
   - Fixed-width integers: `T.bitWidth` / `x.bitWidth`, `x.leadingZeroBitCount` / `x.trailingZeroBitCount`, `x.quotientAndRemainder(dividingBy:)`, and `Int8`/`Int16` fixed-width kinds (`T(truncatingIfNeeded:)` resolved).
   - Collections & Strings: `Set<T>(existingSet)` identity constructor (`wireguard-apple`), `Array.enumerated()` (`swift-package-manager`, `bitwarden-ios`), `String.firstIndex(of:)` / `lastIndex(of:)` (`String.lowercased()` and `String.dropLast(_:)` resolved).
-
-### EN-25: Fail-closed initializer, specification, and `mathematical`-mode edge bugs
-- **Design Docs:** [DESIGN_INITIALIZERS.md](DESIGN_INITIALIZERS.md) (§3), [DESIGN_SPECIFICATIONS_AND_GHOSTS.md](DESIGN_SPECIFICATIONS_AND_GHOSTS.md) (§3), [DESIGN_SLICES_AND_INDICES.md](DESIGN_SLICES_AND_INDICES.md) (§2.1)
-- **Code:** [`tools/src/expressions.swift`](../tools/src/expressions.swift), [`tools/src/resolve.swift`](../tools/src/resolve.swift), [`tools/src/resolve-specs.swift`](../tools/src/resolve-specs.swift), [`tools/src/extract.swift`](../tools/src/extract.swift), [`tools/src/dafny.swift`](../tools/src/dafny.swift)
-- **Concrete bugs found during design audits (all fail-closed):**
-  - **Initializers:** `nominalMemberAccess` (`expressions.swift:674-680`) ignores `initFieldLocals` (reads of `self.a` in `missingFields` inits emit undeclared `self`); bare early `return` in `missingFields` returns undeclared `selfParam.id`; `init!` isn't wired into `implicitUnwraps`; `SelfInitFinder` (`resolve-specs.swift:790-801`) doesn't stop at nested closures, functions, or types.
-  - **Specifications & `//@ pure`:** `LocalSyntaxCollector` (`extract.swift:504`) skips nested `FunctionDeclSyntax` (breaks local-func parameter remapping inside body `//@ assert`s); `try? derivedLogicalBody(...)` (`dafny.swift:1350`) silently swallows `TranslationError` into a bodyless `_pure` function instead of reporting why `//@ pure` failed; ghost IDs are keyed by name rather than declaration offset.
-  - **`mathematical`-mode `Data` validity:** `dafny.swift:75-82` returns `nil` for `.data` (omitting `0 <= v.startIndex`) and only enforces `dk.startIndex == 0` on top-level `Set<Data>` / `Dictionary<Data, V>`, skipping `Set<Data>`/`Dictionary<Data, V>` nested inside structs, optionals, arrays, tuples, or results when `!checked`.
 
 ---
 

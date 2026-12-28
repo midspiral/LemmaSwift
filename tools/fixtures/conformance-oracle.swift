@@ -264,6 +264,8 @@ func witnessCollectionsAndClosures() -> Bool {
   //@ assert singleFiltered == [3]
   let compact = nums.compactMap { $0 > 2 ? $0 : nil }
   //@ assert compact == [3]
+  let compactScaled = nums.compactMap { $0 > 2 ? $0 * 10 : nil }
+  //@ assert compactScaled == [30]
   let zipped = zip([10, 20, 30], [1, 2]).map { $0 + $1 }
   //@ assert zipped == [11, 22]
   let m1: [Int: Int] = [1: 10, 2: 20]
@@ -273,6 +275,7 @@ func witnessCollectionsAndClosures() -> Bool {
     && filtered.contains(3) && !filtered.contains(1)
     && singleFiltered == [3]
     && compact == [3]
+    && compactScaled == [30]
     && zipped == [11, 22]
     && nums.allSatisfy { $0 > 0 }
     && nums.contains(where: { $0 == 3 })
