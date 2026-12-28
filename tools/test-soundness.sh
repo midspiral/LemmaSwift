@@ -3935,6 +3935,68 @@ func goodSetDataOps() -> Bool {
 }
 EOF
 
+expect_pass set-data-pure-discarded-insert <<'EOF'
+import Foundation
+//@ verify
+//@ pure
+//@ ensures \result == 1
+func singletonCount(_ d: Data) -> Int {
+  var s: Set<Data> = []
+  s.insert(d)
+  let _ = s.insert(d)
+  return s.count
+}
+EOF
+
+expect_pass set-data-pure-discarded-remove <<'EOF'
+import Foundation
+//@ verify
+//@ pure
+//@ ensures \result == 0
+func insertThenRemoveCount(_ d: Data) -> Int {
+  var s: Set<Data> = [d]
+  s.remove(d)
+  let _ = s.remove(d)
+  return s.count
+}
+EOF
+
+expect_dafny_fail set-data-discarded-insert-evaluates-arg-eagerly \
+  "assertion might not hold" <<'EOF'
+import Foundation
+//@ verify
+//@ pure
+func insertFromEmpty(_ items: [Data]) -> Int {
+  var s: Set<Data> = []
+  s.insert(items[0])
+  return s.count
+}
+EOF
+
+expect_dafny_fail set-data-discarded-remove-evaluates-arg-eagerly \
+  "assertion might not hold" <<'EOF'
+import Foundation
+//@ verify
+//@ pure
+func removeFromEmpty(_ items: [Data]) -> Int {
+  var s: Set<Data> = []
+  s.remove(items[0])
+  return s.count
+}
+EOF
+
+expect_cli_fail set-data-pure-used-insert-still-rejected \
+  "nondeterministic" <<'EOF'
+import Foundation
+//@ verify
+//@ pure
+func pureUsedInsert(_ d: Data) -> Bool {
+  var s: Set<Data> = []
+  let res = s.insert(d)
+  return res.inserted
+}
+EOF
+
 # ---------------------------------------------------------------------------
 # 58. Intermediate Data endIndex overflow guards (mutation-testing coverage)
 # ---------------------------------------------------------------------------
@@ -4074,4 +4136,4 @@ func f(_ x: Int) throws(E) -> Int {
 }
 EOF
 
-echo "Soundness regression suite passed (244 checks)."
+echo "Soundness regression suite passed (249 checks)."

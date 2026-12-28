@@ -206,7 +206,7 @@ extension ExpressionTranslator {
       if let call = initializer.value.as(FunctionCallExprSyntax.self),
         let mutatingStmts = try mutatingMethodStatements(call, bindResult: nil) {
         output += mutatingStmts
-      } else if let (prelude, _) = try unwrapCollectionMutation(initializer.value) {
+      } else if let (prelude, _) = try unwrapCollectionMutation(initializer.value, discardResult: true) {
         output += prelude
       } else {
         output.append(.discard(try expression(initializer.value)))
@@ -420,7 +420,7 @@ extension ExpressionTranslator {
       if let assertStmts = try runtimeAssertStatements(call) { return assertStmts }
       if let externStmt = try externVoidOrNeverStatement(call) { return [externStmt] }
       if let mutatingStmts = try mutatingMethodStatements(call, bindResult: nil) { return mutatingStmts }
-      if let (prelude, _) = try collectionMutationCall(call) { return prelude }
+      if let (prelude, _) = try collectionMutationCall(call, discardResult: true) { return prelude }
       if let forEachStmts = try forEachCallStatements(call, resultType: resultType) { return forEachStmts }
       if let lowered = try? expression(ExprSyntax(call)), lowered.type == .void { return [.discard(lowered)] }
     }
@@ -1408,9 +1408,9 @@ extension ExpressionTranslator {
     return emitMutatingCall(sig: sig, targetPath: targetPath, arguments: args, bindResult: effectiveBind, offset: off)
   }
 
-  private func unwrapCollectionMutation(_ syntax: ExprSyntax) throws -> (prelude: [VerificationStatement], result: VerificationExpression)? {
+  private func unwrapCollectionMutation(_ syntax: ExprSyntax, discardResult: Bool = false) throws -> (prelude: [VerificationStatement], result: VerificationExpression)? {
     if let call = syntax.as(FunctionCallExprSyntax.self) {
-      if let res = try collectionMutationCall(call) { return res }
+      if let res = try collectionMutationCall(call, discardResult: discardResult) { return res }
       let off = call.positionAfterSkippingLeadingTrivia.utf8Offset
       if let resType = try? compilerType(syntax), resType != .void {
         let tmpID = "#mut_cond:\(off)"
@@ -1449,7 +1449,7 @@ extension ExpressionTranslator {
     }
     if let tuple = syntax.as(TupleExprSyntax.self), tuple.elements.count == 1,
       let only = tuple.elements.first, only.label == nil {
-      return try unwrapCollectionMutation(only.expression)
+      return try unwrapCollectionMutation(only.expression, discardResult: discardResult)
     }
     return nil
   }
@@ -1476,7 +1476,7 @@ extension ExpressionTranslator {
     }
   }
 
-  private func collectionMutationCall(_ call: FunctionCallExprSyntax) throws -> (prelude: [VerificationStatement], result: VerificationExpression)? {
+  private func collectionMutationCall(_ call: FunctionCallExprSyntax, discardResult: Bool = false) throws -> (prelude: [VerificationStatement], result: VerificationExpression)? {
     let mutationNames = ["append", "insert", "remove", "removeFirst", "removeLast", "swapAt", "removeValue", "updateValue", "removeAll", "formUnion", "reserveCapacity"]
     let name: String
     let tokenOffset: Int
@@ -1524,7 +1524,7 @@ extension ExpressionTranslator {
     case .text: return try textMutationCall(call, name: name, binding: binding, target: target)
     case .data: return try dataMutationCall(call, name: name, binding: binding, target: target)
     case .sequence(let element): return try arrayMutationCall(call, name: name, binding: binding, element: element, target: target)
-    case .set(let element): return try setMutationCall(call, name: name, binding: binding, element: element, target: target)
+    case .set(let element): return try setMutationCall(call, name: name, binding: binding, element: element, target: target, discardResult: discardResult)
     case .dictionary(let keyType, let valType):
       return try dictionaryMutationCall(call, name: name, binding: binding, keyType: keyType, valType: valType, target: target)
     default: return nil
@@ -1675,7 +1675,7 @@ extension ExpressionTranslator {
   }
 
   private func setMutationCall(_ call: FunctionCallExprSyntax, name: String, binding: CompilerSymbol,
-    element: VerificationType, target: CollectionMutationTarget) throws -> (prelude: [VerificationStatement], result: VerificationExpression)? {
+    element: VerificationType, target: CollectionMutationTarget, discardResult: Bool) throws -> (prelude: [VerificationStatement], result: VerificationExpression)? {
     guard binding.moduleName == "Swift", call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
     if name == "removeAll", call.arguments.isEmpty {
       return target.voidUpdate(.builtin(.setLiteral, [], target.type))
@@ -1698,17 +1698,25 @@ extension ExpressionTranslator {
     let argID = "#mut_arg:\(target.offset)", resID = "#mut_res:\(target.offset)"
     let argRef = VerificationExpression.variable(argID, element)
     if name == "insert" {
+      let update = target.directOrPath(.setInsert(target.rootID, argRef),
+        pathExpr: .builtin(.setUnion, [target.curExpr, .builtin(.setLiteral, [argRef], target.type)], target.type))
+      if discardResult && element == .data {
+        return (target.pathPrelude + [.bind(argID, element, elem), update], .builtin(.voidUnit, [], .void))
+      }
       let tupleType = VerificationType.tuple([.bool, element])
       let wasInserted = VerificationExpression.unary("!", .builtin(.setContains, [target.curExpr, argRef], .bool), .bool)
       let memberExpr: VerificationExpression = element == .data
         ? .conditional(wasInserted, argRef, .builtin(.dataUnknownStartIndex, [argRef], .data), .data)
         : argRef
       let resExpr = VerificationExpression.builtin(.tupleMake, [wasInserted, memberExpr], tupleType)
-      let update = target.directOrPath(.setInsert(target.rootID, argRef),
-        pathExpr: .builtin(.setUnion, [target.curExpr, .builtin(.setLiteral, [argRef], target.type)], target.type))
       return (target.pathPrelude + [.bind(argID, element, elem), .bind(resID, tupleType, resExpr), update], .variable(resID, tupleType))
     }
     if name == "remove" {
+      let update = target.directOrPath(.setRemove(target.rootID, argRef),
+        pathExpr: .builtin(.setSubtracting, [target.curExpr, .builtin(.setLiteral, [argRef], target.type)], target.type))
+      if discardResult && element == .data {
+        return (target.pathPrelude + [.bind(argID, element, elem), update], .builtin(.voidUnit, [], .void))
+      }
       let optType = VerificationType.optional(element)
       let present = VerificationExpression.builtin(.setContains, [target.curExpr, argRef], .bool)
       let removedExpr: VerificationExpression = element == .data
@@ -1716,8 +1724,6 @@ extension ExpressionTranslator {
         : argRef
       let resExpr = VerificationExpression.conditional(present,
         .builtin(.optionalSome, [removedExpr], optType), .builtin(.optionalNone, [], optType), optType)
-      let update = target.directOrPath(.setRemove(target.rootID, argRef),
-        pathExpr: .builtin(.setSubtracting, [target.curExpr, .builtin(.setLiteral, [argRef], target.type)], target.type))
       return (target.pathPrelude + [.bind(argID, element, elem), .bind(resID, optType, resExpr), update], .variable(resID, optType))
     }
     return nil
