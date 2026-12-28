@@ -24,10 +24,65 @@ extension ExpressionTranslator {
     return token
   }
 
+  func isStdlibSymbol(at token: TokenSyntax, modules: Set<String> = ["Swift"]) throws -> Bool {
+    let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+    return binding.moduleName.map { modules.contains($0) } ?? false
+  }
+
+  func requireStdlibSymbol(at token: TokenSyntax, modules: Set<String> = ["Swift"],
+    description: String) throws {
+    guard try isStdlibSymbol(at: token, modules: modules) else {
+      throw TranslationError("\(description) is not a modeled \(modules.sorted().joined(separator: "/")) standard-library operation")
+    }
+  }
+
+  func isStdlibConstructor(at token: TokenSyntax, modules: Set<String> = ["Swift"],
+    allowedSugarTypeAlias: Bool = false) -> Bool {
+    let offset = token.positionAfterSkippingLeadingTrivia.utf8Offset
+    guard let sym = try? session.symbol(at: offset) else { return false }
+    let allSyms = [sym] + sym.secondarySymbols
+    let ctors = allSyms.filter { $0.kind.hasSuffix(".function.constructor") }
+    if !ctors.isEmpty {
+      return ctors.allSatisfy { $0.moduleName.map { modules.contains($0) } ?? false }
+    }
+    if sym.moduleName.map({ modules.contains($0) }) ?? false {
+      return true
+    }
+    if allowedSugarTypeAlias && sym.kind.hasSuffix(".typealias") {
+      let usrs = session.constructorRefUSRs(at: offset)
+      return !usrs.isEmpty && usrs.allSatisfy(Self.isStdlibCollectionConstructorUSR)
+    }
+    return false
+  }
+
+  static func isStdlibCollectionConstructorUSR(_ usr: String) -> Bool {
+    usr == "s:S2ayxGycfc"
+      || usr == "s:S2Dyxq_Gycfc"
+      || usr == "s:Sa9repeating5countSayxGx_Sitcfc"
+      || usr.hasPrefix("s:Say")
+      || usr.hasPrefix("s:Sas")
+      || usr.hasPrefix("s:SDs")
+      || usr.hasPrefix("s:Sls")
+      || usr.hasPrefix("s:Sms")
+      || usr.hasPrefix("s:STs")
+  }
+
+  func isStdlibSugarConstructorCall(_ call: FunctionCallExprSyntax,
+    allowedArgLabelModules: Set<String> = ["Swift"]) -> Bool {
+    let offset = call.calledExpression.positionAfterSkippingLeadingTrivia.utf8Offset
+    let usrs = session.constructorRefUSRs(at: offset)
+    guard !usrs.isEmpty, usrs.allSatisfy(Self.isStdlibCollectionConstructorUSR) else { return false }
+    if let firstLabel = call.arguments.first?.label,
+      let sym = try? session.symbol(at: firstLabel.positionAfterSkippingLeadingTrivia.utf8Offset),
+      sym.kind.hasSuffix(".function.constructor") {
+      return sym.moduleName.map { allowedArgLabelModules.contains($0) } ?? false
+    }
+    return true
+  }
+
   func isSwiftStdlibCallee(_ callee: ExprSyntax, named expectedName: String) throws -> Bool {
     guard let token = staticCalleeToken(callee, named: expectedName) else { return false }
-    let binding = try session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
-    return binding.moduleName == "Swift"
+    return try isStdlibSymbol(at: token, modules: ["Swift"])
   }
 
   func withClosedRangeBounds(
@@ -55,7 +110,7 @@ extension ExpressionTranslator {
         let inner = try expression(args[0].expression)
         guard inner.type == .text else { return nil }
         let radixExpr = try expression(args[1].expression, expected: .int)
-        try TextProfile(validating: textProfile).require("text.parseIntRadix")
+        try TextProfile(validating: textProfile).require(.textParseIntRadix)
         return .builtin(.textParseIntRadix, [inner, radixExpr], type)
       }
     }
@@ -106,7 +161,7 @@ extension ExpressionTranslator {
       try isSwiftStdlibCallee(call.calledExpression, named: targetName) {
       let inner = try expression(argument.expression)
       guard inner.type == .text else { return nil }
-      try TextProfile(validating: textProfile).require("text.parseInt")
+      try TextProfile(validating: textProfile).require(.textParseInt)
       return .builtin(.textParseInt, [inner], type)
     }
     // `UInt8(ascii: "x")` for constant single-scalar ASCII literals.
@@ -263,10 +318,10 @@ extension ExpressionTranslator {
           guard let b = m.base, isStaticTypeQualifier(b), b.trimmedDescription == "Foundation" else { return nil }
           return m.declName.baseName.text
         })
-      if calleeName == "Data" {
-        if let token = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName
-            ?? call.calledExpression.as(MemberAccessExprSyntax.self)?.declName.baseName,
-          let binding = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset),
+      if calleeName == "Data",
+        let token = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName
+          ?? call.calledExpression.as(MemberAccessExprSyntax.self)?.declName.baseName {
+        if let binding = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset),
           let ctorSym = ([binding] + binding.secondarySymbols).first(where: { signaturesByID[$0.usr]?.isInitializer == true }),
           let sig = signaturesByID[ctorSym.usr], !sig.isFailableInit, sig.ownerTypeID == "#ext:Foundation.Data" {
           guard !inSpecification || pureFunctions.contains(sig.id) else {
@@ -275,6 +330,9 @@ extension ExpressionTranslator {
           let fnType = try compilerFunctionType(call.calledExpression)
           let args = try matchCallArguments(call, sig: sig, fnType: fnType)
           return .call(sig.id, args, .data)
+        }
+        guard isStdlibConstructor(at: token, modules: ["Foundation", "Swift"]) else {
+          throw TranslationError("Data initializer is not a modeled Foundation.Data constructor")
         }
         if call.arguments.isEmpty { return .builtin(.dataEmpty, [], .data) }
         if call.arguments.count == 1, let arg = call.arguments.first {
@@ -303,8 +361,7 @@ extension ExpressionTranslator {
       let arg = call.arguments.first, arg.label?.text == "with" {
       let receiver = try memberReceiver(base)
       guard receiver.type == .data else { return nil }
-      let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
-      guard binding.moduleName == "Swift" || binding.moduleName == "Foundation" else { return nil }
+      guard try isStdlibSymbol(at: member.declName.baseName, modules: ["Swift", "Foundation"]) else { return nil }
       let other = try expression(arg.expression)
       guard other.type == .data else { return nil }
       return .builtin(.dataStartsWith, [receiver, other], .bool)
@@ -318,6 +375,8 @@ extension ExpressionTranslator {
     guard type == .data else { return nil }
     let receiver = try memberReceiver(base)
     guard receiver.type == .data else { return nil }
+    try requireStdlibSymbol(at: member.declName.baseName, modules: ["Swift", "Foundation"],
+      description: "Data.\(op)")
     let countExpr: VerificationExpression
     if op == "dropFirst", call.arguments.isEmpty {
       countExpr = .integer("1")
@@ -352,7 +411,7 @@ extension ExpressionTranslator {
       let eqBody: VerificationExpression = element == .text
         ? .builtin(.textEqual, [.variable(paramID, element), .variable(targetID, element)], .bool)
         : .binary("==", .variable(paramID, element), .variable(targetID, element), .bool)
-      if element == .text { try TextProfile(validating: textProfile).require("text.equal") }
+      if element == .text { try TextProfile(validating: textProfile).require(.textEqual) }
       let lookup = VerificationExpression.collectionClosure(.firstIndexWhere,
         sequence: .variable(seqID, sequence.type),
         parameter: VerificationParameter(id: paramID, type: element), body: eqBody, type: .optional(.int))
@@ -371,16 +430,19 @@ extension ExpressionTranslator {
     }
     let value = try expression(argument.expression, expected: element)
     if element == .text {
-      try TextProfile(validating: textProfile).require("text.equal")
+      try TextProfile(validating: textProfile).require(.textEqual)
       return .builtin(.textSequenceContains, [sequence, value], .bool)
     }
     return .builtin(.arrayContains, [sequence, value], .bool)
   }
 
-  private func isArrayTypeCallee(_ callee: ExprSyntax) -> Bool {
-    callee.is(ArrayExprSyntax.self)
-      || callee.as(DeclReferenceExprSyntax.self)?.baseName.text == "Array"
-      || callee.as(GenericSpecializationExprSyntax.self)?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Array"
+  private func isStdlibArrayConstructorCall(_ call: FunctionCallExprSyntax) -> Bool {
+    if call.calledExpression.is(ArrayExprSyntax.self) {
+      return isStdlibSugarConstructorCall(call)
+    }
+    let callee = call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression ?? call.calledExpression
+    guard let token = staticCalleeToken(callee, named: "Array") else { return false }
+    return isStdlibConstructor(at: token, modules: ["Swift"])
   }
 
   private func arraySliceMethodCall(
@@ -427,7 +489,7 @@ extension ExpressionTranslator {
       return sliceExpr
     }
     // [T]() / Array<T>() / Array(repeating:count:) / Array(slice)
-    guard case .sequence(let element) = type, isArrayTypeCallee(call.calledExpression) else { return nil }
+    guard case .sequence(let element) = type, isStdlibArrayConstructorCall(call) else { return nil }
     if call.arguments.isEmpty {
       return .array([], type)
     }
@@ -454,6 +516,7 @@ extension ExpressionTranslator {
       rangeOp == "..<" || rangeOp == "..." {
       let seq = try memberReceiver(sub.calledExpression)
       guard case .sequence(let seqElem) = seq.type, seqElem == element else { return nil }
+      try requireStdlibSymbol(at: sub.leftSquare, modules: ["Swift"], description: "Array range subscript")
       let lo = try expression(rangeExpr.leftOperand, expected: .int)
       let hiRaw = try expression(rangeExpr.rightOperand, expected: .int)
       if rangeOp == "..." {
@@ -466,7 +529,7 @@ extension ExpressionTranslator {
     }
     let innerType = try compilerType(inner)
     if element == .character && innerType == .text {
-      try TextProfile(validating: textProfile).require("text.chars")
+      try TextProfile(validating: textProfile).require(.textChars)
       let strVal = try expression(inner, expected: .text)
       return .builtin(.textChars, [strVal], type)
     }
@@ -486,12 +549,13 @@ extension ExpressionTranslator {
     guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
     // String(substring) / String(string) / Substring(string) / String(character)
     if type == .text, call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil,
-      let callee = call.calledExpression.as(DeclReferenceExprSyntax.self),
-      (callee.baseName.text == "String" || callee.baseName.text == "Substring") {
+      let token = staticCalleeToken(call.calledExpression),
+      (token.text == "String" || token.text == "Substring"),
+      isStdlibConstructor(at: token, modules: ["Swift"]) {
       let inner = try expression(arg.expression)
       if inner.type == .text { return inner }
-      if callee.baseName.text == "String", inner.type == .character {
-        try TextProfile(validating: textProfile).require("text.fromChar")
+      if token.text == "String", inner.type == .character {
+        try TextProfile(validating: textProfile).require(.textFromChar)
         return .builtin(.textFromChar, [inner], .text)
       }
       return nil
@@ -551,7 +615,7 @@ extension ExpressionTranslator {
         guard receiver.type == .text else { return nil }
         let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
         guard binding.moduleName == "Swift" else { return nil }
-        try TextProfile(validating: textProfile).require("text.indexOffset")
+        try TextProfile(validating: textProfile).require(.textIndexOffset)
         let startIdx = try expression(args[0].expression, expected: .textIndex)
         let offsetExpr = try expression(args[1].expression, expected: .int)
         return .builtin(.textIndexOffset, [receiver, startIdx, offsetExpr], .textIndex)
@@ -578,7 +642,7 @@ extension ExpressionTranslator {
       let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
       guard binding.moduleName == "Swift" else { return nil }
       let countExpr = try expression(arg.expression, expected: .int)
-      try TextProfile(validating: textProfile).require("text.prefix")
+      try TextProfile(validating: textProfile).require(.textPrefix)
       return .builtin(.textPrefix, [receiver, countExpr], .text)
     }
     if type == .bool, op == "starts",
@@ -588,7 +652,7 @@ extension ExpressionTranslator {
       let binding = try session.symbol(at: member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
       guard binding.moduleName == "Swift" else { return nil }
       let other = try expression(arg.expression, expected: .text)
-      try TextProfile(validating: textProfile).require("text.hasPrefix")
+      try TextProfile(validating: textProfile).require(.textHasPrefix)
       return .builtin(.textHasPrefix, [receiver, other], .bool)
     }
     let textPredOp: BuiltinOp
@@ -785,16 +849,15 @@ extension ExpressionTranslator {
     // [K: V]() / Dictionary<K, V>() / MyDictAlias()
     if case .dictionary = type, call.arguments.isEmpty {
       let isEmptyDictCtor: Bool
-      if call.calledExpression.is(DictionaryExprSyntax.self)
-        || call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Dictionary"
-        || call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Dictionary" {
-        isEmptyDictCtor = true
-      } else if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self),
-        let sym = try? session.symbol(at: ref.baseName.positionAfterSkippingLeadingTrivia.utf8Offset),
-        sym.kind.contains("typealias") || sym.moduleName == "Swift" {
-        isEmptyDictCtor = true
+      if call.calledExpression.is(DictionaryExprSyntax.self) {
+        isEmptyDictCtor = isStdlibSugarConstructorCall(call)
       } else {
-        isEmptyDictCtor = false
+        let callee = call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression ?? call.calledExpression
+        if let token = staticCalleeToken(callee) {
+          isEmptyDictCtor = isStdlibConstructor(at: token, modules: ["Swift"], allowedSugarTypeAlias: true)
+        } else {
+          isEmptyDictCtor = false
+        }
       }
       if isEmptyDictCtor {
         return .builtin(.dictionaryLiteral, [], type)
@@ -829,7 +892,8 @@ extension ExpressionTranslator {
         if call.arguments.isEmpty { return .builtin(.setLiteral, [], type) }
         if call.arguments.count == 1, let arg = call.arguments.first, arg.label == nil {
           if let member = arg.expression.as(MemberAccessExprSyntax.self),
-            member.declName.baseName.text == "keys", let base = member.base {
+            member.declName.baseName.text == "keys", let base = member.base,
+            try isStdlibSymbol(at: member.declName.baseName, modules: ["Swift"]) {
             let dict = try memberReceiver(base)
             if case .dictionary(let k, _) = dict.type, k == element {
               return .builtin(.dictionaryKeys, [dict], type)
@@ -851,6 +915,8 @@ extension ExpressionTranslator {
       keysMember.declName.baseName.text == "keys", let dictBase = keysMember.base {
       let dict = try memberReceiver(dictBase)
       if case .dictionary(let keyType, _) = dict.type {
+        try requireStdlibSymbol(at: keysMember.declName.baseName, modules: ["Swift"], description: "Dictionary.keys")
+        try requireStdlibSymbol(at: member.declName.baseName, modules: ["Swift"], description: "Dictionary.Keys.contains")
         let key = try expression(arg.expression, expected: keyType)
         return .builtin(.dictionaryContains, [dict, key], .bool)
       }
@@ -1043,6 +1109,7 @@ extension ExpressionTranslator {
     else { return nil }
     let zipBinding = try session.symbol(at: zipRef.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
     guard zipBinding.moduleName == "Swift" else { return nil }
+    try requireStdlibSymbol(at: member.declName.baseName, modules: ["Swift"], description: "Zip2Sequence.map")
     let zipArgs = Array(zipCall.arguments)
     guard zipArgs[0].label == nil && zipArgs[1].label == nil else { return nil }
     let rawLhs = try expression(zipArgs[0].expression)
@@ -1110,7 +1177,7 @@ extension ExpressionTranslator {
       sequence = .builtin(.arrayFromSlice, [receiver], .sequence(elem))
       elementType = elem
     } else if receiver.type == .text, [.map, .compactMap, .filter, .allSatisfy, .containsWhere].contains(op) {
-      try TextProfile(validating: textProfile).require("text.chars")
+      try TextProfile(validating: textProfile).require(.textChars)
       sequence = .builtin(.textChars, [receiver], .sequence(.character))
       elementType = .character
     } else if isDataReceiver, op == .lastIndexWhere || op == .firstIndexWhere || op == .allSatisfy || op == .containsWhere {
@@ -1217,25 +1284,18 @@ extension ExpressionTranslator {
         throw TranslationError("Collection closures may call only //@ pure verified functions")
       }
     case .builtin(let op, let args, _):
-      guard op != .optionalValue else {
-        throw TranslationError("Force unwrap is not supported inside collection closures")
-      }
-      if op == .textParseIntRadix, args.count == 2 {
-        guard case .integer(let digits) = args[1], let r = Int(digits), (2...36).contains(r) else {
+      switch op.descriptor.closureSafety {
+      case .total:
+        break
+      case .forbidden(let reason):
+        throw TranslationError(reason)
+      case .requiresConstantRadix:
+        guard args.count == 2, case .integer(let digits) = args[1],
+          let r = Int(digits), (2...36).contains(r) else {
           throw TranslationError("Integer radix parsing inside collection closures requires a constant radix in 2...36")
         }
-      }
-      if (op == .rangeMake || op == .closedRangeMake), args.count == 2,
-        constantRangeOrdered(args[0], args[1]) {
-        // Constant ordered range `lo <= hi` cannot trap.
-      } else {
-        let trappingIndexOps: Set<BuiltinOp> = [
-          .textIndexOffset, .textSlicePrefix, .textSliceSuffix, .textSliceRange, .textCharAtIndex,
-          .rangeMake, .closedRangeMake,
-          .dataIndex, .dataSlice, .dataSliceFrom, .dataSliceTo, .dataZeroFilled,
-          .arrayRepeating,
-        ]
-        guard !trappingIndexOps.contains(op) else {
+      case .requiresOrderedConstantRange:
+        guard args.count == 2, constantRangeOrdered(args[0], args[1]) else {
           throw TranslationError("Potentially trapping operation '\(op.rawValue)' is not supported inside collection closures")
         }
       }

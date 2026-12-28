@@ -638,6 +638,22 @@ final class CompilerSession {
     _ = try? SourceKitRequest.send("source.request.editor.close", strings: ["key.name": sourcePath])
   }
 
+  public func constructorRefUSRs(at offset: Int) -> [String] {
+    guard offset >= 0, offset < snapshot.count else { return [] }
+    var line = 1
+    var lastNewline = -1
+    for i in 0..<offset {
+      if snapshot[i] == 0x0A {
+        line += 1
+        lastNewline = i
+      }
+    }
+    let column = offset - lastNewline
+    return report.references
+      .filter { $0.kind.hasSuffix(".function.constructor") && $0.line == line && $0.column == column }
+      .map(\.targetUSR)
+  }
+
   public func symbol(at offset: Int) throws -> CompilerSymbol {
     try validateSnapshot()
     guard offset >= 0, offset < snapshot.count else {

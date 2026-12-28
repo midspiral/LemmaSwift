@@ -487,7 +487,7 @@ extension ExpressionTranslator {
     if type == .character {
       if let lit = expr.as(StringLiteralExprSyntax.self),
         lit.segments.allSatisfy({ $0.is(StringSegmentSyntax.self) }) {
-        try TextProfile(validating: textProfile).require("text.chars")
+        try TextProfile(validating: textProfile).require(.textChars)
         let decoded = try decodeTextLiteral(lit, profile: textProfile)
         guard decoded.unicodeScalars.count == 1 else {
           throw TranslationError("Character literal must be a single ASCII character")
@@ -516,7 +516,7 @@ extension ExpressionTranslator {
   private func scalarSwitchEqual(_ lhs: VerificationExpression,
     _ rhs: VerificationExpression) throws -> VerificationExpression {
     if lhs.type == .text {
-      try TextProfile(validating: textProfile).require("text.equal")
+      try TextProfile(validating: textProfile).require(.textEqual)
       return .builtin(.textEqual, [lhs, rhs], .bool)
     }
     return .binary("==", lhs, rhs, .bool)

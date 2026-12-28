@@ -316,9 +316,6 @@ func dafnySourceName(_ source: String) -> String {
   return source
 }
 
-let swiftIntMinimum = "-9223372036854775808"
-let swiftIntMaximum = "9223372036854775807"
-
 func dafnyInteger(_ source: String) throws -> String {
   let digits = source.replacingOccurrences(of: "_", with: "")
   guard !digits.isEmpty, digits.utf8.allSatisfy({ (48...57).contains($0) }) else {

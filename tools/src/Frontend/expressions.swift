@@ -181,7 +181,7 @@ struct ExpressionTranslator {
     }
     if let value = syntax.as(StringLiteralExprSyntax.self) {
       if type == .character {
-        try TextProfile(validating: textProfile).require("text.chars")
+        try TextProfile(validating: textProfile).require(.textChars)
         let decoded = try decodeTextLiteral(value, profile: textProfile)
         guard decoded.unicodeScalars.count == 1 else {
           throw TranslationError("Character literal must be a single ASCII character")
@@ -386,7 +386,7 @@ struct ExpressionTranslator {
       binding.moduleName == "Swift" else {
       return nil
     }
-    try TextProfile(validating: textProfile).require("text.chars")
+    try TextProfile(validating: textProfile).require(.textChars)
     let decoded = try decodeTextLiteral(literal, profile: textProfile)
     guard decoded.unicodeScalars.count == 1 else {
       throw TranslationError("Character literal must be a single ASCII character")
@@ -592,6 +592,10 @@ struct ExpressionTranslator {
     let propName = member.declName.baseName.text
     switch value.type {
       case .range(let elem), .closedRange(let elem):
+        let binding = try session.symbol(at: memberOffset)
+        guard binding.moduleName == "Swift" else {
+          throw TranslationError("\(propName) is not a Swift.Range property")
+        }
         if propName == "lowerBound", type == elem { return .builtin(.rangeLowerBound, [value], elem) }
         if propName == "upperBound", type == elem { return .builtin(.rangeUpperBound, [value], elem) }
         if case .range = value.type {
@@ -728,6 +732,9 @@ struct ExpressionTranslator {
     if let computed = try verifiedComputedProperty(binding: binding, receiver: value, type: type) {
       return computed
     }
+    guard binding.moduleName == "Foundation" || binding.moduleName == "Swift" else {
+      throw TranslationError("\(propName) is not a Foundation.Data property")
+    }
     return switch propName {
       case "count": .builtin(.dataCount, [value], .int)
       case "isEmpty": .builtin(.dataIsEmpty, [value], .bool)
@@ -752,7 +759,7 @@ struct ExpressionTranslator {
     }
     guard binding.moduleName == "Swift" else { throw TranslationError("\(propName) is not a Swift.String property") }
     if propName == "last", type == .optional(.character) {
-      try TextProfile(validating: textProfile).require("text.chars")
+      try TextProfile(validating: textProfile).require(.textChars)
       return .builtin(.arrayLast, [.builtin(.textChars, [value], .sequence(.character))], .optional(.character))
     }
     let matched: (BuiltinOp, VerificationType)? = switch propName {
@@ -772,6 +779,7 @@ struct ExpressionTranslator {
     argument: LabeledExprSyntax, type: VerificationType) throws -> VerificationExpression {
     let base = try memberReceiver(subscriptCall.calledExpression)
     if case .dictionary(let keyType, let valType) = base.type {
+      try requireStdlibSymbol(at: subscriptCall.leftSquare, modules: ["Swift"], description: "Dictionary subscript")
       guard keyType == .data || supportsHashability(keyType, nominals: nominals, hashableGenerics: hashableGenerics) else {
         throw TranslationError("Dictionary lookup requires a Hashable key type")
       }
@@ -779,6 +787,7 @@ struct ExpressionTranslator {
       return .builtin(.dictionaryLookup, [base, key], .optional(valType))
     }
     if base.type == .text {
+      try requireStdlibSymbol(at: subscriptCall.leftSquare, modules: ["Swift"], description: "String subscript")
       if type == .text {
         if argument.expression.trimmedDescription == "..." {
           try TextProfile(validating: textProfile).require(.textCount)
@@ -810,6 +819,7 @@ struct ExpressionTranslator {
       }
     }
     if base.type == .data {
+      try requireStdlibSymbol(at: subscriptCall.leftSquare, modules: ["Foundation", "Swift"], description: "Data subscript")
       if type == .data {
         let baseOff = subscriptCall.positionAfterSkippingLeadingTrivia.utf8Offset
         func withOrderedBase(_ makeSlice: (VerificationExpression) -> VerificationExpression) -> VerificationExpression {
@@ -864,6 +874,7 @@ struct ExpressionTranslator {
       return .builtin(.dataIndex, [base, index], .uint8)
     }
     if case .sequence(let element) = base.type, case .arraySlice(let sliceElem) = type, sliceElem == element {
+      try requireStdlibSymbol(at: subscriptCall.leftSquare, modules: ["Swift"], description: "Array range subscript")
       if argument.expression.trimmedDescription == "..." {
         return .slice(base, nil, nil, type)
       }
@@ -1470,7 +1481,7 @@ struct ExpressionTranslator {
       let enumType = VerificationType.nominal(typeID, [])
       let optEnumType = VerificationType.optional(enumType)
       let rawArg = try expression(arg.expression, expected: rawType)
-      if rawType == .text { try TextProfile(validating: textProfile).require("text.equal") }
+      if rawType == .text { try TextProfile(validating: textProfile).require(.textEqual) }
       let off = call.positionAfterSkippingLeadingTrivia.utf8Offset
       let tmpID = "#raw_init:\(off)"
       let tmpRef = VerificationExpression.variable(tmpID, rawType)
@@ -1572,7 +1583,7 @@ struct ExpressionTranslator {
     }
     if lhs.type == .text, rhs.type == .text, type == .bool {
       try requireSwiftOperator(op)
-      try TextProfile(validating: textProfile).require("text.equal")
+      try TextProfile(validating: textProfile).require(.textEqual)
       let equal = VerificationExpression.builtin(.textEqual, [lhs, rhs], .bool)
       return spelling == "==" ? equal : .unary("!", equal, .bool)
     }
@@ -1653,6 +1664,7 @@ struct ExpressionTranslator {
       }
     }
     if spelling == "+", type == .data {
+      try requireStdlibSymbol(at: op, modules: ["Foundation", "Swift"], description: "Data '+' operator")
       let lhs = try expression(syntax.leftOperand)
       let rhs = try expression(syntax.rightOperand)
       if lhs.type == .data && rhs.type == .data {
@@ -1670,7 +1682,7 @@ struct ExpressionTranslator {
       let lhs = try expression(syntax.leftOperand, expected: .text)
       let rhs = try expression(syntax.rightOperand, expected: .text)
       try requireSwiftOperator(op)
-      try TextProfile(validating: textProfile).require("text.concat")
+      try TextProfile(validating: textProfile).require(.textConcat)
       return .builtin(.textConcat, [lhs, rhs], .text)
     }
     if spelling == "..<", case .range(let elem) = type, elem.isIntegerLike {
@@ -1701,7 +1713,7 @@ struct ExpressionTranslator {
         case ">": builtinOp = .textGreater
         default: builtinOp = .textGreaterOrEqual
         }
-        try TextProfile(validating: textProfile).require("text.compare")
+        try TextProfile(validating: textProfile).require(builtinOp)
         return .builtin(builtinOp, [lhs, rhs], .bool)
       }
       if ["<=", ">", ">="].contains(spelling), lhs.type == rhs.type,

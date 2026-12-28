@@ -41,28 +41,17 @@ enum TextProfile: String, CaseIterable {
   }
 
   func require(_ operation: BuiltinOp) throws {
-    try require(operation.rawValue)
-  }
-
-  func require(_ operation: String) throws {
-    let supported: Set<String>
-    switch self {
-    case .asciiNoCR:
-      supported = [
-        "text.count", "text.isEmpty", "text.concat", "text.equal", "text.compare",
-        "text.less", "text.greater", "text.lessOrEqual", "text.greaterOrEqual",
-        "text.sequenceContains", "text.hasPrefix", "text.hasSuffix",
-        "text.chars", "text.appendChar", "text.dropFirst", "text.dropLast", "text.prefix",
-        "text.fromChar", "text.parseInt", "text.parseIntRadix",
-        "text.uppercased", "text.lowercased", "text.first",
-        "text.startIndex", "text.endIndex", "text.indexOffset",
-        "text.slicePrefix", "text.sliceSuffix", "text.sliceRange", "text.charAtIndex",
-      ]
-    case .opaque:
-      supported = ["text.isEmpty", "text.equal", "text.sequenceContains"]
+    let supported: Bool
+    switch (self, operation.descriptor.textProfile) {
+    case (.asciiNoCR, .asciiNoCROnly), (.asciiNoCR, .opaqueAndAscii):
+      supported = true
+    case (.opaque, .opaqueAndAscii):
+      supported = true
+    default:
+      supported = false
     }
-    guard supported.contains(operation) else {
-      throw TranslationError("\(operation) is not modeled by the \(rawValue) text profile")
+    guard supported else {
+      throw TranslationError("\(operation.rawValue) is not modeled by the \(rawValue) text profile")
     }
   }
 }
@@ -113,29 +102,13 @@ func dafnyTextLiteral(_ value: String, profile: String = "asciiNoCR") -> String 
 }
 
 func dafnyTextOperation(_ operation: BuiltinOp, _ arguments: [String], profile: String) throws -> String? {
-  switch operation {
-  case .textCount, .textIsEmpty, .textConcat, .textAppendChar, .textFromChar,
-       .textDropFirst, .textDropLast, .textPrefix, .textChars, .textUppercased,
-       .textLowercased, .textFirst,
-       .textStartIndex, .textEndIndex, .textIndexOffset, .textSlicePrefix,
-       .textSliceSuffix, .textSliceRange, .textCharAtIndex, .textEqual,
-       .textLess, .textGreater, .textLessOrEqual, .textGreaterOrEqual,
-       .textSequenceContains, .textHasPrefix, .textHasSuffix:
-    break
-  default:
+  let desc = operation.descriptor
+  guard desc.textProfile != .none, operation != .textParseInt, operation != .textParseIntRadix else {
     return nil
   }
   let model = try TextProfile(validating: profile)
   try model.require(operation)
-  let ternary: Set<BuiltinOp> = [.textIndexOffset, .textSliceRange]
-  let binary: Set<BuiltinOp> = [
-    .textConcat, .textEqual, .textLess, .textGreater, .textLessOrEqual, .textGreaterOrEqual,
-    .textSequenceContains, .textHasPrefix, .textHasSuffix,
-    .textAppendChar, .textDropFirst, .textDropLast, .textPrefix,
-    .textSlicePrefix, .textSliceSuffix, .textCharAtIndex,
-  ]
-  let expectedArity = ternary.contains(operation) ? 3 : (binary.contains(operation) ? 2 : 1)
-  guard arguments.count == expectedArity, let value = arguments.first else {
+  guard let expectedArity = desc.arity, arguments.count == expectedArity, let value = arguments.first else {
     throw TranslationError("invalid text operation arity: \(operation.rawValue)")
   }
   let other = arguments.last!

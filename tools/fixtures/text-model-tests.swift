@@ -30,13 +30,13 @@ import SwiftSyntax
     for value in ["\r\n", "“We suffer more often…” — Seneca", "一期一会", "✨😀", "José"] {
       try TextProfile.opaque.validate(value)
     }
-    for allowed in ["text.equal", "text.isEmpty", "text.sequenceContains"] {
+    for allowed: BuiltinOp in [.textEqual, .textIsEmpty, .textSequenceContains] {
       try TextProfile.opaque.require(allowed)
     }
-    for disallowed in ["text.count", "text.concat", "text.hasPrefix", "text.hasSuffix"] {
+    for disallowed: BuiltinOp in [.textCount, .textConcat, .textHasPrefix, .textHasSuffix] {
       do {
         try TextProfile.opaque.require(disallowed)
-        preconditionFailure("opaque admitted unsupported operation \(disallowed)")
+        preconditionFailure("opaque admitted unsupported operation \(disallowed.rawValue)")
       } catch {}
     }
 

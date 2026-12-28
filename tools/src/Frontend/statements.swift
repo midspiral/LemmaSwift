@@ -276,6 +276,9 @@ extension ExpressionTranslator {
       }
       return [.assign(dataInit.receiverID, .call(sig.id, args, .data))]
     }
+    guard binding.moduleName == "Foundation" || binding.moduleName == "Swift" else {
+      throw TranslationError("self.init is not a modeled Foundation.Data initializer")
+    }
     if call.arguments.isEmpty {
       return [.assign(dataInit.receiverID, .builtin(.dataEmpty, [], .data))]
     }
@@ -427,7 +430,7 @@ extension ExpressionTranslator {
         let e = try expression(exprSyntax)
         if e.type == .data { return (.builtin(.dataBytes, [e], .sequence(.uint8)), .uint8) }
         if e.type == .text {
-          try TextProfile(validating: textProfile).require("text.chars")
+          try TextProfile(validating: textProfile).require(.textChars)
           return (.builtin(.textChars, [e], .sequence(.character)), .character)
         }
         if case .sequence(let elem) = e.type { return (e, elem) }
@@ -547,7 +550,7 @@ extension ExpressionTranslator {
           ]
         }
         if revBase.type == .text {
-          try TextProfile(validating: textProfile).require("text.chars")
+          try TextProfile(validating: textProfile).require(.textChars)
           seq = .builtin(.seqReversed, [.builtin(.textChars, [revBase], .sequence(.character))], .sequence(.character))
         } else if revBase.type == .data {
           seq = .builtin(.seqReversed, [.builtin(.dataBytes, [revBase], .sequence(.uint8))], .sequence(.uint8))
@@ -587,7 +590,7 @@ extension ExpressionTranslator {
         invariants: invariants, body: body)]
     }
     if seq.type == .text {
-      try TextProfile(validating: textProfile).require("text.chars")
+      try TextProfile(validating: textProfile).require(.textChars)
       context.variables[iterID] = .character
       let invariants = try proofs?.loop(syntax, kind: "invariant", translator: context) ?? []
       let body = try wrapWhere(try context.blockStatements(syntax.body, resultType: resultType), in: context)
@@ -991,6 +994,7 @@ extension ExpressionTranslator {
       guard case .sequence(let element) = baseType else {
         throw TranslationError("Subscript path mutation requires an array")
       }
+      try requireStdlibSymbol(at: sub.leftSquare, modules: ["Swift"], description: "Array subscript")
       let index = try expression(arg.expression, expected: .int)
       return (rootID, rootType, steps + [.index(index, element)], element)
     }
@@ -1075,6 +1079,7 @@ extension ExpressionTranslator {
       if subscriptCall.calledExpression.is(DeclReferenceExprSyntax.self),
         let (id, type) = try? local(subscriptCall.calledExpression) {
         if case .sequence(let element) = type {
+          try requireStdlibSymbol(at: subscriptCall.leftSquare, modules: ["Swift"], description: "Array subscript")
           let index = try expression(argument.expression, expected: .int)
           if let (prelude, value) = try mutatingAssignmentRHS(assignment.rightOperand, expected: element, offset: off) {
             let idxID = "#assign_idx:\(off)"
@@ -1084,6 +1089,7 @@ extension ExpressionTranslator {
           return [.update(id, index, value)]
         }
         if case .dictionary(let keyType, let valType) = type {
+          try requireStdlibSymbol(at: subscriptCall.leftSquare, modules: ["Swift"], description: "Dictionary subscript")
           let key = try expression(argument.expression, expected: keyType)
           if assignment.rightOperand.is(NilLiteralExprSyntax.self) {
             return [.dictionaryRemove(id, key)]
@@ -1107,6 +1113,7 @@ extension ExpressionTranslator {
       }
       if let (rootID, rootType, steps, baseType) = try? mutablePath(subscriptCall.calledExpression),
         case .dictionary(let keyType, let valType) = baseType {
+        try requireStdlibSymbol(at: subscriptCall.leftSquare, modules: ["Swift"], description: "Dictionary subscript")
         let (pathPrelude, resolvedSteps, curDict) = materializePath(
           rootID: rootID, rootType: rootType, steps: steps, targetType: baseType,
           offset: off, bindIndexedTarget: true)
@@ -1460,7 +1467,7 @@ extension ExpressionTranslator {
       pathPrelude: pathPrelude, type: type, offset: off)
     switch type {
     case .text: return try textMutationCall(call, name: name, binding: binding, target: target)
-    case .data: return try dataMutationCall(call, name: name, target: target)
+    case .data: return try dataMutationCall(call, name: name, binding: binding, target: target)
     case .sequence(let element): return try arrayMutationCall(call, name: name, binding: binding, element: element, target: target)
     case .set(let element): return try setMutationCall(call, name: name, binding: binding, element: element, target: target)
     case .dictionary(let keyType, let valType):
@@ -1476,19 +1483,20 @@ extension ExpressionTranslator {
       call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil else { return nil }
     let arg = try expression(argument.expression)
     if arg.type == .character {
-      try TextProfile(validating: textProfile).require("text.appendChar")
+      try TextProfile(validating: textProfile).require(.textAppendChar)
       return target.voidUpdate(.builtin(.textAppendChar, [target.curExpr, arg], .text))
     }
     if arg.type == .text {
-      try TextProfile(validating: textProfile).require("text.concat")
+      try TextProfile(validating: textProfile).require(.textConcat)
       return target.voidUpdate(.builtin(.textConcat, [target.curExpr, arg], .text))
     }
     return nil
   }
 
-  private func dataMutationCall(_ call: FunctionCallExprSyntax, name: String,
+  private func dataMutationCall(_ call: FunctionCallExprSyntax, name: String, binding: CompilerSymbol,
     target: CollectionMutationTarget) throws -> (prelude: [VerificationStatement], result: VerificationExpression)? {
-    guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
+    guard (binding.moduleName == "Foundation" || binding.moduleName == "Swift"),
+      call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty else { return nil }
     if name == "append", call.arguments.count == 1, let argument = call.arguments.first {
       if argument.label == nil {
         let arg = try expression(argument.expression)
@@ -1878,7 +1886,7 @@ extension ExpressionTranslator {
       seqExpr = receiver
       elemType = elem
     } else if receiver.type == .text {
-      try TextProfile(validating: textProfile).require("text.chars")
+      try TextProfile(validating: textProfile).require(.textChars)
       seqExpr = .builtin(.textChars, [receiver], .sequence(.character))
       elemType = .character
     } else if receiver.type == .data {

@@ -133,41 +133,28 @@ private struct DafnySupportNeeds {
       default: bitwiseWidths.insert(0)
       }
     case .builtin(let op, let args, _):
-      switch op {
-      case .textChars, .textAppendChar, .textFromChar, .textFirst, .charLiteral:
-        characters = true
-      case .textCharAtIndex:
-        characters = true
-        textIndex = true
-      case .textUppercased:
-        asciiUppercased = true
-      case .textLowercased:
-        asciiLowercased = true
-      case .textDropLast:
-        dropLast = true
-      case .intBigEndian:
-        switch expr.type {
-        case .fixedInt(.uint16): byteSwapWidths.insert(16); fixedInts.insert(.uint16)
-        case .fixedInt(.uint32): byteSwapWidths.insert(32); fixedInts.insert(.uint32)
-        case .fixedInt(.uint64): byteSwapWidths.insert(64); fixedInts.insert(.uint64)
-        default: break
+      for feature in op.descriptor.support {
+        switch feature {
+        case .characters: characters = true
+        case .textIndex: textIndex = true
+        case .asciiUppercased: asciiUppercased = true
+        case .asciiLowercased: asciiLowercased = true
+        case .dropLast: dropLast = true
+        case .asciiLexLess: asciiLexLess = true
+        case .reverseSeq: reverseSeq = true
+        case .seqToSet: seqToSet = true
+        case .parseAsciiInt: parseAsciiInt = true
+        case .parseAsciiRadix: parseAsciiRadix = true
+        case .byteSwapForResultType:
+          switch expr.type {
+          case .fixedInt(.uint16): byteSwapWidths.insert(16); fixedInts.insert(.uint16)
+          case .fixedInt(.uint32): byteSwapWidths.insert(32); fixedInts.insert(.uint32)
+          case .fixedInt(.uint64): byteSwapWidths.insert(64); fixedInts.insert(.uint64)
+          default: break
+          }
+        case .mapUnionWhenLarge:
+          if args.count > 16 { mapUnion = true }
         }
-      case .textLess, .textGreater, .textLessOrEqual, .textGreaterOrEqual:
-        asciiLexLess = true
-      case .textStartIndex, .textEndIndex, .textIndexOffset, .textSlicePrefix, .textSliceSuffix, .textSliceRange:
-        textIndex = true
-      case .seqReversed:
-        reverseSeq = true
-      case .setFromSeq:
-        seqToSet = true
-      case .textParseInt:
-        parseAsciiInt = true
-      case .textParseIntRadix:
-        parseAsciiRadix = true
-      case .dictionaryDistinctLiteral where args.count > 16:
-        mapUnion = true
-      default:
-        break
       }
     case .collectionClosure(let op, _, _, _, _):
       if op == .lastIndexWhere { seqLastIndex = true }

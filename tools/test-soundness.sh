@@ -3064,4 +3064,201 @@ func throwingCaller(_ x: Int) throws -> Int {
 }
 EOF
 
-echo "Soundness regression suite passed (174 checks)."
+# 52a-52p. SI-28: residual stdlib/Foundation builtin dispatch must verify moduleName
+expect_cli_fail si28-shadow-data-prefix \
+  "Data.prefix is not a modeled" <<'EOF'
+import Foundation
+extension Data {
+  func prefix(_ maxLength: Int) -> Data { Data() }
+}
+//@ verify
+//@ requires d.count >= 2
+//@ ensures \result.count == 1
+func f(_ d: Data) -> Data { d.prefix(1) }
+EOF
+
+expect_cli_fail si28-shadow-data-dropfirst \
+  "Data.dropFirst is not a modeled" <<'EOF'
+import Foundation
+extension Data {
+  func dropFirst(_ k: Int) -> Data { Data() }
+}
+//@ verify
+//@ requires d.count >= 2
+//@ ensures \result.count == d.count - 1
+func f(_ d: Data) -> Data { d.dropFirst(1) }
+EOF
+
+expect_cli_fail si28-shadow-data-ctor \
+  "Data initializer is not a modeled Foundation.Data constructor" <<'EOF'
+import Foundation
+extension Data {
+  init(count: Int) { self = Data() }
+}
+//@ verify
+//@ ensures \result.count == 4
+func f() -> Data { Data(count: 4) }
+EOF
+
+expect_cli_fail si28-shadow-data-prop \
+  "first is not a Foundation.Data property" <<'EOF'
+import Foundation
+extension Data {
+  var first: UInt8? { 0 }
+}
+//@ verify
+//@ ensures \result == nil
+func f() -> UInt8? { Data().first }
+EOF
+
+expect_cli_fail si28-shadow-data-mut \
+  "Unsupported expression statement" <<'EOF'
+import Foundation
+extension Data {
+  mutating func append(_ newElement: UInt8) {}
+}
+//@ verify
+//@ ensures \result.count == 1
+func f() -> Data {
+  var d = Data()
+  d.append(1)
+  return d
+}
+EOF
+
+expect_cli_fail si28-shadow-data-plus \
+  "Data '+' operator is not a modeled" <<'EOF'
+import Foundation
+func + (_ a: Data, _ b: Data) -> Data { Data() }
+//@ verify
+//@ requires a.count == 1 && b.count == 1
+//@ ensures \result.count == 2
+func f(_ a: Data, _ b: Data) -> Data { a + b }
+EOF
+
+expect_cli_fail si28-shadow-array-sugar \
+  "Only compiler-bound verified" <<'EOF'
+extension Array where Element == Int {
+  init() { self = [42] }
+}
+//@ verify
+//@ ensures \result.count == 0
+func f() -> [Int] { [Int]() }
+EOF
+
+expect_cli_fail si28-shadow-array-generic \
+  "Only compiler-bound verified" <<'EOF'
+extension Array where Element == Int {
+  init() { self = [42] }
+}
+//@ verify
+//@ ensures \result.count == 0
+func f() -> [Int] { Array<Int>() }
+EOF
+
+expect_cli_fail si28-shadow-dict-sugar \
+  "Only compiler-bound verified" <<'EOF'
+extension Dictionary where Key == String, Value == Int {
+  init() { self = ["x": 1] }
+}
+//@ verify
+//@ ensures \result.count == 0
+func f() -> [String: Int] { [String: Int]() }
+EOF
+
+expect_cli_fail si28-shadow-dict-alias \
+  "Call target must be a selected verified function" <<'EOF'
+typealias MyDict = [String: Int]
+extension Dictionary where Key == String, Value == Int {
+  init() { self = ["x": 1] }
+}
+//@ verify
+//@ ensures \result.count == 0
+func f() -> [String: Int] { MyDict() }
+EOF
+
+expect_cli_fail si28-shadow-range-prop \
+  "isEmpty is not a Swift.Range property" <<'EOF'
+extension Range where Bound == Int {
+  var isEmpty: Bool { true }
+}
+//@ verify
+//@ ensures \result == false
+func f() -> Bool { (0..<2).isEmpty }
+EOF
+
+expect_cli_fail si28-shadow-dict-subscript \
+  "Dictionary subscript is not a modeled" <<'EOF'
+extension Dictionary where Key == String, Value == Int {
+  subscript(_ k: String) -> Int? { 99 }
+}
+//@ verify
+//@ ensures \result == nil
+func f() -> Int? {
+  let e: [String: Int] = [:]
+  return e["a"]
+}
+EOF
+
+expect_cli_fail si28-shadow-zip-map \
+  "Zip2Sequence.map is not a modeled" <<'EOF'
+extension Zip2Sequence {
+  func map<T>(_ transform: ((Sequence1.Element, Sequence2.Element)) -> T) -> [T] { [] }
+}
+//@ verify
+//@ requires a.count == 1
+//@ ensures \result.count == 1
+func f(_ a: [Int]) -> [Int] { zip(a, a).map { $0 + $1 } }
+EOF
+
+expect_cli_fail si28-shadow-dict-keys-contains \
+  "Dictionary.Keys.contains is not a modeled" <<'EOF'
+extension Dictionary.Keys where Key == String {
+  func contains(_ element: String) -> Bool { false }
+}
+//@ verify
+//@ ensures \result == true
+func f() -> Bool {
+  let d = ["a": 1]
+  return d.keys.contains("a")
+}
+EOF
+
+expect_cli_fail si28-shadow-data-self-init \
+  "self.init is not a modeled Foundation.Data initializer" <<'EOF'
+import Foundation
+extension Data {
+  init(count: Int) { self = Data() }
+  //@ verify
+  //@ ensures \result.count == 4
+  init(custom: Bool) { self.init(count: 4) }
+}
+EOF
+
+expect_pass si28-legitimate-stdlib-builtins <<'EOF'
+import Foundation
+typealias MyDict = [String: Int]
+
+//@ verify
+//@ requires d.count >= 2 && d.startIndex == 0
+//@ ensures \result == true
+func f(_ d: Data) -> Bool {
+  let p = d.prefix(1)
+  let q = d.dropFirst(1)
+  var z = Data(count: 2)
+  z.append(1)
+  let combined = p + q
+  let a = [Int]()
+  let b = Array<Int>()
+  let m1 = [String: Int]()
+  let m2 = MyDict()
+  let d1 = ["a": 1]
+  let zipped = zip([1, 2], [3, 4]).map { $0 + $1 }
+  return p.count == 1 && q.count == d.count - 1 && z.count == 3
+    && combined.count == d.count && a.isEmpty && b.isEmpty
+    && m1.isEmpty && m2.isEmpty && d1.keys.contains("a")
+    && d1["a"] == 1 && !(0..<2).isEmpty && zipped.count == 2
+}
+EOF
+
+echo "Soundness regression suite passed (190 checks)."
