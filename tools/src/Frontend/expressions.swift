@@ -215,13 +215,7 @@ struct ExpressionTranslator {
       guard type == .text else { throw TranslationError("String literal does not have Swift.String type") }
       return .text(try decodeTextLiteral(value, profile: textProfile))
     }
-    if let value = syntax.as(IntegerLiteralExprSyntax.self) {
-      guard type.isIntegerLike,
-        let digits = parseIntegerLiteralDigits(value.literal.text) else {
-        throw TranslationError("Only decimal, hex, or binary integer literals are supported")
-      }
-      return type == .int ? .integer(digits) : .typedInteger(digits, type)
-    }
+    if let intLit = try integerLiteralExpression(syntax, type: type) { return intLit }
     if let value = syntax.as(BooleanLiteralExprSyntax.self) { return .boolean(value.literal.text == "true") }
     if let name = syntax.as(DeclReferenceExprSyntax.self) {
       return try translateDeclReference(name, type: type)
@@ -249,15 +243,6 @@ struct ExpressionTranslator {
       return .conditional(condition, yes, no, type)
     }
     if let prefix = syntax.as(PrefixOperatorExprSyntax.self) {
-      // Swift reports a signed literal as one typed constant; its unsigned
-      // SwiftSyntax child need not have an independent compiler type fact.
-      if prefix.operator.text == "-", (type == .int || type.fixedBounds?.isSigned == true),
-        let literal = prefix.expression.as(IntegerLiteralExprSyntax.self) {
-        guard let digits = parseIntegerLiteralDigits(literal.literal.text) else {
-          throw TranslationError("Only decimal, hex, or binary signed integer literals are supported")
-        }
-        return .unary("-", type == .int ? .integer(digits) : .typedInteger(digits, type), type)
-      }
       let expectedOperand: VerificationType = prefix.operator.text == "!" ? .bool : type
       let operand = try expression(prefix.expression, expected: expectedOperand)
       guard (prefix.operator.text == "!" && operand.type == .bool && type == .bool)
@@ -341,28 +326,15 @@ struct ExpressionTranslator {
         }
         return .project(selfExpr, field.id, field.type)
       }
-      if case .sequence(let elemType) = selfParam.type {
-        if name.baseName.text == "count", type == .int { return .count(selfExpr) }
-        if name.baseName.text == "isEmpty", type == .bool { return .builtin(.collectionIsEmpty, [selfExpr], .bool) }
-        if name.baseName.text == "startIndex", type == .int { return .integer("0") }
-        if name.baseName.text == "endIndex", type == .int { return .count(selfExpr) }
-        if name.baseName.text == "indices", type == .range(.int) {
-          return .builtin(.rangeMake, [.integer("0"), .count(selfExpr)], .range(.int))
-        }
-        if name.baseName.text == "first", type == .optional(elemType) { return .builtin(.arrayFirst, [selfExpr], type) }
-        if name.baseName.text == "last", type == .optional(elemType) { return .builtin(.arrayLast, [selfExpr], type) }
+      if case .sequence = selfParam.type,
+        ["count", "isEmpty", "startIndex", "endIndex", "indices", "first", "last"].contains(name.baseName.text),
+        let prop = try collectionMemberAccess(name.baseName.text, binding: binding, value: selfExpr, type: type) {
+        return prop
       }
-      if selfParam.type == .data {
-        if name.baseName.text == "count", type == .int { return .builtin(.dataCount, [selfExpr], .int) }
-        if name.baseName.text == "isEmpty", type == .bool { return .builtin(.dataIsEmpty, [selfExpr], .bool) }
-        if name.baseName.text == "startIndex", type == .int { return .builtin(.dataStartIndex, [selfExpr], .int) }
-        if name.baseName.text == "endIndex", type == .int { return .builtin(.dataEndIndex, [selfExpr], .int) }
-        if name.baseName.text == "first", type == .optional(.uint8) {
-          return .builtin(.arrayFirst, [.builtin(.dataBytes, [selfExpr], .sequence(.uint8))], .optional(.uint8))
-        }
-        if name.baseName.text == "last", type == .optional(.uint8) {
-          return .builtin(.arrayLast, [.builtin(.dataBytes, [selfExpr], .sequence(.uint8))], .optional(.uint8))
-        }
+      if selfParam.type == .data,
+        ["count", "isEmpty", "startIndex", "endIndex", "first", "last"].contains(name.baseName.text),
+        let prop = try dataMemberAccess(name.baseName.text, binding: binding, value: selfExpr, type: type) {
+        return prop
       }
       if selfParam.type == .text,
         let textProp = try textMemberAccess(name.baseName.text, binding: binding, value: selfExpr, type: type) {
@@ -564,40 +536,44 @@ struct ExpressionTranslator {
       }
       return result
     }
-    guard functions.contains(binding.usr) else {
+    guard functions.contains(binding.usr), let sig = signaturesByID[binding.usr] else {
       throw TranslationError("Call target must be a selected verified function: \(callee.baseName.text)")
     }
-    guard !inSpecification || pureFunctions.contains(binding.usr) else {
-      throw TranslationError("Only verified pure functions are callable in specifications")
-    }
-    if let sig = signaturesByID[binding.usr], sig.isMutating {
+    let receiver: VerificationExpression? = (!sig.isStatic && !sig.isInitializer && sig.receiverID != nil)
+      ? selfParam.map { .variable($0.id, $0.type) } : nil
+    return try invokeVerifiedSignature(sig, call: call, calleeSyntax: callee, receiver: receiver, resultType: type)
+  }
+
+  func invokeVerifiedSignature(
+    _ sig: FunctionSignature,
+    call: FunctionCallExprSyntax,
+    calleeSyntax: some SyntaxProtocol,
+    receiver: VerificationExpression?,
+    resultType: VerificationType
+  ) throws -> VerificationExpression {
+    guard !sig.isMutating else {
       throw TranslationError("Mutating method calls must appear as statements or direct bindings")
+    }
+    guard !inSpecification || pureFunctions.contains(sig.id) else {
+      throw TranslationError("Only verified pure functions are callable in specifications")
     }
     // SourceKit's specialized callee type includes implicit optional argument
     // conversions that are not represented by SwiftSyntax expression nodes.
-    let arguments: [VerificationExpression]
-    let signature = try? compilerFunctionType(callee)
-    if let sig = signaturesByID[binding.usr], let externSpecs = sig.externParamSpecs {
-      arguments = try externCallArguments(call, sig: sig, specs: externSpecs)
+    let signature = try? compilerFunctionType(calleeSyntax)
+    let args: [VerificationExpression]
+    if let externSpecs = sig.externParamSpecs {
+      args = try externCallArguments(call, sig: sig, specs: externSpecs)
     } else {
       guard let signature else { throw TranslationError("Missing compiler-specialized call parameter types") }
-      arguments = try matchCallArguments(call, sig: signaturesByID[binding.usr], fnType: signature)
+      args = try matchCallArguments(call, sig: sig, fnType: signature)
     }
-    let allArgs: [VerificationExpression]
-    if let sig = signaturesByID[binding.usr], !sig.isStatic, !sig.isInitializer, sig.receiverID != nil, let selfParam {
-      let selfExpr = VerificationExpression.variable(selfParam.id, selfParam.type)
-      allArgs = [selfExpr] + arguments
-    } else {
-      allArgs = arguments
+    let allArgs = receiver.map { [$0] + args } ?? args
+    try checkGenericEquatableBounds(sig: sig, allArgs: allArgs)
+    if let calleeErr = sig.errorType {
+      return try wrapThrowingCall(calleeID: sig.id, sourceName: sig.sourceName,
+        arguments: allArgs, successType: resultType, declaredError: calleeErr, functionType: signature)
     }
-    if let sig = signaturesByID[binding.usr] {
-      try checkGenericEquatableBounds(sig: sig, allArgs: allArgs)
-    }
-    if let sig = signaturesByID[binding.usr], let calleeErr = sig.errorType {
-      return try wrapThrowingCall(calleeID: binding.usr, sourceName: sig.sourceName,
-        arguments: allArgs, successType: type, declaredError: calleeErr, functionType: signature)
-    }
-    return .call(binding.usr, allArgs, type)
+    return .call(sig.id, allArgs, resultType)
   }
 
   private func translateMemberAccess(_ member: MemberAccessExprSyntax, type: VerificationType) throws -> VerificationExpression? {
@@ -809,6 +785,33 @@ struct ExpressionTranslator {
     return .builtin(op, [value], resultType)
   }
 
+  private enum SubscriptRange {
+    case all
+    case halfOpen(VerificationExpression, VerificationExpression)
+    case closed(VerificationExpression, VerificationExpression)
+    case from(VerificationExpression)
+    case upTo(VerificationExpression)
+  }
+
+  private func parseSubscriptRange(_ expr: ExprSyntax, boundType: VerificationType,
+    allowClosed: Bool) throws -> SubscriptRange? {
+    if expr.trimmedDescription == "..." { return .all }
+    if let infix = expr.as(InfixOperatorExprSyntax.self),
+      let op = infix.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
+      op == "..<" || (allowClosed && op == "...") {
+      let lo = try expression(infix.leftOperand, expected: boundType)
+      let hi = try expression(infix.rightOperand, expected: boundType)
+      return op == "..<" ? .halfOpen(lo, hi) : .closed(lo, hi)
+    }
+    if let prefix = expr.as(PrefixOperatorExprSyntax.self), prefix.operator.text == "..<" {
+      return .upTo(try expression(prefix.expression, expected: boundType))
+    }
+    if let postfix = expr.as(PostfixOperatorExprSyntax.self), postfix.operator.text == "..." {
+      return .from(try expression(postfix.expression, expected: boundType))
+    }
+    return nil
+  }
+
   private func translateSubscript(_ subscriptCall: SubscriptCallExprSyntax,
     argument: LabeledExprSyntax, type: VerificationType) throws -> VerificationExpression {
     let base = try memberReceiver(subscriptCall.calledExpression)
@@ -817,90 +820,69 @@ struct ExpressionTranslator {
       guard keyType == .data || supportsHashability(keyType, nominals: nominals, hashableGenerics: hashableGenerics) else {
         throw TranslationError("Dictionary lookup requires a Hashable key type")
       }
-      let key = try expression(argument.expression, expected: keyType)
-      return .builtin(.dictionaryLookup, [base, key], .optional(valType))
+      return .builtin(.dictionaryLookup, [base, try expression(argument.expression, expected: keyType)], .optional(valType))
     }
     if base.type == .text {
       try requireStdlibSymbol(at: subscriptCall.leftSquare, modules: ["Swift"], description: "String subscript")
-      if type == .text {
-        if argument.expression.trimmedDescription == "..." {
+      if type == .text, let range = try parseSubscriptRange(argument.expression, boundType: .textIndex, allowClosed: false) {
+        switch range {
+        case .all:
           try TextProfile(validating: textProfile).require(.textCount)
           let sliceID = "#text-slice-all:\(subscriptCall.positionAfterSkippingLeadingTrivia.utf8Offset)"
           return .letIn(VerificationParameter(id: sliceID, type: .text), base, .variable(sliceID, .text))
-        }
-        if let rangeExpr = argument.expression.as(InfixOperatorExprSyntax.self),
-          let rangeOp = rangeExpr.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
-          rangeOp == "..<" {
+        case .halfOpen(let lo, let hi):
           try TextProfile(validating: textProfile).require(.textSliceRange)
-          let lo = try expression(rangeExpr.leftOperand, expected: .textIndex)
-          let hi = try expression(rangeExpr.rightOperand, expected: .textIndex)
           return .builtin(.textSliceRange, [base, lo, hi], .text)
-        }
-        if let prefix = argument.expression.as(PrefixOperatorExprSyntax.self), prefix.operator.text == "..<" {
+        case .upTo(let hi):
           try TextProfile(validating: textProfile).require(.textSlicePrefix)
-          let hi = try expression(prefix.expression, expected: .textIndex)
           return .builtin(.textSlicePrefix, [base, hi], .text)
-        }
-        if let postfix = argument.expression.as(PostfixOperatorExprSyntax.self), postfix.operator.text == "..." {
+        case .from(let lo):
           try TextProfile(validating: textProfile).require(.textSliceSuffix)
-          let lo = try expression(postfix.expression, expected: .textIndex)
           return .builtin(.textSliceSuffix, [base, lo], .text)
+        case .closed: break
         }
       }
       if type == .character {
         try TextProfile(validating: textProfile).require(.textCharAtIndex)
-        let idx = try expression(argument.expression, expected: .textIndex)
-        return .builtin(.textCharAtIndex, [base, idx], .character)
+        return .builtin(.textCharAtIndex, [base, try expression(argument.expression, expected: .textIndex)], .character)
       }
     }
     if base.type == .data {
       try requireStdlibSymbol(at: subscriptCall.leftSquare, modules: ["Foundation", "Swift"], description: "Data subscript")
       if type == .data {
         let baseOff = subscriptCall.positionAfterSkippingLeadingTrivia.utf8Offset
+        let argOff = argument.expression.positionAfterSkippingLeadingTrivia.utf8Offset
         func withOrderedBase(_ makeSlice: (VerificationExpression) -> VerificationExpression) -> VerificationExpression {
           if case .variable = base { return makeSlice(base) }
           let dID = "#data-base:\(baseOff)"
-          let dParam = VerificationParameter(id: dID, type: .data)
-          return .letIn(dParam, base, makeSlice(.variable(dID, .data)))
+          return .letIn(VerificationParameter(id: dID, type: .data), base, makeSlice(.variable(dID, .data)))
         }
-        if let rangeExpr = argument.expression.as(InfixOperatorExprSyntax.self),
-          let rangeOp = rangeExpr.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
-          rangeOp == "..<" || rangeOp == "..." {
-          let lo = try expression(rangeExpr.leftOperand, expected: .int)
-          let hiRaw = try expression(rangeExpr.rightOperand, expected: .int)
-          if rangeOp == "..." {
-            let rID = "#data-crange:\(argument.expression.positionAfterSkippingLeadingTrivia.utf8Offset)"
+        if let range = try parseSubscriptRange(argument.expression, boundType: .int, allowClosed: true) {
+          switch range {
+          case .halfOpen(let lo, let hi): return .builtin(.dataSlice, [base, lo, hi], .data)
+          case .closed(let lo, let hi):
             return withOrderedBase { b in
-              withClosedRangeBounds(id: rID, range: .builtin(.closedRangeMake, [lo, hiRaw], .closedRange(.int))) { loBound, hiBound in
-                .builtin(.dataSlice, [b, loBound, hiBound], .data)
+              withClosedRangeBounds(id: "#data-crange:\(argOff)", range: .builtin(.closedRangeMake, [lo, hi], .closedRange(.int))) {
+                .builtin(.dataSlice, [b, $0, $1], .data)
               }
             }
+          case .from(let lo): return .builtin(.dataSliceFrom, [base, lo], .data)
+          case .upTo(let hi): return .builtin(.dataSliceTo, [base, hi], .data)
+          case .all: break
           }
-          return .builtin(.dataSlice, [base, lo, hiRaw], .data)
-        }
-        if let postfix = argument.expression.as(PostfixOperatorExprSyntax.self), postfix.operator.text == "..." {
-          let lo = try expression(postfix.expression, expected: .int)
-          return .builtin(.dataSliceFrom, [base, lo], .data)
-        }
-        if let prefix = argument.expression.as(PrefixOperatorExprSyntax.self), prefix.operator.text == "..<" {
-          let hi = try expression(prefix.expression, expected: .int)
-          return .builtin(.dataSliceTo, [base, hi], .data)
         }
         let rangeVal = try expression(argument.expression)
-        let rID = "#data-range:\(argument.expression.positionAfterSkippingLeadingTrivia.utf8Offset)"
+        let rID = "#data-range:\(argOff)"
         if case .range(.int) = rangeVal.type {
-          let rParam = VerificationParameter(id: rID, type: .range(.int))
           let rVar = VerificationExpression.variable(rID, .range(.int))
           return withOrderedBase { b in
-            .letIn(rParam, rangeVal,
+            .letIn(VerificationParameter(id: rID, type: .range(.int)), rangeVal,
               .builtin(.dataSlice, [b, .builtin(.rangeLowerBound, [rVar], .int), .builtin(.rangeUpperBound, [rVar], .int)], .data))
           }
         }
         if case .closedRange(.int) = rangeVal.type {
           return withOrderedBase { b in
-            withClosedRangeBounds(id: rID, range: rangeVal) { lo, hi in
-              .builtin(.dataSlice, [b, lo, hi], .data)
-            }
+            withClosedRangeBounds(id: rID, range: rangeVal) { .builtin(.dataSlice, [b, $0, $1], .data) }
           }
         }
       }
@@ -910,29 +892,18 @@ struct ExpressionTranslator {
     }
     if case .sequence(let element) = base.type, case .arraySlice(let sliceElem) = type, sliceElem == element {
       try requireStdlibSymbol(at: subscriptCall.leftSquare, modules: ["Swift"], description: "Array range subscript")
-      if argument.expression.trimmedDescription == "..." {
-        return .slice(base, nil, nil, type)
-      }
-      if let rangeExpr = argument.expression.as(InfixOperatorExprSyntax.self),
-        let rangeOp = rangeExpr.operator.as(BinaryOperatorExprSyntax.self)?.operator.text,
-        rangeOp == "..<" || rangeOp == "..." {
-        let lo = try expression(rangeExpr.leftOperand, expected: .int)
-        let hiRaw = try expression(rangeExpr.rightOperand, expected: .int)
-        if rangeOp == "..." {
+      if let range = try parseSubscriptRange(argument.expression, boundType: .int, allowClosed: true) {
+        switch range {
+        case .all: return .slice(base, nil, nil, type)
+        case .halfOpen(let lo, let hi): return .slice(base, lo, hi, type)
+        case .closed(let lo, let hi):
           let rID = "#arr-crange:\(argument.expression.positionAfterSkippingLeadingTrivia.utf8Offset)"
-          return withClosedRangeBounds(id: rID, range: .builtin(.closedRangeMake, [lo, hiRaw], .closedRange(.int))) { loBound, hiBound in
-            .slice(base, loBound, hiBound, type)
+          return withClosedRangeBounds(id: rID, range: .builtin(.closedRangeMake, [lo, hi], .closedRange(.int))) {
+            .slice(base, $0, $1, type)
           }
+        case .from(let lo): return .slice(base, lo, nil, type)
+        case .upTo(let hi): return .slice(base, nil, hi, type)
         }
-        return .slice(base, lo, hiRaw, type)
-      }
-      if let postfix = argument.expression.as(PostfixOperatorExprSyntax.self), postfix.operator.text == "..." {
-        let lo = try expression(postfix.expression, expected: .int)
-        return .slice(base, lo, nil, type)
-      }
-      if let prefix = argument.expression.as(PrefixOperatorExprSyntax.self), prefix.operator.text == "..<" {
-        let hi = try expression(prefix.expression, expected: .int)
-        return .slice(base, nil, hi, type)
       }
     }
     let index = try expression(argument.expression, expected: .int)
@@ -1158,6 +1129,27 @@ struct ExpressionTranslator {
     }
     guard !text.isEmpty, text.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
     return text
+  }
+
+  /// Parses an unsigned or signed integer literal expression (`42`, `-42`, `0xFF`, `0b1010`).
+  func integerLiteralExpression(_ expr: ExprSyntax, type: VerificationType) throws -> VerificationExpression? {
+    if let lit = expr.as(IntegerLiteralExprSyntax.self) {
+      guard type.isIntegerLike, let digits = parseIntegerLiteralDigits(lit.literal.text) else {
+        throw TranslationError("Only decimal, hex, or binary integer literals are supported")
+      }
+      return type == .int ? .integer(digits) : .typedInteger(digits, type)
+    }
+    // Swift reports a signed literal as one typed constant; its unsigned
+    // SwiftSyntax child need not have an independent compiler type fact.
+    if let prefix = expr.as(PrefixOperatorExprSyntax.self),
+      prefix.operator.text == "-", (type == .int || type.fixedBounds?.isSigned == true),
+      let lit = prefix.expression.as(IntegerLiteralExprSyntax.self) {
+      guard let digits = parseIntegerLiteralDigits(lit.literal.text) else {
+        throw TranslationError("Only decimal, hex, or binary signed integer literals are supported")
+      }
+      return .unary("-", type == .int ? .integer(digits) : .typedInteger(digits, type), type)
+    }
+    return nil
   }
 
   func staticLetConstant(binding: CompilerSymbol, expected: VerificationType) throws -> VerificationExpression? {
@@ -1396,6 +1388,11 @@ struct ExpressionTranslator {
       }
       return .call(sig.id, args, nominalType)
     }
+    return try memberwiseStructConstruction(call: call, offset: offset, typeID: typeID, typeArguments: typeArguments)
+  }
+
+  func memberwiseStructConstruction(call: FunctionCallExprSyntax, offset: Int, typeID: String,
+    typeArguments: [VerificationType] = []) throws -> VerificationExpression {
     let construction = try nominals.catalog.construction(at: offset, session: session,
       argumentCount: call.arguments.count, resultTypeID: typeID)
     let constructor = try nominals.substitutedConstructors(for: typeID, arguments: typeArguments)[0]
@@ -1414,48 +1411,58 @@ struct ExpressionTranslator {
     return .construct(constructor.id, arguments, .nominal(typeID, typeArguments), fieldOrder: order)
   }
 
+  func stdlibDataInitExpression(_ call: FunctionCallExprSyntax) throws -> VerificationExpression? {
+    if call.arguments.isEmpty { return .builtin(.dataEmpty, [], .data) }
+    guard call.arguments.count == 1, let arg = call.arguments.first else { return nil }
+    if arg.label?.text == "count" {
+      return .builtin(.dataZeroFilled, [try expression(arg.expression, expected: .int)], .data)
+    }
+    if arg.label?.text == "capacity" {
+      let cap = try expression(arg.expression, expected: .int)
+      let capID = "#data-cap:\(call.positionAfterSkippingLeadingTrivia.utf8Offset)"
+      return .letIn(VerificationParameter(id: capID, type: .int), cap, .builtin(.dataEmpty, [], .data))
+    }
+    if arg.label == nil {
+      let inner = try expression(arg.expression)
+      if inner.type == .sequence(.uint8) { return .builtin(.dataFromBytes, [inner], .data) }
+      if inner.type == .arraySlice(.uint8) {
+        return .builtin(.dataFromBytes, [.builtin(.arrayFromSlice, [inner], .sequence(.uint8))], .data)
+      }
+      if inner.type == .data { return .builtin(.dataFromBytes, [.builtin(.dataBytes, [inner], .sequence(.uint8))], .data) }
+    }
+    return nil
+  }
+
   func enumRawValues(for typeID: String) throws -> (rawType: VerificationType, pairs: [(caseID: String, expr: VerificationExpression)])? {
     guard let shape = try? nominals.catalog.shape(for: typeID),
       shape.declaration.kind == .enumeration,
       let rawSyntax = shape.rawType,
       shape.cases.allSatisfy({ $0.payloads.isEmpty }) else { return nil }
-    let rawName = rawSyntax.trimmedDescription
-    let rawType: VerificationType
-    switch rawName {
-    case "Int", "Swift.Int": rawType = .int
-    case "UInt8", "Swift.UInt8": rawType = .uint8
-    case "UInt16", "Swift.UInt16": rawType = .fixedInt(.uint16)
-    case "UInt32", "Swift.UInt32": rawType = .fixedInt(.uint32)
-    case "UInt64", "Swift.UInt64": rawType = .fixedInt(.uint64)
-    case "Int32", "Swift.Int32": rawType = .fixedInt(.int32)
-    case "Int64", "Swift.Int64": rawType = .fixedInt(.int64)
-    case "UInt", "Swift.UInt": rawType = .fixedInt(.uint)
-    case "String", "Swift.String": rawType = .text
-    default: return nil
-    }
-    var pairs: [(String, VerificationExpression)] = []
+    let rawName = rawSyntax.trimmedDescription.replacingOccurrences(of: "Swift.", with: "")
+    let supportedRaw: [String: VerificationType] = [
+      "Int": .int, "UInt8": .uint8, "UInt16": .fixedInt(.uint16), "UInt32": .fixedInt(.uint32),
+      "UInt64": .fixedInt(.uint64), "Int32": .fixedInt(.int32), "Int64": .fixedInt(.int64),
+      "UInt": .fixedInt(.uint), "String": .text,
+    ]
+    guard let rawType = supportedRaw[rawName] else { return nil }
     if rawType == .text {
       let profile = try TextProfile(validating: textProfile)
-      for c in shape.cases {
-        let value: String
+      let pairs = try shape.cases.map { c -> (String, VerificationExpression) in
         if let rawExpr = c.rawValue {
           guard let lit = rawExpr.as(StringLiteralExprSyntax.self) else {
             throw TranslationError("String raw-value enum cases require string literals")
           }
-          value = try decodeTextLiteral(lit, profile: textProfile)
-        } else {
-          try profile.validate(c.name)
-          value = profile.normalizeLiteral(c.name)
+          return (c.id, .text(try decodeTextLiteral(lit, profile: textProfile)))
         }
-        pairs.append((c.id, .text(value)))
+        try profile.validate(c.name)
+        return (c.id, .text(profile.normalizeLiteral(c.name)))
       }
       return (rawType, pairs)
     }
-    var nextUnsigned: UInt64 = 0
-    var nextSigned: Int64 = 0
-    let isUnsigned = rawType == .uint8 || rawType.fixedBounds?.isSigned == false
-    for c in shape.cases {
-      if isUnsigned {
+    var pairs: [(String, VerificationExpression)] = []
+    if rawType == .uint8 || rawType.fixedBounds?.isSigned == false {
+      var next: UInt64 = 0
+      for c in shape.cases {
         let value: UInt64
         if let rawExpr = c.rawValue {
           guard let lit = rawExpr.as(IntegerLiteralExprSyntax.self),
@@ -1463,30 +1470,27 @@ struct ExpressionTranslator {
             throw TranslationError("Unsigned raw-value enum cases require integer literals")
           }
           value = parsed
-        } else {
-          value = nextUnsigned
-        }
-        nextUnsigned = value &+ 1
+        } else { value = next }
+        next = value &+ 1
         pairs.append((c.id, .typedInteger(String(value), rawType)))
-      } else {
+      }
+    } else {
+      var next: Int64 = 0
+      for c in shape.cases {
         let value: Int64
         if let rawExpr = c.rawValue {
-          if let prefix = rawExpr.as(PrefixOperatorExprSyntax.self), prefix.operator.text == "-",
-            let lit = prefix.expression.as(IntegerLiteralExprSyntax.self),
-            let digits = parseIntegerLiteralDigits(lit.literal.text),
-            let parsed = Int64("-\(digits)") {
-            value = parsed
-          } else if let lit = rawExpr.as(IntegerLiteralExprSyntax.self),
-            let digits = parseIntegerLiteralDigits(lit.literal.text),
-            let parsed = Int64(digits) {
-            value = parsed
-          } else {
-            throw TranslationError("Integer raw-value enum cases require integer literals")
+          let litExpr = try integerLiteralExpression(rawExpr, type: rawType)
+          switch litExpr {
+          case .integer(let d), .typedInteger(let d, _):
+            guard let p = Int64(d) else { throw TranslationError("Integer raw-value enum cases require integer literals") }
+            value = p
+          case .unary("-", .integer(let d), _), .unary("-", .typedInteger(let d, _), _):
+            guard let p = Int64("-\(d)") else { throw TranslationError("Integer raw-value enum cases require integer literals") }
+            value = p
+          default: throw TranslationError("Integer raw-value enum cases require integer literals")
           }
-        } else {
-          value = nextSigned
-        }
-        nextSigned = value &+ 1
+        } else { value = next }
+        next = value &+ 1
         let expr: VerificationExpression
         if value < 0 {
           let absDigits = value == Int64.min ? "9223372036854775808" : String(-value)
@@ -1507,6 +1511,28 @@ struct ExpressionTranslator {
     return .matched(VerificationMatch(input: receiver, cases: cases), rawType)
   }
 
+  func rawValueInitExpression(rawArg: VerificationExpression, rawType: VerificationType,
+    pairs: [(caseID: String, expr: VerificationExpression)], enumType: VerificationType,
+    offset: Int, useLetIn: Bool = false) throws -> VerificationExpression {
+    if rawType == .text { try TextProfile(validating: textProfile).require(.textEqual) }
+    let optEnumType = VerificationType.optional(enumType)
+    let tmpID = useLetIn ? "#enum_self_raw:\(offset)" : "#raw_init:\(offset)"
+    let tmpParam = VerificationParameter(id: tmpID, type: rawType)
+    let tmpRef = VerificationExpression.variable(tmpID, rawType)
+    var chain = VerificationExpression.builtin(.optionalNone, [], optEnumType)
+    for (caseID, rawExpr) in pairs.reversed() {
+      let eq: VerificationExpression = rawType == .text
+        ? .builtin(.textEqual, [tmpRef, rawExpr], .bool)
+        : .binary("==", tmpRef, rawExpr, .bool)
+      let someCase = VerificationExpression.builtin(.optionalSome, [.construct(caseID, [], enumType)], optEnumType)
+      chain = .conditional(eq, someCase, chain, optEnumType)
+    }
+    if useLetIn { return .letIn(tmpParam, rawArg, chain) }
+    return .optionalMatch(VerificationOptionalMatch(
+      input: .builtin(.optionalSome, [rawArg], .optional(rawType)),
+      binding: tmpParam, present: chain, absent: .builtin(.optionalNone, [], optEnumType)))
+  }
+
   private func failableInitCall(_ call: FunctionCallExprSyntax, typeID: String,
     typeArguments: [VerificationType]) throws -> VerificationExpression? {
     let callee = call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression ?? call.calledExpression
@@ -1523,26 +1549,9 @@ struct ExpressionTranslator {
     if isInitCallee, !hasCustomInit, typeArguments.isEmpty,
       call.arguments.count == 1, let arg = call.arguments.first, arg.label?.text == "rawValue",
       let (rawType, pairs) = try enumRawValues(for: typeID) {
-      let enumType = VerificationType.nominal(typeID, [])
-      let optEnumType = VerificationType.optional(enumType)
       let rawArg = try expression(arg.expression, expected: rawType)
-      if rawType == .text { try TextProfile(validating: textProfile).require(.textEqual) }
-      let off = call.positionAfterSkippingLeadingTrivia.utf8Offset
-      let tmpID = "#raw_init:\(off)"
-      let tmpRef = VerificationExpression.variable(tmpID, rawType)
-      var chain = VerificationExpression.builtin(.optionalNone, [], optEnumType)
-      for (caseID, rawExpr) in pairs.reversed() {
-        let eq = rawType == .text
-          ? VerificationExpression.builtin(.textEqual, [tmpRef, rawExpr], .bool)
-          : VerificationExpression.binary("==", tmpRef, rawExpr, .bool)
-        let someCase = VerificationExpression.builtin(.optionalSome, [.construct(caseID, [], enumType)], optEnumType)
-        chain = .conditional(eq, someCase, chain, optEnumType)
-      }
-      return .optionalMatch(VerificationOptionalMatch(
-        input: .builtin(.optionalSome, [rawArg], .optional(rawType)),
-        binding: VerificationParameter(id: tmpID, type: rawType),
-        present: chain,
-        absent: .builtin(.optionalNone, [], optEnumType)))
+      return try rawValueInitExpression(rawArg: rawArg, rawType: rawType, pairs: pairs,
+        enumType: .nominal(typeID, []), offset: call.positionAfterSkippingLeadingTrivia.utf8Offset)
     }
     guard let ctorSym = ([binding] + binding.secondarySymbols).first(where: { signaturesByID[$0.usr]?.isInitializer == true }),
       let sig = signaturesByID[ctorSym.usr], sig.isFailableInit, sig.ownerTypeID == typeID else { return nil }
