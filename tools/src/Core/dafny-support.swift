@@ -58,66 +58,11 @@ private struct DafnySupportNeeds {
 
   private mutating func visit(statements: [VerificationStatement]) {
     for stmt in statements {
-      switch stmt {
-      case .declare(_, let t): visit(type: t)
-      case .bind(_, let t, let e), .refinedBind(_, let t, let e), .ghostBind(_, let t, let e):
-        visit(type: t); visit(expr: e)
-      case .assign(_, let e), .ghostAssign(_, let e), .discard(let e),
-           .asserted(let e), .assumed(let e), .runtimeAssert(let e), .thrown(let e),
-           .remove(_, let e), .append(_, let e), .setInsert(_, let e), .setRemove(_, let e),
-           .dictionaryRemove(_, let e):
-        visit(expr: e)
-      case .update(_, let i, let v), .insert(_, let i, let v), .dictionaryUpdate(_, let i, let v):
-        visit(expr: i); visit(expr: v)
-      case .returned(let e): if let e { visit(expr: e) }
-      case .pathUpdate(_, let steps, let e):
-        for step in steps {
-          switch step {
-          case .field(_, let t): visit(type: t)
-          case .index(let idx, let t): visit(expr: idx); visit(type: t)
-          }
-        }
-        visit(expr: e)
-      case .mutatingCall(_, let steps, _, let args, let bind):
-        for step in steps {
-          switch step {
-          case .field(_, let t): visit(type: t)
-          case .index(let idx, let t): visit(expr: idx); visit(type: t)
-          }
-        }
-        for arg in args { visit(expr: arg) }
-        if let bind { visit(type: bind.type) }
-      case .branch(let c, let y, let n):
-        visit(expr: c); visit(statements: y); visit(statements: n)
-      case .matched(let m):
-        visit(expr: m.input)
-        for arm in m.cases {
-          for b in arm.bindings.compactMap({ $0 }) { visit(type: b.type) }
-          visit(statements: arm.body)
-        }
-      case .optionalMatch(let m):
-        visit(expr: m.input)
-        if let b = m.binding { visit(type: b.type) }
-        visit(statements: m.present); visit(statements: m.absent)
-      case .loop(let c, let invs, let decs, let body):
-        visit(expr: c)
-        for inv in invs { visit(expr: inv) }
-        for dec in decs { visit(expr: dec) }
-        visit(statements: body)
-      case .forRange(_, _, let lo, let hi, _, let invs, let body):
-        visit(expr: lo); visit(expr: hi)
-        for inv in invs { visit(expr: inv) }
-        visit(statements: body)
-      case .forSequence(_, _, let elemType, let seq, let invs, let body):
-        visit(type: elemType); visit(expr: seq)
-        for inv in invs { visit(expr: inv) }
-        visit(statements: body)
-      case .doCatch(let body, let err, let catchBody):
-        visit(type: err.type); visit(statements: body); visit(statements: catchBody)
-      case .labeledBlock(_, let body):
-        visit(statements: body)
-      case .breakLabel, .broken, .continued: break
-      }
+      stmt.forEachDirectPart(
+        onType: { visit(type: $0) },
+        onExpression: { visit(expr: $0) },
+        onBlock: { visit(statements: $0) }
+      )
     }
   }
 
@@ -367,6 +312,33 @@ private func emitCoreSequenceSupport(needs: DafnySupportNeeds) -> String {
 }
 
 private func emitAsciiParsingSupport(needs: DafnySupportNeeds) -> String {
+  func signWrappers(prefix: String, params: String, reqLine: String, call: (String) -> String) -> String {
+    """
+    function \(prefix)Signed(\(params)): Option<int>\(reqLine)
+    {
+      if |s| == 0 then None
+      else if s[0] == '-' then
+        var mag := \(call("s[1..]"));
+        if mag.Some? then Some(-(mag.value as int)) else None
+      else if s[0] == '+' then
+        var mag := \(call("s[1..]"));
+        if mag.Some? then Some(mag.value as int) else None
+      else
+        var mag := \(call("s"));
+        if mag.Some? then Some(mag.value as int) else None
+    }
+    function \(prefix)Unsigned(\(params)): Option<nat>\(reqLine)
+    {
+      if |s| == 0 then None
+      else if s[0] == '-' then
+        var mag := \(call("s[1..]"));
+        if mag.Some? && mag.value == 0 then Some(0) else None
+      else if s[0] == '+' then \(call("s[1..]"))
+      else \(call("s"))
+    }
+    """ + "\n"
+  }
+
   var result = ""
   if needs.parseAsciiInt {
     result += """
@@ -385,29 +357,8 @@ private func emitAsciiParsingSupport(needs: DafnySupportNeeds) -> String {
             if prefix.Some? then Some(prefix.value * 10 + ((last as int) - 48)) else None
           else None
       }
-      function ParseAsciiSigned(s: string): Option<int>
-      {
-        if |s| == 0 then None
-        else if s[0] == '-' then
-          var mag := ParseAsciiDigits(s[1..]);
-          if mag.Some? then Some(-(mag.value as int)) else None
-        else if s[0] == '+' then
-          var mag := ParseAsciiDigits(s[1..]);
-          if mag.Some? then Some(mag.value as int) else None
-        else
-          var mag := ParseAsciiDigits(s);
-          if mag.Some? then Some(mag.value as int) else None
-      }
-      function ParseAsciiUnsigned(s: string): Option<nat>
-      {
-        if |s| == 0 then None
-        else if s[0] == '-' then
-          var mag := ParseAsciiDigits(s[1..]);
-          if mag.Some? && mag.value == 0 then Some(0) else None
-        else if s[0] == '+' then ParseAsciiDigits(s[1..])
-        else ParseAsciiDigits(s)
-      }
       """ + "\n"
+      + signWrappers(prefix: "ParseAscii", params: "s: string", reqLine: "", call: { "ParseAsciiDigits(\($0))" })
   }
   if needs.parseAsciiRadix {
     result += """
@@ -439,31 +390,9 @@ private func emitAsciiParsingSupport(needs: DafnySupportNeeds) -> String {
             if prefix.Some? then Some(prefix.value * radix + d.value) else None
           else None
       }
-      function ParseAsciiRadixSigned(s: string, radix: int): Option<int>
-        requires 2 <= radix <= 36
-      {
-        if |s| == 0 then None
-        else if s[0] == '-' then
-          var mag := ParseAsciiRadixDigits(s[1..], radix);
-          if mag.Some? then Some(-(mag.value as int)) else None
-        else if s[0] == '+' then
-          var mag := ParseAsciiRadixDigits(s[1..], radix);
-          if mag.Some? then Some(mag.value as int) else None
-        else
-          var mag := ParseAsciiRadixDigits(s, radix);
-          if mag.Some? then Some(mag.value as int) else None
-      }
-      function ParseAsciiRadixUnsigned(s: string, radix: int): Option<nat>
-        requires 2 <= radix <= 36
-      {
-        if |s| == 0 then None
-        else if s[0] == '-' then
-          var mag := ParseAsciiRadixDigits(s[1..], radix);
-          if mag.Some? && mag.value == 0 then Some(0) else None
-        else if s[0] == '+' then ParseAsciiRadixDigits(s[1..], radix)
-        else ParseAsciiRadixDigits(s, radix)
-      }
       """ + "\n"
+      + signWrappers(prefix: "ParseAsciiRadix", params: "s: string, radix: int",
+          reqLine: "\n  requires 2 <= radix <= 36", call: { "ParseAsciiRadixDigits(\($0), radix)" })
   }
   return result
 }
@@ -477,38 +406,24 @@ private func emitTextAndDataSupport(options: DafnyOptions, needs: DafnySupportNe
   if needs.textIndex {
     result += "datatype SwiftTextIndex = SwiftTextIndex(source: SwiftText, origin: int, offset: int)\n"
   }
-  if needs.asciiUppercased {
-    result += """
-      function AsciiUpperChar(c: char): char
-        requires c as int < 128 && c as int != 13
-        ensures AsciiUpperChar(c) as int < 128 && AsciiUpperChar(c) as int != 13
-      {
-        if 'a' <= c <= 'z' then ((c as int) - 32) as char else c
-      }
-      function AsciiUppercased(s: SwiftText): SwiftText
-        ensures |AsciiUppercased(s)| == |s|
-        ensures forall i :: 0 <= i < |s| ==> AsciiUppercased(s)[i] == AsciiUpperChar(s[i])
-      {
-        seq(|s|, i requires 0 <= i < |s| => AsciiUpperChar(s[i]))
-      }
-      """ + "\n"
+  func asciiCaseSupport(tag: String, range: String, shift: String) -> String {
+    """
+    function Ascii\(tag)Char(c: char): char
+      requires c as int < 128 && c as int != 13
+      ensures Ascii\(tag)Char(c) as int < 128 && Ascii\(tag)Char(c) as int != 13
+    {
+      if \(range) then ((c as int) \(shift)) as char else c
+    }
+    function Ascii\(tag)cased(s: SwiftText): SwiftText
+      ensures |Ascii\(tag)cased(s)| == |s|
+      ensures forall i :: 0 <= i < |s| ==> Ascii\(tag)cased(s)[i] == Ascii\(tag)Char(s[i])
+    {
+      seq(|s|, i requires 0 <= i < |s| => Ascii\(tag)Char(s[i]))
+    }
+    """ + "\n"
   }
-  if needs.asciiLowercased {
-    result += """
-      function AsciiLowerChar(c: char): char
-        requires c as int < 128 && c as int != 13
-        ensures AsciiLowerChar(c) as int < 128 && AsciiLowerChar(c) as int != 13
-      {
-        if 'A' <= c <= 'Z' then ((c as int) + 32) as char else c
-      }
-      function AsciiLowercased(s: SwiftText): SwiftText
-        ensures |AsciiLowercased(s)| == |s|
-        ensures forall i :: 0 <= i < |s| ==> AsciiLowercased(s)[i] == AsciiLowerChar(s[i])
-      {
-        seq(|s|, i requires 0 <= i < |s| => AsciiLowerChar(s[i]))
-      }
-      """ + "\n"
-  }
+  if needs.asciiUppercased { result += asciiCaseSupport(tag: "Upper", range: "'a' <= c <= 'z'", shift: "- 32") }
+  if needs.asciiLowercased { result += asciiCaseSupport(tag: "Lower", range: "'A' <= c <= 'Z'", shift: "+ 32") }
   if needs.dropLast {
     result += """
       function DropLast<T>(s: seq<T>, n: int): seq<T>
@@ -554,45 +469,24 @@ private func emitTextAndDataSupport(options: DafnyOptions, needs: DafnySupportNe
     result += "type \(kind.dafnyTypeName) = value: int | \(kind.minLiteral) <= value <= \(kind.maxLiteral) witness 0\n"
     result += "function \(kind.asHelperName)(value: int): \(kind.dafnyTypeName) requires \(kind.minLiteral) <= value <= \(kind.maxLiteral) { value }\n"
   }
-  if needs.byteSwapWidths.contains(16) {
-    result += """
-      function ByteSwapUInt16(x: SwiftUInt16): SwiftUInt16
-      {
-        var b0 := (x as int) % 256;
-        var b1 := ((x as int) / 256) % 256;
-        AsSwiftUInt16(b0 * 256 + b1)
-      }
-      """ + "\n"
-  }
-  if needs.byteSwapWidths.contains(32) {
-    result += """
-      function ByteSwapUInt32(x: SwiftUInt32): SwiftUInt32
-      {
-        var v := x as int;
-        var b0 := v % 256;
-        var b1 := (v / 256) % 256;
-        var b2 := (v / 65536) % 256;
-        var b3 := (v / 16777216) % 256;
-        AsSwiftUInt32(b0 * 16777216 + b1 * 65536 + b2 * 256 + b3)
-      }
-      """ + "\n"
-  }
-  if needs.byteSwapWidths.contains(64) {
-    result += """
-      function ByteSwapUInt64(x: SwiftUInt64): SwiftUInt64
-      {
-        var v := x as int;
-        var b0 := v % 256;
-        var b1 := (v / 256) % 256;
-        var b2 := (v / 65536) % 256;
-        var b3 := (v / 16777216) % 256;
-        var b4 := (v / 4294967296) % 256;
-        var b5 := (v / 1099511627776) % 256;
-        var b6 := (v / 281474976710656) % 256;
-        var b7 := (v / 72057594037927936) % 256;
-        AsSwiftUInt64(b0 * 72057594037927936 + b1 * 281474976710656 + b2 * 1099511627776 + b3 * 4294967296 + b4 * 16777216 + b5 * 65536 + b6 * 256 + b7)
-      }
-      """ + "\n"
+  for bits in [16, 32, 64] where needs.byteSwapWidths.contains(bits) {
+    let n = bits / 8
+    var powers: [UInt64] = [1]
+    for _ in 1..<n { powers.append(powers.last! * 256) }
+    let base = bits == 16 ? "(x as int)" : "v"
+    var lines = ["function ByteSwapUInt\(bits)(x: SwiftUInt\(bits)): SwiftUInt\(bits)", "{"]
+    if bits != 16 { lines.append("  var v := x as int;") }
+    for i in 0..<n {
+      let expr = i == 0 ? "\(base) % 256" : "(\(base) / \(powers[i])) % 256"
+      lines.append("  var b\(i) := \(expr);")
+    }
+    let terms = (0..<n).map { i -> String in
+      let weight = powers[n - 1 - i]
+      return weight == 1 ? "b\(i)" : "b\(i) * \(weight)"
+    }.joined(separator: " + ")
+    lines.append("  AsSwiftUInt\(bits)(\(terms))")
+    lines.append("}")
+    result += lines.joined(separator: "\n") + "\n"
   }
   return result
 }

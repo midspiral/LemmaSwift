@@ -190,28 +190,7 @@ struct DafnyContext {
   // can contain a fresh temporary checking path. Reserve nested bindings too.
   private mutating func bind(_ body: [VerificationStatement]) {
     for statement in body {
-      switch statement {
-      case .declare(let id, _), .bind(let id, _, _), .refinedBind(let id, _, _), .ghostBind(let id, _, _): bind(id)
-      case .mutatingCall(_, _, _, _, let result):
-        if let result { bind(result.id) }
-      case .branch(_, let yes, let no): bind(yes); bind(no)
-      case .matched(let match):
-        for arm in match.cases {
-          for binding in arm.bindings.compactMap({ $0 }) { bind(binding.id) }
-          bind(arm.body)
-        }
-      case .optionalMatch(let match):
-        if let binding = match.binding { bind(binding.id) }
-        bind(match.present); bind(match.absent)
-      case .loop(_, _, _, let body): bind(body)
-      case .forRange(let id, _, _, _, _, _, let body), .forSequence(let id, _, _, _, _, let body):
-        bind(id); bind(body)
-      case .doCatch(let body, let errorParam, let catchBody):
-        bind(body); bind(errorParam.id); bind(catchBody)
-      case .labeledBlock(_, let body):
-        bind(body)
-      default: break
-      }
+      statement.forEachDirectPart(onBinding: { bind($0) }, onBlock: { bind($0) })
     }
   }
 }
@@ -517,63 +496,46 @@ extension DafnyContext {
     var scope = self
     let seqExpr = try scope.expression(sequence)
     switch op {
-    case .allSatisfy:
+    case .allSatisfy, .containsWhere:
+      let isAll = (op == .allSatisfy)
       if case .boolean(let constant) = body {
-        return constant ? "true" : "(|\(seqExpr)| == 0)"
-      }
-      let idx = scope.fresh("i")
-      scope.substitutions[parameter.id] = "(\(seqExpr))[\(idx)]"
-      let bodyExpr = try scope.expression(body)
-      return "(forall \(idx): int {:nowarn} :: 0 <= \(idx) < |\(seqExpr)| ==> \(bodyExpr))"
-    case .containsWhere:
-      if case .boolean(let constant) = body {
+        if isAll { return constant ? "true" : "(|\(seqExpr)| == 0)" }
         return constant ? "(|\(seqExpr)| > 0)" : "false"
       }
       let idx = scope.fresh("i")
       scope.substitutions[parameter.id] = "(\(seqExpr))[\(idx)]"
       let bodyExpr = try scope.expression(body)
-      return "(exists \(idx): int {:nowarn} :: 0 <= \(idx) < |\(seqExpr)| && \(bodyExpr))"
-    case .map:
-      let idx = scope.fresh("i")
-      let paramName = scope.fresh("x")
-      scope.substitutions[parameter.id] = paramName
-      let bodyExpr = try scope.expression(body)
-      return "seq(|\(seqExpr)|, \(idx) requires 0 <= \(idx) < |\(seqExpr)| => var \(paramName) := (\(seqExpr))[\(idx)]; \(bodyExpr))"
-    case .compactMap:
+      return isAll
+        ? "(forall \(idx): int {:nowarn} :: 0 <= \(idx) < |\(seqExpr)| ==> \(bodyExpr))"
+        : "(exists \(idx): int {:nowarn} :: 0 <= \(idx) < |\(seqExpr)| && \(bodyExpr))"
+    case .map, .compactMap:
       let typeArg: String
-      if case .sequence(let elemType) = resultType {
+      if op == .compactMap, case .sequence(let elemType) = resultType {
         typeArg = "<\(scope.type(elemType))>"
       } else {
         typeArg = ""
       }
-      if case .variable(let vid, _) = body, vid == parameter.id {
+      if op == .compactMap, case .variable(let vid, _) = body, vid == parameter.id {
         return "SeqCompact\(typeArg)(\(seqExpr))"
       }
       let idx = scope.fresh("i")
       let paramName = scope.fresh("x")
       scope.substitutions[parameter.id] = paramName
       let bodyExpr = try scope.expression(body)
-      return "SeqCompact\(typeArg)(seq(|\(seqExpr)|, \(idx) requires 0 <= \(idx) < |\(seqExpr)| => var \(paramName) := (\(seqExpr))[\(idx)]; \(bodyExpr)))"
-    case .filter:
+      let mapped = "seq(|\(seqExpr)|, \(idx) requires 0 <= \(idx) < |\(seqExpr)| => var \(paramName) := (\(seqExpr))[\(idx)]; \(bodyExpr))"
+      return op == .compactMap ? "SeqCompact\(typeArg)(\(mapped))" : mapped
+    case .filter, .firstWhere, .firstIndexWhere, .lastIndexWhere:
+      let helper: String = switch op {
+      case .filter: "SeqFilter"
+      case .firstWhere: "SeqFirst"
+      case .firstIndexWhere: "SeqFirstIndex"
+      case .lastIndexWhere: "SeqLastIndex"
+      default: ""
+      }
       let paramName = scope.fresh("x")
       scope.substitutions[parameter.id] = paramName
       let bodyExpr = try scope.expression(body)
-      return "SeqFilter(\(seqExpr), (\(paramName): \(scope.type(parameter.type))) => \(bodyExpr))"
-    case .firstWhere:
-      let paramName = scope.fresh("x")
-      scope.substitutions[parameter.id] = paramName
-      let bodyExpr = try scope.expression(body)
-      return "SeqFirst(\(seqExpr), (\(paramName): \(scope.type(parameter.type))) => \(bodyExpr))"
-    case .firstIndexWhere:
-      let paramName = scope.fresh("x")
-      scope.substitutions[parameter.id] = paramName
-      let bodyExpr = try scope.expression(body)
-      return "SeqFirstIndex(\(seqExpr), (\(paramName): \(scope.type(parameter.type))) => \(bodyExpr))"
-    case .lastIndexWhere:
-      let paramName = scope.fresh("x")
-      scope.substitutions[parameter.id] = paramName
-      let bodyExpr = try scope.expression(body)
-      return "SeqLastIndex(\(seqExpr), (\(paramName): \(scope.type(parameter.type))) => \(bodyExpr))"
+      return "\(helper)(\(seqExpr), (\(paramName): \(scope.type(parameter.type))) => \(bodyExpr))"
     }
   }
 
@@ -649,40 +611,33 @@ extension DafnyContext {
 
   private func fixedIntBuiltin(_ operation: BuiltinOp, arguments a: [String],
     type: VerificationType, execution: Bool) throws -> String? {
+    func targetSpec(_ t: VerificationType) -> (min: String, max: String, mod: String, isSigned: Bool, prefix: String)? {
+      if let b = t.fixedBounds { return (b.min, b.max, b.mod, b.isSigned, b.asHelper) }
+      if t == .int { return (swiftIntMinimum, swiftIntMaximum, "18446744073709551616", true, execution && checked ? "AsInt64" : "") }
+      return nil
+    }
     switch operation {
     case .uint8Convert where a.count == 1: return "AsUInt8(\(a[0]))"
     case .intConvert where a.count == 1: return execution && checked ? "AsInt64(\(a[0]))" : "(\(a[0]) as int)"
     case .fixedConvert where a.count == 1:
-      if let bounds = type.fixedBounds { return "\(bounds.asHelper)(\(a[0]))" }
+      if let b = type.fixedBounds { return "\(b.asHelper)(\(a[0]))" }
       return execution && checked ? "AsInt64(\(a[0]))" : "(\(a[0]) as int)"
     case .fixedBitPattern where a.count == 1:
-      if let bounds = type.fixedBounds {
-        if bounds.isSigned {
-          return "\(bounds.asHelper)(var bpVal := (\(a[0]) as int); if bpVal <= \(bounds.max) then bpVal else bpVal - \(bounds.mod))"
-        }
-        return "\(bounds.asHelper)(var bpVal := (\(a[0]) as int); if bpVal >= 0 then bpVal else bpVal + \(bounds.mod))"
-      }
-      if type == .int {
-        let expr = "(var bpVal := (\(a[0]) as int); if bpVal <= \(swiftIntMaximum) then bpVal else bpVal - 18446744073709551616)"
-        return execution && checked ? "AsInt64\(expr)" : expr
-      }
-      throw TranslationError("unsupported fixed.bitPattern target type")
+      guard let s = targetSpec(type) else { throw TranslationError("unsupported fixed.bitPattern target type") }
+      let body = s.isSigned
+        ? "(var bpVal := (\(a[0]) as int); if bpVal <= \(s.max) then bpVal else bpVal - \(s.mod))"
+        : "(var bpVal := (\(a[0]) as int); if bpVal >= 0 then bpVal else bpVal + \(s.mod))"
+      return "\(s.prefix)\(body)"
     case .fixedTruncatingIfNeeded where a.count == 1:
-      if let bounds = type.fixedBounds {
-        if bounds.isSigned {
-          return "\(bounds.asHelper)(var trVal := ((\(a[0]) as int) % \(bounds.mod)); if trVal <= \(bounds.max) then trVal else trVal - \(bounds.mod))"
-        }
-        return "\(bounds.asHelper)(((\(a[0]) as int) % \(bounds.mod)))"
-      }
-      if type == .int {
-        let expr = "(var trVal := ((\(a[0]) as int) % 18446744073709551616); if trVal <= \(swiftIntMaximum) then trVal else trVal - 18446744073709551616)"
-        return execution && checked ? "AsInt64\(expr)" : expr
-      }
-      throw TranslationError("unsupported fixed.truncatingIfNeeded target type")
+      guard let s = targetSpec(type) else { throw TranslationError("unsupported fixed.truncatingIfNeeded target type") }
+      let body = s.isSigned
+        ? "(var trVal := ((\(a[0]) as int) % \(s.mod)); if trVal <= \(s.max) then trVal else trVal - \(s.mod))"
+        : "(((\(a[0]) as int) % \(s.mod)))"
+      return "\(s.prefix)\(body)"
     case .fixedExactly where a.count == 1:
       if case .optional(let inner) = type {
-        if let bounds = inner.fixedBounds {
-          return "(if \(bounds.min) <= (\(a[0]) as int) <= \(bounds.max) then Some(\(bounds.asHelper)(\(a[0]))) else None)"
+        if let b = inner.fixedBounds {
+          return "(if \(b.min) <= (\(a[0]) as int) <= \(b.max) then Some(\(b.asHelper)(\(a[0]))) else None)"
         }
         if inner == .int {
           return checked
@@ -700,10 +655,8 @@ extension DafnyContext {
       let (minL, maxL, modL) = intBoundsOrInt64(elems[0])
       return "(var rawVal := (\(a[0]) as int) \(op) (\(a[1]) as int); if \(minL) <= rawVal <= \(maxL) then (rawVal, false) else if rawVal > \(maxL) then (rawVal - \(modL), true) else (rawVal + \(modL), true))"
     case .fixedAdvanced where a.count == 2:
-      if let bounds = type.fixedBounds {
-        return "\(bounds.asHelper)((\(a[0]) as int) + (\(a[1]) as int))"
-      }
-      return execution && checked ? "AsInt64((\(a[0]) as int) + (\(a[1]) as int))" : "((\(a[0]) as int) + (\(a[1]) as int))"
+      let prefix = type.fixedBounds?.asHelper ?? (execution && checked ? "AsInt64" : "")
+      return "\(prefix)((\(a[0]) as int) + (\(a[1]) as int))"
     case .intIsMultiple where a.count == 2:
       return "(if \(a[1]) == 0 then \(a[0]) == 0 else JSRem(\(a[0]), \(a[1])) == 0)"
     case .intBigEndian where a.count == 1:
@@ -861,19 +814,15 @@ extension DafnyContext {
       throw TranslationError("\(operation.rawValue) requires an Optional integer result type")
     }
     if target == .int {
-      if !checked { return signedCall }
+      guard checked else { return signedCall }
       return "(var parsedVal := \(signedCall); if parsedVal.Some? && \(swiftIntMinimum) <= parsedVal.value <= \(swiftIntMaximum) then Some(AsInt64(parsedVal.value)) else None)"
     }
-    if target == .uint8 {
-      return "(var parsedVal := \(unsignedCall); if parsedVal.Some? && parsedVal.value <= 255 then Some(AsUInt8(parsedVal.value)) else None)"
+    guard let b = target.fixedBounds else {
+      throw TranslationError("Unsupported \(operation.rawValue) target type")
     }
-    if case .fixedInt(let kind) = target {
-      if kind.isSigned {
-        return "(var parsedVal := \(signedCall); if parsedVal.Some? && \(kind.minLiteral) <= parsedVal.value <= \(kind.maxLiteral) then Some(\(kind.asHelperName)(parsedVal.value)) else None)"
-      }
-      return "(var parsedVal := \(unsignedCall); if parsedVal.Some? && parsedVal.value <= \(kind.maxLiteral) then Some(\(kind.asHelperName)(parsedVal.value)) else None)"
-    }
-    throw TranslationError("Unsupported \(operation.rawValue) target type")
+    let call = b.isSigned ? signedCall : unsignedCall
+    let check = b.isSigned ? "\(b.min) <= parsedVal.value <= \(b.max)" : "parsedVal.value <= \(b.max)"
+    return "(var parsedVal := \(call); if parsedVal.Some? && \(check) then Some(\(b.asHelper)(parsedVal.value)) else None)"
   }
 }
 
@@ -1197,14 +1146,11 @@ func derivedLogicalBody(_ body: [VerificationStatement], context: DafnyContext,
     return try lowerPureExpression(value, context: scope) { rhs, ctx in
       try bindValue(id, rhs: "(\(ctx.variable(id)) + [\(rhs)])", inScope: ctx)
     }
-  case .setInsert(let id, let value):
+  case .setInsert(let id, let value), .setRemove(let id, let value):
     let v = try scope.expression(value)
     let nv = value.type == .data ? "MakeSwiftData((\(v)).bytes, 0)" : v
-    return try bindValue(id, rhs: "(\(scope.variable(id)) + {\(nv)})", inScope: scope)
-  case .setRemove(let id, let value):
-    let v = try scope.expression(value)
-    let nv = value.type == .data ? "MakeSwiftData((\(v)).bytes, 0)" : v
-    return try bindValue(id, rhs: "(\(scope.variable(id)) - {\(nv)})", inScope: scope)
+    let op = if case .setInsert = first { "+" } else { "-" }
+    return try bindValue(id, rhs: "(\(scope.variable(id)) \(op) {\(nv)})", inScope: scope)
   case .dictionaryUpdate(let id, let key, let value):
     let k = try scope.expression(key)
     let nk = key.type == .data ? "MakeSwiftData((\(k)).bytes, 0)" : k
@@ -1334,8 +1280,44 @@ private func buildEmittedFunctionHeader(_ function: VerificationFunction, contex
     parameterList: parameterList, signature: signature, application: application)
 }
 
+private func collectRequirementClauses(_ function: VerificationFunction, header: EmittedFunctionHeader,
+  reqContext: DafnyContext) throws -> [String] {
+  var clauses: [String] = []
+  for (idx, parameter) in function.parameters.enumerated() {
+    let name = (function.isMutating && idx == 0) ? header.mutatingInSelf! : reqContext.variable(parameter.id)
+    if let domain = reqContext.validity(name, type: parameter.type) {
+      clauses.append("  requires \(domain)")
+    }
+  }
+  for requirement in function.requires {
+    clauses.append("  requires \(try reqContext.expression(requirement))")
+  }
+  return clauses
+}
+
+private func collectPostconditionClauses(_ function: VerificationFunction, header: EmittedFunctionHeader,
+  contractContext: DafnyContext, options: DafnyOptions) throws -> [String] {
+  var clauses: [String] = []
+  if !function.isExtern, function.isMutating, let receiverID = function.receiverID,
+    let selfType = function.parameters.first?.type, typeContainsData(selfType, datatypes: options.datatypes),
+    let domain = contractContext.validity(contractContext.variable(receiverID), type: selfType) {
+    clauses.append("  ensures \(domain)")
+  }
+  if header.effectiveResultType != .void,
+    let domain = contractContext.validity(contractContext.result, type: header.effectiveResultType) {
+    clauses.append("  ensures \(domain)")
+  }
+  if function.isExtern && function.isNever {
+    clauses.append("  ensures false")
+  }
+  for postcondition in function.ensures {
+    clauses.append("  ensures \(try contractContext.expression(postcondition))")
+  }
+  return clauses
+}
+
 private func emitExternDeclaration(_ function: VerificationFunction, header: EmittedFunctionHeader,
-  context: DafnyContext) throws -> String {
+  context: DafnyContext, options: DafnyOptions) throws -> String {
   var lines = ["// Swift: \(function.sourceName) (extern)"]
   if function.isPure {
     lines.append("function {:axiom} \(header.signature): \(header.outputType)")
@@ -1344,25 +1326,10 @@ private func emitExternDeclaration(_ function: VerificationFunction, header: Emi
   } else {
     lines.append("method {:axiom} \(header.signature) returns (\(context.result): \(header.outputType))")
   }
-  for parameter in function.parameters {
-    if let domain = context.validity(context.variable(parameter.id), type: parameter.type) {
-      lines.append("  requires \(domain)")
-    }
-  }
-  for requirement in function.requires {
-    lines.append("  requires \(try context.expression(requirement))")
-  }
+  lines += try collectRequirementClauses(function, header: header, reqContext: context)
   var contractContext = context
   if function.isPure { contractContext.result = header.application }
-  if header.effectiveResultType != .void, let domain = contractContext.validity(contractContext.result, type: header.effectiveResultType) {
-    lines.append("  ensures \(domain)")
-  }
-  if function.isNever {
-    lines.append("  ensures false")
-  }
-  for postcondition in function.ensures {
-    lines.append("  ensures \(try contractContext.expression(postcondition))")
-  }
+  lines += try collectPostconditionClauses(function, header: header, contractContext: contractContext, options: options)
   return lines.joined(separator: "\n")
 }
 
@@ -1374,11 +1341,10 @@ private func emitVerifiedDeclaration(_ function: VerificationFunction, header: E
     lines.append("function\(function.isOpaque ? " {:opaque}" : "") \(header.signature): \(header.outputType)")
   } else if function.isMutating, let receiverID = function.receiverID, let selfType = function.parameters.first?.type {
     let selfOut = context.variable(receiverID)
-    if header.effectiveResultType == .void {
-      lines.append("method \(header.signature) returns (\(selfOut): \(context.type(selfType)))")
-    } else {
-      lines.append("method \(header.signature) returns (\(selfOut): \(context.type(selfType)), \(context.result): \(header.outputType))")
-    }
+    let ret = header.effectiveResultType == .void
+      ? "\(selfOut): \(context.type(selfType))"
+      : "\(selfOut): \(context.type(selfType)), \(context.result): \(header.outputType)"
+    lines.append("method \(header.signature) returns (\(ret))")
   } else if header.effectiveResultType == .void {
     lines.append("method \(header.signature)")
   } else {
@@ -1388,16 +1354,7 @@ private func emitVerifiedDeclaration(_ function: VerificationFunction, header: E
   if function.isMutating, let receiverID = function.receiverID, let mutatingInSelf = header.mutatingInSelf {
     reqContext.substitutions[receiverID] = mutatingInSelf
   }
-  var requirements: [String] = []
-  for (idx, parameter) in function.parameters.enumerated() {
-    let pName = (function.isMutating && idx == 0) ? header.mutatingInSelf! : context.variable(parameter.id)
-    if let domain = reqContext.validity(pName, type: parameter.type) {
-      requirements.append("  requires \(domain)")
-    }
-  }
-  for requirement in function.requires {
-    requirements.append("  requires \(try reqContext.expression(requirement))")
-  }
+  let requirements = try collectRequirementClauses(function, header: header, reqContext: reqContext)
   lines += requirements
   if !function.decreases.isEmpty {
     lines.append("  decreases \(try function.decreases.map { try reqContext.expression($0) }.joined(separator: ", "))")
@@ -1408,24 +1365,13 @@ private func emitVerifiedDeclaration(_ function: VerificationFunction, header: E
     context.oldSelfSubstitution = (receiverID, mutatingInSelf)
   }
   if function.isPure { contractContext.result = header.application }
-  var postconditions: [String] = []
-  if function.isMutating, let receiverID = function.receiverID, let selfType = function.parameters.first?.type,
-    typeContainsData(selfType, datatypes: options.datatypes),
-    let domain = contractContext.validity(context.variable(receiverID), type: selfType) {
-    postconditions.append("  ensures \(domain)")
-  }
-  if header.effectiveResultType != .void, let domain = contractContext.validity(contractContext.result, type: header.effectiveResultType) {
-    postconditions.append("  ensures \(domain)")
-  }
-  for postcondition in function.ensures { postconditions.append("  ensures \(try contractContext.expression(postcondition))") }
+  let postconditions = try collectPostconditionClauses(function, header: header, contractContext: contractContext, options: options)
   let derived = function.isPure ? try derivedLogicalBody(function.body, context: context,
     wrappingOk: function.errorType != nil, voidDefaultOk: function.errorType != nil && function.resultType == .void) : nil
   let usesSlot = function.isPure && (derived == nil || options.logicalBodies[function.id] != nil)
   if function.isPure {
     let body = usesSlot ? "\(context.names.name(.pure(function.id)))\(header.ghostGenerics)(\(function.parameters.map { context.variable($0.id) }.joined(separator: ", ")))" : derived!
-    if function.isOpaque {
-      lines += postconditions
-    }
+    if function.isOpaque { lines += postconditions }
     lines += ["{", "  \(body)", "}", "by method {"]
   } else {
     lines += postconditions + ["{"]
@@ -1433,9 +1379,7 @@ private func emitVerifiedDeclaration(_ function: VerificationFunction, header: E
   var lowering = DafnyLowering(context: context, directReturns: function.isPure, wrappingOk: function.errorType != nil)
   lowering.localTypes = Dictionary(uniqueKeysWithValues: function.parameters.map { ($0.id, $0.type) })
   lowering.configureTextOrigins(for: function)
-  if function.isPure && function.isOpaque {
-    lowering.write("reveal \(header.name)();")
-  }
+  if function.isPure && function.isOpaque { lowering.write("reveal \(header.name)();") }
   if function.isMutating, let receiverID = function.receiverID, let mutatingInSelf = header.mutatingInSelf {
     lowering.write("\(context.variable(receiverID)) := \(mutatingInSelf);")
   }
@@ -1486,7 +1430,7 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
     context.prepare(function)
     let header = buildEmittedFunctionHeader(function, context: &context)
     if function.isExtern {
-      declarations.append(try emitExternDeclaration(function, header: header, context: context))
+      declarations.append(try emitExternDeclaration(function, header: header, context: context, options: options))
     } else {
       declarations.append(try emitVerifiedDeclaration(function, header: header, context: context, options: options))
     }

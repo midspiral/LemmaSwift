@@ -147,21 +147,14 @@ private func ownerMetadata(_ node: some SyntaxProtocol) -> (owner: String?, owne
   var immediateKind: String? = nil
   var parent = node.parent
   while let current = parent {
-    if let type = current.as(StructDeclSyntax.self) {
-      if immediateKind == nil { immediateKind = "struct" }
-      parts.insert(type.name.text, at: 0)
-      let gp = (type.genericParameterClause?.parameters ?? []).map { $0.trimmedDescription }
-      generics.insert(contentsOf: gp, at: 0)
-    } else if let type = current.as(EnumDeclSyntax.self) {
-      if immediateKind == nil { immediateKind = "enum" }
-      parts.insert(type.name.text, at: 0)
-      let gp = (type.genericParameterClause?.parameters ?? []).map { $0.trimmedDescription }
-      generics.insert(contentsOf: gp, at: 0)
-    } else if let type = current.as(ClassDeclSyntax.self) {
-      if immediateKind == nil { immediateKind = "class" }
-      parts.insert(type.name.text, at: 0)
-      let gp = (type.genericParameterClause?.parameters ?? []).map { $0.trimmedDescription }
-      generics.insert(contentsOf: gp, at: 0)
+    let nominal: (String, String, GenericParameterClauseSyntax?)? =
+      current.as(StructDeclSyntax.self).map { ("struct", $0.name.text, $0.genericParameterClause) }
+      ?? current.as(EnumDeclSyntax.self).map { ("enum", $0.name.text, $0.genericParameterClause) }
+      ?? current.as(ClassDeclSyntax.self).map { ("class", $0.name.text, $0.genericParameterClause) }
+    if let (kind, name, genericClause) = nominal {
+      if immediateKind == nil { immediateKind = kind }
+      parts.insert(name, at: 0)
+      generics.insert(contentsOf: (genericClause?.parameters ?? []).map { $0.trimmedDescription }, at: 0)
     } else if let ext = current.as(ExtensionDeclSyntax.self) {
       if immediateKind == nil { immediateKind = "extension" }
       parts.insert(ext.extendedType.trimmedDescription, at: 0)
@@ -228,49 +221,17 @@ private func propertySignatureHeader(_ decl: VariableDeclSyntax, binding: Patter
 }
 
 private func unselectedSignatureHeader(_ item: RawUnselectedContract) -> String {
-  if let fn = item.syntax.as(FunctionDeclSyntax.self) {
-    return functionSignatureHeader(fn)
+  switch item.syntax.as(DeclSyntaxEnum.self) {
+  case .functionDecl(let fn): functionSignatureHeader(fn)
+  case .initializerDecl(let initDecl): initializerSignatureHeader(initDecl)
+  case .variableDecl(let prop): propertySignatureHeader(prop, binding: prop.bindings.first)
+  case .structDecl(let s): "struct \(s.name.text)"
+  case .enumDecl(let e): "enum \(e.name.text)"
+  case .classDecl(let c): "class \(c.name.text)"
+  case .protocolDecl(let p): "protocol \(p.name.text)"
+  case .extensionDecl(let ext): "extension \(ext.extendedType.trimmedDescription)"
+  default: item.name
   }
-  if let initDecl = item.syntax.as(InitializerDeclSyntax.self) {
-    return initializerSignatureHeader(initDecl)
-  }
-  if let prop = item.syntax.as(VariableDeclSyntax.self) {
-    return propertySignatureHeader(prop, binding: prop.bindings.first)
-  }
-  if let s = item.syntax.as(StructDeclSyntax.self) {
-    return "struct \(s.name.text)"
-  }
-  if let e = item.syntax.as(EnumDeclSyntax.self) {
-    return "enum \(e.name.text)"
-  }
-  if let c = item.syntax.as(ClassDeclSyntax.self) {
-    return "class \(c.name.text)"
-  }
-  if let p = item.syntax.as(ProtocolDeclSyntax.self) {
-    return "protocol \(p.name.text)"
-  }
-  if let ext = item.syntax.as(ExtensionDeclSyntax.self) {
-    return "extension \(ext.extendedType.trimmedDescription)"
-  }
-  return item.name
-}
-
-private func baseQualifiedName(owner: String?, name: String) -> String {
-  owner.map { "\($0).\(name)" } ?? name
-}
-
-private func selectorQualifiedName(owner: String?, name: String, params: [ExtractedParam], isCallableWithParams: Bool) -> String {
-  let base = baseQualifiedName(owner: owner, name: name)
-  guard isCallableWithParams else { return base }
-  let labels = params.map { "\($0.label):" }.joined()
-  return "\(base)(\(labels))"
-}
-
-private func typedQualifiedName(owner: String?, name: String, params: [ExtractedParam], isCallableWithParams: Bool) -> String {
-  let base = baseQualifiedName(owner: owner, name: name)
-  guard isCallableWithParams else { return base }
-  let parts = params.map { "\($0.label): \($0.swiftType)" }.joined(separator: ", ")
-  return "\(base)(\(parts))"
 }
 
 private func disambiguateIDs(
@@ -279,38 +240,19 @@ private func disambiguateIDs(
   computedProperties: inout [ExtractedCallable],
   unselected: inout [ExtractedUnselectedContract]
 ) {
-  struct Entry {
-    let base: String
-    let selector: String
-    let typed: String
-    let line: Int
+  struct Entry { let base, selector, typed: String; let line: Int }
+  func makeEntry(owner: String?, name: String, params: [ExtractedParam]?, line: Int) -> Entry {
+    let base = owner.map { "\($0).\(name)" } ?? name
+    guard let params else { return Entry(base: base, selector: base, typed: base, line: line) }
+    let selector = "\(base)(\(params.map { "\($0.label):" }.joined()))"
+    let typed = "\(base)(\(params.map { "\($0.label): \($0.swiftType)" }.joined(separator: ", ")))"
+    return Entry(base: base, selector: selector, typed: typed, line: line)
   }
 
-  var entries: [Entry] = []
-  for f in functions {
-    entries.append(Entry(
-      base: baseQualifiedName(owner: f.owner, name: f.name),
-      selector: selectorQualifiedName(owner: f.owner, name: f.name, params: f.params, isCallableWithParams: true),
-      typed: typedQualifiedName(owner: f.owner, name: f.name, params: f.params, isCallableWithParams: true),
-      line: f.line
-    ))
-  }
-  for i in initializers {
-    entries.append(Entry(
-      base: baseQualifiedName(owner: i.owner, name: i.name),
-      selector: selectorQualifiedName(owner: i.owner, name: i.name, params: i.params, isCallableWithParams: true),
-      typed: typedQualifiedName(owner: i.owner, name: i.name, params: i.params, isCallableWithParams: true),
-      line: i.line
-    ))
-  }
-  for p in computedProperties {
-    let base = baseQualifiedName(owner: p.owner, name: p.name)
-    entries.append(Entry(base: base, selector: base, typed: base, line: p.line))
-  }
-  for u in unselected {
-    let base = baseQualifiedName(owner: u.owner, name: u.name)
-    entries.append(Entry(base: base, selector: base, typed: base, line: u.line))
-  }
+  let entries = functions.map { makeEntry(owner: $0.owner, name: $0.name, params: $0.params, line: $0.line) }
+    + initializers.map { makeEntry(owner: $0.owner, name: $0.name, params: $0.params, line: $0.line) }
+    + computedProperties.map { makeEntry(owner: $0.owner, name: $0.name, params: nil, line: $0.line) }
+    + unselected.map { makeEntry(owner: $0.owner, name: $0.name, params: nil, line: $0.line) }
 
   let baseCounts = Dictionary(grouping: entries, by: \.base).mapValues(\.count)
   let selectorCounts = Dictionary(grouping: entries, by: \.selector).mapValues(\.count)
@@ -335,134 +277,89 @@ func encodeExtractedModule(_ module: RawModule, file: String, version: String) t
     contracts.map { ExtractedContractClause(kind: $0.kind, expression: $0.text) }
   }
 
-  var functions = module.functions.map { fn -> ExtractedCallable in
-    let meta = ownerMetadata(fn.syntax)
-    let params = extractParams(fn.syntax.signature.parameterClause)
-    let typeParams = (fn.syntax.genericParameterClause?.parameters ?? []).map { $0.trimmedDescription }
-    let returnType = fn.syntax.signature.returnClause?.type.trimmedDescription ?? "Void"
-    let whereText = fn.syntax.genericWhereClause?.trimmedDescription
-    let line = sourceSpan(of: fn.syntax, file: file).line
+  func makeCallable(
+    kind: String, name: String, node: some SyntaxProtocol,
+    modifiers: DeclModifierListSyntax, typeParams: [String], whereClause: String?,
+    params: [ExtractedParam], returnType: String, throwsType: String?, failable: String?,
+    signature: String, contracts: [(kind: String, text: String)]
+  ) -> ExtractedCallable {
+    let meta = ownerMetadata(node)
     return ExtractedCallable(
-      id: "",
-      kind: "function",
-      name: fn.syntax.name.text,
-      owner: meta.owner,
-      ownerKind: meta.ownerKind,
-      ownerGenerics: meta.generics,
-      modifiers: fn.syntax.modifiers.map { $0.trimmedDescription },
-      typeParams: typeParams,
-      whereClause: whereText,
-      params: params,
-      returnType: returnType,
+      id: "", kind: kind, name: name,
+      owner: meta.owner, ownerKind: meta.ownerKind, ownerGenerics: meta.generics,
+      modifiers: modifiers.map { $0.trimmedDescription },
+      typeParams: typeParams, whereClause: whereClause, params: params,
+      returnType: returnType, throwsType: throwsType, failable: failable,
+      signature: signature, line: sourceSpan(of: node, file: file).line,
+      verified: contracts.contains { $0.kind == "verify" },
+      extern: contracts.contains { $0.kind == "extern" },
+      pure: contracts.contains { $0.kind == "pure" },
+      opaque: contracts.contains { $0.kind == "opaque" },
+      assumeFinal: contracts.contains { $0.kind == "assume_final" },
+      contract: contracts.filter { $0.kind == "contract" }.map(\.text),
+      requires: contracts.filter { $0.kind == "requires" }.map(\.text),
+      ensures: contracts.filter { $0.kind == "ensures" }.map(\.text),
+      decreases: contracts.filter { $0.kind == "decreases" }.map(\.text),
+      typeRefinements: extractTypeRefinements(contracts),
+      syntax: node.trimmedDescription,
+      contracts: encodeClauses(contracts)
+    )
+  }
+
+  var functions = module.functions.map { fn in
+    makeCallable(
+      kind: "function", name: fn.syntax.name.text, node: fn.syntax,
+      modifiers: fn.syntax.modifiers,
+      typeParams: (fn.syntax.genericParameterClause?.parameters ?? []).map { $0.trimmedDescription },
+      whereClause: fn.syntax.genericWhereClause?.trimmedDescription,
+      params: extractParams(fn.syntax.signature.parameterClause),
+      returnType: fn.syntax.signature.returnClause?.type.trimmedDescription ?? "Void",
       throwsType: extractThrowsType(fn.syntax.signature.effectSpecifiers),
-      failable: nil,
-      signature: functionSignatureHeader(fn.syntax),
-      line: line,
-      verified: fn.contracts.contains { $0.kind == "verify" },
-      extern: fn.contracts.contains { $0.kind == "extern" },
-      pure: fn.contracts.contains { $0.kind == "pure" },
-      opaque: fn.contracts.contains { $0.kind == "opaque" },
-      assumeFinal: fn.contracts.contains { $0.kind == "assume_final" },
-      contract: fn.contracts.filter { $0.kind == "contract" }.map(\.text),
-      requires: fn.contracts.filter { $0.kind == "requires" }.map(\.text),
-      ensures: fn.contracts.filter { $0.kind == "ensures" }.map(\.text),
-      decreases: fn.contracts.filter { $0.kind == "decreases" }.map(\.text),
-      typeRefinements: extractTypeRefinements(fn.contracts),
-      syntax: fn.syntax.trimmedDescription,
-      contracts: encodeClauses(fn.contracts)
+      failable: nil, signature: functionSignatureHeader(fn.syntax), contracts: fn.contracts
     )
   }
 
   var initializers = module.initializers.map { initItem -> ExtractedCallable in
     let meta = ownerMetadata(initItem.syntax)
     let failable = initItem.syntax.optionalMark?.text
-    let params = extractParams(initItem.syntax.signature.parameterClause)
     let ownerType: String
     if let owner = meta.owner {
-      let genericSuffix = meta.generics.isEmpty ? "" : "<\(meta.generics.map { $0.split(separator: ":").first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? $0 }.joined(separator: ", "))>"
+      let genericNames = meta.generics.map {
+        $0.split(separator: ":").first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? $0
+      }
+      let genericSuffix = meta.generics.isEmpty ? "" : "<\(genericNames.joined(separator: ", "))>"
       ownerType = owner + genericSuffix + (failable ?? "")
     } else {
       ownerType = "Self" + (failable ?? "")
     }
-    let line = sourceSpan(of: initItem.syntax, file: file).line
-    return ExtractedCallable(
-      id: "",
-      kind: "initializer",
-      name: "init\(failable ?? "")",
-      owner: meta.owner,
-      ownerKind: meta.ownerKind,
-      ownerGenerics: meta.generics,
-      modifiers: initItem.syntax.modifiers.map { $0.trimmedDescription },
+    return makeCallable(
+      kind: "initializer", name: "init\(failable ?? "")", node: initItem.syntax,
+      modifiers: initItem.syntax.modifiers,
       typeParams: (initItem.syntax.genericParameterClause?.parameters ?? []).map { $0.trimmedDescription },
       whereClause: initItem.syntax.genericWhereClause?.trimmedDescription,
-      params: params,
+      params: extractParams(initItem.syntax.signature.parameterClause),
       returnType: ownerType,
       throwsType: extractThrowsType(initItem.syntax.signature.effectSpecifiers),
-      failable: failable,
-      signature: initializerSignatureHeader(initItem.syntax),
-      line: line,
-      verified: initItem.contracts.contains { $0.kind == "verify" },
-      extern: initItem.contracts.contains { $0.kind == "extern" },
-      pure: initItem.contracts.contains { $0.kind == "pure" },
-      opaque: initItem.contracts.contains { $0.kind == "opaque" },
-      assumeFinal: initItem.contracts.contains { $0.kind == "assume_final" },
-      contract: initItem.contracts.filter { $0.kind == "contract" }.map(\.text),
-      requires: initItem.contracts.filter { $0.kind == "requires" }.map(\.text),
-      ensures: initItem.contracts.filter { $0.kind == "ensures" }.map(\.text),
-      decreases: initItem.contracts.filter { $0.kind == "decreases" }.map(\.text),
-      typeRefinements: extractTypeRefinements(initItem.contracts),
-      syntax: initItem.syntax.trimmedDescription,
-      contracts: encodeClauses(initItem.contracts)
+      failable: failable, signature: initializerSignatureHeader(initItem.syntax), contracts: initItem.contracts
     )
   }
 
-  var computedProperties = module.computedProperties.map { prop -> ExtractedCallable in
-    let meta = ownerMetadata(prop.decl)
-    let returnType = prop.binding.typeAnnotation?.type.trimmedDescription ?? ""
-    let line = sourceSpan(of: prop.decl, file: file).line
-    return ExtractedCallable(
-      id: "",
-      kind: "computedProperty",
-      name: prop.name.text,
-      owner: meta.owner,
-      ownerKind: meta.ownerKind,
-      ownerGenerics: meta.generics,
-      modifiers: prop.decl.modifiers.map { $0.trimmedDescription },
-      typeParams: [],
-      whereClause: nil,
-      params: [],
-      returnType: returnType,
+  var computedProperties = module.computedProperties.map { prop in
+    makeCallable(
+      kind: "computedProperty", name: prop.name.text, node: prop.decl,
+      modifiers: prop.decl.modifiers, typeParams: [], whereClause: nil, params: [],
+      returnType: prop.binding.typeAnnotation?.type.trimmedDescription ?? "",
       throwsType: extractThrowsType(propertyThrowsClause(prop.binding)),
-      failable: nil,
-      signature: propertySignatureHeader(prop.decl, binding: prop.binding),
-      line: line,
-      verified: prop.contracts.contains { $0.kind == "verify" },
-      extern: prop.contracts.contains { $0.kind == "extern" },
-      pure: prop.contracts.contains { $0.kind == "pure" },
-      opaque: prop.contracts.contains { $0.kind == "opaque" },
-      assumeFinal: prop.contracts.contains { $0.kind == "assume_final" },
-      contract: prop.contracts.filter { $0.kind == "contract" }.map(\.text),
-      requires: prop.contracts.filter { $0.kind == "requires" }.map(\.text),
-      ensures: prop.contracts.filter { $0.kind == "ensures" }.map(\.text),
-      decreases: prop.contracts.filter { $0.kind == "decreases" }.map(\.text),
-      typeRefinements: extractTypeRefinements(prop.contracts),
-      syntax: prop.decl.trimmedDescription,
-      contracts: encodeClauses(prop.contracts)
+      failable: nil, signature: propertySignatureHeader(prop.decl, binding: prop.binding), contracts: prop.contracts
     )
   }
 
   var unselected = module.unselectedContracts.map { item -> ExtractedUnselectedContract in
     let meta = ownerMetadata(item.syntax)
-    let line = sourceSpan(of: item.syntax, file: file).line
     return ExtractedUnselectedContract(
-      id: "",
-      kind: item.kind,
-      name: item.name,
-      owner: meta.owner,
-      ownerKind: meta.ownerKind,
-      ownerGenerics: meta.generics,
-      signature: unselectedSignatureHeader(item),
-      line: line,
+      id: "", kind: item.kind, name: item.name,
+      owner: meta.owner, ownerKind: meta.ownerKind, ownerGenerics: meta.generics,
+      signature: unselectedSignatureHeader(item), line: sourceSpan(of: item.syntax, file: file).line,
       contract: item.contracts.filter { $0.kind == "contract" }.map(\.text),
       requires: item.contracts.filter { $0.kind == "requires" }.map(\.text),
       ensures: item.contracts.filter { $0.kind == "ensures" }.map(\.text),

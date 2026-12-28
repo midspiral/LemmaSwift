@@ -81,6 +81,26 @@ struct DafnyLowering {
     }
   }
 
+  private struct ScopeSnapshot {
+    let localTypes: [String: VerificationType]
+    let uninitializedLocals: Set<String>
+    let textOrigins: [String: String]
+  }
+
+  private func saveScope() -> ScopeSnapshot {
+    ScopeSnapshot(localTypes: localTypes, uninitializedLocals: uninitializedLocals, textOrigins: context.textOrigins)
+  }
+
+  private mutating func restoreScope(_ snapshot: ScopeSnapshot, uninitialized: Set<String>? = nil) {
+    localTypes = snapshot.localTypes
+    uninitializedLocals = uninitialized ?? snapshot.uninitializedLocals
+    context.textOrigins = snapshot.textOrigins
+  }
+
+  private func normalizeDataKey(_ expr: String, type: VerificationType) -> String {
+    type == .data ? "MakeSwiftData((\(expr)).bytes, 0)" : expr
+  }
+
   mutating func temporary() -> String {
     context.fresh()
   }
@@ -93,13 +113,7 @@ struct DafnyLowering {
         uninitializedLocals.insert(id)
         write("var \(context.variable(id)): \(context.type(type));")
         if type == .text { registerTextBinding(id, declaredOnly: true) }
-      case .bind(let id, let type, let value):
-        let lowered = try expression(value)
-        localTypes[id] = type
-        uninitializedLocals.remove(id)
-        write("var \(context.variable(id)): \(context.type(type)) := \(lowered);")
-        if type == .text { registerTextBinding(id) }
-      case .refinedBind(let id, let type, let value):
+      case .bind(let id, let type, let value), .refinedBind(let id, let type, let value):
         let lowered = try expression(value)
         localTypes[id] = type
         uninitializedLocals.remove(id)
@@ -148,25 +162,18 @@ struct DafnyLowering {
         write("\(sequence) := \(sequence)[..\(position)] + \(sequence)[\(position) + 1..];")
       case .branch(let condition, let yes, let no):
         let lowered = try expression(condition)
-        let savedTypes = localTypes
-        let savedUninit = uninitializedLocals
-        let savedOrigins = context.textOrigins
+        let saved = saveScope()
         write("if \(lowered) {")
         indentation += 1
         try statements(yes)
         indentation -= 1
         let thenUninit = uninitializedLocals
-        localTypes = savedTypes
-        uninitializedLocals = savedUninit
-        context.textOrigins = savedOrigins
+        restoreScope(saved)
         write("} else {")
         indentation += 1
         try statements(no)
         indentation -= 1
-        let elseUninit = uninitializedLocals
-        localTypes = savedTypes
-        uninitializedLocals = thenUninit.union(elseUninit)
-        context.textOrigins = savedOrigins
+        restoreScope(saved, uninitialized: thenUninit.union(uninitializedLocals))
         write("}")
       case .matched(let match):
         try matched(match) { lowering, body in try lowering.statements(body) }
@@ -196,14 +203,10 @@ struct DafnyLowering {
         write("label \(label): {")
         indentation += 1
         catchStack.append((label: label, errorVar: errVar))
-        let savedTypes = localTypes
-        let savedUninit = uninitializedLocals
-        let savedOrigins = context.textOrigins
+        let saved = saveScope()
         try statements(body)
         catchStack.removeLast()
-        localTypes = savedTypes
-        uninitializedLocals = savedUninit
-        context.textOrigins = savedOrigins
+        restoreScope(saved)
         indentation -= 1
         write("}")
         write("if \(errVar).Some? {")
@@ -212,23 +215,17 @@ struct DafnyLowering {
         localTypes[errorParam.id] = errorParam.type
         write("var \(context.variable(errorParam.id)): \(context.type(errorParam.type)) := \(errVar).value;")
         try statements(catchBody)
-        localTypes = savedTypes
-        uninitializedLocals = savedUninit
-        context.textOrigins = savedOrigins
+        restoreScope(saved)
         indentation -= 1
         write("}")
       case .labeledBlock(let label, let body):
-        let savedTypes = localTypes
-        let savedUninit = uninitializedLocals
-        let savedOrigins = context.textOrigins
+        let saved = saveScope()
         write("label \(label): {")
         indentation += 1
         try statements(body)
         indentation -= 1
         write("}")
-        localTypes = savedTypes
-        uninitializedLocals = savedUninit
-        context.textOrigins = savedOrigins
+        restoreScope(saved)
       case .breakLabel(let label):
         write("break \(label);")
       case .append(let id, let value):
@@ -236,22 +233,16 @@ struct DafnyLowering {
         let sequence = context.variable(id)
         if context.checked { write("assert |\(sequence)| < \(swiftIntMaximum);") }
         write("\(sequence) := \(sequence) + [\(lowered)];")
-      case .setInsert(let id, let value):
-        let lowered = try expression(value)
-        let norm = value.type == .data ? "MakeSwiftData((\(lowered)).bytes, 0)" : lowered
-        write("\(context.variable(id)) := \(context.variable(id)) + {\(norm)};")
-      case .setRemove(let id, let value):
-        let lowered = try expression(value)
-        let norm = value.type == .data ? "MakeSwiftData((\(lowered)).bytes, 0)" : lowered
-        write("\(context.variable(id)) := \(context.variable(id)) - {\(norm)};")
+      case .setInsert(let id, let value), .setRemove(let id, let value):
+        let norm = normalizeDataKey(try expression(value), type: value.type)
+        let op = if case .setInsert = statement { "+" } else { "-" }
+        write("\(context.variable(id)) := \(context.variable(id)) \(op) {\(norm)};")
       case .dictionaryUpdate(let id, let key, let value):
-        let loweredKey = try expression(key)
-        let normKey = key.type == .data ? "MakeSwiftData((\(loweredKey)).bytes, 0)" : loweredKey
+        let normKey = normalizeDataKey(try expression(key), type: key.type)
         let loweredValue = try expression(value)
         write("\(context.variable(id)) := \(context.variable(id))[\(normKey) := \(loweredValue)];")
       case .dictionaryRemove(let id, let key):
-        let loweredKey = try expression(key)
-        let normKey = key.type == .data ? "MakeSwiftData((\(loweredKey)).bytes, 0)" : loweredKey
+        let normKey = normalizeDataKey(try expression(key), type: key.type)
         write("\(context.variable(id)) := \(context.variable(id)) - {\(normKey)};")
       case .asserted(let value): write("assert \(try context.expression(value));")
       case .runtimeAssert(let value):
@@ -482,14 +473,7 @@ struct DafnyLowering {
     if ["&", "|", "^", "<<", ">>"].contains(operation) && type.isIntegerLike {
       let isSigned = type == .int || type == .fixedInt(.int64) || type == .fixedInt(.int32)
       if operation == "<<" || operation == ">>" {
-        let limit: Int
-        switch type {
-        case .uint8: limit = 8
-        case .fixedInt(.uint16): limit = 16
-        case .fixedInt(.uint32), .fixedInt(.int32): limit = 32
-        case .fixedInt(.uint64), .fixedInt(.uint): limit = 64
-        default: limit = 63
-        }
+        let limit = (type == .fixedInt(.int64)) ? 63 : (type.fixedBounds?.bitWidth ?? 63)
         if isSigned { write("assert 0 <= \(left) <= \(swiftIntMaximum);") }
         write("assert 0 <= \(right) < \(limit);")
       } else if isSigned {
@@ -541,9 +525,7 @@ struct DafnyLowering {
   private mutating func matched<Body>(_ match: VerificationMatch<Body>,
     emit: (inout DafnyLowering, Body) throws -> Void) throws {
     let lowered = try expression(match.input)
-    let savedTypes = localTypes
-    let savedUninit = uninitializedLocals
-    let savedOrigins = context.textOrigins
+    let saved = saveScope()
     var mergedUninit: Set<String> = []
     write("match \(lowered) {")
     indentation += 1
@@ -562,13 +544,11 @@ struct DafnyLowering {
       try emit(&self, arm.body)
       indentation -= 1
       mergedUninit.formUnion(uninitializedLocals)
-      localTypes = savedTypes
-      uninitializedLocals = savedUninit
-      context.textOrigins = savedOrigins
+      restoreScope(saved)
       write("}")
     }
     indentation -= 1
-    uninitializedLocals = match.cases.isEmpty ? savedUninit : mergedUninit
+    uninitializedLocals = match.cases.isEmpty ? saved.uninitializedLocals : mergedUninit
     write("}")
   }
 
@@ -741,9 +721,7 @@ extension DafnyLowering {
 
   mutating func loop(_ condition: VerificationExpression, invariants: [VerificationExpression],
     decreases: [VerificationExpression], body: [VerificationStatement]) throws {
-    let savedTypes = localTypes
-    let savedUninit = uninitializedLocals
-    let savedOrigins = context.textOrigins
+    let saved = saveScope()
     write("while true")
     for invariant in invariants { write("  invariant \(try context.expression(invariant))") }
     for id in localTypes.keys.sorted() where !uninitializedLocals.contains(id) {
@@ -766,9 +744,7 @@ extension DafnyLowering {
     loopDepth -= 1
     indentation -= 1
     write("}")
-    localTypes = savedTypes
-    uninitializedLocals = savedUninit
-    context.textOrigins = savedOrigins
+    restoreScope(saved)
   }
 
   private enum LoweredPathStep {
@@ -848,65 +824,18 @@ private func expressionUsesTextIndex(_ expr: VerificationExpression) -> Bool {
 }
 
 private func statementsUseTextIndex(_ statements: [VerificationStatement]) -> Bool {
-  for stmt in statements {
-    switch stmt {
-    case .declare(_, let t): if typeContainsTextIndex(t) { return true }
-    case .bind(_, let t, let e), .refinedBind(_, let t, let e), .ghostBind(_, let t, let e):
-      if typeContainsTextIndex(t) || expressionUsesTextIndex(e) { return true }
-    case .assign(_, let e), .ghostAssign(_, let e), .discard(let e), .asserted(let e),
-         .assumed(let e), .runtimeAssert(let e), .thrown(let e), .remove(_, let e),
-         .append(_, let e), .setInsert(_, let e), .setRemove(_, let e), .dictionaryRemove(_, let e):
-      if expressionUsesTextIndex(e) { return true }
-    case .update(_, let a, let b), .insert(_, let a, let b), .dictionaryUpdate(_, let a, let b):
-      if expressionUsesTextIndex(a) || expressionUsesTextIndex(b) { return true }
-    case .returned(let e): if let e, expressionUsesTextIndex(e) { return true }
-    case .pathUpdate(_, let steps, let e):
-      if expressionUsesTextIndex(e) { return true }
-      for step in steps {
-        switch step {
-        case .field(_, let t): if typeContainsTextIndex(t) { return true }
-        case .index(let idx, let t): if typeContainsTextIndex(t) || expressionUsesTextIndex(idx) { return true }
-        }
-      }
-    case .mutatingCall(_, let steps, _, let args, let bind):
-      if args.contains(where: expressionUsesTextIndex) { return true }
-      if let bind, typeContainsTextIndex(bind.type) { return true }
-      for step in steps {
-        switch step {
-        case .field(_, let t): if typeContainsTextIndex(t) { return true }
-        case .index(let idx, let t): if typeContainsTextIndex(t) || expressionUsesTextIndex(idx) { return true }
-        }
-      }
-    case .branch(let c, let y, let n):
-      if expressionUsesTextIndex(c) || statementsUseTextIndex(y) || statementsUseTextIndex(n) { return true }
-    case .matched(let m):
-      if expressionUsesTextIndex(m.input) { return true }
-      for arm in m.cases {
-        if arm.bindings.compactMap({ $0 }).contains(where: { typeContainsTextIndex($0.type) }) { return true }
-        if statementsUseTextIndex(arm.body) { return true }
-      }
-    case .optionalMatch(let m):
-      if expressionUsesTextIndex(m.input) { return true }
-      if let b = m.binding, typeContainsTextIndex(b.type) { return true }
-      if statementsUseTextIndex(m.present) || statementsUseTextIndex(m.absent) { return true }
-    case .loop(let c, let invs, let decs, let body):
-      if expressionUsesTextIndex(c) || invs.contains(where: expressionUsesTextIndex)
-        || decs.contains(where: expressionUsesTextIndex) || statementsUseTextIndex(body) { return true }
-    case .forRange(_, _, let lo, let hi, _, let invs, let body):
-      if expressionUsesTextIndex(lo) || expressionUsesTextIndex(hi)
-        || invs.contains(where: expressionUsesTextIndex) || statementsUseTextIndex(body) { return true }
-    case .forSequence(_, _, let t, let seq, let invs, let body):
-      if typeContainsTextIndex(t) || expressionUsesTextIndex(seq)
-        || invs.contains(where: expressionUsesTextIndex) || statementsUseTextIndex(body) { return true }
-    case .doCatch(let body, _, let catchBody):
-      if statementsUseTextIndex(body) || statementsUseTextIndex(catchBody) { return true }
-    case .labeledBlock(_, let body):
-      if statementsUseTextIndex(body) { return true }
-    case .breakLabel, .broken, .continued:
-      break
+  var found = false
+  func visit(_ stmts: [VerificationStatement]) {
+    for stmt in stmts where !found {
+      stmt.forEachDirectPart(
+        onType: { if !found && typeContainsTextIndex($0) { found = true } },
+        onExpression: { if !found && expressionUsesTextIndex($0) { found = true } },
+        onBlock: { if !found { visit($0) } }
+      )
     }
   }
-  return false
+  visit(statements)
+  return found
 }
 
 private func functionUsesTextIndex(_ function: VerificationFunction) -> Bool {
@@ -924,44 +853,28 @@ private func analyzeTextVariables(in statements: [VerificationStatement], inLoop
   var declared: Set<String> = []
   var mutated: Set<String> = []
   var hasLoopBound = false
-  func merge(_ other: (declared: Set<String>, mutated: Set<String>, hasLoopBoundText: Bool)) {
-    declared.formUnion(other.declared)
-    mutated.formUnion(other.mutated)
-    hasLoopBound = hasLoopBound || other.hasLoopBoundText
-  }
-  for stmt in statements {
-    switch stmt {
-    case .declare(let id, .text):
-      declared.insert(id)
-    case .bind(_, .text, _), .refinedBind(_, .text, _):
-      if inLoop { hasLoopBound = true }
-    case .assign(let id, _):
-      mutated.insert(id)
-    case .branch(_, let y, let n):
-      merge(analyzeTextVariables(in: y, inLoop: inLoop))
-      merge(analyzeTextVariables(in: n, inLoop: inLoop))
-    case .matched(let m):
-      for arm in m.cases {
-        if inLoop && arm.bindings.compactMap({ $0 }).contains(where: { $0.type == .text }) { hasLoopBound = true }
-        merge(analyzeTextVariables(in: arm.body, inLoop: inLoop))
+  func visit(_ stmts: [VerificationStatement], inLoop: Bool) {
+    for stmt in stmts {
+      var childInLoop = inLoop
+      switch stmt {
+      case .declare(let id, .text): declared.insert(id)
+      case .bind(_, .text, _), .refinedBind(_, .text, _): if inLoop { hasLoopBound = true }
+      case .assign(let id, _): mutated.insert(id)
+      case .matched(let m):
+        if inLoop && m.cases.contains(where: { $0.bindings.compactMap({ $0 }).contains(where: { $0.type == .text }) }) {
+          hasLoopBound = true
+        }
+      case .optionalMatch(let m):
+        if inLoop && m.binding?.type == .text { hasLoopBound = true }
+      case .forSequence(_, _, let t, _, _, _):
+        if t == .text { hasLoopBound = true }
+        childInLoop = true
+      case .loop, .forRange: childInLoop = true
+      default: break
       }
-    case .optionalMatch(let m):
-      if inLoop && m.binding?.type == .text { hasLoopBound = true }
-      merge(analyzeTextVariables(in: m.present, inLoop: inLoop))
-      merge(analyzeTextVariables(in: m.absent, inLoop: inLoop))
-    case .loop(_, _, _, let body), .forRange(_, _, _, _, _, _, let body):
-      merge(analyzeTextVariables(in: body, inLoop: true))
-    case .forSequence(_, _, let t, _, _, let body):
-      if t == .text { hasLoopBound = true }
-      merge(analyzeTextVariables(in: body, inLoop: true))
-    case .doCatch(let body, _, let catchBody):
-      merge(analyzeTextVariables(in: body, inLoop: inLoop))
-      merge(analyzeTextVariables(in: catchBody, inLoop: inLoop))
-    case .labeledBlock(_, let body):
-      merge(analyzeTextVariables(in: body, inLoop: inLoop))
-    default:
-      break
+      stmt.forEachDirectPart(onBlock: { visit($0, inLoop: childInLoop) })
     }
   }
+  visit(statements, inLoop: inLoop)
   return (declared, mutated, hasLoopBound)
 }

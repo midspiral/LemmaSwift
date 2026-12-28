@@ -533,6 +533,77 @@ indirect enum VerificationStatement {
   case labeledBlock(label: String, body: [VerificationStatement])
   case breakLabel(String)
   case discard(VerificationExpression)
+
+  /// Visits every direct type, expression, bound local ID (in declaration order),
+  /// and child statement block of this statement.
+  func forEachDirectPart(
+    onType: (VerificationType) -> Void = { _ in },
+    onExpression: (VerificationExpression) -> Void = { _ in },
+    onBinding: (String) -> Void = { _ in },
+    onBlock: ([VerificationStatement]) -> Void = { _ in }
+  ) {
+    func visitSteps(_ steps: [VerificationPathStep]) {
+      for step in steps {
+        switch step {
+        case .field(_, let type): onType(type)
+        case .index(let idx, let type): onExpression(idx); onType(type)
+        }
+      }
+    }
+    switch self {
+    case .declare(let id, let type):
+      onBinding(id); onType(type)
+    case .bind(let id, let type, let expr), .refinedBind(let id, let type, let expr),
+      .ghostBind(let id, let type, let expr):
+      onBinding(id); onType(type); onExpression(expr)
+    case .assign(_, let expr), .ghostAssign(_, let expr), .discard(let expr),
+      .asserted(let expr), .assumed(let expr), .runtimeAssert(let expr), .thrown(let expr),
+      .remove(_, let expr), .append(_, let expr), .setInsert(_, let expr),
+      .setRemove(_, let expr), .dictionaryRemove(_, let expr):
+      onExpression(expr)
+    case .update(_, let a, let b), .insert(_, let a, let b), .dictionaryUpdate(_, let a, let b):
+      onExpression(a); onExpression(b)
+    case .returned(let expr):
+      if let expr { onExpression(expr) }
+    case .pathUpdate(_, let steps, let expr):
+      visitSteps(steps); onExpression(expr)
+    case .mutatingCall(_, let steps, _, let args, let bind):
+      visitSteps(steps)
+      for arg in args { onExpression(arg) }
+      if let bind { onBinding(bind.id); onType(bind.type) }
+    case .branch(let cond, let yes, let no):
+      onExpression(cond); onBlock(yes); onBlock(no)
+    case .matched(let match):
+      onExpression(match.input)
+      for arm in match.cases {
+        for binding in arm.bindings.compactMap({ $0 }) { onBinding(binding.id); onType(binding.type) }
+        onBlock(arm.body)
+      }
+    case .optionalMatch(let match):
+      onExpression(match.input)
+      if let binding = match.binding { onBinding(binding.id); onType(binding.type) }
+      onBlock(match.present); onBlock(match.absent)
+    case .loop(let cond, let invs, let decs, let body):
+      onExpression(cond)
+      for inv in invs { onExpression(inv) }
+      for dec in decs { onExpression(dec) }
+      onBlock(body)
+    case .forRange(let id, _, let lo, let hi, _, let invs, let body):
+      onBinding(id); onExpression(lo); onExpression(hi)
+      for inv in invs { onExpression(inv) }
+      onBlock(body)
+    case .forSequence(let id, _, let type, let seq, let invs, let body):
+      onBinding(id); onType(type); onExpression(seq)
+      for inv in invs { onExpression(inv) }
+      onBlock(body)
+    case .doCatch(let body, let err, let catchBody):
+      onBlock(body); onBinding(err.id); onType(err.type); onBlock(catchBody)
+    case .labeledBlock(_, let body):
+      onBlock(body)
+    case .breakLabel, .broken, .continued:
+      break
+    }
+  }
 }
 
 struct SourceSpan: Equatable {

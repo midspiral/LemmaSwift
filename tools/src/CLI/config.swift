@@ -27,8 +27,16 @@ struct WorkspaceConfiguration {
       throw TranslationError("Configuration must be UTF-8")
     }
     modules = try parseWorkspaceConfiguration(text)
-    let sourceRoots = modules.map { absolute($0.sourceRoot).resolvingSymlinksInPath().path }
-    let proofRoots = modules.map { absolute($0.proofRoot).resolvingSymlinksInPath().path }
+    func resolved(_ root: String, _ rel: String? = nil) -> String {
+      let baseURL = absolute(root)
+      let url = rel.map { baseURL.appendingPathComponent($0).standardizedFileURL } ?? baseURL
+      return url.resolvingSymlinksInPath().path
+    }
+    func overlaps(_ a: String, _ b: String) -> Bool {
+      a == b || a.hasPrefix(b + "/") || b.hasPrefix(a + "/")
+    }
+    let sourceRoots = modules.map { resolved($0.sourceRoot) }
+    let proofRoots = modules.map { resolved($0.proofRoot) }
     guard Set(proofRoots).count == modules.count else {
       throw TranslationError("Module proof roots must be unique")
     }
@@ -37,39 +45,26 @@ struct WorkspaceConfiguration {
         guard let leftSources = modules[i].sources, let rightSources = modules[j].sources else {
           throw TranslationError("Modules sharing source root '\(modules[i].sourceRoot)' must specify disjoint sources")
         }
-        let leftPaths = leftSources.map { absolute(modules[i].sourceRoot).appendingPathComponent($0).standardizedFileURL.resolvingSymlinksInPath().path }
-        let rightPaths = rightSources.map { absolute(modules[j].sourceRoot).appendingPathComponent($0).standardizedFileURL.resolvingSymlinksInPath().path }
-        for lp in leftPaths {
-          for rp in rightPaths where lp == rp || lp.hasPrefix(rp + "/") || rp.hasPrefix(lp + "/") {
-            throw TranslationError("Modules sharing source root '\(modules[i].sourceRoot)' have overlapping sources")
-          }
+        let leftPaths = leftSources.map { resolved(modules[i].sourceRoot, $0) }
+        let rightPaths = rightSources.map { resolved(modules[j].sourceRoot, $0) }
+        if leftPaths.contains(where: { lp in rightPaths.contains(where: { overlaps(lp, $0) }) }) {
+          throw TranslationError("Modules sharing source root '\(modules[i].sourceRoot)' have overlapping sources")
         }
       }
     }
     for proof in proofRoots {
       for (index, module) in modules.enumerated() {
-        let scopes: [String]
         let stubPaths = try (module.stubModules ?? []).map { try parseStubModuleSpec($0, ownerModule: module.name).path }
-        if let selected = module.sources {
-          let compiled = module.compilationSources ?? []
-          scopes = (selected + compiled + stubPaths).map {
-            absolute(module.sourceRoot).appendingPathComponent($0).standardizedFileURL.resolvingSymlinksInPath().path
-          }
-        } else {
-          scopes = [sourceRoots[index]] + stubPaths.map {
-            absolute(module.sourceRoot).appendingPathComponent($0).standardizedFileURL.resolvingSymlinksInPath().path
-          }
-        }
-        if scopes.contains(where: { proof == $0 || proof.hasPrefix($0 + "/") || $0.hasPrefix(proof + "/") }) {
+        let stubAbs = stubPaths.map { resolved(module.sourceRoot, $0) }
+        let scopes = module.sources.map { ($0 + (module.compilationSources ?? [])).map { resolved(module.sourceRoot, $0) } }
+          ?? [sourceRoots[index]]
+        if (scopes + stubAbs).contains(where: { overlaps(proof, $0) }) {
           throw TranslationError("Proof root must not overlap configured sources: \(proof)")
         }
         if let selected = module.sources, !stubPaths.isEmpty {
-          let selectedAbs = selected.map { absolute(module.sourceRoot).appendingPathComponent($0).standardizedFileURL.resolvingSymlinksInPath().path }
-          for sp in stubPaths {
-            let stubAbs = absolute(module.sourceRoot).appendingPathComponent(sp).standardizedFileURL.resolvingSymlinksInPath().path
-            if selectedAbs.contains(where: { stubAbs == $0 || stubAbs.hasPrefix($0 + "/") || $0.hasPrefix(stubAbs + "/") }) {
-              throw TranslationError("Stub module '\(sp)' must not overlap selected sources in module '\(module.name)'")
-            }
+          let selectedAbs = selected.map { resolved(module.sourceRoot, $0) }
+          for (sp, sAbs) in zip(stubPaths, stubAbs) where selectedAbs.contains(where: { overlaps(sAbs, $0) }) {
+            throw TranslationError("Stub module '\(sp)' must not overlap selected sources in module '\(module.name)'")
           }
         }
       }
