@@ -150,7 +150,7 @@ enum ProofMerge {
       } else if let slot = bodylessSlotAnchor(gap: gap, old: oldLines, new: newLines) {
         target = slot
       } else {
-        throw TranslationError("Proof merge conflict near generated line \(gap + 1): manual additions need an explicit port")
+        throw TranslationError("Proof merge conflict in '\(proofName)' near generated line \(gap + 1): manual additions need an explicit port")
       }
       insertions[target].append(contentsOf: block)
     }
@@ -396,6 +396,7 @@ struct WorkspaceModulePlan {
   let module: ModuleConfiguration
   let artifacts: [String: String]
   let generatedArtifacts: [String: String]
+  let staleArtifacts: Set<String>
   let project: String
   let record: WorkspaceModuleRecord
   let writes: [WorkspaceWrite]
@@ -500,6 +501,7 @@ private func planModule(_ module: ModuleConfiguration, rendered: [String: String
   var writes: [WorkspaceWrite] = []
   var artifacts: [String: String] = [:]
   var generatedArtifacts: [String: String] = [:]
+  var staleArtifacts = Set<String>()
   var generatedHashes: [String: String] = [:]
   var proofHashes: [String: String] = [:]
   for path in rendered.keys.sorted() {
@@ -539,8 +541,9 @@ private func planModule(_ module: ModuleConfiguration, rendered: [String: String
     proofHashes[path] = workspaceHash(Data(proof.utf8))
     artifacts[path] = proof
     generatedArtifacts[path] = generated
-    writes += [WorkspaceWrite(url: generatedURL, old: oldGenerated, data: Data(generated.utf8)),
-      WorkspaceWrite(url: proofURL, old: oldProof, data: Data(proof.utf8))]
+    let proofWrite = WorkspaceWrite(url: proofURL, old: oldProof, data: Data(proof.utf8))
+    if proofWrite.changed { staleArtifacts.insert(path) }
+    writes += [WorkspaceWrite(url: generatedURL, old: oldGenerated, data: Data(generated.utf8)), proofWrite]
   }
   for extra in module.proofFiles ?? [] {
     guard safeRelativePath(extra), extra.hasSuffix(".dfy") else {
@@ -569,7 +572,7 @@ private func planModule(_ module: ModuleConfiguration, rendered: [String: String
     proofHashes: proofHashes, projectHash: workspaceHash(Data(project.utf8)), compilation: compilation,
     verified: verified)
   return WorkspaceModulePlan(module: module, artifacts: artifacts, generatedArtifacts: generatedArtifacts,
-    project: project, record: record, writes: writes)
+    staleArtifacts: staleArtifacts, project: project, record: record, writes: writes)
 }
 
 private func legacyManagedHash(_ manifest: Data?, module: String, key: String) -> String? {
@@ -629,6 +632,7 @@ private struct StagedModuleSpec: Sendable {
   let proofRoot: String
   let artifacts: [String: String]
   let generatedArtifacts: [String: String]
+  let staleArtifacts: Set<String>
   let project: String
 
   init(_ plan: WorkspaceModulePlan) {
@@ -636,6 +640,7 @@ private struct StagedModuleSpec: Sendable {
     self.proofRoot = plan.module.proofRoot
     self.artifacts = plan.artifacts
     self.generatedArtifacts = plan.generatedArtifacts
+    self.staleArtifacts = plan.staleArtifacts
     self.project = plan.project
   }
 }
@@ -719,12 +724,13 @@ private func auditStagedModule(
   proofRoot: String,
   artifacts: [String: String],
   generatedArtifacts: [String: String],
+  staleArtifacts: Set<String>,
   project: URL
 ) throws {
   let auditResult = try runDafnyProcess(arguments: ["audit", project.path], directory: directory)
   guard auditResult.terminatedNormally, auditResult.exitCode == 0 else {
-    let rewritten = annotateDafnyFailure(auditResult.output, stagingDirectory: directory.path,
-      proofRoot: proofRoot, artifacts: artifacts)
+    let rewritten = annotateDafnyFailure(auditResult.output, stagingDirectory: directory,
+      proofRoot: proofRoot, artifacts: artifacts, staleArtifacts: staleArtifacts)
     throw TranslationError("Dafny audit failed for module '\(moduleName)':\n\(rewritten)")
   }
   guard let parsed = parseDafnyAuditReport(auditResult.output) else {
@@ -807,8 +813,8 @@ private func verifyStagedModule(_ spec: StagedModuleSpec, timeout: Int) throws -
     directory: directory
   )
   guard verifyResult.terminatedNormally, verifyResult.exitCode == 0 else {
-    let rewritten = annotateDafnyFailure(verifyResult.output, stagingDirectory: directory.path,
-      proofRoot: spec.proofRoot, artifacts: spec.artifacts)
+    let rewritten = annotateDafnyFailure(verifyResult.output, stagingDirectory: directory,
+      proofRoot: spec.proofRoot, artifacts: spec.artifacts, staleArtifacts: spec.staleArtifacts)
     throw TranslationError("Dafny rejected module '\(spec.moduleName)':\n\(rewritten)")
   }
   try auditStagedModule(
@@ -817,29 +823,61 @@ private func verifyStagedModule(_ spec: StagedModuleSpec, timeout: Int) throws -
     proofRoot: spec.proofRoot,
     artifacts: spec.artifacts,
     generatedArtifacts: spec.generatedArtifacts,
+    staleArtifacts: spec.staleArtifacts,
     project: project
   )
   return verifyResult.output
 }
 
-private func annotateDafnyFailure(_ transcript: String, stagingDirectory: String,
-  proofRoot: String, artifacts: [String: String]) -> String {
-  let prefix = stagingDirectory.hasSuffix("/") ? stagingDirectory : stagingDirectory + "/"
+private func annotateDafnyFailure(_ transcript: String, stagingDirectory: URL,
+  proofRoot: String, artifacts: [String: String], staleArtifacts: Set<String>) -> String {
+  let rawPrefix = stagingDirectory.path.hasSuffix("/") ? stagingDirectory.path : stagingDirectory.path + "/"
+  let resolvedPath = stagingDirectory.resolvingSymlinksInPath().path
+  let resolvedPrefix = resolvedPath.hasSuffix("/") ? resolvedPath : resolvedPath + "/"
   let displayPrefix = proofRoot.hasSuffix("/") ? proofRoot : proofRoot + "/"
   var lines: [String] = []
+  var referencedStale = false
+  var cachedLinesByFile: [String: [String]] = [:]
+  func artifactLines(_ relPath: String) -> [String]? {
+    if let cached = cachedLinesByFile[relPath] { return cached }
+    guard let text = artifacts[relPath] else { return nil }
+    let split = text.components(separatedBy: .newlines)
+    cachedLinesByFile[relPath] = split
+    return split
+  }
   for rawLine in transcript.components(separatedBy: .newlines) {
-    let line = rawLine.replacingOccurrences(of: prefix, with: displayPrefix)
+    let line = rawLine
+      .replacingOccurrences(of: resolvedPrefix, with: displayPrefix)
+      .replacingOccurrences(of: rawPrefix, with: displayPrefix)
     if let range = line.range(of: ".dfy("),
        let close = line[range.upperBound...].firstIndex(of: ")"),
        let lineNum = Int(line[range.upperBound..<close].split(separator: ",").first ?? "") {
       let filePart = String(line[..<range.upperBound].dropLast(1))
       let relPath = filePart.hasPrefix(displayPrefix) ? String(filePart.dropFirst(displayPrefix.count)) : filePart
-      if let text = artifacts[relPath], let owner = enclosingSwiftFunction(in: text, atLine: lineNum) {
-        lines.append("\(line) [Swift: \(owner)]")
+      if let text = artifacts[relPath] {
+        let isStale = staleArtifacts.contains(relPath)
+        if isStale { referencedStale = true }
+        let owner = enclosingSwiftFunction(in: text, atLine: lineNum)
+        var tags: [String] = []
+        if isStale { tags.append("staged, not written to disk") }
+        if let owner { tags.append("Swift: \(owner)") }
+        let suffix = tags.isEmpty ? "" : " [\(tags.joined(separator: "; "))]"
+        lines.append("\(line)\(suffix)")
+        if line.contains(": Error:"),
+           let fileLines = artifactLines(relPath),
+           lineNum >= 1 && lineNum <= fileLines.count {
+          let snippet = fileLines[lineNum - 1].trimmingCharacters(in: .whitespaces)
+          if !snippet.isEmpty {
+            lines.append("    > \(lineNum) | \(snippet)")
+          }
+        }
         continue
       }
     }
     lines.append(line)
+  }
+  if referencedStale {
+    lines.append("Note: on-disk proof files under '\(proofRoot)' were not updated because verification failed; run 'lemmaswift check --emit-only' (or 'lemmaswift regen') to write the updated .dfy files before inspecting or editing proof hints.")
   }
   return lines.joined(separator: "\n")
 }

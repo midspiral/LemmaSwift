@@ -1,4 +1,20 @@
+import Foundation
 import SwiftSyntax
+
+enum ProfileTimer {
+  static let enabled = ProcessInfo.processInfo.environment["LEMMASWIFT_PROFILE"] == "1"
+
+  static func measure<T>(_ label: String, _ body: () throws -> T) rethrows -> T {
+    guard enabled else { return try body() }
+    let start = DispatchTime.now().uptimeNanoseconds
+    defer {
+      let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000.0
+      let line = String(format: "[profile] %-34s %8.1f ms\n", (label as NSString).utf8String!, elapsedMs)
+      FileHandle.standardError.write(Data(line.utf8))
+    }
+    return try body()
+  }
+}
 
 enum FixedIntKind: String, CaseIterable, Equatable {
   case uint16, uint32, uint64, int32, int64, uint
@@ -346,6 +362,7 @@ struct RawModule {
   var initializers: [RawInitializer] = []
   var opaqueTypes: [RawOpaqueType] = []
   var unselectedContracts: [RawUnselectedContract] = []
+  var parsedTree: SourceFileSyntax? = nil
 }
 
 struct VerificationParameter {

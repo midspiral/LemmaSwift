@@ -9,13 +9,13 @@ struct NamingTests {
     precondition(names.allocate(.declaration("inner"), preferred: "x") == "x0")
     precondition(names.allocate(.declaration("inner"), preferred: "ignored") == "x0")
     precondition(names.allocate(.declaration("keyword"), preferred: "method") == "swift_method")
-    precondition(names.allocate(.declaration("escaped"), preferred: "swift_method") == "swift_method1")
+    precondition(names.allocate(.declaration("escaped"), preferred: "swift_method") == "swift_method0")
     precondition(names.allocate(.declaration("/tmp/a/é"), preferred: "é") == "v")
-    precondition(names.allocate(.declaration("/tmp/b/δ"), preferred: "δ") == "v2")
-    precondition(names.allocate(.declaration("authoredTemp"), preferred: "tmp3") == "tmp3")
-    precondition(names.fresh() == "tmp4")
-    precondition(names.fresh("x") == "x5")
-    precondition(names.fresh() == "tmp6")
+    precondition(names.allocate(.declaration("/tmp/b/δ"), preferred: "δ") == "v0")
+    precondition(names.allocate(.declaration("authoredTemp"), preferred: "tmp0") == "tmp0")
+    precondition(names.fresh() == "tmp1")
+    precondition(names.fresh("x") == "x1")
+    precondition(names.fresh() == "tmp2")
     precondition(names.name(.declaration("outer")) == "x")
     precondition(names.allocate(.declaration("runtime"), preferred: "AsInt64") == "swift_AsInt64")
 
@@ -35,7 +35,7 @@ struct NamingTests {
     options.logicalBodies[pure.id] = "  1"
     let companions = try emitDafny([pure, slotCollision, lemmaCollision], options: options)
     precondition(companions.contains("function value_pure0("))
-    precondition(companions.contains("lemma value_ensures1("))
+    precondition(companions.contains("lemma value_ensures0("))
     precondition(companions.contains("method value_pure("))
     precondition(companions.contains("method value_ensures("))
     print(try verifyDafny(companions))
@@ -55,11 +55,17 @@ struct NamingTests {
     let files = try options.functions.map { try emitDafny([$0], options: options) }
     precondition(files[0].contains("method choose()"))
     precondition(files[1].contains("method choose0()"))
-    precondition(files[2].contains("method choose01()"))
+    precondition(files[2].contains("method choose00()"))
     precondition(files[3].contains(":= choose0();"))
     print(try verifyDafny(emitDafnySupport(options: options) + files.joined(separator: "\n")))
 
-    // Datatypes, constructors and selectors are visible global names too.
+    // Stability across unrelated edits:
+    // 1. Adding an unrelated colliding datatype/overload must not shift other colliding names.
+    // 2. Adding shadowed locals inside a function body must not shift its return name (`res0`)
+    //    or unrelated temporaries (`tmp0`).
+    let unrelatedType = VerificationDatatype(id: "otherID", name: "Other", constructors: [
+      VerificationConstructor(id: "otherCtorID", name: "Other", fields: [])
+    ])
     let shape = VerificationDatatype(id: "cellID", name: "Cell", constructors: [
       VerificationConstructor(id: "constructorID", name: "Cell",
         fields: [VerificationParameter(id: "fieldID", type: .int)])
@@ -73,8 +79,35 @@ struct NamingTests {
     options.datatypes = [shape]
     let nominal = try emitDafny([make], options: options)
     precondition(nominal.contains("datatype Cell = Cell0(value: SwiftInt)"))
-    precondition(nominal.contains("method make(Cell1: SwiftInt)"))
+    precondition(nominal.contains("method make(Cell1: SwiftInt) returns (res0: Cell)"))
+    options.datatypes = [unrelatedType, shape]
+    let nominalWithUnrelated = try emitDafny([make], options: options)
+    precondition(nominalWithUnrelated.contains("datatype Cell = Cell0(value: SwiftInt)"))
+    precondition(nominalWithUnrelated.contains("method make(Cell1: SwiftInt) returns (res0: Cell)"))
     print(try verifyDafny(nominal))
+
+    // Adding a shadowed local inside a body must keep `res0` and `tmp0` unchanged.
+    func bodyWithShadow(extraShadow: Bool) throws -> String {
+      var stmts: [VerificationStatement] = [
+        .bind("a1", .int, .integer("1")),
+      ]
+      if extraShadow {
+        stmts.append(.bind("a2", .int, .variable("a1", .int)))
+      }
+      stmts.append(.returned(.variable("a1", .int)))
+      let fn = VerificationFunction(id: "fnID", sourceName: "stableRet", generics: [], parameters: [],
+        resultType: .int, requires: [],
+        ensures: [.binary("==", .variable("result", .int), .integer("1"), .bool)],
+        body: stmts, names: ["a1": "x", "a2": "x"])
+      return try emitDafny([fn], options: DafnyOptions())
+    }
+    let beforeShadow = try bodyWithShadow(extraShadow: false)
+    let afterShadow = try bodyWithShadow(extraShadow: true)
+    precondition(beforeShadow.contains("returns (res0: SwiftInt)"))
+    precondition(afterShadow.contains("returns (res0: SwiftInt)"))
+    precondition(beforeShadow.contains("var tmp1: int := 1;"))
+    precondition(afterShadow.contains("var tmp1: int := 1;"))
+    print(try verifyDafny(afterShadow))
 
     // Dictionary insertion order and opaque compiler paths must not affect
     // fallback names. Explicit preferred names are sanitized and allocated too.

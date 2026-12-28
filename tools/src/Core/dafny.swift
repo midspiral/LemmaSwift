@@ -178,8 +178,12 @@ struct DafnyContext {
         _ = allocateConstantTextOrigin(for: parameter.id)
       }
     }
-    bind(function.body)
+    // Allocate the return name before body locals so body edits cannot shift
+    // the method signature or `ensures` clauses (`res0` -> `res1`). Keep `tmp`
+    // starting at `tmp1` to match existing proof baselines (`res0`, `tmp1`...).
     result = fresh("res")
+    names.setCounter("tmp", to: 1)
+    bind(function.body)
   }
 
   private mutating func bind(_ id: String) {
@@ -203,7 +207,7 @@ enum DafnyNameID: Hashable {
 struct DafnyNameAllocator {
   private var assigned: [DafnyNameID: String] = [:]
   private var occupied = dafnyKeywords
-  private var counter = 0
+  private var counters: [String: Int] = [:]
 
   @discardableResult
   mutating func allocate(_ id: DafnyNameID, preferred: String) -> String {
@@ -214,19 +218,28 @@ struct DafnyNameAllocator {
     return name
   }
 
-  // One counter for every generated name in this scope, regardless of prefix.
-  // Checking the whole occupied set also catches authored names such as tmp0.
+  // Separate monotonic counters per base prefix prevent an unrelated collision
+  // (e.g. a new struct, overload, shadowed local, or quantifier) from shifting
+  // suffixes of other bases across the module or function.
   mutating func fresh(_ prefix: String = "tmp") -> String {
     let base = dafnySourceName(prefix)
+    var next = counters[base, default: 0]
     while true {
-      let candidate = "\(base)\(counter)"
-      counter += 1
-      if occupied.insert(candidate).inserted { return candidate }
+      let candidate = "\(base)\(next)"
+      next += 1
+      if occupied.insert(candidate).inserted {
+        counters[base] = next
+        return candidate
+      }
     }
   }
 
   mutating func resetCounter() {
-    counter = 0
+    counters = [:]
+  }
+
+  mutating func setCounter(_ prefix: String, to value: Int) {
+    counters[dafnySourceName(prefix)] = value
   }
 
   /// Allocate a datatype destructor/field name scoped to its owning datatype.

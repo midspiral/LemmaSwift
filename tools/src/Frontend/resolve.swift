@@ -69,12 +69,9 @@ struct TranslationResult {
 func registerOpaqueTypes(specifications: SpecificationSource, session: CompilerSession,
   nominals: NominalModels, file: String) throws {
   guard !specifications.opaqueProbes.isEmpty else { return }
-  let tree = try parseSwiftSyntax(specifications.source)
-  let collector = FunctionSyntaxCollector()
-  collector.walk(tree)
   for probe in specifications.opaqueProbes {
     try locating(probe.opaque.syntax, file: file) {
-      guard let decl = collector.functions.first(where: { $0.name.text == probe.name }),
+      guard let decl = specifications.helperDeclaration(named: probe.name),
         let param = decl.signature.parameterClause.parameters.first else {
         throw TranslationError("Missing compiler probe for opaque type '\(probe.opaque.typeName)'")
       }
@@ -166,8 +163,8 @@ func translateSource(_ source: String, moduleName: String, file: String = "<inpu
     textProfile: textProfile)
   return TranslationResult(
     functions: translated.functionsByIndex[0] ?? [],
-    datatypes: translated.nominals.declarations,
-    opaqueTypes: translated.nominals.opaqueDeclarations,
+    datatypes: translated.nominals.declarations.sorted { ($0.name, $0.id) < ($1.name, $1.id) },
+    opaqueTypes: translated.nominals.opaqueDeclarations.sorted { ($0.name, $0.id) < ($1.name, $1.id) },
     names: translated.nominals.names)
 }
 
@@ -176,10 +173,6 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
   textProfile: String, file: String = "<input>") throws -> [VerificationFunction] {
   let ids = Set(allSignatures.map(\.id))
   let signaturesByID = Dictionary(uniqueKeysWithValues: allSignatures.map { ($0.id, $0) })
-  let tree = try parseSwiftSyntax(specifications.source)
-  let collector = FunctionSyntaxCollector()
-  collector.walk(tree)
-  let functionDeclarations = collector.functions
   var quantifiers: [String: GeneratedQuantifier] = [:]
   for helper in specifications.quantifierHelpers {
     let symbol = try session.symbol(at: helper.nameOffset)
@@ -209,12 +202,11 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
     indexHelperUSR: indexHelperUSR, specLengthUSRs: specLengthUSRs)
   let names = sourceFunctionNames(allSignatures)
   let result = try signatures.enumerated().map { index, function in
-    let ownerNode: SwiftSyntax.SyntaxProtocol = function.syntaxNode
-    let span = sourceSpan(of: ownerNode, file: file)
+    let ownerNode = Syntax(fromProtocol: function.syntaxNode)
     return try nominals.withSameTypeSubst(function.sameTypeSubst) {
       do {
       let isExtern = function.contracts.contains { $0.kind == "extern" }
-      let proof = ProofContext(source: specifications, owner: index, function: function, declarations: functionDeclarations, file: file)
+      let proof = ProofContext(source: specifications, owner: index, function: function, file: file)
       let functionContext = TranslationFunctionContext(
         generics: Set(function.generics),
         equatableGenerics: function.equatableGenerics,
@@ -286,9 +278,9 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
       result.names = boundNames
       return result
     } catch let error as TranslationError where error.span == nil {
-      throw TranslationError(error.message, span: span)
+      throw TranslationError(error.message, span: sourceSpan(of: ownerNode, file: file))
     } catch let error as SwiftCompilerError {
-      throw TranslationError(error.description, span: span)
+      throw TranslationError(error.description, span: sourceSpan(of: ownerNode, file: file))
     }
     }
   }
@@ -421,10 +413,8 @@ private func probeResultType(
   allowBodyLetFallback: Bool = false,
   missingMessage: String
 ) throws -> VerificationType {
-  let collector = FunctionSyntaxCollector()
-  collector.walk(try parseSwiftSyntax(specifications.source))
-  guard let probe = specifications.helpers.first(where: { $0.owner == owner && $0.annotation.offset < 0 }),
-    let declaration = collector.functions.first(where: { $0.name.text == probe.name }) else {
+  guard let probe = specifications.probeHelper(forOwner: owner),
+    let declaration = specifications.helperDeclaration(named: probe.name) else {
     throw TranslationError(missingMessage)
   }
   let token: TokenSyntax
@@ -1061,12 +1051,11 @@ private func enforceStubModuleIsolation(
     }
   }
   // Also check synthesized specification helpers (covering //@ requires/ensures/invariant/assert/ghost).
-  let specTree = try parseSwiftSyntax(specifications.source)
-  let helperCollector = FunctionSyntaxCollector()
-  helperCollector.walk(specTree)
-  let helperNames = Set(specifications.helpers.map(\.name))
-  for helperFn in helperCollector.functions where helperNames.contains(helperFn.name.text) {
-    try checkNode(helperFn, inOriginal: false)
+  var seenHelpers = Set<String>()
+  for helper in specifications.helpers where seenHelpers.insert(helper.name).inserted {
+    if let helperFn = specifications.helperDeclaration(named: helper.name) {
+      try checkNode(helperFn, inOriginal: false)
+    }
   }
 }
 
@@ -1182,9 +1171,12 @@ private func translateModuleCore(
     throw TranslationError("Verification source paths must belong to the compilation source set")
   }
   let displayPath: (TranslationInput) -> String = { displayPaths[$0.path] ?? $0.path }
-  let raw = try inputs.map { input in
-    try selectedPaths.contains(input.path) ? extractModule(source: input.source, file: displayPath(input))
-      : RawModule(source: input.source, functions: [])
+  let raw = try ProfileTimer.measure("\(moduleName).extract") {
+    try inputs.map { input in
+      try selectedPaths.contains(input.path)
+        ? extractModule(source: input.source, file: displayPath(input))
+        : RawModule(source: input.source, functions: [], parsedTree: try parseSwiftSyntax(input.source))
+    }
   }
   let paths = try inputs.map { input -> String in
     guard safeRelativePath(input.path), input.path.hasSuffix(".swift") else { throw TranslationError("Unsafe module source path") }
@@ -1193,75 +1185,96 @@ private func translateModuleCore(
     try input.source.write(to: file, atomically: true, encoding: .utf8)
     return file.path
   }
-  try typecheckOriginalModuleWithProbes(inputs: inputs, raw: raw, paths: paths,
-    moduleName: moduleName, compilerContext: compilerContext)
-  let nestedTypes = try NestedTypeScopeTable(files: inputs.map { (displayPath($0), $0.source) })
-  let specifications: [SpecificationSource?] = try inputs.indices.map { index in
-    selectedPaths.contains(inputs[index].path)
-      ? try SpecificationSource(raw: raw[index], file: displayPath(inputs[index]), nestedTypes: nestedTypes)
-      : nil
+  try ProfileTimer.measure("\(moduleName).typecheck") {
+    try typecheckOriginalModuleWithProbes(inputs: inputs, raw: raw, paths: paths,
+      moduleName: moduleName, compilerContext: compilerContext)
+  }
+  let nestedTypes = try ProfileTimer.measure("\(moduleName).nestedTypes") {
+    try NestedTypeScopeTable(files: inputs.indices.map { (displayPath(inputs[$0]), inputs[$0].source, raw[$0].parsedTree) })
+  }
+  let specifications: [SpecificationSource?] = try ProfileTimer.measure("\(moduleName).specBuild") {
+    try inputs.indices.map { index in
+      selectedPaths.contains(inputs[index].path)
+        ? try SpecificationSource(raw: raw[index], file: displayPath(inputs[index]), nestedTypes: nestedTypes)
+        : nil
+    }
   }
   for index in inputs.indices {
     guard let specification = specifications[index] else { continue }
     try specification.source.write(to: URL(fileURLWithPath: paths[index]), atomically: true, encoding: .utf8)
   }
   var sessions: [Int: CompilerSession] = [:]
-  for index in inputs.indices {
-    sessions[index] = try CompilerSession(sourcePath: paths[index], moduleName: moduleName,
-      sourcePaths: paths, context: compilerContext)
+  try ProfileTimer.measure("\(moduleName).sourceKitInit") {
+    for index in inputs.indices {
+      sessions[index] = try CompilerSession(sourcePath: paths[index], moduleName: moduleName,
+        sourcePaths: paths, context: compilerContext)
+    }
   }
   let witnessLoader: (() throws -> WitnessTableEvidence)? = inputs.isEmpty ? nil : {
-    let silDir = directory.appendingPathComponent("__LemmaSwiftSILGen")
-    try FileManager.default.createDirectory(at: silDir, withIntermediateDirectories: true)
-    let silPaths = try inputs.map { input -> String in
-      let file = silDir.appendingPathComponent(input.path)
-      try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-      try input.source.write(to: file, atomically: true, encoding: .utf8)
-      return file.path
+    try ProfileTimer.measure("\(moduleName).silgenWitnesses") {
+      let silDir = directory.appendingPathComponent("__LemmaSwiftSILGen")
+      try FileManager.default.createDirectory(at: silDir, withIntermediateDirectories: true)
+      let silPaths = try inputs.map { input -> String in
+        let file = silDir.appendingPathComponent(input.path)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try input.source.write(to: file, atomically: true, encoding: .utf8)
+        return file.path
+      }
+      let silArgs = try SwiftCompiler.arguments(sourcePath: silPaths[0], moduleName: moduleName,
+        sourcePaths: silPaths, context: compilerContext)
+      return try SwiftCompiler.emitWitnessTableEvidence(arguments: silArgs)
     }
-    let silArgs = try SwiftCompiler.arguments(sourcePath: silPaths[0], moduleName: moduleName,
-      sourcePaths: silPaths, context: compilerContext)
-    return try SwiftCompiler.emitWitnessTableEvidence(arguments: silArgs)
   }
-  let nominals = try NominalModels(sessions: inputs.indices.compactMap { sessions[$0] },
-    witnessLoader: witnessLoader)
-  for index in inputs.indices {
-    guard let session = sessions[index], let specification = specifications[index] else { continue }
-    try registerOpaqueTypes(specifications: specification, session: session, nominals: nominals, file: displayPath(inputs[index]))
-    if !stubModuleNames.isEmpty {
-      try enforceStubModuleIsolation(raw: raw[index], specifications: specification,
-        session: session, stubModules: stubModuleNames, nominals: nominals, file: displayPath(inputs[index]))
+  let nominals = try ProfileTimer.measure("\(moduleName).nominals") {
+    let orderedSessions = inputs.indices.compactMap { sessions[$0] }
+    let orderedTrees = inputs.indices.compactMap { idx -> SourceFileSyntax? in
+      sessions[idx] != nil ? raw[idx].parsedTree : nil
+    }
+    return try NominalModels(sessions: orderedSessions, trees: orderedTrees, witnessLoader: witnessLoader)
+  }
+  try ProfileTimer.measure("\(moduleName).opaqueAndStubs") {
+    for index in inputs.indices {
+      guard let session = sessions[index], let specification = specifications[index] else { continue }
+      try registerOpaqueTypes(specifications: specification, session: session, nominals: nominals, file: displayPath(inputs[index]))
+      if !stubModuleNames.isEmpty {
+        try enforceStubModuleIsolation(raw: raw[index], specifications: specification,
+          session: session, stubModules: stubModuleNames, nominals: nominals, file: displayPath(inputs[index]))
+      }
     }
   }
   var signatures: [Int: [FunctionSignature]] = [:]
-  for index in inputs.indices {
-    guard let session = sessions[index], let specification = specifications[index] else { continue }
-    let file = displayPath(inputs[index])
-    let fnSigs = try raw[index].functions.enumerated().map { offset, rawFunction in
-      try locating(rawFunction.syntax, file: file) {
-        try signature(rawFunction, owner: offset, specifications: specification, session: session, nominals: nominals)
+  try ProfileTimer.measure("\(moduleName).signatures") {
+    for index in inputs.indices {
+      guard let session = sessions[index], let specification = specifications[index] else { continue }
+      let file = displayPath(inputs[index])
+      let fnSigs = try raw[index].functions.enumerated().map { offset, rawFunction in
+        try locating(rawFunction.syntax, file: file) {
+          try signature(rawFunction, owner: offset, specifications: specification, session: session, nominals: nominals)
+        }
       }
-    }
-    let propSigs = try raw[index].computedProperties.enumerated().map { offset, rawProp in
-      try locating(rawProp.decl, file: file) {
-        try propertySignature(rawProp, owner: raw[index].functions.count + offset, specifications: specification, session: session, nominals: nominals)
+      let propSigs = try raw[index].computedProperties.enumerated().map { offset, rawProp in
+        try locating(rawProp.decl, file: file) {
+          try propertySignature(rawProp, owner: raw[index].functions.count + offset, specifications: specification, session: session, nominals: nominals)
+        }
       }
-    }
-    let initSigs = try raw[index].initializers.enumerated().map { offset, rawInit in
-      try locating(rawInit.syntax, file: file) {
-        try initializerSignature(rawInit, owner: raw[index].functions.count + raw[index].computedProperties.count + offset,
-          specifications: specification, session: session, nominals: nominals)
+      let initSigs = try raw[index].initializers.enumerated().map { offset, rawInit in
+        try locating(rawInit.syntax, file: file) {
+          try initializerSignature(rawInit, owner: raw[index].functions.count + raw[index].computedProperties.count + offset,
+            specifications: specification, session: session, nominals: nominals)
+        }
       }
+      signatures[index] = fnSigs + propSigs + initSigs
     }
-    signatures[index] = fnSigs + propSigs + initSigs
   }
   let allSignatures = inputs.indices.flatMap { signatures[$0] ?? [] }
   var functions: [Int: [VerificationFunction]] = [:]
-  for index in inputs.indices {
-    guard let session = sessions[index], let own = signatures[index], let specification = specifications[index] else { continue }
-    functions[index] = try translateFunctions(raw: raw[index], specifications: specification,
-      session: session, signatures: own, allSignatures: allSignatures, nominals: nominals,
-      textProfile: textProfile, file: displayPath(inputs[index]))
+  try ProfileTimer.measure("\(moduleName).translateFunctions") {
+    for index in inputs.indices {
+      guard let session = sessions[index], let own = signatures[index], let specification = specifications[index] else { continue }
+      functions[index] = try translateFunctions(raw: raw[index], specifications: specification,
+        session: session, signatures: own, allSignatures: allSignatures, nominals: nominals,
+        textProfile: textProfile, file: displayPath(inputs[index]))
+    }
   }
   try validateStubIsolationOnDatatypes(nominals, stubModuleNames: stubModuleNames)
   for session in sessions.values { try session.validateSnapshot() }
@@ -1277,21 +1290,23 @@ func translateModule(sources: [TranslationInput], moduleName: String,
   let translated = try translateModuleCore(
     sources: sources, moduleName: moduleName, textProfile: textProfile,
     context: context, verificationPaths: verificationPaths, stubModules: stubModules)
-  var options = DafnyOptions()
-  options.integerModel = integer
-  options.textProfile = textProfile
-  options.includeSupport = false
-  options.functions = translated.inputs.indices.flatMap { translated.functionsByIndex[$0] ?? [] }
-  options.datatypes = translated.nominals.declarations
-  options.opaqueTypes = translated.nominals.opaqueDeclarations
-  options.names = translated.nominals.names
-  var artifacts = ["__LemmaSwiftSupport.dfy": try emitDafnySupport(options: options)]
-  for index in translated.inputs.indices {
-    guard let declarations = translated.functionsByIndex[index], !declarations.isEmpty else { continue }
-    let path = String(translated.inputs[index].path.dropLast(".swift".count)) + ".dfy"
-    artifacts[path] = try emitDafny(declarations, options: options)
+  return try ProfileTimer.measure("\(moduleName).emitDafny") {
+    var options = DafnyOptions()
+    options.integerModel = integer
+    options.textProfile = textProfile
+    options.includeSupport = false
+    options.functions = translated.inputs.indices.flatMap { translated.functionsByIndex[$0] ?? [] }
+    options.datatypes = translated.nominals.declarations.sorted { ($0.name, $0.id) < ($1.name, $1.id) }
+    options.opaqueTypes = translated.nominals.opaqueDeclarations.sorted { ($0.name, $0.id) < ($1.name, $1.id) }
+    options.names = translated.nominals.names
+    var artifacts = ["__LemmaSwiftSupport.dfy": try emitDafnySupport(options: options)]
+    for index in translated.inputs.indices {
+      guard let declarations = translated.functionsByIndex[index], !declarations.isEmpty else { continue }
+      let path = String(translated.inputs[index].path.dropLast(".swift".count)) + ".dfy"
+      artifacts[path] = try emitDafny(declarations, options: options)
+    }
+    return artifacts
   }
-  return artifacts
 }
 
 private func unwrapParens(_ expr: ExprSyntax) -> ExprSyntax {

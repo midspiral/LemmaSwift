@@ -243,7 +243,8 @@ func extractModule(source: String, file: String = "<input>") throws -> RawModule
   let unselectedCollector = UnselectedContractCollector(attachment: attachment, selectedOffsets: selectedOffsets)
   unselectedCollector.walk(parsed)
   return RawModule(source: source, functions: functions, computedProperties: computedProperties,
-    initializers: initializers, opaqueTypes: opaqueTypes, unselectedContracts: unselectedCollector.items)
+    initializers: initializers, opaqueTypes: opaqueTypes, unselectedContracts: unselectedCollector.items,
+    parsedTree: parsed)
 }
 
 private func isComputedOnlyProperty(_ accessorBlock: AccessorBlockSyntax) -> Bool {

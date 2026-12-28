@@ -10,6 +10,10 @@ func swiftIdentifier(_ token: TokenSyntax) throws -> String {
 }
 
 func verificationType(_ spelling: String, generics: Set<String>, nominals: NominalModels) throws -> VerificationType {
+  if generics.isEmpty && nominals.activeSameTypeSubst.isEmpty,
+    let cached = nominals.cachedVerificationType(for: spelling) {
+    return cached
+  }
   let tree = Parser.parse(source: "typealias __LemmaType = \(spelling)")
   guard !tree.hasError, tree.statements.count == 1,
     let declaration = tree.statements.first?.item.as(TypeAliasDeclSyntax.self) else {
@@ -17,7 +21,11 @@ func verificationType(_ spelling: String, generics: Set<String>, nominals: Nomin
   }
   let subst = nominals.activeSameTypeSubst
   let mapped = try mapType(declaration.initializer.value, generics: generics.union(subst.keys), nominals: nominals)
-  return subst.isEmpty ? mapped : mapped.substituting(subst)
+  let result = subst.isEmpty ? mapped : mapped.substituting(subst)
+  if generics.isEmpty && subst.isEmpty {
+    nominals.cacheVerificationType(result, for: spelling)
+  }
+  return result
 }
 
 private func mapType(_ syntax: TypeSyntax, generics: Set<String>, nominals: NominalModels,
@@ -245,7 +253,16 @@ final class NominalModels {
   private var opaqueTypesBySpelling: [String: VerificationOpaqueType] = [:]
   private var ambiguousOpaqueSpellings = Set<String>()
   private(set) var names: [String: String] = [:]
+  private var verificationTypeCache: [String: VerificationType] = [:]
   var activeSameTypeSubst: [String: VerificationType] = [:]
+
+  func cachedVerificationType(for spelling: String) -> VerificationType? {
+    verificationTypeCache[spelling]
+  }
+
+  func cacheVerificationType(_ type: VerificationType, for spelling: String) {
+    verificationTypeCache[spelling] = type
+  }
   private let witnessLoader: (() throws -> WitnessTableEvidence)?
   private var cachedWitnessEvidence: Result<WitnessTableEvidence, Error>?
 
@@ -483,6 +500,7 @@ final class NominalModels {
         opaqueTypesBySpelling[shortSpelling] = entry
       }
     }
+    verificationTypeCache.removeAll()
   }
 
   func opaqueType(forSpelling spelling: String, aliasModule: String? = nil) -> VerificationOpaqueType? {
@@ -515,8 +533,8 @@ final class NominalModels {
     return try body()
   }
 
-  init(sessions: [CompilerSession], witnessLoader: (() throws -> WitnessTableEvidence)? = nil) throws {
-    catalog = try NominalCatalog(sessions: sessions)
+  init(sessions: [CompilerSession], trees: [SourceFileSyntax?] = [], witnessLoader: (() throws -> WitnessTableEvidence)? = nil) throws {
+    catalog = try NominalCatalog(sessions: sessions, trees: trees)
     self.witnessLoader = witnessLoader
   }
 

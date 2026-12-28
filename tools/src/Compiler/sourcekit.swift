@@ -223,7 +223,26 @@ public struct SwiftCompilationContext: Equatable, Sendable {
   }
 }
 
+private final class CompilerDiscoveryCache: @unchecked Sendable {
+  private let lock = NSLock()
+  private var executable: URL?
+  private var version: String?
+  private var defaultMacOSSDK: String?
+  private var validatedTargets: Set<[String]> = []
+
+  func getExecutable() -> URL? { lock.lock(); defer { lock.unlock() }; return executable }
+  func setExecutable(_ value: URL) { lock.lock(); executable = value; lock.unlock() }
+  func getVersion() -> String? { lock.lock(); defer { lock.unlock() }; return version }
+  func setVersion(_ value: String) { lock.lock(); version = value; lock.unlock() }
+  func getDefaultMacOSSDK() -> String? { lock.lock(); defer { lock.unlock() }; return defaultMacOSSDK }
+  func setDefaultMacOSSDK(_ value: String) { lock.lock(); defaultMacOSSDK = value; lock.unlock() }
+  func hasValidatedTarget(_ args: [String]) -> Bool { lock.lock(); defer { lock.unlock() }; return validatedTargets.contains(args) }
+  func markValidatedTarget(_ args: [String]) { lock.lock(); validatedTargets.insert(args); lock.unlock() }
+}
+
 enum SwiftCompiler {
+  private static let cache = CompilerDiscoveryCache()
+
   private static let switchFlags: Set<String> = [
     "-enable-library-evolution", "-enable-testing", "-enable-objc-interop", "-disable-objc-interop",
     "-warn-concurrency", "-warnings-as-errors", "-suppress-warnings",
@@ -322,9 +341,16 @@ enum SwiftCompiler {
     // A caller's SDK wins. A non-macOS target must supply its own SDK; silently
     // injecting macOS here would check a different program than its build.
     if sdk == nil, target == nil || target?.contains("-apple-macos") == true {
-      let defaultSDK = try output("/usr/bin/xcrun", ["--sdk", "macosx", "--show-sdk-path"])
-      guard !defaultSDK.isEmpty, FileManager.default.fileExists(atPath: defaultSDK) else {
-        throw SwiftCompilerError("could not locate the macOS SDK")
+      let defaultSDK: String
+      if let cached = cache.getDefaultMacOSSDK() {
+        defaultSDK = cached
+      } else {
+        let discovered = try output("/usr/bin/xcrun", ["--sdk", "macosx", "--show-sdk-path"])
+        guard !discovered.isEmpty, FileManager.default.fileExists(atPath: discovered) else {
+          throw SwiftCompilerError("could not locate the macOS SDK")
+        }
+        cache.setDefaultMacOSSDK(discovered)
+        defaultSDK = discovered
       }
       arguments += ["-sdk", defaultSDK]
     }
@@ -356,6 +382,7 @@ enum SwiftCompiler {
         index += 2
       } else { index += switchFlags.contains(arguments[index]) ? 1 : 2 }
     }
+    if cache.hasValidatedTarget(targetArguments) { return }
     let info = try output(try executable().path, ["-print-target-info"] + targetArguments)
     guard let data = info.data(using: .utf8),
       let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -376,6 +403,7 @@ enum SwiftCompiler {
         throw SwiftCompilerError("The verification model requires a known 64-bit Swift Int target: \(triple)")
       }
     }
+    cache.markValidatedTarget(targetArguments)
   }
 
   private static func runSwiftc(arguments: [String], defaultError: String, failurePrefix: String? = nil) throws {
@@ -456,6 +484,7 @@ enum SwiftCompiler {
   // Select swiftc beside the loaded SourceKit library, so a PATH change after
   // building cannot pair one compiler's typecheck with another's binding facts.
   static func executable() throws -> URL {
+    if let cached = cache.getExecutable() { return cached }
     var info = Dl_info()
     let address = unsafeBitCast(sourcekitd_initialize as @convention(c) () -> Void,
       to: UnsafeRawPointer.self)
@@ -472,11 +501,15 @@ enum SwiftCompiler {
     guard FileManager.default.isExecutableFile(atPath: compiler.path) else {
       throw SwiftCompilerError("Swift compiler missing beside SourceKit: \(compiler.path)")
     }
+    cache.setExecutable(compiler)
     return compiler
   }
 
   static func version() throws -> String {
-    try output(try executable().path, ["--version"])
+    if let cached = cache.getVersion() { return cached }
+    let discovered = try output(try executable().path, ["--version"])
+    cache.setVersion(discovered)
+    return discovered
   }
 
   static func output(_ executable: String, _ arguments: [String]) throws -> String {
@@ -525,6 +558,16 @@ struct SwiftCompilerError: Error, CustomStringConvertible {
 public // MARK: - Source snapshots and typed queries
 
 final class CompilerSession {
+  private struct SpanKey: Hashable {
+    let offset: Int
+    let length: Int
+  }
+
+  private struct LineColKey: Hashable {
+    let line: Int
+    let column: Int
+  }
+
   public let sourcePath: String
   public let sourceText: String
   public let report: BindingReport
@@ -532,6 +575,11 @@ final class CompilerSession {
   private let arguments: [String]
   private let snapshots: [String: Data]
   private var symbols: [Int: CompilerSymbol] = [:]
+  private let uniqueTypesBySpan: [SpanKey: String]
+  private let uniqueVariableTypesBySpan: [SpanKey: String]
+  private let constructorRefUSRsByLineCol: [LineColKey: [String]]
+  private let moduleRefLineCols: Set<LineColKey>
+  private let lineStartOffsets: [Int]
 
   // Query-only: callers own the standalone swiftc check of original sources.
   // SourceKit still performs semantic analysis; missing types and bindings are
@@ -572,6 +620,53 @@ final class CompilerSession {
     snapshot = data
     arguments = compilerArguments
     self.snapshots = snapshots
+
+    // Pre-index type facts, constructor references, and line starts once for O(1) / O(log L) queries.
+    var allSpans: [SpanKey: String?] = [:]
+    var varSpans: [SpanKey: String?] = [:]
+    allSpans.reserveCapacity(report.types.count)
+    for fact in report.types {
+      let key = SpanKey(offset: fact.offset, length: fact.length)
+      if let existing = allSpans[key] {
+        if existing != fact.type { allSpans[key] = .some(nil) }
+      } else {
+        allSpans[key] = .some(fact.type)
+      }
+      if fact.kind == .variable {
+        if let existing = varSpans[key] {
+          if existing != fact.type { varSpans[key] = .some(nil) }
+        } else {
+          varSpans[key] = .some(fact.type)
+        }
+      }
+    }
+    var uniqueAll: [SpanKey: String] = [:]
+    uniqueAll.reserveCapacity(allSpans.count)
+    for (k, v) in allSpans { if let v { uniqueAll[k] = v } }
+    var uniqueVar: [SpanKey: String] = [:]
+    uniqueVar.reserveCapacity(varSpans.count)
+    for (k, v) in varSpans { if let v { uniqueVar[k] = v } }
+    self.uniqueTypesBySpan = uniqueAll
+    self.uniqueVariableTypesBySpan = uniqueVar
+
+    var ctorRefs: [LineColKey: [String]] = [:]
+    var modRefs = Set<LineColKey>()
+    for ref in report.references {
+      if ref.kind.hasSuffix(".function.constructor") {
+        ctorRefs[LineColKey(line: ref.line, column: ref.column), default: []].append(ref.targetUSR)
+      } else if ref.kind.hasSuffix(".module") {
+        modRefs.insert(LineColKey(line: ref.line, column: ref.column))
+      }
+    }
+    self.constructorRefUSRsByLineCol = ctorRefs
+    self.moduleRefLineCols = modRefs
+
+    var starts: [Int] = [0]
+    for i in 0..<data.count where data[i] == 0x0A {
+      starts.append(i + 1)
+    }
+    self.lineStartOffsets = starts
+
     try validateSnapshot()
   }
 
@@ -579,24 +674,28 @@ final class CompilerSession {
     _ = try? SourceKitRequest.send("source.request.editor.close", strings: ["key.name": sourcePath])
   }
 
-  public func constructorRefUSRs(at offset: Int) -> [String] {
-    guard offset >= 0, offset < snapshot.count else { return [] }
-    var line = 1
-    var lastNewline = -1
-    for i in 0..<offset {
-      if snapshot[i] == 0x0A {
-        line += 1
-        lastNewline = i
-      }
+  private func lineCol(at offset: Int) -> LineColKey? {
+    guard offset >= 0, offset < snapshot.count else { return nil }
+    var lo = 0
+    var hi = lineStartOffsets.count - 1
+    while lo < hi {
+      let mid = (lo + hi + 1) / 2
+      if lineStartOffsets[mid] <= offset { lo = mid } else { hi = mid - 1 }
     }
-    let column = offset - lastNewline
-    return report.references
-      .filter { $0.kind.hasSuffix(".function.constructor") && $0.line == line && $0.column == column }
-      .map(\.targetUSR)
+    return LineColKey(line: lo + 1, column: offset - lineStartOffsets[lo] + 1)
+  }
+
+  public func constructorRefUSRs(at offset: Int) -> [String] {
+    guard let key = lineCol(at: offset) else { return [] }
+    return constructorRefUSRsByLineCol[key] ?? []
+  }
+
+  public func hasModuleRef(at offset: Int) -> Bool {
+    guard let key = lineCol(at: offset) else { return false }
+    return moduleRefLineCols.contains(key)
   }
 
   public func symbol(at offset: Int) throws -> CompilerSymbol {
-    try validateSnapshot()
     guard offset >= 0, offset < snapshot.count else {
       throw SwiftCompilerError("compiler cursor offset outside source: \(offset)")
     }
@@ -605,7 +704,6 @@ final class CompilerSession {
       strings: ["key.sourcefile": sourcePath],
       integers: ["key.offset": offset, "key.cancel_on_subsequent_request": 0],
       arrays: ["key.compilerargs": arguments])
-    try validateSnapshot()
     func decodeSymbol(_ item: [String: Any], typeOverride: String? = nil) -> CompilerSymbol? {
       guard let usr = item["key.usr"] as? String, !usr.isEmpty,
         let name = item["key.name"] as? String,
@@ -626,15 +724,16 @@ final class CompilerSession {
     // Cursor display types erase qualification: both generic <Int> and Swift.Int
     // appear as "Int". Exact variable facts preserve the compiler's distinction.
     let isLocal = baseSymbol.kind.hasSuffix(".var.local") || baseSymbol.kind.hasSuffix(".var.parameter")
-    let variableTypes = isLocal ? report.types.filter {
-      $0.kind == .variable && $0.offset == baseSymbol.declarationOffset
-        && $0.length == response["key.length"] as? Int
-    }.map(\.type) : []
-    let canonicalTypes = Set(variableTypes)
-    guard !isLocal || canonicalTypes.count == 1 else {
+    let canonicalVarType: String?
+    if isLocal, let declOffset = baseSymbol.declarationOffset, let declLength = response["key.length"] as? Int {
+      canonicalVarType = uniqueVariableTypesBySpan[SpanKey(offset: declOffset, length: declLength)]
+    } else {
+      canonicalVarType = nil
+    }
+    guard !isLocal || canonicalVarType != nil else {
       throw SwiftCompilerError("SourceKit has no unique canonical variable type at \(offset)")
     }
-    var symbol = decodeSymbol(response, typeOverride: canonicalTypes.first)!
+    var symbol = decodeSymbol(response, typeOverride: canonicalVarType)!
     symbol.secondarySymbols = (response["key.secondary_symbols"] as? [[String: Any]] ?? [])
       .compactMap { decodeSymbol($0) }
     symbols[offset] = symbol
@@ -642,10 +741,7 @@ final class CompilerSession {
   }
 
   public func type(at offset: Int, length: Int) -> String? {
-    guard (try? validateSnapshot()) != nil else { return nil }
-    let candidates = report.types.filter { $0.offset == offset && $0.length == length }
-    let types = Set(candidates.map(\.type))
-    return types.count == 1 ? types.first : nil
+    uniqueTypesBySpan[SpanKey(offset: offset, length: length)]
   }
 
   public func validateSnapshot() throws {

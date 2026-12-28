@@ -19,9 +19,11 @@ func quantifierHelperName(prefix: String, kind: QuantifierKind, domain: Quantifi
   "\(prefix)_\(kind.rawValue)_\(domain.rawValue)"
 }
 
+private let cachedStandardOperators: OperatorTable = .standardOperators
+
 // Swift owns tokenization, grammar, diagnostics, and operator precedence.
 func parseSwiftSyntax(_ source: String) throws -> SourceFileSyntax {
-  try foldSyntax(Parser.parse(source: source), operators: .standardOperators)
+  try foldSyntax(Parser.parse(source: source), operators: cachedStandardOperators)
 }
 
 private func foldSyntax(_ parsed: SourceFileSyntax, operators: OperatorTable) throws -> SourceFileSyntax {
@@ -40,16 +42,14 @@ private func foldSyntax(_ parsed: SourceFileSyntax, operators: OperatorTable) th
   }
 }
 
-func parseSpecification(_ text: String, resultName: String = "__lemma_result",
-  helperPrefix: String = "__lemma_spec") throws -> ExprSyntax {
-  let normalized = SpecificationTokens(resultName: resultName, helperPrefix: helperPrefix).rewrite(Parser.parse(source: text)).description
+private let specificationOperators: OperatorTable = {
   var operators = OperatorTable()
   // Insert the two proof groups below ternary into the official precedence
   // graph. SwiftOperators still performs every grouping and associativity step.
-  let standard = Parser.parse(source: OperatorTable.standardOperators.description)
+  let standard = Parser.parse(source: cachedStandardOperators.description)
   let extended = SpecificationPrecedences().rewrite(standard).cast(SourceFileSyntax.self)
-  try operators.addSourceFile(extended)
-  try operators.addSourceFile(Parser.parse(source: """
+  try! operators.addSourceFile(extended)
+  try! operators.addSourceFile(Parser.parse(source: """
     precedencegroup LemmaImplies {
       associativity: right
       higherThan: LemmaIff
@@ -61,14 +61,20 @@ func parseSpecification(_ text: String, resultName: String = "__lemma_result",
     infix operator ==>: LemmaImplies
     infix operator <==>: LemmaIff
     """))
-  let expression = try parseSpecificationText(normalized, operators: operators)
+  return operators
+}()
+
+func parseSpecification(_ text: String, resultName: String = "__lemma_result",
+  helperPrefix: String = "__lemma_spec") throws -> ExprSyntax {
+  let normalized = SpecificationTokens(resultName: resultName, helperPrefix: helperPrefix).rewrite(Parser.parse(source: text)).description
+  let expression = try parseSpecificationText(normalized, operators: specificationOperators)
   let validator = SpecificationValidation()
   validator.walk(expression)
   if let reason = validator.reason { throw TranslationError(reason) }
   let rewriter = SpecificationRewriter(helperPrefix: helperPrefix)
   let rewritten = rewriter.rewrite(expression)
   if let error = rewriter.error { throw error }
-  return try parseSpecificationText(rewritten.description, operators: .standardOperators)
+  return try parseSpecificationText(rewritten.description, operators: cachedStandardOperators)
 }
 
 // A top-level `switch` is parsed as a statement even though Swift also permits

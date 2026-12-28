@@ -1,3 +1,4 @@
+import SwiftParser
 import SwiftSyntax
 
 struct LocalFunctionDef {
@@ -134,7 +135,7 @@ struct ExpressionTranslator {
     let start = base.positionAfterSkippingLeadingTrivia.utf8Offset
     let length = base.endPositionBeforeTrailingTrivia.utf8Offset - start
     guard let spelling = session.type(at: start, length: length),
-      let alias = try? parseSwiftSyntax("typealias __Tuple = \(spelling)").statements.first?.item.as(TypeAliasDeclSyntax.self) else {
+      let alias = Parser.parse(source: "typealias __Tuple = \(spelling)").statements.first?.item.as(TypeAliasDeclSyntax.self) else {
       return nil
     }
     var rawType = alias.initializer.value
@@ -1097,15 +1098,11 @@ struct ExpressionTranslator {
     let callee = call.calledExpression.as(GenericSpecializationExprSyntax.self)?.expression ?? call.calledExpression
     let token = callee.as(DeclReferenceExprSyntax.self)?.baseName ?? callee.as(MemberAccessExprSyntax.self)?.declName.baseName
     guard let token else { return nil }
-    let location = SourceLocationConverter(fileName: session.sourcePath, tree: call.root)
-      .location(for: token.positionAfterSkippingLeadingTrivia)
-    let constructors = session.report.references.filter {
-      $0.line == location.line && $0.column == location.column && $0.kind.hasSuffix(".function.constructor")
-    }
+    let constructors = session.constructorRefUSRs(at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
     // These are the Swift 6 Copyable and noncopyable overload identities of
     // Optional.init(_:), not custom extension initializers with the same name.
     let standard: Set<String> = ["s:SqyxSgxcfc", "s:SqsRi_zrlEyxSgxcfc", "s:SqsRi_zRi0_zrlEyxSgxcfc"]
-    guard constructors.count == 1, let constructor = constructors.first, standard.contains(constructor.targetUSR) else { return nil }
+    guard constructors.count == 1, let constructor = constructors.first, standard.contains(constructor) else { return nil }
     if let member = callee.as(MemberAccessExprSyntax.self), let base = member.base {
       guard isStaticTypeQualifier(base) else { throw TranslationError("Optional initialization requires a static type qualifier") }
     }
@@ -1223,8 +1220,12 @@ struct ExpressionTranslator {
   func compilerFunctionType(_ syntax: some SyntaxProtocol) throws -> FunctionTypeSyntax {
     let start = syntax.positionAfterSkippingLeadingTrivia.utf8Offset
     let length = syntax.endPositionBeforeTrailingTrivia.utf8Offset - start
-    guard let spelling = session.type(at: start, length: length),
-      let alias = try parseSwiftSyntax("typealias Call = \(spelling)").statements.first?.item.as(TypeAliasDeclSyntax.self),
+    guard let spelling = session.type(at: start, length: length) else {
+      throw TranslationError("Missing compiler-specialized call parameter types")
+    }
+    let parsed = Parser.parse(source: "typealias Call = \(spelling)")
+    guard !parsed.hasError,
+      let alias = parsed.statements.first?.item.as(TypeAliasDeclSyntax.self),
       let signature = alias.initializer.value.as(FunctionTypeSyntax.self) else {
       throw TranslationError("Missing compiler-specialized call parameter types")
     }
@@ -1348,12 +1349,9 @@ struct ExpressionTranslator {
       token = member.declName.baseName
     } else { return false }
     // Module cursors have no value type; use their compiler index identity.
-    let location = SourceLocationConverter(fileName: session.sourcePath, tree: syntax.root)
-      .location(for: token.positionAfterSkippingLeadingTrivia)
-    if session.report.references.contains(where: {
-      $0.line == location.line && $0.column == location.column && $0.kind.hasSuffix(".module")
-    }) { return true }
-    guard let binding = try? session.symbol(at: token.positionAfterSkippingLeadingTrivia.utf8Offset) else { return false }
+    let offset = token.positionAfterSkippingLeadingTrivia.utf8Offset
+    if session.hasModuleRef(at: offset) { return true }
+    guard let binding = try? session.symbol(at: offset) else { return false }
     return [".enum", ".struct", ".class", ".typealias", ".module"].contains { binding.kind.hasSuffix($0) }
   }
 

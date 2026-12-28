@@ -117,4 +117,30 @@ fi
 grep -Fq "sources must be an array of nonempty strings with paths inside sourceRoot" "$test_dir/stderr" \
   || fail "backslash path failed for an unexpected reason"
 
-echo "Workspace proofs passed: nested TOML paths, explicit inputs, authored additions, checkout relocation, freshness, and path-policy rejection."
+# Failed verification on modified Swift must not silently point at stale on-disk
+# line numbers: mark the staged file, inline the failing Dafny line, and point
+# to --emit-only / regen while keeping on-disk proofs untouched.
+cp "$proof" "$test_dir/proof-before-fail.dfy"
+cat >>"$test_dir/Sources/Selected folder/Nested \"proof\"/Core.swift" <<'SWIFT'
+
+//@ verify
+//@ ensures \result == 999
+func brokenContract(_ value: Int) -> Int {
+  return value
+}
+SWIFT
+if "${cli[@]}" check --config "$test_dir/lemmaswift.toml" >"$test_dir/stdout" 2>"$test_dir/stderr"; then
+  fail "broken contract unexpectedly verified"
+fi
+grep -Fq "staged, not written to disk" "$test_dir/stderr" \
+  || { sed -n '1,60p' "$test_dir/stderr" >&2; fail "failed diagnostic did not flag staged unwritten proof file"; }
+grep -Fq "Swift: brokenContract" "$test_dir/stderr" \
+  || { sed -n '1,60p' "$test_dir/stderr" >&2; fail "failed diagnostic did not attribute Swift owner"; }
+grep -Fq "    > " "$test_dir/stderr" \
+  || { sed -n '1,60p' "$test_dir/stderr" >&2; fail "failed diagnostic did not inline the failing staged Dafny line"; }
+grep -Fq "lemmaswift check --emit-only" "$test_dir/stderr" \
+  || { sed -n '1,60p' "$test_dir/stderr" >&2; fail "failed diagnostic did not mention --emit-only / regen"; }
+cmp -s "$proof" "$test_dir/proof-before-fail.dfy" \
+  || fail "failed check overwrote on-disk proof file"
+
+echo "Workspace proofs passed: nested TOML paths, explicit inputs, authored additions, checkout relocation, freshness, failed-proof diagnostics, and path-policy rejection."

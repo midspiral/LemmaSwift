@@ -289,9 +289,10 @@ final class NominalCatalog {
     return result
   }
 
-  init(sessions: [CompilerSession]) throws {
-    let parsedFiles = try sessions.map { session -> (CompilerSession, SourceFileSyntax, [(DeclSyntax, Bool)]) in
-      let tree = try parseSwiftSyntax(session.sourceText)
+  init(sessions: [CompilerSession], trees: [SourceFileSyntax?] = []) throws {
+    let parsedFiles = try sessions.enumerated().map { idx, session -> (CompilerSession, SourceFileSyntax, [(DeclSyntax, Bool)]) in
+      let preParsed = idx < trees.count ? trees[idx] : nil
+      let tree = try preParsed ?? parseSwiftSyntax(session.sourceText)
       return (session, tree, Self.topLevelDeclarations(in: tree.statements))
     }
     for (session, _, decls) in parsedFiles {
