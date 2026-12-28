@@ -3,10 +3,10 @@ import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
 const toolVersionSource = readFileSync(
-  resolve(process.cwd(), "..", "tools", "src", "cli.swift"),
+  resolve(process.cwd(), "..", "tools", "src", "CLI", "cli.swift"),
   "utf8",
 )
-const match = toolVersionSource.match(/print\("lemmaswift ([^"]+)"\)/)
+const match = toolVersionSource.match(/let lemmaSwiftVersion\s*=\s*"([^"]+)"/)
 if (!match) throw new Error("ThemeSelect: could not read the LemmaSwift CLI version")
 const version = `v${match[1]}`
 ---

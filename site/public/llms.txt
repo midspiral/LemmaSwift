@@ -11,11 +11,11 @@ Key facts:
 - Executable: `tools/.build/debug/lemmaswift`
 - Platform: macOS 14 minimum; CI uses macOS 26, Swift 6.3.2, and SwiftSyntax 603.0.2
 - Direct file: `lemmaswift gen file.swift` and `lemmaswift check file.swift`
-- Configured workspace: `lemmaswift check`, `regen`, `freshness`, and `proof-paths`
+- Configured workspace: `lemmaswift check`, `gen`, `regen`, `freshness`, and `proof-paths`
 - Dafny: CI installs and checks 4.11.0; the CLI does not enforce the version
-- Integer models: direct-file `swiftChecked`; configured modules default to `mathematical` and can select `swiftChecked`
-- Current Swift frontend text profile: `asciiNoCR` only
-- `Set` and `Dictionary` are not currently supported
+- Integer models: both direct-file and configured modules default to `swiftChecked` (64-bit checked `Int`); set `integerModel = "mathematical"` explicitly to opt into unbounded `Int`
+- Text profiles: `asciiNoCR` (default) and `opaque` (arbitrary Unicode with canonical NFC equality and zero caller premise)
+- Collections & types: `Int`, fixed-width integers (`UInt8`–`UInt64`, `Int32`, `Int64`, `UInt`), `Bool`, `Foundation.Data`, `Foundation.UUID`, `String`, `Optional`, `Result<T, E>`, typed/untyped `throws`, `Array`, `Set`, `Dictionary`, pure collection closures, `Range`/`ClosedRange`, tuples, and generic/recursive `struct`/`enum` value types
 
 ## Start here
 
@@ -23,6 +23,7 @@ Key facts:
 - https://docs.lemmaswift.org/installation/
 - https://docs.lemmaswift.org/how-the-loop-works/
 - https://docs.lemmaswift.org/tutorials/hello-lemmaswift/
+- https://docs.lemmaswift.org/tutorials/binary-search/
 - https://docs.lemmaswift.org/project-overview/
 
 ## Reference
@@ -30,6 +31,7 @@ Key facts:
 - https://docs.lemmaswift.org/reference/cli/
 - https://docs.lemmaswift.org/subset/
 - https://docs.lemmaswift.org/annotations/
+- https://docs.lemmaswift.org/semantics/
 - https://docs.lemmaswift.org/semantic-translation/
 - https://docs.lemmaswift.org/diagnostics/
 - https://docs.lemmaswift.org/codebase-map/
