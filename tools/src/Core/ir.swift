@@ -477,6 +477,15 @@ indirect enum VerificationExpression {
     }
   }
 
+  /// True only for total, deterministic, non-throwing atomic values whose evaluation
+  /// cannot trap, throw, or observe/cause ordering effects relative to sibling operands.
+  var isPureAtomic: Bool {
+    switch self {
+    case .variable, .integer, .typedInteger, .boolean, .text: true
+    default: false
+    }
+  }
+
   /// Visits every direct child expression alongside any parameters bound in that child's scope.
   func forEachChild(_ body: (VerificationExpression, [VerificationParameter]) throws -> Void) rethrows {
     switch self {

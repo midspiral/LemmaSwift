@@ -255,6 +255,54 @@ func badArrayStartIndex() -> Int {
 #endif
 EOF
 
+check_trap_pair array_distance_oob_receiver <<'EOF'
+//@ verify
+func badArrayDistance() -> Int {
+  let rows: [[Int]] = []
+  return rows[0].distance(from: 0, to: 1)
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badArrayDistance() } }
+#endif
+EOF
+
+check_trap_pair array_index_offset_oob_receiver <<'EOF'
+//@ verify
+func badArrayIndexOffset() -> Int {
+  let rows: [[Int]] = []
+  return rows[0].index(0, offsetBy: 1)
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badArrayIndexOffset() } }
+#endif
+EOF
+
+check_trap_pair array_index_after_oob_receiver <<'EOF'
+//@ verify
+func badArrayIndexAfter() -> Int {
+  let rows: [[Int]] = []
+  return rows[0].index(after: 0)
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badArrayIndexAfter() } }
+#endif
+EOF
+
+check_trap_pair array_distance_from_trap_before_to_throw <<'EOF'
+enum E: Error { case stop }
+//@ verify
+//@ pure
+func stopNow() throws(E) -> Int { throw E.stop }
+//@ verify
+//@ requires x == 0
+func badDistanceOrder(_ a: [Int], _ x: Int) throws(E) -> Int {
+  return a.distance(from: 1 / x, to: try stopNow())
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = try? badDistanceOrder([1, 2], 0) } }
+#endif
+EOF
+
 check_trap_pair closed_range_is_empty_oob_receiver <<'EOF'
 //@ verify
 func badClosedRangeEmpty() -> Bool {

@@ -3,8 +3,8 @@
 This document specifies the semantics LemmaSwift upholds and maps each mechanism to [`tools/src/Core/`](../tools/src/Core/), [`tools/src/Trust/`](../tools/src/Trust/), [`tools/src/Compiler/`](../tools/src/Compiler/), and [`tools/src/Frontend/`](../tools/src/Frontend/).
 
 The architecture splits semantic responsibility into two parts:
-- **`Core/` and `Trust/`** define and enforce the IR-to-Dafny semantics: value representations, builtin arity/evaluation/precondition obligations, checked-execution lowering, and the proof-addition/audit gate.
-- **`Frontend/` and `Compiler/`** remain part of the trusted computing base for Swift-to-IR lowering (binding Swift syntax, overloads, implicit conversions, and receiver evaluation via `swiftc`, `sourcekitd`, and SILGen). For any verified Swift file, the emitted `.dfy.gen` serves as a **human-inspectable translation certificate**, and [`tools/test-conformance.sh`](../tools/test-conformance.sh) empirically cross-checks end-to-end Swift-to-Dafny correspondence against compiled Swift 6 execution.
+- **`Core/` and `Trust/`** define and enforce the IR-to-Dafny semantics: value representations, builtin arity/evaluation/precondition obligations, pre-emission Core IR invariant validation (`validateVerificationFunctions`), checked-execution lowering, and the proof-addition/audit gate.
+- **`Frontend/` and `Compiler/`** remain part of the trusted computing base for Swift-to-IR lowering (binding Swift syntax, overloads, implicit conversions, and receiver evaluation via `swiftc`, `sourcekitd`, and SILGen). Standard-library member recognizers lower through encapsulated operand-accounting combinators (`MatchedMemberCall`, `evalInOrder`, `emitBuiltin`, `withOrderedClosedRange`) so receivers and arguments are evaluated left-to-right even when a lowering discards, reorders, or reuses an operand value. For any verified Swift file, the emitted `.dfy.gen` serves as a **human-inspectable translation certificate**, and [`tools/test-conformance.sh`](../tools/test-conformance.sh) empirically cross-checks end-to-end Swift-to-Dafny correspondence against compiled Swift 6 execution.
 
 ---
 

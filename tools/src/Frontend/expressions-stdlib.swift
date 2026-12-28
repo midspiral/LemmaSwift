@@ -84,31 +84,208 @@ extension ExpressionTranslator {
     guard let token = staticCalleeToken(callee, named: expectedName) else { return false }
     return try isStdlibSymbol(at: token, modules: ["Swift"])
   }
+}
 
-  func withClosedRangeBounds(
-    id: String,
-    range: VerificationExpression,
-    body: (VerificationExpression, VerificationExpression) -> VerificationExpression
-  ) -> VerificationExpression {
-    let rParam = VerificationParameter(id: id, type: .closedRange(.int))
-    let rVar = VerificationExpression.variable(id, .closedRange(.int))
-    let lo = VerificationExpression.builtin(.rangeLowerBound, [rVar], .int)
-    let hi = VerificationExpression.binary("+", .builtin(.rangeUpperBound, [rVar], .int), .integer("1"), .int)
-    return .letIn(rParam, range, body(lo, hi))
+struct OrderedOperand {
+  let tag: String
+  let expression: VerificationExpression
+  let alwaysBind: Bool
+
+  init(_ tag: String, _ expression: VerificationExpression, alwaysBind: Bool = false) {
+    self.tag = tag
+    self.expression = expression
+    self.alwaysBind = alwaysBind
   }
+}
 
-  func matchMemberCall(_ call: FunctionCallExprSyntax, allowClosures: Bool = false)
-    -> (op: String, token: TokenSyntax, base: ExprSyntax, args: [LabeledExprSyntax])? {
+/// Encapsulates a recognized `base.op(args...)` member call so stdlib recognizers
+/// cannot inspect raw receiver/argument syntax and accidentally drop or reorder an
+/// operand. Every lowering method accounts for both the receiver and every argument.
+struct MatchedMemberCall {
+  let op: String
+  let token: TokenSyntax
+  let argCount: Int
+  let argLabels: [String?]
+  let offset: Int
+  private let base: ExprSyntax
+  private let args: [LabeledExprSyntax]
+
+  fileprivate init?(call: FunctionCallExprSyntax, allowClosures: Bool) {
     guard (allowClosures || (call.trailingClosure == nil && call.additionalTrailingClosures.isEmpty)),
       let member = call.calledExpression.as(MemberAccessExprSyntax.self),
       let base = member.base else { return nil }
-    return (member.declName.baseName.text, member.declName.baseName, base, Array(call.arguments))
+    let argList = Array(call.arguments)
+    self.op = member.declName.baseName.text
+    self.token = member.declName.baseName
+    self.argCount = argList.count
+    self.argLabels = argList.map { $0.label?.text }
+    self.offset = call.positionAfterSkippingLeadingTrivia.utf8Offset
+    self.base = base
+    self.args = argList
   }
 
-  func optionalCountArg(_ args: [LabeledExprSyntax], allowEmpty: Bool) throws -> VerificationExpression? {
-    if allowEmpty && args.isEmpty { return .integer("1") }
-    guard args.count == 1, args[0].label == nil else { return nil }
-    return try expression(args[0].expression, expected: .int)
+  func hasStaticTypeReceiver(in translator: ExpressionTranslator) -> Bool {
+    translator.isStaticTypeQualifier(base)
+  }
+
+  func resolveReceiver(in translator: ExpressionTranslator) throws -> VerificationExpression {
+    try translator.memberReceiver(base)
+  }
+
+  func resolveDictionaryKeysReceiver(in translator: ExpressionTranslator) throws -> (dict: VerificationExpression, keysToken: TokenSyntax)? {
+    guard let keysMember = base.as(MemberAccessExprSyntax.self),
+      keysMember.declName.baseName.text == "keys",
+      let dictBase = keysMember.base else { return nil }
+    let dict = try translator.memberReceiver(dictBase)
+    return (dict, keysMember.declName.baseName)
+  }
+
+  func lowerStaticOneArg(
+    in translator: ExpressionTranslator,
+    expected: VerificationType? = nil,
+    body: (VerificationExpression) throws -> VerificationExpression?
+  ) throws -> VerificationExpression? {
+    guard args.count == 1 else { return nil }
+    let arg = try expected.map { try translator.expression(args[0].expression, expected: $0) }
+      ?? translator.expression(args[0].expression)
+    return try body(arg)
+  }
+
+  func lowerBuiltin(
+    _ builtin: BuiltinOp,
+    in translator: ExpressionTranslator,
+    receiver: VerificationExpression,
+    argTypes: [VerificationType?],
+    resultType: VerificationType
+  ) throws -> VerificationExpression {
+    guard args.count == argTypes.count else {
+      throw TranslationError("Internal error: argument count mismatch lowering '\(op)'")
+    }
+    let loweredArgs = try zip(args, argTypes).map { arg, expected in
+      try expected.map { try translator.expression(arg.expression, expected: $0) }
+        ?? translator.expression(arg.expression)
+    }
+    return try translator.emitBuiltin(builtin, [receiver] + loweredArgs, resultType)
+  }
+
+  func lowerOrdered(
+    in translator: ExpressionTranslator,
+    receiver: VerificationExpression,
+    argTypes: [VerificationType?],
+    alwaysBind: Bool = false,
+    body: (VerificationExpression, [VerificationExpression]) throws -> VerificationExpression
+  ) throws -> VerificationExpression {
+    guard args.count == argTypes.count else {
+      throw TranslationError("Internal error: argument count mismatch lowering '\(op)'")
+    }
+    let loweredArgs = try zip(args, argTypes).map { arg, expected in
+      try expected.map { try translator.expression(arg.expression, expected: $0) }
+        ?? translator.expression(arg.expression)
+    }
+    let operands = [OrderedOperand("recv", receiver, alwaysBind: alwaysBind)]
+      + loweredArgs.enumerated().map { OrderedOperand("arg\($0.offset)", $0.element, alwaysBind: alwaysBind) }
+    return try translator.evalInOrder(operands, offset: offset) { handles in
+      try body(handles[0], Array(handles.dropFirst()))
+    }
+  }
+
+  func lowerOptionalCount(
+    in translator: ExpressionTranslator,
+    receiver: VerificationExpression,
+    allowEmpty: Bool,
+    builtin: BuiltinOp,
+    resultType: VerificationType
+  ) throws -> VerificationExpression? {
+    let countExpr: VerificationExpression
+    if allowEmpty && args.isEmpty {
+      countExpr = .integer("1")
+    } else if args.count == 1, args[0].label == nil {
+      countExpr = try translator.expression(args[0].expression, expected: .int)
+    } else {
+      return nil
+    }
+    return try translator.emitBuiltin(builtin, [receiver, countExpr], resultType)
+  }
+
+  func lowerOneArgCustom(
+    in translator: ExpressionTranslator,
+    receiver: VerificationExpression,
+    translateArg: (ExprSyntax) throws -> VerificationExpression?,
+    body: (VerificationExpression, VerificationExpression) throws -> VerificationExpression?
+  ) throws -> VerificationExpression? {
+    guard args.count == 1, let argVal = try translateArg(args[0].expression) else { return nil }
+    return try body(receiver, argVal)
+  }
+}
+
+extension ExpressionTranslator {
+  /// Constructs a `.builtin` IR node while enforcing its `BuiltinDescriptor` arity and text-profile contract.
+  func emitBuiltin(
+    _ op: BuiltinOp,
+    _ operands: [VerificationExpression],
+    _ type: VerificationType
+  ) throws -> VerificationExpression {
+    let desc = op.descriptor
+    if let expectedArity = desc.arity, operands.count != expectedArity {
+      throw TranslationError("Modeled operation '\(op.rawValue)' expected \(expectedArity) argument(s), got \(operands.count)")
+    }
+    if desc.textProfile != .none {
+      try TextProfile(validating: textProfile).require(op)
+    }
+    return .builtin(op, operands, type)
+  }
+
+  /// Evaluates every operand strictly left-to-right before running `body`, binding
+  /// any non-atomic (or `alwaysBind`) operand via `.letIn` so `body` can safely
+  /// discard, reorder, or reuse operand handles without dropping traps/throws.
+  func evalInOrder(
+    _ operands: [OrderedOperand],
+    offset: Int,
+    body: ([VerificationExpression]) throws -> VerificationExpression
+  ) throws -> VerificationExpression {
+    var bindings: [(VerificationParameter, VerificationExpression)] = []
+    var handles: [VerificationExpression] = []
+    handles.reserveCapacity(operands.count)
+    for (idx, item) in operands.enumerated() {
+      if item.alwaysBind || !item.expression.isPureAtomic {
+        let id = "#eval:\(item.tag):\(offset)_\(idx)"
+        let param = VerificationParameter(id: id, type: item.expression.type)
+        bindings.append((param, item.expression))
+        handles.append(.variable(id, item.expression.type))
+      } else {
+        handles.append(item.expression)
+      }
+    }
+    var result = try body(handles)
+    for (param, value) in bindings.reversed() {
+      result = .letIn(param, value, result)
+    }
+    return result
+  }
+
+  /// Evaluates `base` before `range` (when `base` is non-atomic) and exposes the
+  /// closed-range `[lowerBound, upperBound + 1)` bounds without evaluating `range` twice.
+  func withOrderedClosedRange(
+    base: VerificationExpression,
+    range: VerificationExpression,
+    baseOffset: Int,
+    rangeID: String,
+    body: (VerificationExpression, VerificationExpression, VerificationExpression) -> VerificationExpression
+  ) -> VerificationExpression {
+    let rParam = VerificationParameter(id: rangeID, type: .closedRange(.int))
+    let rVar = VerificationExpression.variable(rangeID, .closedRange(.int))
+    let lo = VerificationExpression.builtin(.rangeLowerBound, [rVar], .int)
+    let hi = VerificationExpression.binary("+", .builtin(.rangeUpperBound, [rVar], .int), .integer("1"), .int)
+    func inner(_ b: VerificationExpression) -> VerificationExpression {
+      .letIn(rParam, range, body(b, lo, hi))
+    }
+    if base.isPureAtomic { return inner(base) }
+    let baseID = "#eval:base:\(baseOffset)"
+    return .letIn(VerificationParameter(id: baseID, type: base.type), base, inner(.variable(baseID, base.type)))
+  }
+
+  func matchMemberCall(_ call: FunctionCallExprSyntax, allowClosures: Bool = false) -> MatchedMemberCall? {
+    MatchedMemberCall(call: call, allowClosures: allowClosures)
   }
 
   func integerConversionCall(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
@@ -239,47 +416,47 @@ extension ExpressionTranslator {
 
   func integerRandomCall(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
     guard type.isIntegerLike, !inSpecification,
-      let (op, token, base, args) = matchMemberCall(call),
-      op == "random", args.count == 1, args[0].label?.text == "in",
-      isStaticTypeQualifier(base), try isStdlibSymbol(at: token) else { return nil }
-    let rangeExpr = try expression(args[0].expression)
-    switch rangeExpr.type {
-    case .range(let elem) where elem == type: return .builtin(.intRandomInRange, [rangeExpr], type)
-    case .closedRange(let elem) where elem == type: return .builtin(.intRandomInClosedRange, [rangeExpr], type)
-    default: return nil
+      let matched = matchMemberCall(call),
+      matched.op == "random", matched.argLabels == ["in"],
+      matched.hasStaticTypeReceiver(in: self), try isStdlibSymbol(at: matched.token) else { return nil }
+    return try matched.lowerStaticOneArg(in: self) { rangeExpr in
+      switch rangeExpr.type {
+      case .range(let elem) where elem == type: return try emitBuiltin(.intRandomInRange, [rangeExpr], type)
+      case .closedRange(let elem) where elem == type: return try emitBuiltin(.intRandomInClosedRange, [rangeExpr], type)
+      default: return nil
+      }
     }
   }
 
   func integerMethodCall(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
-    guard let (op, token, base, args) = matchMemberCall(call), args.count == 1,
-      ["addingReportingOverflow", "subtractingReportingOverflow", "advanced", "isMultiple"].contains(op) else { return nil }
-    let receiver = try memberReceiver(base)
-    guard receiver.type.isIntegerLike, try isStdlibSymbol(at: token) else { return nil }
-    let arg = args[0]
-    switch op {
-    case "isMultiple" where arg.label?.text == "of" && type == .bool:
-      return .builtin(.intIsMultiple, [receiver, try expression(arg.expression, expected: receiver.type)], .bool)
-    case "advanced" where arg.label?.text == "by" && type == receiver.type:
-      return .builtin(.fixedAdvanced, [receiver, try expression(arg.expression, expected: .int)], type)
+    guard let matched = matchMemberCall(call), matched.argCount == 1,
+      ["addingReportingOverflow", "subtractingReportingOverflow", "advanced", "isMultiple"].contains(matched.op) else { return nil }
+    let receiver = try matched.resolveReceiver(in: self)
+    guard receiver.type.isIntegerLike, try isStdlibSymbol(at: matched.token) else { return nil }
+    switch matched.op {
+    case "isMultiple" where matched.argLabels == ["of"] && type == .bool:
+      return try matched.lowerBuiltin(.intIsMultiple, in: self, receiver: receiver, argTypes: [receiver.type], resultType: .bool)
+    case "advanced" where matched.argLabels == ["by"] && type == receiver.type:
+      return try matched.lowerBuiltin(.fixedAdvanced, in: self, receiver: receiver, argTypes: [.int], resultType: type)
     case "addingReportingOverflow", "subtractingReportingOverflow":
-      guard arg.label == nil, type == .tuple([receiver.type, .bool]) else { return nil }
-      let rhs = try expression(arg.expression, expected: receiver.type)
-      return .builtin(op == "addingReportingOverflow" ? .fixedAddOverflow : .fixedSubOverflow, [receiver, rhs], type)
+      guard matched.argLabels == [nil], type == .tuple([receiver.type, .bool]) else { return nil }
+      let builtin: BuiltinOp = matched.op == "addingReportingOverflow" ? .fixedAddOverflow : .fixedSubOverflow
+      return try matched.lowerBuiltin(builtin, in: self, receiver: receiver, argTypes: [receiver.type], resultType: type)
     default: return nil
     }
   }
 
   func rangeMethodCall(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
-    guard type == .bool, let (op, token, base, args) = matchMemberCall(call),
-      op == "contains", args.count == 1, args[0].label == nil else { return nil }
-    let receiver = try memberReceiver(base)
+    guard type == .bool, let matched = matchMemberCall(call),
+      matched.op == "contains", matched.argLabels == [nil] else { return nil }
+    let receiver = try matched.resolveReceiver(in: self)
     let rangeOp: (elem: VerificationType, builtin: BuiltinOp)? = switch receiver.type {
     case .range(let elem) where elem.isIntegerLike: (elem, .rangeContains)
     case .closedRange(let elem) where elem.isIntegerLike: (elem, .closedRangeContains)
     default: nil
     }
-    guard let rangeOp, try isStdlibSymbol(at: token) else { return nil }
-    return .builtin(rangeOp.builtin, [receiver, try expression(args[0].expression, expected: rangeOp.elem)], .bool)
+    guard let rangeOp, try isStdlibSymbol(at: matched.token) else { return nil }
+    return try matched.lowerBuiltin(rangeOp.builtin, in: self, receiver: receiver, argTypes: [rangeOp.elem], resultType: .bool)
   }
 
   func dataCallExpression(_ call: FunctionCallExprSyntax, type: VerificationType) throws -> VerificationExpression? {
@@ -304,52 +481,51 @@ extension ExpressionTranslator {
       }
       if let initExpr = try stdlibDataInitExpression(call) { return initExpr }
     }
-    guard let (op, token, base, args) = matchMemberCall(call) else { return nil }
-    if op == "starts", type == .bool, args.count == 1, args[0].label?.text == "with" {
-      let receiver = try memberReceiver(base)
-      guard receiver.type == .data, try isStdlibSymbol(at: token, modules: ["Swift", "Foundation"]) else { return nil }
-      let other = try expression(args[0].expression)
-      guard other.type == .data else { return nil }
-      return .builtin(.dataStartsWith, [receiver, other], .bool)
+    guard let matched = matchMemberCall(call) else { return nil }
+    if matched.op == "starts", type == .bool, matched.argLabels == ["with"] {
+      let receiver = try matched.resolveReceiver(in: self)
+      guard receiver.type == .data, try isStdlibSymbol(at: matched.token, modules: ["Swift", "Foundation"]) else { return nil }
+      return try matched.lowerOneArgCustom(in: self, receiver: receiver, translateArg: { try expression($0) }) { recv, other in
+        guard other.type == .data else { return nil }
+        return try emitBuiltin(.dataStartsWith, [recv, other], .bool)
+      }
     }
-    guard type == .data, (op == "prefix" || op == "dropFirst") else { return nil }
-    let receiver = try memberReceiver(base)
+    guard type == .data, (matched.op == "prefix" || matched.op == "dropFirst") else { return nil }
+    let receiver = try matched.resolveReceiver(in: self)
     guard receiver.type == .data else { return nil }
-    try requireStdlibSymbol(at: token, modules: ["Swift", "Foundation"], description: "Data.\(op)")
-    guard let countExpr = try optionalCountArg(args, allowEmpty: op == "dropFirst") else { return nil }
-    return .builtin(op == "prefix" ? .dataPrefix : .dataDropFirst, [receiver, countExpr], .data)
+    try requireStdlibSymbol(at: matched.token, modules: ["Swift", "Foundation"], description: "Data.\(matched.op)")
+    return try matched.lowerOptionalCount(in: self, receiver: receiver, allowEmpty: matched.op == "dropFirst",
+      builtin: matched.op == "prefix" ? .dataPrefix : .dataDropFirst, resultType: .data)
   }
 
   func sequenceContains(_ call: FunctionCallExprSyntax,
     type: VerificationType) throws -> VerificationExpression? {
-    guard let (op, token, base, args) = matchMemberCall(call), args.count == 1 else { return nil }
-    let isFirstIndex = op == "firstIndex" && type == .optional(.int) && args[0].label?.text == "of"
-    let isContains = op == "contains" && type == .bool && args[0].label == nil
+    guard let matched = matchMemberCall(call), matched.argCount == 1 else { return nil }
+    let isFirstIndex = matched.op == "firstIndex" && type == .optional(.int) && matched.argLabels == ["of"]
+    let isContains = matched.op == "contains" && type == .bool && matched.argLabels == [nil]
     guard isFirstIndex || isContains else { return nil }
-    let sequence = try memberReceiver(base)
+    let sequence = try matched.resolveReceiver(in: self)
     guard case .sequence(let element) = sequence.type else { return nil }
     let opDesc = isFirstIndex ? "firstIndex(of:)" : "contains"
-    guard try isStdlibSymbol(at: token) else {
+    guard try isStdlibSymbol(at: matched.token) else {
       throw TranslationError("\(opDesc) is not the Swift standard-library Array operation")
     }
     guard supportsEquality(element, nominals: nominals, equatableGenerics: equatableGenerics) else {
       throw TranslationError("Array.\(opDesc) requires an element type with supported equality")
     }
-    let target = try expression(args[0].expression, expected: element)
     if element == .text { try TextProfile(validating: textProfile).require(.textEqual) }
     if isFirstIndex {
-      let offset = call.positionAfterSkippingLeadingTrivia.utf8Offset
-      let seqID = "#firstIndex-seq:\(offset)", targetID = "#firstIndex-target:\(offset)", paramID = "#firstIndex-elem:\(offset)"
-      let eqBody: VerificationExpression = element == .text
-        ? .builtin(.textEqual, [.variable(paramID, element), .variable(targetID, element)], .bool)
-        : .binary("==", .variable(paramID, element), .variable(targetID, element), .bool)
-      let lookup = VerificationExpression.collectionClosure(.firstIndexWhere,
-        sequence: .variable(seqID, sequence.type),
-        parameter: VerificationParameter(id: paramID, type: element), body: eqBody, type: .optional(.int))
-      return .letIn(VerificationParameter(id: seqID, type: sequence.type), sequence,
-        .letIn(VerificationParameter(id: targetID, type: element), target, lookup))
+      let paramID = "#firstIndex-elem:\(matched.offset)"
+      return try matched.lowerOrdered(in: self, receiver: sequence, argTypes: [element], alwaysBind: true) { seqRef, a in
+        let eqBody: VerificationExpression = element == .text
+          ? .builtin(.textEqual, [.variable(paramID, element), a[0]], .bool)
+          : .binary("==", .variable(paramID, element), a[0], .bool)
+        return .collectionClosure(.firstIndexWhere, sequence: seqRef,
+          parameter: VerificationParameter(id: paramID, type: element), body: eqBody, type: .optional(.int))
+      }
     }
-    return .builtin(element == .text ? .textSequenceContains : .arrayContains, [sequence, target], .bool)
+    return try matched.lowerBuiltin(element == .text ? .textSequenceContains : .arrayContains,
+      in: self, receiver: sequence, argTypes: [element], resultType: .bool)
   }
 
   private func isStdlibArrayConstructorCall(_ call: FunctionCallExprSyntax) -> Bool {
@@ -367,23 +543,24 @@ extension ExpressionTranslator {
     allowSliceReceiver: Bool,
     resultType: VerificationType
   ) throws -> VerificationExpression? {
-    guard let (op, token, base, args) = matchMemberCall(call) else { return nil }
+    guard let matched = matchMemberCall(call) else { return nil }
     let arraySliceOp: BuiltinOp
-    switch op {
+    switch matched.op {
     case "dropFirst": arraySliceOp = .arrayDropFirst
     case "prefix": arraySliceOp = .arrayPrefix
     case "suffix": arraySliceOp = .arraySuffix
     default: return nil
     }
-    guard try isStdlibSymbol(at: token) else { return nil }
-    let seq = try memberReceiver(base)
+    guard try isStdlibSymbol(at: matched.token) else { return nil }
+    let seq = try matched.resolveReceiver(in: self)
     let matchesElem = switch seq.type {
     case .sequence(let e): e == element
     case .arraySlice(let e): allowSliceReceiver && e == element
     default: false
     }
-    guard matchesElem, let countExpr = try optionalCountArg(args, allowEmpty: op == "dropFirst") else { return nil }
-    return .builtin(arraySliceOp, [seq, countExpr], resultType)
+    guard matchesElem else { return nil }
+    return try matched.lowerOptionalCount(in: self, receiver: seq, allowEmpty: matched.op == "dropFirst",
+      builtin: arraySliceOp, resultType: resultType)
   }
 
   func arraySliceExpression(_ call: FunctionCallExprSyntax,
@@ -404,7 +581,7 @@ extension ExpressionTranslator {
       if args[0].label?.text == "repeating", args[1].label?.text == "count" {
         let repeated = try expression(args[0].expression, expected: element)
         let count = try expression(args[1].expression, expected: .int)
-        return .builtin(.arrayRepeating, [repeated, count], type)
+        return try emitBuiltin(.arrayRepeating, [repeated, count], type)
       }
       return nil
     }
@@ -426,25 +603,29 @@ extension ExpressionTranslator {
       let hiRaw = try expression(rangeExpr.rightOperand, expected: .int)
       if rangeOp == "..." {
         let rID = "#arr-init-crange:\(rangeArg.expression.positionAfterSkippingLeadingTrivia.utf8Offset)"
-        return withClosedRangeBounds(id: rID, range: .builtin(.closedRangeMake, [lo, hiRaw], .closedRange(.int))) { loBound, hiBound in
-          .slice(seq, loBound, hiBound, type)
+        return withOrderedClosedRange(
+          base: seq,
+          range: .builtin(.closedRangeMake, [lo, hiRaw], .closedRange(.int)),
+          baseOffset: sub.positionAfterSkippingLeadingTrivia.utf8Offset,
+          rangeID: rID
+        ) { seqRef, loBound, hiBound in
+          .slice(seqRef, loBound, hiBound, type)
         }
       }
       return .slice(seq, lo, hiRaw, type)
     }
     let innerType = try compilerType(inner)
     if element == .character && innerType == .text {
-      try TextProfile(validating: textProfile).require(.textChars)
       let strVal = try expression(inner, expected: .text)
-      return .builtin(.textChars, [strVal], type)
+      return try emitBuiltin(.textChars, [strVal], type)
     }
     if element == .uint8 && innerType == .data {
       let dataVal = try expression(inner, expected: .data)
-      return .builtin(.dataBytes, [dataVal], type)
+      return try emitBuiltin(.dataBytes, [dataVal], type)
     }
     if innerType == .arraySlice(element) || innerType == .sequence(element) {
       let sliceVal = try expression(inner)
-      return .builtin(.arrayFromSlice, [sliceVal], type)
+      return try emitBuiltin(.arrayFromSlice, [sliceVal], type)
     }
     return nil
   }
@@ -465,66 +646,63 @@ extension ExpressionTranslator {
         return .letIn(VerificationParameter(id: copyID, type: .text), inner, .variable(copyID, .text))
       }
       if token.text == "String", inner.type == .character {
-        try TextProfile(validating: textProfile).require(.textFromChar)
-        return .builtin(.textFromChar, [inner], .text)
+        return try emitBuiltin(.textFromChar, [inner], .text)
       }
       return nil
     }
-    guard let (op, token, base, args) = matchMemberCall(call) else { return nil }
-    func textBuiltin(_ builtinOp: BuiltinOp, _ operands: [VerificationExpression], result: VerificationType,
-      modules: Set<String> = ["Swift"]) throws -> VerificationExpression? {
-      guard try isStdlibSymbol(at: token, modules: modules) else { return nil }
-      try TextProfile(validating: textProfile).require(builtinOp)
-      return .builtin(builtinOp, operands, result)
-    }
-    switch op {
+    guard let matched = matchMemberCall(call) else { return nil }
+    switch matched.op {
     case "uppercased", "lowercased":
-      guard type == .text, args.isEmpty else { return nil }
-      let receiver = try memberReceiver(base)
-      guard receiver.type == .text else { return nil }
-      return try textBuiltin(op == "uppercased" ? .textUppercased : .textLowercased, [receiver],
-        result: .text, modules: ["Swift", "Foundation"])
+      guard type == .text, matched.argCount == 0 else { return nil }
+      let receiver = try matched.resolveReceiver(in: self)
+      guard receiver.type == .text, try isStdlibSymbol(at: matched.token, modules: ["Swift", "Foundation"]) else { return nil }
+      return try matched.lowerBuiltin(matched.op == "uppercased" ? .textUppercased : .textLowercased,
+        in: self, receiver: receiver, argTypes: [], resultType: .text)
     case "distance":
-      guard type == .int, args.count == 2, args[0].label?.text == "from", args[1].label?.text == "to" else { return nil }
-      let receiver = try memberReceiver(base)
-      guard case .sequence = receiver.type, try isStdlibSymbol(at: token) else { return nil }
-      return .binary("-", try expression(args[1].expression, expected: .int),
-        try expression(args[0].expression, expected: .int), .int)
+      guard type == .int, matched.argLabels == ["from", "to"] else { return nil }
+      let receiver = try matched.resolveReceiver(in: self)
+      guard case .sequence = receiver.type, try isStdlibSymbol(at: matched.token) else { return nil }
+      return try matched.lowerOrdered(in: self, receiver: receiver, argTypes: [.int, .int]) { _, a in
+        .binary("-", a[1], a[0], .int)
+      }
     case "index":
-      if type == .int, args.count == 2, args[0].label == nil, args[1].label?.text == "offsetBy" {
-        let receiver = try memberReceiver(base)
-        guard case .sequence = receiver.type, try isStdlibSymbol(at: token) else { return nil }
-        return .binary("+", try expression(args[0].expression, expected: .int),
-          try expression(args[1].expression, expected: .int), .int)
+      if type == .int, matched.argLabels == [nil, "offsetBy"] {
+        let receiver = try matched.resolveReceiver(in: self)
+        guard case .sequence = receiver.type, try isStdlibSymbol(at: matched.token) else { return nil }
+        return try matched.lowerOrdered(in: self, receiver: receiver, argTypes: [.int, .int]) { _, a in
+          .binary("+", a[0], a[1], .int)
+        }
       }
-      if type == .int, args.count == 1, args[0].label?.text == "after" {
-        let receiver = try memberReceiver(base)
-        guard case .sequence = receiver.type, try isStdlibSymbol(at: token) else { return nil }
-        return .binary("+", try expression(args[0].expression, expected: .int), .integer("1"), .int)
+      if type == .int, matched.argLabels == ["after"] {
+        let receiver = try matched.resolveReceiver(in: self)
+        guard case .sequence = receiver.type, try isStdlibSymbol(at: matched.token) else { return nil }
+        return try matched.lowerOrdered(in: self, receiver: receiver, argTypes: [.int]) { _, a in
+          .binary("+", a[0], .integer("1"), .int)
+        }
       }
-      if type == .textIndex, args.count == 2, args[0].label == nil, args[1].label?.text == "offsetBy" {
-        let receiver = try memberReceiver(base)
-        guard receiver.type == .text else { return nil }
-        let startIdx = try expression(args[0].expression, expected: .textIndex)
-        let offsetExpr = try expression(args[1].expression, expected: .int)
-        return try textBuiltin(.textIndexOffset, [receiver, startIdx, offsetExpr], result: .textIndex)
+      if type == .textIndex, matched.argLabels == [nil, "offsetBy"] {
+        let receiver = try matched.resolveReceiver(in: self)
+        guard receiver.type == .text, try isStdlibSymbol(at: matched.token) else { return nil }
+        return try matched.lowerBuiltin(.textIndexOffset, in: self, receiver: receiver,
+          argTypes: [.textIndex, .int], resultType: .textIndex)
       }
       return nil
     case "dropFirst", "dropLast", "prefix":
       guard type == .text else { return nil }
-      let receiver = try memberReceiver(base)
-      guard receiver.type == .text, let countExpr = try optionalCountArg(args, allowEmpty: op != "prefix") else { return nil }
-      let builtinOp: BuiltinOp = op == "dropFirst" ? .textDropFirst : (op == "dropLast" ? .textDropLast : .textPrefix)
-      return try textBuiltin(builtinOp, [receiver, countExpr], result: .text)
+      let receiver = try matched.resolveReceiver(in: self)
+      guard receiver.type == .text, try isStdlibSymbol(at: matched.token) else { return nil }
+      let builtinOp: BuiltinOp = matched.op == "dropFirst" ? .textDropFirst : (matched.op == "dropLast" ? .textDropLast : .textPrefix)
+      return try matched.lowerOptionalCount(in: self, receiver: receiver, allowEmpty: matched.op != "prefix",
+        builtin: builtinOp, resultType: .text)
     case "starts", "hasPrefix", "hasSuffix":
-      let expectedLabel: String? = op == "starts" ? "with" : nil
-      guard type == .bool, args.count == 1, args[0].label?.text == expectedLabel else { return nil }
-      let receiver = try memberReceiver(base)
+      let expectedLabel: String? = matched.op == "starts" ? "with" : nil
+      guard type == .bool, matched.argLabels == [expectedLabel] else { return nil }
+      let receiver = try matched.resolveReceiver(in: self)
       guard receiver.type == .text else { return nil }
-      let other = try expression(args[0].expression, expected: .text)
-      let builtinOp: BuiltinOp = op == "hasSuffix" ? .textHasSuffix : .textHasPrefix
-      let modules: Set<String> = op == "starts" ? ["Swift"] : ["Swift", "Foundation"]
-      return try textBuiltin(builtinOp, [receiver, other], result: .bool, modules: modules)
+      let modules: Set<String> = matched.op == "starts" ? ["Swift"] : ["Swift", "Foundation"]
+      guard try isStdlibSymbol(at: matched.token, modules: modules) else { return nil }
+      let builtinOp: BuiltinOp = matched.op == "hasSuffix" ? .textHasSuffix : .textHasPrefix
+      return try matched.lowerBuiltin(builtinOp, in: self, receiver: receiver, argTypes: [.text], resultType: .bool)
     default:
       return nil
     }
@@ -745,17 +923,15 @@ extension ExpressionTranslator {
         }
       }
     }
-    guard let (op, token, base, args) = matchMemberCall(call), args.count == 1 else { return nil }
-    let arg = args[0]
+    guard let matched = matchMemberCall(call), matched.argCount == 1 else { return nil }
     // dict.keys.contains(k)
-    if op == "contains", type == .bool, arg.label == nil,
-      let keysMember = base.as(MemberAccessExprSyntax.self),
-      keysMember.declName.baseName.text == "keys", let dictBase = keysMember.base {
-      let dict = try memberReceiver(dictBase)
+    if matched.op == "contains", type == .bool, matched.argLabels == [nil],
+      let (dict, keysToken) = try matched.resolveDictionaryKeysReceiver(in: self) {
       if case .dictionary(let keyType, _) = dict.type {
-        try requireStdlibSymbol(at: keysMember.declName.baseName, modules: ["Swift"], description: "Dictionary.keys")
-        try requireStdlibSymbol(at: token, modules: ["Swift"], description: "Dictionary.Keys.contains")
-        return .builtin(.dictionaryContains, [dict, try expression(arg.expression, expected: keyType)], .bool)
+        try requireStdlibSymbol(at: keysToken, modules: ["Swift"], description: "Dictionary.keys")
+        try requireStdlibSymbol(at: matched.token, modules: ["Swift"], description: "Dictionary.Keys.contains")
+        return try matched.lowerBuiltin(.dictionaryContains, in: self, receiver: dict,
+          argTypes: [keyType], resultType: .bool)
       }
     }
     let setOps: [String: (label: String?, builtin: BuiltinOp, returnsBool: Bool)] = [
@@ -769,17 +945,21 @@ extension ExpressionTranslator {
       "intersection": (nil, .setIntersection, false),
       "subtracting": (nil, .setSubtracting, false),
     ]
-    guard let spec = setOps[op], arg.label?.text == spec.label, (!spec.returnsBool || type == .bool) else { return nil }
-    let receiver = try memberReceiver(base)
+    guard let spec = setOps[matched.op], matched.argLabels == [spec.label], (!spec.returnsBool || type == .bool) else { return nil }
+    let receiver = try matched.resolveReceiver(in: self)
     guard case .set(let element) = receiver.type else { return nil }
-    guard try isStdlibSymbol(at: token) else {
-      throw TranslationError("\(op) is not the Swift.Set standard-library operation")
+    guard try isStdlibSymbol(at: matched.token) else {
+      throw TranslationError("\(matched.op) is not the Swift.Set standard-library operation")
     }
-    if op == "contains" {
-      return .builtin(.setContains, [receiver, try expression(arg.expression, expected: element)], .bool)
+    if matched.op == "contains" {
+      return try matched.lowerBuiltin(.setContains, in: self, receiver: receiver, argTypes: [element], resultType: .bool)
     }
-    let rhsSet = try setOperandExpression(arg.expression, setType: receiver.type, elementType: element, operation: op)
-    return .builtin(spec.builtin, [receiver, rhsSet], spec.returnsBool ? .bool : receiver.type)
+    return try matched.lowerOneArgCustom(
+      in: self,
+      receiver: receiver,
+      translateArg: { try setOperandExpression($0, setType: receiver.type, elementType: element, operation: matched.op) },
+      body: { recv, rhsSet in try emitBuiltin(spec.builtin, [recv, rhsSet], spec.returnsBool ? .bool : receiver.type) }
+    )
   }
 
   private func setOperandExpression(

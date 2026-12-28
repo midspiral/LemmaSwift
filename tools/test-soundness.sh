@@ -3985,4 +3985,93 @@ func badDataInsertByteEnd(_ a: Data) -> Int {
 }
 EOF
 
-echo "Soundness regression suite passed (236 checks)."
+# ---------------------------------------------------------------------------
+# 59. Evaluation-preserving construction discipline (A3): receiver evaluation
+#     and strict left-to-right operand ordering across Array / Range / assert
+# ---------------------------------------------------------------------------
+
+expect_dafny_fail array-distance-oob-receiver-rejected \
+  "assertion might not hold" <<'EOF'
+//@ verify
+func f(_ rows: [[Int]]) -> Int {
+  return rows[0].distance(from: 0, to: 1)
+}
+EOF
+
+expect_dafny_fail array-index-offset-oob-receiver-rejected \
+  "assertion might not hold" <<'EOF'
+//@ verify
+func f(_ rows: [[Int]]) -> Int {
+  return rows[0].index(0, offsetBy: 1)
+}
+EOF
+
+expect_dafny_fail array-index-after-oob-receiver-rejected \
+  "assertion might not hold" <<'EOF'
+//@ verify
+func f(_ rows: [[Int]]) -> Int {
+  return rows[0].index(after: 0)
+}
+EOF
+
+expect_dafny_fail array-distance-from-traps-before-to-throws-rejected \
+  "assertion might not hold" <<'EOF'
+enum E: Error { case stop }
+//@ verify
+//@ pure
+func stopNow() throws(E) -> Int { throw E.stop }
+//@ verify
+//@ requires x == 0
+func f(_ a: [Int], _ x: Int) throws(E) -> Int {
+  return a.distance(from: 1 / x, to: try stopNow())
+}
+EOF
+
+expect_pass array-distance-from-throws-before-to-trap-accepted <<'EOF'
+enum E: Error { case stop }
+//@ verify
+//@ pure
+func stopNow() throws(E) -> Int { throw E.stop }
+//@ verify
+//@ requires x == 0
+func f(_ a: [Int], _ x: Int) throws(E) -> Int {
+  return a.distance(from: try stopNow(), to: 1 / x)
+}
+EOF
+
+expect_pass array-closed-range-base-throws-before-range-trap-accepted <<'EOF'
+enum E: Error { case stop }
+//@ verify
+//@ pure
+func failArr() throws(E) -> [Int] { throw E.stop }
+//@ verify
+func f() throws(E) -> ArraySlice<Int> {
+  return try failArr()[1...0]
+}
+EOF
+
+expect_pass array-init-closed-range-base-throws-before-range-trap-accepted <<'EOF'
+enum E: Error { case stop }
+//@ verify
+//@ pure
+func failArr() throws(E) -> [Int] { throw E.stop }
+//@ verify
+func f() throws(E) -> [Int] {
+  return try Array(failArr()[1...0])
+}
+EOF
+
+expect_pass precondition-eager-line-throws-before-autoclosure-cond-accepted <<'EOF'
+enum E: Error { case stop }
+//@ verify
+//@ pure
+func failLine() throws(E) -> UInt { throw E.stop }
+//@ verify
+//@ requires x == 0
+func f(_ x: Int) throws(E) -> Int {
+  precondition(1 / x > 0, "unused", line: try failLine())
+  return 1
+}
+EOF
+
+echo "Soundness regression suite passed (244 checks)."

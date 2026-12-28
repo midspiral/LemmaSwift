@@ -476,28 +476,29 @@ struct ExpressionTranslator {
       let args = Array(call.arguments)
       let lhs = try expression(args[0].expression, expected: type)
       let rhs = try expression(args[1].expression, expected: type)
-      let offset = call.positionAfterSkippingLeadingTrivia.utf8Offset
-      let xParam = VerificationParameter(id: "cmp_x#\(offset)", type: type)
-      let yParam = VerificationParameter(id: "cmp_y#\(offset)", type: type)
-      let xVar = VerificationExpression.variable(xParam.id, type)
-      let yVar = VerificationExpression.variable(yParam.id, type)
-      let cmp: VerificationExpression
-      if type.isIntegerLike {
-        cmp = callee.baseName.text == "min"
-          ? .binary("<", yVar, xVar, .bool)
-          : .binary("<", xVar, yVar, .bool)
-      } else if case .nominal(let typeID, _) = type,
-        let ltSig = verifiedLessThanSignature(for: typeID) {
-        guard !inSpecification || pureFunctions.contains(ltSig.id) else {
-          throw TranslationError("Only verified pure '<' operators are callable in specifications")
+      return try evalInOrder([
+        OrderedOperand("cmp_x", lhs, alwaysBind: true),
+        OrderedOperand("cmp_y", rhs, alwaysBind: true),
+      ], offset: call.positionAfterSkippingLeadingTrivia.utf8Offset) { h in
+        let xVar = h[0], yVar = h[1]
+        let cmp: VerificationExpression
+        if type.isIntegerLike {
+          cmp = callee.baseName.text == "min"
+            ? .binary("<", yVar, xVar, .bool)
+            : .binary("<", xVar, yVar, .bool)
+        } else if case .nominal(let typeID, _) = type,
+          let ltSig = verifiedLessThanSignature(for: typeID) {
+          guard !inSpecification || pureFunctions.contains(ltSig.id) else {
+            throw TranslationError("Only verified pure '<' operators are callable in specifications")
+          }
+          cmp = callee.baseName.text == "min"
+            ? .call(ltSig.id, [yVar, xVar], .bool)
+            : .unary("!", .call(ltSig.id, [yVar, xVar], .bool), .bool)
+        } else {
+          throw TranslationError("Swift.\(callee.baseName.text) requires a modeled integer or verified Comparable type")
         }
-        cmp = callee.baseName.text == "min"
-          ? .call(ltSig.id, [yVar, xVar], .bool)
-          : .unary("!", .call(ltSig.id, [yVar, xVar], .bool), .bool)
-      } else {
-        throw TranslationError("Swift.\(callee.baseName.text) requires a modeled integer or verified Comparable type")
+        return .conditional(cmp, yVar, xVar, type)
       }
-      return .letIn(xParam, lhs, .letIn(yParam, rhs, .conditional(cmp, yVar, xVar, type)))
     }
     if let def = localFunctions[binding.usr] {
       guard !activeLocalFunctions.contains(def.id) else {
@@ -612,8 +613,8 @@ struct ExpressionTranslator {
         }
         if propName == "isEmpty", type == .bool {
           if case .range = value.type { return .builtin(.rangeIsEmpty, [value], .bool) }
-          let crID = "#cr_empty:\(member.positionAfterSkippingLeadingTrivia.utf8Offset)"
-          return .letIn(VerificationParameter(id: crID, type: value.type), value, .boolean(false))
+          return try evalInOrder([OrderedOperand("cr_empty", value, alwaysBind: true)],
+            offset: member.positionAfterSkippingLeadingTrivia.utf8Offset) { _ in .boolean(false) }
         }
         return nil
       case .tuple(let elementTypes):
@@ -850,20 +851,16 @@ struct ExpressionTranslator {
       if type == .data {
         let baseOff = subscriptCall.positionAfterSkippingLeadingTrivia.utf8Offset
         let argOff = argument.expression.positionAfterSkippingLeadingTrivia.utf8Offset
-        func withOrderedBase(_ makeSlice: (VerificationExpression) -> VerificationExpression) -> VerificationExpression {
-          if case .variable = base { return makeSlice(base) }
-          let dID = "#data-base:\(baseOff)"
-          return .letIn(VerificationParameter(id: dID, type: .data), base, makeSlice(.variable(dID, .data)))
-        }
         if let range = try parseSubscriptRange(argument.expression, boundType: .int, allowClosed: true) {
           switch range {
           case .halfOpen(let lo, let hi): return .builtin(.dataSlice, [base, lo, hi], .data)
           case .closed(let lo, let hi):
-            return withOrderedBase { b in
-              withClosedRangeBounds(id: "#data-crange:\(argOff)", range: .builtin(.closedRangeMake, [lo, hi], .closedRange(.int))) {
-                .builtin(.dataSlice, [b, $0, $1], .data)
-              }
-            }
+            return withOrderedClosedRange(
+              base: base,
+              range: .builtin(.closedRangeMake, [lo, hi], .closedRange(.int)),
+              baseOffset: baseOff,
+              rangeID: "#data-crange:\(argOff)"
+            ) { b, loBound, hiBound in .builtin(.dataSlice, [b, loBound, hiBound], .data) }
           case .from(let lo): return .builtin(.dataSliceFrom, [base, lo], .data)
           case .upTo(let hi): return .builtin(.dataSliceTo, [base, hi], .data)
           case .all: break
@@ -872,15 +869,16 @@ struct ExpressionTranslator {
         let rangeVal = try expression(argument.expression)
         let rID = "#data-range:\(argOff)"
         if case .range(.int) = rangeVal.type {
-          let rVar = VerificationExpression.variable(rID, .range(.int))
-          return withOrderedBase { b in
-            .letIn(VerificationParameter(id: rID, type: .range(.int)), rangeVal,
-              .builtin(.dataSlice, [b, .builtin(.rangeLowerBound, [rVar], .int), .builtin(.rangeUpperBound, [rVar], .int)], .data))
+          return try evalInOrder([
+            OrderedOperand("base", base),
+            OrderedOperand("range", rangeVal, alwaysBind: true),
+          ], offset: baseOff) { h in
+            .builtin(.dataSlice, [h[0], .builtin(.rangeLowerBound, [h[1]], .int), .builtin(.rangeUpperBound, [h[1]], .int)], .data)
           }
         }
         if case .closedRange(.int) = rangeVal.type {
-          return withOrderedBase { b in
-            withClosedRangeBounds(id: rID, range: rangeVal) { .builtin(.dataSlice, [b, $0, $1], .data) }
+          return withOrderedClosedRange(base: base, range: rangeVal, baseOffset: baseOff, rangeID: rID) { b, loBound, hiBound in
+            .builtin(.dataSlice, [b, loBound, hiBound], .data)
           }
         }
       }
@@ -896,9 +894,12 @@ struct ExpressionTranslator {
         case .halfOpen(let lo, let hi): return .slice(base, lo, hi, type)
         case .closed(let lo, let hi):
           let rID = "#arr-crange:\(argument.expression.positionAfterSkippingLeadingTrivia.utf8Offset)"
-          return withClosedRangeBounds(id: rID, range: .builtin(.closedRangeMake, [lo, hi], .closedRange(.int))) {
-            .slice(base, $0, $1, type)
-          }
+          return withOrderedClosedRange(
+            base: base,
+            range: .builtin(.closedRangeMake, [lo, hi], .closedRange(.int)),
+            baseOffset: subscriptCall.positionAfterSkippingLeadingTrivia.utf8Offset,
+            rangeID: rID
+          ) { b, loBound, hiBound in .slice(b, loBound, hiBound, type) }
         case .from(let lo): return .slice(base, lo, nil, type)
         case .upTo(let hi): return .slice(base, nil, hi, type)
         }
@@ -1414,8 +1415,8 @@ struct ExpressionTranslator {
     }
     if arg.label?.text == "capacity" {
       let cap = try expression(arg.expression, expected: .int)
-      let capID = "#data-cap:\(call.positionAfterSkippingLeadingTrivia.utf8Offset)"
-      return .letIn(VerificationParameter(id: capID, type: .int), cap, .builtin(.dataEmpty, [], .data))
+      return try evalInOrder([OrderedOperand("data_cap", cap, alwaysBind: true)],
+        offset: call.positionAfterSkippingLeadingTrivia.utf8Offset) { _ in .builtin(.dataEmpty, [], .data) }
     }
     if arg.label == nil {
       let inner = try expression(arg.expression)
@@ -1765,18 +1766,17 @@ struct ExpressionTranslator {
         guard !inSpecification || pureFunctions.contains(ltSig.id) else {
           throw TranslationError("Only verified pure '<' operators are callable in specifications")
         }
-        let offset = op.positionAfterSkippingLeadingTrivia.utf8Offset
-        let xParam = VerificationParameter(id: "cmp_x#\(offset)", type: lhs.type)
-        let yParam = VerificationParameter(id: "cmp_y#\(offset)", type: rhs.type)
-        let xVar = VerificationExpression.variable(xParam.id, lhs.type)
-        let yVar = VerificationExpression.variable(yParam.id, rhs.type)
-        let body: VerificationExpression
-        switch spelling {
-        case ">": body = .call(ltSig.id, [yVar, xVar], .bool)
-        case "<=": body = .unary("!", .call(ltSig.id, [yVar, xVar], .bool), .bool)
-        default: body = .unary("!", .call(ltSig.id, [xVar, yVar], .bool), .bool)
+        return try evalInOrder([
+          OrderedOperand("cmp_x", lhs, alwaysBind: true),
+          OrderedOperand("cmp_y", rhs, alwaysBind: true),
+        ], offset: op.positionAfterSkippingLeadingTrivia.utf8Offset) { h in
+          let xVar = h[0], yVar = h[1]
+          switch spelling {
+          case ">": return .call(ltSig.id, [yVar, xVar], .bool)
+          case "<=": return .unary("!", .call(ltSig.id, [yVar, xVar], .bool), .bool)
+          default: return .unary("!", .call(ltSig.id, [xVar, yVar], .bool), .bool)
+          }
         }
-        return .letIn(xParam, lhs, .letIn(yParam, rhs, body))
       }
       throw TranslationError("No verification model for operator '\(spelling)'")
     }

@@ -392,3 +392,186 @@ extension BuiltinOp {
     }
   }
 }
+
+/// Validates structural Core-boundary invariants on lowered IR before Dafny emission:
+/// - `BuiltinDescriptor` arity, text-profile admissibility, and spec/nondeterminism placement
+/// - `.construct` `fieldOrder` permutation validity
+/// - effect/error isolation (no `tryPropagate`/`tryOptional` in specs or collection closures;
+///   no `throw`/`tryPropagate` outside throwing or `do/catch` scope)
+/// - lexical scope closure for every synthetic (`#...`) binder
+func validateVerificationFunctions(_ functions: [VerificationFunction], textProfile: String) throws {
+  let profile = try TextProfile(validating: textProfile)
+
+  func validateExpr(
+    _ expr: VerificationExpression,
+    inSpec: Bool,
+    inClosure: Bool,
+    inPureBody: Bool,
+    canThrow: Bool,
+    bound: Set<String>
+  ) throws {
+    switch expr {
+    case .variable(let id, _):
+      if id.hasPrefix("#"), !bound.contains(id) {
+        throw TranslationError("Core IR invariant violation: unbound synthetic identifier '\(id)'")
+      }
+    case .builtin(let op, let args, _):
+      let desc = op.descriptor
+      if let expected = desc.arity, args.count != expected {
+        throw TranslationError("Core IR invariant violation: builtin '\(op.rawValue)' expected \(expected) argument(s), got \(args.count)")
+      }
+      if desc.textProfile != .none {
+        try profile.require(op)
+      }
+      if desc.evaluation == .specificationOnly && !inSpec {
+        throw TranslationError("Core IR invariant violation: specification-only builtin '\(op.rawValue)' in executable context")
+      }
+      if desc.evaluation == .nondeterministic && (inSpec || inClosure || inPureBody) {
+        throw TranslationError("Core IR invariant violation: nondeterministic builtin '\(op.rawValue)' in pure/specification context")
+      }
+    case .construct(_, let args, _, let fieldOrder):
+      if let order = fieldOrder {
+        guard order.count == args.count, Set(order) == Set(0..<args.count) else {
+          throw TranslationError("Core IR invariant violation: invalid constructor fieldOrder permutation")
+        }
+      }
+    case .quantified:
+      guard inSpec else {
+        throw TranslationError("Core IR invariant violation: quantified expression in executable context")
+      }
+    case .tryPropagate:
+      guard !inSpec && !inClosure else {
+        throw TranslationError("Core IR invariant violation: tryPropagate inside specification or collection closure")
+      }
+      guard canThrow else {
+        throw TranslationError("Core IR invariant violation: tryPropagate outside throwing/do-catch scope")
+      }
+    case .tryOptional:
+      guard !inSpec && !inClosure else {
+        throw TranslationError("Core IR invariant violation: tryOptional inside specification or collection closure")
+      }
+    case .collectionClosure(_, let seq, let param, let inner, _):
+      try validateExpr(seq, inSpec: inSpec, inClosure: inClosure, inPureBody: inPureBody, canThrow: canThrow, bound: bound)
+      try validateExpr(inner, inSpec: inSpec, inClosure: true, inPureBody: inPureBody, canThrow: false, bound: bound.union([param.id]))
+      return
+    case .zipMap(let lhs, let rhs, let p1, let p2, let inner, _),
+      .dictionaryMerge(let lhs, let rhs, let p1, let p2, let inner, _):
+      try validateExpr(lhs, inSpec: inSpec, inClosure: inClosure, inPureBody: inPureBody, canThrow: canThrow, bound: bound)
+      try validateExpr(rhs, inSpec: inSpec, inClosure: inClosure, inPureBody: inPureBody, canThrow: canThrow, bound: bound)
+      try validateExpr(inner, inSpec: inSpec, inClosure: true, inPureBody: inPureBody, canThrow: false, bound: bound.union([p1.id, p2.id]))
+      return
+    default:
+      break
+    }
+    try expr.forEachChild { child, binders in
+      let childBound = binders.isEmpty ? bound : bound.union(binders.map(\.id))
+      try validateExpr(child, inSpec: inSpec, inClosure: inClosure, inPureBody: inPureBody, canThrow: canThrow, bound: childBound)
+    }
+  }
+
+  func validateStmts(
+    _ stmts: [VerificationStatement],
+    inPureBody: Bool,
+    canThrow: Bool,
+    bound initialBound: Set<String>
+  ) throws {
+    var bound = initialBound
+    func checkExec(_ e: VerificationExpression) throws {
+      try validateExpr(e, inSpec: false, inClosure: false, inPureBody: inPureBody, canThrow: canThrow, bound: bound)
+    }
+    func checkSpec(_ e: VerificationExpression, scope: Set<String>? = nil) throws {
+      try validateExpr(e, inSpec: true, inClosure: false, inPureBody: inPureBody, canThrow: false, bound: scope ?? bound)
+    }
+    func checkSteps(_ steps: [VerificationPathStep]) throws {
+      for step in steps {
+        if case .index(let idx, _) = step { try checkExec(idx) }
+      }
+    }
+    for stmt in stmts {
+      switch stmt {
+      case .declare(let id, _):
+        bound.insert(id)
+      case .bind(let id, _, let e), .refinedBind(let id, _, let e):
+        try checkExec(e)
+        bound.insert(id)
+      case .ghostBind(let id, _, let e):
+        try checkSpec(e)
+        bound.insert(id)
+      case .assign(_, let e), .discard(let e), .runtimeAssert(let e),
+        .remove(_, let e), .append(_, let e), .setInsert(_, let e),
+        .setRemove(_, let e), .dictionaryRemove(_, let e):
+        try checkExec(e)
+      case .thrown(let e):
+        guard canThrow else {
+          throw TranslationError("Core IR invariant violation: throw statement outside throwing/do-catch scope")
+        }
+        try checkExec(e)
+      case .asserted(let e), .assumed(let e), .ghostAssign(_, let e):
+        try checkSpec(e)
+      case .update(_, let a, let b), .insert(_, let a, let b), .dictionaryUpdate(_, let a, let b):
+        try checkExec(a); try checkExec(b)
+      case .returned(let e):
+        if let e { try checkExec(e) }
+      case .pathUpdate(_, let steps, let e):
+        try checkSteps(steps); try checkExec(e)
+      case .mutatingCall(_, let steps, _, let args, let bindResult):
+        try checkSteps(steps)
+        for arg in args { try checkExec(arg) }
+        if let bindResult { bound.insert(bindResult.id) }
+      case .branch(let cond, let yes, let no):
+        try checkExec(cond)
+        try validateStmts(yes, inPureBody: inPureBody, canThrow: canThrow, bound: bound)
+        try validateStmts(no, inPureBody: inPureBody, canThrow: canThrow, bound: bound)
+      case .matched(let match):
+        try checkExec(match.input)
+        for arm in match.cases {
+          let armBound = bound.union(arm.bindings.compactMap { $0?.id })
+          try validateStmts(arm.body, inPureBody: inPureBody, canThrow: canThrow, bound: armBound)
+        }
+      case .optionalMatch(let match):
+        try checkExec(match.input)
+        let presentBound = match.binding.map { bound.union([$0.id]) } ?? bound
+        try validateStmts(match.present, inPureBody: inPureBody, canThrow: canThrow, bound: presentBound)
+        try validateStmts(match.absent, inPureBody: inPureBody, canThrow: canThrow, bound: bound)
+      case .loop(let cond, let invs, let decs, let body):
+        try checkExec(cond)
+        for inv in invs { try checkSpec(inv) }
+        for dec in decs { try checkSpec(dec) }
+        try validateStmts(body, inPureBody: inPureBody, canThrow: canThrow, bound: bound)
+      case .forRange(let id, let indexID, let lo, let hi, _, let invs, let body):
+        try checkExec(lo); try checkExec(hi)
+        var loopBound = bound.union([id])
+        if let indexID { loopBound.insert(indexID) }
+        for inv in invs { try checkSpec(inv, scope: loopBound) }
+        try validateStmts(body, inPureBody: inPureBody, canThrow: canThrow, bound: loopBound)
+      case .forSequence(let id, let indexID, _, let seq, let invs, let body):
+        try checkExec(seq)
+        var loopBound = bound.union([id])
+        if let indexID { loopBound.insert(indexID) }
+        for inv in invs { try checkSpec(inv, scope: loopBound) }
+        try validateStmts(body, inPureBody: inPureBody, canThrow: canThrow, bound: loopBound)
+      case .doCatch(let body, let err, let catchBody):
+        try validateStmts(body, inPureBody: inPureBody, canThrow: true, bound: bound)
+        try validateStmts(catchBody, inPureBody: inPureBody, canThrow: canThrow, bound: bound.union([err.id]))
+      case .labeledBlock(_, let body):
+        try validateStmts(body, inPureBody: inPureBody, canThrow: canThrow, bound: bound)
+      case .breakLabel, .broken, .continued:
+        break
+      }
+    }
+  }
+
+  for fn in functions {
+    let paramBound = Set(fn.parameters.map(\.id))
+    for req in fn.requires {
+      try validateExpr(req, inSpec: true, inClosure: false, inPureBody: fn.isPure, canThrow: false, bound: paramBound)
+    }
+    for ens in fn.ensures {
+      try validateExpr(ens, inSpec: true, inClosure: false, inPureBody: fn.isPure, canThrow: false, bound: paramBound)
+    }
+    for dec in fn.decreases {
+      try validateExpr(dec, inSpec: true, inClosure: false, inPureBody: fn.isPure, canThrow: false, bound: paramBound)
+    }
+    try validateStmts(fn.body, inPureBody: fn.isPure, canThrow: fn.errorType != nil, bound: paramBound)
+  }
+}

@@ -1308,6 +1308,8 @@ extension ExpressionTranslator {
     }
     if hasCondition {
       let cond = try expression(args[0].expression, expected: .bool)
+      // Swift's `condition` parameter is `@autoclosure () -> Bool`, so eager `line:`
+      // arguments in `prelude` are evaluated before `condition` is invoked.
       return prelude + [.runtimeAssert(cond)]
     }
     return prelude + [.runtimeAssert(.boolean(false))]
