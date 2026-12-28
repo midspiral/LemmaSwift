@@ -1,6 +1,8 @@
 # LemmaSwift Architecture in One Page
 
-LemmaSwift is a single Swift executable ([`tools/Package.swift`](../tools/Package.swift), 20 files in [`tools/src/`](../tools/src/)) that translates a verified subset of Swift into Dafny, merges any hand-written helper proofs, and asks Dafny to verify the result.
+LemmaSwift is a single Swift executable ([`tools/Package.swift`](../tools/Package.swift)) organized into five explicit layers under [`tools/src/`](../tools/src/) (`Core/`, `Trust/`, `Compiler/`, `Frontend/`, `CLI/`). It translates a verified subset of Swift into Dafny, merges hand-written helper proofs under an additions-only structural gate, and asks Dafny (+ `dafny audit`) to verify the result.
+
+See [`SEMANTICS.md`](SEMANTICS.md) for the authoritative formal proof claim, value domains, representation invariants, and TCB boundaries.
 
 ---
 

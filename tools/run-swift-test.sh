@@ -13,9 +13,9 @@ swift_host="$swift_lib/swift/host"
 sdk_path="$(xcrun --show-sdk-path)"
 
 sources=()
-for source in "$tools_dir"/src/*.swift; do
-  [[ "$source" == "$tools_dir/src/cli.swift" ]] || sources+=("$source")
-done
+while IFS= read -r source; do
+  [[ "$source" == "$tools_dir/src/CLI/cli.swift" ]] || sources+=("$source")
+done < <(find "$tools_dir/src" -name '*.swift' | sort)
 
 cache_key="$(
   {

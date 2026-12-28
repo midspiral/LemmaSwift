@@ -1,0 +1,102 @@
+# LemmaSwift Semantics & Trust Model
+
+This document is the single authoritative specification of the semantics LemmaSwift upholds and the exact files in [`tools/src/Core/`](../tools/src/Core/) and [`tools/src/Trust/`](../tools/src/Trust/) that implement it.
+
+If a Swift program is accepted by `lemmaswift check`, **every semantic rule below can be audited directly against `Core/` and `Trust/` without reading the 10k-LOC Swift surface recognizer in `Frontend/`**, and every generated `.dfy.gen` file serves as a human-inspectable translation certificate.
+
+---
+
+## 1. The Formal Proof Claim
+
+Suppose a Swift module passes `lemmaswift check` under configuration `(integerModel, textProfile)` and produces **0 unauthorized findings** under `dafny audit`.
+
+### What Is Proved (Conditional Soundness & Trap Freedom)
+For every selected `//@ verify` declaration `f` and every call to `f` whose runtime arguments satisfy:
+1. `f`'s explicit `//@ requires` preconditions,
+2. the representation validity invariants of `f`'s parameter types (§2), and
+3. the active text-profile caller premise (`asciiNoCR` requires ASCII scalars excluding `\r`; `opaque` requires **no** caller premise),
+
+assuming the explicit trust boundaries in §6 hold (64-bit little-endian Swift runtime, sound `swiftc`/`sourcekitd`/Dafny/Z3, no OOM/stack overflow, and any audited `//@ extern`/`//@ assume`/`//@ assume_final`/`stubModules`):
+
+- **Termination:** Every modeled loop and recursive call in `f` terminates (checked by Dafny).
+- **Trap Freedom (`swiftChecked`, default):** Every modeled Swift trap reachable on executed paths — integer overflow (`+`, `-`, `*`, unary `-`, `Int.min / -1`, `Int.min % -1`, checked conversions, `advanced(by:)`), division/remainder by zero, shift-width violations, out-of-bounds array/`Data`/`String.Index` indexing or slicing, invalid `Range` bounds (`lo > hi`), negative `dropFirst`/`dropLast`/`prefix`/`suffix`/`repeating`, forced `!` / IUO unwrap of `nil`, and Swift `assert`/`precondition`/`fatalError` — is unreachable. Under opt-in `integerModel = "mathematical"`, `Int` maps to unbounded `ℤ` and correspondence is conditional on avoiding 64-bit `Int` overflow.
+- **Value & Effect Equivalence:** Every terminating execution returns the modeled value (or `SwiftResult.Err` for `throws`/`throws(E)`), updates any `mutating` receiver purely as `(self_out, res)` (preserving receiver updates on both normal return and `throw`), and satisfies all `//@ ensures` postconditions and in-body `//@ assert`s.
+
+### What Is *Not* Proved (Boundary Erasure)
+- `//@` contracts are **erased at Swift runtime**. LemmaSwift inserts zero runtime checks into Swift. Unverified callers (UI, JSON `Codable` decoders, external modules) can violate `//@ requires` preconditions or construct invalid nominal values; see [ISSUES_FROM_STUDY.md](ISSUES_FROM_STUDY.md#2-the-safety-paradox-where-plain-swift-was-actively-safer-than-lemmaswift).
+- Unselected files (`compilationSources`, UI adapters) are typechecked by `swiftc` for compiler context only and are not verified.
+
+---
+
+## 2. Value Domains & Representation Invariants (`Core/ir.swift`, `Core/dafny.swift`, `Core/dafny-support.swift`, `Core/text.swift`)
+
+All built-in support models in `__LemmaSwiftSupport.dfy` are **constructive and axiom-free** (`0` `{:axiom}` declarations). Dafny itself verifies their consistency and postconditions.
+
+| Swift Type | Dafny Representation | Representation Invariant / Validity Predicate | Source Anchor |
+| --- | --- | --- | --- |
+| `Bool` | `bool` | — | `Core/dafny.swift` |
+| `Int` | `SwiftInt` (`swiftChecked`) / `int` (`mathematical`) | `[-2^63, 2^63 - 1]` (checked) | `Core/dafny-support.swift` |
+| `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Int32`, `Int64`, `UInt` | `SwiftUInt8`, `SwiftUInt16`, … | Exact signed/unsigned bit-width bounds (`[0, 2^w - 1]` or `[-2^(w-1), 2^(w-1)-1]`) | `Core/ir.swift`, `Core/dafny-support.swift` |
+| `Foundation.Data` | `datatype SwiftData = MakeSwiftData(bytes: seq<SwiftUInt8>, startIndex: int)` | `\|bytes\| <= Int64Max && 0 <= startIndex && startIndex + \|bytes\| <= Int64Max`. Equality compares `bytes` only; `Set<Data>` / `Dictionary<Data, V>` normalize keys to `startIndex == 0`. | `Core/dafny.swift`, `Core/dafny-support.swift` |
+| `Foundation.UUID` | `type SwiftUUID(==, !new)` (zero-axiom abstract value type) | Opaque equality & value semantics | `Core/dafny-support.swift` |
+| `String` (`opaque`) | `datatype SwiftText = OpaqueText(canonical: string)` | Compile-time NFC normalization of literals; zero caller premise; only `==`, `!=`, `.isEmpty`, `Set`/`Dictionary`/`contains` admitted | `Core/text.swift` |
+| `String` (`asciiNoCR`) | `type SwiftText = s: string \| IsASCIIWithoutCR(s) && \|s\| <= Int64Max` | Caller premise: ASCII scalars `< 128`, no `\r` (`13`), so scalars = graphemes and `.count` is additive | `Core/text.swift` |
+| `Character` (`asciiNoCR`) | `type SwiftCharacter = c: char \| c < 128 && c != 13` | Single non-CR ASCII scalar | `Core/text.swift` |
+| `[T]` / `Array<T>` | `SwiftArray<T>` (`checked`) / `seq<T>` (`mathematical`) | `\|s\| <= Int64Max` + recursive element validity | `Core/dafny.swift` |
+| `ArraySlice<T>` | `SwiftArray<T>` / `seq<T>` (distinct `.arraySlice` IR type) | Direct indexing fails closed to prevent unsound 0-origin assumptions | `Core/ir.swift`, `Frontend/expressions.swift` |
+| `Set<T>` / `Dictionary<K, V>` | `SwiftSet<T>` / `SwiftMap<K, V>` (`checked`) | `\|c\| <= Int64Max`; `Data` keys normalized to `startIndex == 0`; key/element types gated by SILGen `Hashable` oracle | `Core/dafny.swift`, `Frontend/types.swift` |
+| `Range<T>` / `ClosedRange<T>` | `SwiftRange<T>` / `SwiftClosedRange<T>` | Constructed with `assert lo <= hi` | `Core/dafny-support.swift`, `Core/transform.swift` |
+| `T?` | `datatype Option<+T> = None \| Some(value: T)` | Preserves nested `nil` vs `.some(nil)` distinction | `Core/dafny-support.swift` |
+| `Result<T, E>` & `throws(E)` | `datatype SwiftResult<+T, +E> = Ok(value: T) \| Err(error: E)` | Covariant zero-axiom sum type | `Core/dafny-support.swift` |
+| `any Error` (untyped `throws`) | `datatype SwiftAnyError = AnyError` | Non-`Equatable`, non-`Hashable`; downcast `catch` rejected fail-closed | `Core/dafny-support.swift` |
+| Local `struct` / `enum` | Dafny `datatype` (one constructor per struct or enum case) | Pure value semantics; recursive field validity propagated automatically; synthesized `Equatable`/`Hashable`/`RawRepresentable` gated by `swiftc -emit-silgen` | `Core/dafny-support.swift`, `Frontend/types.swift` |
+| `//@ extern opaque(...)` | `type {:axiom} Name(!new)` or `Name(==, !new)` | Audited via `dafny audit`; conformance probed by `swiftc` | `Core/dafny-support.swift` |
+
+---
+
+## 3. Operational & Trap Semantics (`Core/transform.swift`, `Core/dafny.swift`)
+
+1. **ANF Evaluation Order:** Every executable expression lowers through `DafnyLowering.expression` into explicit temporaries evaluated strictly left-to-right. Intermediate subexpressions carry range assertions (so `(Int.max + 1) - 1` is rejected even though the final mathematical value fits).
+2. **Short-Circuit & Single Evaluation:**
+   - `&&` and `||` guard RHS evaluation inside an `if` branch so RHS traps are checked only when reachable.
+   - `??`, `?.`, `if let`, `guard let`, `while let`, and optional `switch` all share `.optionalMatch`, evaluating the optional scrutinee once.
+   - Nested value-path updates (`arr[i].field = v`, `arr[i][k] = v`) evaluate each index step once (`materializePath`) and functionally reconstruct the immutable root value.
+3. **Arithmetic & Bitwise:**
+   - `/` and `%` lower to `JSTruncDiv` (truncation toward zero) and `JSRem` (remainder carries dividend sign), asserting `rhs != 0` and `!(lhs == min && rhs == -1)` on signed types.
+   - Bitwise `&`, `|`, `^`, `<<`, `>>` lower to constructive recursive arithmetic (`Pow2`, `BitAndNat`, `BitOrBounded`, `BitXorBounded`, `BitShrNat`) with explicit `0 <= shift < bitWidth` assertions.
+   - Unsigned string parsing (`ParseAsciiUnsigned`, `ParseAsciiRadixUnsigned`) matches Apple Swift `FixedWidthInteger.init?(_:radix:)`: `"-0"` / `"-00"` parses as `Some(0)`, while negative non-zero values return `None`.
+4. **Pure Collection Closures:** `map`, `compactMap`, `filter`, `allSatisfy`, `contains(where:)`, `first(where:)`, `firstIndex(where:)`, `lastIndex(where:)`, `zip.map`, and `Dictionary.merging` lower their body through `DafnyLowering` inside a quantified ghost check block (`forall i | ... ensures true { ... }`) to enforce all runtime safety obligations before emitting the pure value expression.
+5. **Mutations & Throwing Effects:**
+   - A `mutating func` takes `self_in: Self` and returns `(self: Self, res: R)` (or `(self: Self)` for `Void`). `\old(expr)` in contracts reads `self_in`.
+   - `mutating throws` returns `(self: Self, res: SwiftResult<R, E>)`, preserving receiver updates on both `Ok` and `Err`.
+   - `throw` inside `do`/`catch` jumps to the enclosing labeled `do_block`; otherwise returns `Err(...)`. `try?` flattens nested optionals per SE-0230.
+6. **`//@ pure` & `//@ opaque`:** Pure functions emit a Dafny `function ... by method { ... }`. Dafny proves the logical expression matches the executable body. `//@ opaque` marks the Dafny function `{:opaque}` with `ensures` on the header and auto-inserts `reveal` inside `by method`.
+
+---
+
+## 4. Compiler & Witness Authority (`Compiler/`, `Frontend/nominals.swift`, `Frontend/types.swift`)
+
+1. **Toolchain Pairing:** `SwiftCompiler.executable()` locates `swiftc` via `dladdr(sourcekitd_initialize)` so `swiftc` and in-process `sourcekitdInProc` come from the exact same Xcode toolchain.
+2. **Unmodified First:** `swiftc -typecheck` runs on the unmodified original Swift sources before any specification helpers are synthesized.
+3. **Compiler-Checked Contracts:** `spec.swift` and `resolve-specs.swift` splice `__lemma_*` Swift helper functions into the exact enclosing scope so `swiftc` + SourceKit check types, overloads, generics, `typealias`es, and `switch` exhaustiveness for every `//@` clause.
+4. **SILGen Structural Witness Oracle:** Before admitting `==` or `Hashable` on a local struct/enum as Dafny datatype equality, `NominalModels` runs `swiftc -emit-silgen -whole-module-optimization` on immutable copies of the unmodified module sources, verifies `sil_witness_table` thunks (`Equatable.==`, `Hashable.hash(into:)`, `hashValue`, `_rawHashValue`, `RawRepresentable.rawValue`), audits `function_ref` callees against exact stdlib symbols, and cross-checks SourceKit `isSynthesized`.
+
+---
+
+## 5. Proof Integrity & Audit Gate (`Trust/proof_additions.swift`, `Trust/workspace.swift`)
+
+Configured workspaces enforce four independent integrity layers:
+1. **Snapshot Pinning:** Hashes `lemmaswift.toml`, Swift sources, `compilationSources`, `stubModules`, `proofFiles`, and compiler dependency paths (`-I`, `-F`, `-sdk`, `-resource-dir`, `-Xcc`) before and after verification.
+2. **Additions-Only Structural Gate (`ProofAdditions`):** Lexes Dafny (including nested `/* */` comments and `@"..."` strings), rejects non-`\n` line breaks, verifies every generated baseline line appears unmodified with identical tokens, bans bypass constructs (`assume`, `expect`, `decreases *`, `{:axiom}`, `@Axiom`, `{:verify false}`, `{:only}`, `{:extern}`, `include`) on added lines, forbids adding `requires` or bodyless authored callables, forbids wrapping generated statements or inserting `return`/`break`/`continue`/bare assignments/shadowing identifiers inside generated bodies, and locks `__LemmaSwiftSupport.dfy` immutable.
+3. **Staged Verify + `dafny audit` Reconciliation:** Runs `dafny verify` and `dafny audit` in a clean temp directory, reconciling every single `dafny audit` finding line-by-line against Swift-originated `{:axiom}` / `assume {:axiom}` lines. Any unexpected audit finding aborts the commit.
+4. **Atomic Manifest Commit:** Writes `proof-manifest.json` (recording per-module `verified: Bool`) only after all checks pass.
+
+---
+
+## 6. Explicit Trust Boundaries & Grounding Oracle
+
+### Trusted Computing Base (TCB)
+- Apple `swiftc`, `sourcekitdInProc`, and Swift standard library on 64-bit little-endian macOS/iOS targets.
+- Dafny 4.11 and Z3.
+- The LemmaSwift translator (`tools/src/`) — bounded by readable `.dfy.gen` output and grounded against real compiled Swift execution by the **independent differential conformance oracle** [`tools/test-conformance.sh`](../tools/test-conformance.sh) (`EN-17`, verifying exact value agreement, opaque Unicode NFC agreement, child-process `SIGTRAP` trap conformance, and anti-vacuity mutations).
+- Explicit user-declared trust escapes surfaced by `dafny audit`: `//@ extern`, `//@ extern opaque(...)`, `//@ assume`, `//@ assume_final`, plus `stubModules` upstream fidelity and `asciiNoCR`/`mathematical` opt-in premises.

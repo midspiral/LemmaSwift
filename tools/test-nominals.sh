@@ -13,6 +13,6 @@ swift_host="$swift_lib/swift/host"
 "$swift_binary" -sdk "$(xcrun --show-sdk-path)" -I "$tools_dir/sourcekit" -I "$swift_host" -L "$swift_host" \
   -lSwiftSyntax -lSwiftParser -lSwiftOperators -F "$swift_lib" -framework sourcekitdInProc \
   -Xlinker -rpath -Xlinker "$swift_lib" -Xlinker -rpath -Xlinker "$swift_host" \
-  "$tools_dir/src/sourcekit.swift" "$tools_dir/src/nominals.swift" \
+  "$tools_dir/src/Compiler/sourcekit.swift" "$tools_dir/src/Frontend/nominals.swift" \
   "$tools_dir/fixtures/nominal-catalog-tests.swift" -o "$test_dir/nominal-tests"
 "$test_dir/nominal-tests" "$test_dir/project"

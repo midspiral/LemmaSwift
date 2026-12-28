@@ -8,7 +8,7 @@ swift_lib="$(dirname "$(dirname "$swift_driver")")/lib/swift/host"
 "$swift_driver" -sdk "$(xcrun --show-sdk-path)" -swift-version 6 -parse-as-library -I "$swift_lib" -L "$swift_lib" \
   -lSwiftSyntax -lSwiftParser \
   -Xlinker -rpath -Xlinker "$swift_lib" \
-  "$tools_dir/src/ir.swift" "$tools_dir/src/text.swift" \
+  "$tools_dir/src/Core/ir.swift" "$tools_dir/src/Core/text.swift" \
   "$tools_dir/fixtures/text-model-tests.swift" -o "$scratch/text-tests"
 "$scratch/text-tests" "$scratch"
 dafny verify --unicode-char:true --allow-warnings "$scratch/asciiNoCR.dfy"

@@ -8,6 +8,7 @@ All repository documentation lives in `Docs/`. Documents are grouped by role: **
 
 | Document | Purpose |
 | --- | --- |
+| [SEMANTICS.md](SEMANTICS.md) | **Authoritative formal semantics, representation invariants, proof claim, and TCB boundaries (cross-linked to `tools/src/Core/` and `Trust/`).** |
 | [SUBSET.md](SUBSET.md) | Authoritative acceptance matrix for the Value-Semantics Core (types, expressions, statements, contracts, workspaces). |
 | [SUBSET_TSPL.md](SUBSET_TSPL.md) | Chapter-by-chapter mapping of *The Swift Programming Language* (TSPL) against LemmaSwift's verified core. |
 | [ANNOTATIONS.md](ANNOTATIONS.md) | `//@` directive placement, contract syntax, and specification dialect reference. |
@@ -41,18 +42,18 @@ All repository documentation lives in `Docs/`. Documents are grouped by role: **
 
 ### Proposals (Intentionally Not Yet Implemented)
 
-These documents are forward-looking design proposals staged for review before implementation; none of them are implemented in `tools/` yet.
+These documents are forward-looking design proposals staged under [`Docs/proposals/`](proposals/) for review before implementation; none of them are implemented in `tools/` yet.
 
 | Document | Status | Scope |
 | --- | --- | --- |
-| [DESIGN_PROTOCOLS.md](DESIGN_PROTOCOLS.md) | ***Proposal*** | Static-dispatch value protocols, associated types, and zero-axiom Dafny witness-passing (Generics Stage 4). |
-| [DESIGN_COW_STORAGE.md](DESIGN_COW_STORAGE.md) | ***Proposal*** | Copy-on-Write (`_Storage` + `isKnownUniquelyReferenced`) structs lowered to value datatypes. |
-| [DESIGN_CUSTOM_EQUATABLE.md](DESIGN_CUSTOM_EQUATABLE.md) | ***Proposal*** | Verified custom `Equatable` (`static func ==`), expression-pattern `switch`, and `Equatable`/`Hashable` law checking. |
-| [DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md](DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md) | ***Proposal*** | Value-type `inout` parameters, wrapping modular arithmetic (`&+`, `&-`, `&*`), truncating conversions, and bit rotations. |
-| [DESIGN_MUTABLE_FINAL_CLASS.md](DESIGN_MUTABLE_FINAL_CLASS.md) | ***Proposal*** | Mutable value-field `final class` types under exclusive-ownership / value-state lowering. |
-| [DESIGN_SPAN_AND_BYTE_BUFFERS.md](DESIGN_SPAN_AND_BYTE_BUFFERS.md) | ***Proposal*** | `borrowing Span<UInt8>`, `String.utf8` byte views, and bounded scratch-buffer initializers. |
-| [DESIGN_STDLIB_EXTENSIONS.md](DESIGN_STDLIB_EXTENSIONS.md) | ***Proposal*** | Verified extensions on standard-library and external modeled types (`Array`, `Int`, `Data`, `String`, etc.). |
-| [DESIGN_TYPE_INVARIANTS.md](DESIGN_TYPE_INVARIANTS.md) | ***Proposal*** | Nominal `//@ invariant` encapsulation and SILGen-backed `Codable`/`Decodable` verified-factory delegation boundary ([§4](DESIGN_TYPE_INVARIANTS.md#4-codable-and-decodable-boundary-gate)). |
+| [proposals/DESIGN_PROTOCOLS.md](proposals/DESIGN_PROTOCOLS.md) | ***Proposal*** | Static-dispatch value protocols, associated types, and zero-axiom Dafny witness-passing (Generics Stage 4). |
+| [proposals/DESIGN_COW_STORAGE.md](proposals/DESIGN_COW_STORAGE.md) | ***Proposal*** | Copy-on-Write (`_Storage` + `isKnownUniquelyReferenced`) structs lowered to value datatypes. |
+| [proposals/DESIGN_CUSTOM_EQUATABLE.md](proposals/DESIGN_CUSTOM_EQUATABLE.md) | ***Proposal*** | Verified custom `Equatable` (`static func ==`), expression-pattern `switch`, and `Equatable`/`Hashable` law checking. |
+| [proposals/DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md](proposals/DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md) | ***Proposal*** | Value-type `inout` parameters, wrapping modular arithmetic (`&+`, `&-`, `&*`), truncating conversions, and bit rotations. |
+| [proposals/DESIGN_MUTABLE_FINAL_CLASS.md](proposals/DESIGN_MUTABLE_FINAL_CLASS.md) | ***Proposal*** | Mutable value-field `final class` types under exclusive-ownership / value-state lowering. |
+| [proposals/DESIGN_SPAN_AND_BYTE_BUFFERS.md](proposals/DESIGN_SPAN_AND_BYTE_BUFFERS.md) | ***Proposal*** | `borrowing Span<UInt8>`, `String.utf8` byte views, and bounded scratch-buffer initializers. |
+| [proposals/DESIGN_STDLIB_EXTENSIONS.md](proposals/DESIGN_STDLIB_EXTENSIONS.md) | ***Proposal*** | Verified extensions on standard-library and external modeled types (`Array`, `Int`, `Data`, `String`, etc.). |
+| [proposals/DESIGN_TYPE_INVARIANTS.md](proposals/DESIGN_TYPE_INVARIANTS.md) | ***Proposal*** | Nominal `//@ invariant` encapsulation and SILGen-backed `Codable`/`Decodable` verified-factory delegation boundary ([§4](proposals/DESIGN_TYPE_INVARIANTS.md#4-codable-and-decodable-boundary-gate)). |
 
 ---
 
