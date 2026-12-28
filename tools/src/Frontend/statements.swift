@@ -1698,7 +1698,10 @@ extension ExpressionTranslator {
     if name == "insert" {
       let tupleType = VerificationType.tuple([.bool, element])
       let wasInserted = VerificationExpression.unary("!", .builtin(.setContains, [target.curExpr, argRef], .bool), .bool)
-      let resExpr = VerificationExpression.builtin(.tupleMake, [wasInserted, argRef], tupleType)
+      let memberExpr: VerificationExpression = element == .data
+        ? .conditional(wasInserted, argRef, .builtin(.dataUnknownStartIndex, [argRef], .data), .data)
+        : argRef
+      let resExpr = VerificationExpression.builtin(.tupleMake, [wasInserted, memberExpr], tupleType)
       let update = target.directOrPath(.setInsert(target.rootID, argRef),
         pathExpr: .builtin(.setUnion, [target.curExpr, .builtin(.setLiteral, [argRef], target.type)], target.type))
       return (target.pathPrelude + [.bind(argID, element, elem), .bind(resID, tupleType, resExpr), update], .variable(resID, tupleType))
@@ -1706,8 +1709,11 @@ extension ExpressionTranslator {
     if name == "remove" {
       let optType = VerificationType.optional(element)
       let present = VerificationExpression.builtin(.setContains, [target.curExpr, argRef], .bool)
+      let removedExpr: VerificationExpression = element == .data
+        ? .builtin(.dataUnknownStartIndex, [argRef], .data)
+        : argRef
       let resExpr = VerificationExpression.conditional(present,
-        .builtin(.optionalSome, [argRef], optType), .builtin(.optionalNone, [], optType), optType)
+        .builtin(.optionalSome, [removedExpr], optType), .builtin(.optionalNone, [], optType), optType)
       let update = target.directOrPath(.setRemove(target.rootID, argRef),
         pathExpr: .builtin(.setSubtracting, [target.curExpr, .builtin(.setLiteral, [argRef], target.type)], target.type))
       return (target.pathPrelude + [.bind(argID, element, elem), .bind(resID, optType, resExpr), update], .variable(resID, optType))

@@ -250,7 +250,94 @@ func witnessControlFlowAndEffects(_ zero: Int) -> Bool {
   return okOpt && okMutThrow && okTryOpt && okInit
 }
 
-// MARK: - 6. Collections & Pure Inline Closures
+// MARK: - 6. Representation Identity & Operand Evaluation Order
+
+//@ verify
+//@ requires zero == 0
+//@ ensures \result == true
+func witnessRepresentationAndEvalOrder(_ zero: Int) -> Bool {
+  // Short-circuit &&, ||, ternary, and optional chaining do not evaluate guarded trapping RHS
+  let optArr: [Int]? = nil
+  let okShortCircuit = !((zero != 0) && ((1 / zero) > 0))
+    && ((zero == 0) || ((1 / zero) > 0))
+    && ((zero == 0) ? 42 : (1 / zero)) == 42
+    && optArr?[1 / zero] == nil
+    && optArr?.count == nil
+
+  // Negative capacity on Data(capacity:) and Array.reserveCapacity(_:) does NOT trap in Swift
+  let negCapData = Data(capacity: -1)
+  var capArr: [Int] = []
+  capArr.reserveCapacity(-1)
+  let okNegCap = negCapData.isEmpty && negCapData.startIndex == 0 && capArr.isEmpty
+
+  // Sliced Data: empty slice, concatenation, draining, copying, closed range, lastIndex
+  let base = Data([10, 20, 30, 40, 50])
+  let s = base[1..<3] // [20, 30], startIndex=1, endIndex=3
+  let dfPast = s.dropFirst(10)
+  let prefPast = s.prefix(10)
+  let plusData = s + Data([99])
+  let zeroPlusSlice = Data() + s
+  let copied = Data(s)
+  var emptySlice = base[2..<2]
+  emptySlice.append(88)
+  var drained = base[2..<3]
+  let drainedByte = drained.removeFirst()
+  drained.append(77)
+  let closedSlice = base[1...3]
+  let foundIdx = base[1..<4].lastIndex(where: { $0 == 30 })
+  let okDataRep = dfPast.startIndex == 3 && dfPast.isEmpty
+    && prefPast.startIndex == 1 && prefPast.count == 2
+    && plusData.startIndex == 1 && plusData.count == 3 && plusData[3] == 99
+    && zeroPlusSlice.startIndex == 0 && zeroPlusSlice.count == 2 && zeroPlusSlice[0] == 20
+    && copied.startIndex == 0 && copied.count == 2 && copied[0] == 20
+    && emptySlice.startIndex == 2 && emptySlice.count == 1 && emptySlice[2] == 88
+    && drainedByte == 30 && drained.startIndex == 3 && drained.count == 1 && drained[3] == 77
+    && closedSlice.startIndex == 1 && closedSlice.endIndex == 4 && closedSlice.count == 3
+    && foundIdx == 2
+
+  // Set<Data> & Dictionary<Data, Int> with equal-bytes / different-startIndex keys
+  let keyBase = Data([0, 7, 7, 9])
+  let k1 = keyBase[1..<2] // [7], startIndex=1
+  let k2 = keyBase[2..<3] // [7], startIndex=2
+  let kFresh = Data([7])
+  //@ assert k1 == k2 && k1 == kFresh
+  var dSet: Set<Data> = [k1]
+  let insExisting = dSet.insert(k2)
+  let remExisting = dSet.remove(k2)
+  let insNew = dSet.insert(kFresh)
+  var dMap: [Data: Int] = [:]
+  dMap[k1] = 10
+  let prevMap = dMap.updateValue(20, forKey: k2)
+  let remMap = dMap.removeValue(forKey: kFresh)
+  dMap[k1] = 99
+  dMap[kFresh] = nil
+  let okDataCollections = !insExisting.inserted
+    && insExisting.memberAfterInsert == k2
+    && insExisting.memberAfterInsert[insExisting.memberAfterInsert.startIndex] == 7
+    && remExisting != nil
+    && remExisting! == k2
+    && insNew.inserted && insNew.memberAfterInsert.startIndex == 0
+    && prevMap == 10 && remMap == 20 && dMap.isEmpty
+
+  // Extra ASCII radix parsing & Substring index checks
+  let full = "xxabc"
+  let i2 = full.index(full.startIndex, offsetBy: 2)
+  let sub: Substring = full[i2...]
+  let subNext = sub.index(sub.startIndex, offsetBy: 1)
+  let okText = UInt8("+0") == 0
+    && UInt8("+5") == 5
+    && UInt8("-00") == 0
+    && Int("z", radix: 36) == 35
+    && Int("Z", radix: 36) == 35
+    && Int("1_0") == nil
+    && Int(" 5") == nil
+    && sub[sub.startIndex] == "a"
+    && sub[subNext] == "b"
+
+  return okShortCircuit && okNegCap && okDataRep && okDataCollections && okText
+}
+
+// MARK: - 7. Collections & Pure Inline Closures
 
 //@ verify
 //@ ensures \result == true
@@ -295,8 +382,9 @@ func witnessCollectionsAndClosures() -> Bool {
     precondition(witnessDataSliceSemantics(), "witnessDataSliceSemantics failed at Swift runtime")
     precondition(witnessAsciiStringAndParsing(), "witnessAsciiStringAndParsing failed at Swift runtime")
     precondition(witnessControlFlowAndEffects(0), "witnessControlFlowAndEffects failed at Swift runtime")
+    precondition(witnessRepresentationAndEvalOrder(0), "witnessRepresentationAndEvalOrder failed at Swift runtime")
     precondition(witnessCollectionsAndClosures(), "witnessCollectionsAndClosures failed at Swift runtime")
-    print("SWIFT_RUNTIME_VALUE_CONFORMANCE_PASS (7/7 suites)")
+    print("SWIFT_RUNTIME_VALUE_CONFORMANCE_PASS (8/8 suites)")
   }
 }
 #endif

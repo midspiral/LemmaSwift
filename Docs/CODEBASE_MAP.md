@@ -18,7 +18,7 @@ fixtures live together in `tools/fixtures/`.
 | File | Responsibility |
 |---|---|
 | [Core/ir.swift](../tools/src/Core/ir.swift) | Verification types, typed `BuiltinOp` opcodes, declarations, expressions, statements, and source-located diagnostics. |
-| [Core/builtins.swift](../tools/src/Core/builtins.swift) | Single exhaustive source of truth (`BuiltinDescriptor` + `executablePreconditions`) for all 119 `BuiltinOp` contracts: arity, evaluation policy, `Data` index contract, support needs, text-profile requirements, closure totality, and executable Dafny safety assertions. |
+| [Core/builtins.swift](../tools/src/Core/builtins.swift) | Single exhaustive source of truth (`BuiltinDescriptor` + `executablePreconditions`) for all 120 `BuiltinOp` contracts: arity, evaluation policy, `Data` index contract, support needs, text-profile requirements, closure totality, and executable Dafny safety assertions. |
 | [Core/text.swift](../tools/src/Core/text.swift) | String-profile admission (`asciiNoCR` and `opaque`), profile capability gating, and Dafny text-model support. |
 | [Core/dafny-support.swift](../tools/src/Core/dafny-support.swift) | Collect module support needs (`DafnySupportNeeds`) and emit on-demand `__LemmaSwiftSupport.dfy` models (zero hidden axioms). |
 | [Core/dafny.swift](../tools/src/Core/dafny.swift) | Emit Dafny declarations, expressions, contracts, pure logical bodies, and invoke Dafny verification. |

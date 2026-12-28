@@ -222,6 +222,7 @@ enum BuiltinOp: String, Equatable, Hashable {
   case dataStartsWith = "data.startsWith"
   case dataEqual = "data.equal"
   case dataShiftOptionalIndex = "data.shiftOptionalIndex"
+  case dataUnknownStartIndex = "data.unknownStartIndex"
 
   // Collections, Arrays & Sequences
   case collectionIsEmpty = "collection.isEmpty"

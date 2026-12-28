@@ -502,6 +502,19 @@ struct DafnyLowering {
     case .specificationOnly:
       throw TranslationError("Specification-only operation '\(operation.rawValue)' cannot appear in executable lowering")
     case .nondeterministic:
+      if operation == .dataUnknownStartIndex {
+        let src = try expression(values[0])
+        let start = temporary()
+        if context.checked {
+          write("assert 0 + |(\(src)).bytes| <= \(swiftIntMaximum);")
+          write("var \(start): int :| 0 <= \(start) && \(start) + |(\(src)).bytes| <= \(swiftIntMaximum);")
+        } else {
+          write("var \(start): int :| 0 <= \(start);")
+        }
+        let result = temporary()
+        write("var \(result): SwiftData := MakeSwiftData((\(src)).bytes, \(start));")
+        return result
+      }
       let r = try expression(values[0])
       let cmp = operation == .intRandomInRange ? "<" : "<="
       write("assert (\(r)).lowerBound \(cmp) (\(r)).upperBound;")

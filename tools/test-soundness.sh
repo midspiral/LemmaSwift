@@ -3878,4 +3878,111 @@ func goodStartIndex(_ rows: [[Int]]) -> Int {
 }
 EOF
 
-echo "Soundness regression suite passed (229 checks)."
+# ---------------------------------------------------------------------------
+# 57. Set<Data>.insert / remove returned-element startIndex soundness
+# ---------------------------------------------------------------------------
+
+expect_dafny_fail set-data-insert-existing-start-index-rejected \
+  "assertion might not hold" <<'EOF'
+import Foundation
+//@ verify
+func badSetInsertIndex() -> UInt8 {
+  let base = Data([0, 7, 7, 9])
+  let s1 = base[1..<2]
+  let s2 = base[2..<3]
+  //@ assert s1 == s2
+  var set: Set<Data> = [s1]
+  let ins = set.insert(s2)
+  return ins.memberAfterInsert[2]
+}
+EOF
+
+expect_dafny_fail set-data-remove-existing-start-index-rejected \
+  "assertion might not hold" <<'EOF'
+import Foundation
+//@ verify
+func badSetRemoveIndex() -> UInt8 {
+  let base = Data([0, 7, 7, 9])
+  let s1 = base[1..<2]
+  let s2 = base[2..<3]
+  //@ assert s1 == s2
+  var set: Set<Data> = [s1]
+  let opt = set.remove(s2)
+  //@ assert opt != nil
+  return opt![2]
+}
+EOF
+
+expect_pass set-data-insert-remove-valid-bytes-and-start-index <<'EOF'
+import Foundation
+//@ verify
+//@ ensures \result == true
+func goodSetDataOps() -> Bool {
+  let base = Data([0, 7, 7, 9])
+  let s1 = base[1..<2]
+  let s2 = base[2..<3]
+  let fresh = Data([7])
+  //@ assert s1 == s2 && s1 == fresh
+  var set: Set<Data> = [s1]
+  let ins = set.insert(s2)
+  let rem = set.remove(s2)
+  let insNew = set.insert(fresh)
+  return !ins.inserted
+    && ins.memberAfterInsert == s2
+    && ins.memberAfterInsert[ins.memberAfterInsert.startIndex] == 7
+    && rem != nil && rem! == s2 && rem![rem!.startIndex] == 7
+    && insNew.inserted && insNew.memberAfterInsert.startIndex == 0
+}
+EOF
+
+# ---------------------------------------------------------------------------
+# 58. Intermediate Data endIndex overflow guards (mutation-testing coverage)
+# ---------------------------------------------------------------------------
+
+expect_dafny_fail data-concat-intermediate-endindex-overflow-rejected \
+  "assertion might not hold" <<'EOF'
+import Foundation
+//@ verify
+//@ requires a.startIndex == Int.max - 1 && a.count == 1 && b.count == 1
+func badDataConcatEnd(_ a: Data, _ b: Data) -> Int {
+  let _ = a + b
+  return 0
+}
+EOF
+
+expect_dafny_fail data-concat-seq-intermediate-endindex-overflow-rejected \
+  "assertion might not hold" <<'EOF'
+import Foundation
+//@ verify
+//@ requires a.startIndex == Int.max - 1 && a.count == 1
+func badDataConcatSeqEnd(_ a: Data) -> Int {
+  let _ = a + [UInt8(1)]
+  return 0
+}
+EOF
+
+expect_dafny_fail data-append-byte-intermediate-endindex-overflow-rejected \
+  "assertion might not hold" <<'EOF'
+import Foundation
+//@ verify
+//@ requires a.startIndex == Int.max - 1 && a.count == 1
+func badDataAppendByteEnd(_ a: Data) -> Int {
+  var d = a
+  d.append(1)
+  return 0
+}
+EOF
+
+expect_dafny_fail data-insert-byte-intermediate-endindex-overflow-rejected \
+  "assertion might not hold" <<'EOF'
+import Foundation
+//@ verify
+//@ requires a.startIndex == Int.max - 1 && a.count == 1
+func badDataInsertByteEnd(_ a: Data) -> Int {
+  var d = a
+  d.insert(1, at: d.startIndex)
+  return 0
+}
+EOF
+
+echo "Soundness regression suite passed (236 checks)."

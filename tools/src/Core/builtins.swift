@@ -152,6 +152,9 @@ extension BuiltinOp {
       return BuiltinDescriptor(arity: 1, dataIndex: .readsRelativeToStartIndex)
     case .dataShiftOptionalIndex:
       return BuiltinDescriptor(arity: 2, dataIndex: .readsRelativeToStartIndex)
+    case .dataUnknownStartIndex:
+      return BuiltinDescriptor(arity: 1, evaluation: .nondeterministic, dataIndex: .readsBytesOnly,
+        closureSafety: .forbidden("Nondeterministic Data startIndex abstraction is not supported inside collection closures"))
     case .dataIndex:
       return BuiltinDescriptor(arity: 2, dataIndex: .readsRelativeToStartIndex, closureSafety: trappingInClosure())
     case .dataSlice:
@@ -369,7 +372,7 @@ extension BuiltinOp {
          .fixedAddOverflow, .fixedSubOverflow,
          .rangeLowerBound, .rangeUpperBound, .rangeContains, .closedRangeContains, .rangeIsEmpty,
          .dataEmpty, .dataFromBytes, .dataBytes, .dataCount, .dataIsEmpty,
-         .dataStartIndex, .dataEndIndex, .dataStartsWith, .dataEqual, .dataShiftOptionalIndex,
+         .dataStartIndex, .dataEndIndex, .dataStartsWith, .dataEqual, .dataShiftOptionalIndex, .dataUnknownStartIndex,
          .collectionIsEmpty, .collectionCount, .arrayFromSlice, .arrayFirst, .arrayLast, .arrayStartIndex,
          .arrayContains, .seqReversed, .seqPerm,
          .setLiteral, .setFromSeq, .setContains, .setIntersection, .setSubtracting,

@@ -108,6 +108,7 @@ check_trap_pair() {
 
 check_trap_pair int_add_overflow <<'EOF'
 //@ verify
+//@ requires x == Int.max
 func badAdd(_ x: Int) -> Int { x + 1 }
 #if RUN_TRAP_MAIN
 @main struct M { static func main() { _ = badAdd(Int.max) } }
@@ -116,6 +117,7 @@ EOF
 
 check_trap_pair int_min_div_neg1 <<'EOF'
 //@ verify
+//@ requires x == Int.min && y == -1
 func badDiv(_ x: Int, _ y: Int) -> Int { x / y }
 #if RUN_TRAP_MAIN
 @main struct M { static func main() { _ = badDiv(Int.min, -1) } }
@@ -124,9 +126,19 @@ EOF
 
 check_trap_pair int_div_zero <<'EOF'
 //@ verify
+//@ requires x == 1 && y == 0
 func badDivZero(_ x: Int, _ y: Int) -> Int { x / y }
 #if RUN_TRAP_MAIN
 @main struct M { static func main() { _ = badDivZero(1, 0) } }
+#endif
+EOF
+
+check_trap_pair int_min_rem_neg1 <<'EOF'
+//@ verify
+//@ requires x == Int.min && y == -1
+func badRem(_ x: Int, _ y: Int) -> Int { x % y }
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badRem(Int.min, -1) } }
 #endif
 EOF
 
@@ -139,6 +151,18 @@ func badSliceRead() -> UInt8 {
 }
 #if RUN_TRAP_MAIN
 @main struct M { static func main() { _ = badSliceRead() } }
+#endif
+EOF
+
+check_trap_pair data_slice_empty_oob <<'EOF'
+import Foundation
+//@ verify
+func badEmptySlice() -> Data {
+  let s = Data([10, 20, 30])[1..<3]
+  return s[0..<0]
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badEmptySlice() } }
 #endif
 EOF
 
@@ -157,6 +181,7 @@ EOF
 
 check_trap_pair assert_eager_line_underflow <<'EOF'
 //@ verify
+//@ requires x == 0
 func badAssertLine(_ x: UInt) -> Int {
   assert(true, "unused", line: x - 1)
   return 1
@@ -173,6 +198,7 @@ func maxVal() -> Int { Int.max }
 struct BadInit {
   var x: Int = maxVal() + 1
   //@ verify
+  //@ requires skip == true
   init?(skip: Bool) {
     if skip { return nil }
     self.x = 0
@@ -185,6 +211,7 @@ EOF
 
 check_trap_pair forced_unwrap_nil <<'EOF'
 //@ verify
+//@ requires x == nil
 func badUnwrap(_ x: Int?) -> Int { x! }
 #if RUN_TRAP_MAIN
 @main struct M { static func main() { _ = badUnwrap(nil) } }
@@ -205,6 +232,18 @@ func badSubstringIndex() -> Character {
 #endif
 EOF
 
+check_trap_pair string_index_offset_oob <<'EOF'
+//@ verify
+func badStringIndexOffset() -> Int {
+  let s = "abc"
+  let _ = s.index(s.startIndex, offsetBy: 99)
+  return 0
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badStringIndexOffset() } }
+#endif
+EOF
+
 check_trap_pair array_start_index_oob_receiver <<'EOF'
 //@ verify
 func badArrayStartIndex() -> Int {
@@ -213,6 +252,256 @@ func badArrayStartIndex() -> Int {
 }
 #if RUN_TRAP_MAIN
 @main struct M { static func main() { _ = badArrayStartIndex() } }
+#endif
+EOF
+
+check_trap_pair closed_range_is_empty_oob_receiver <<'EOF'
+//@ verify
+func badClosedRangeEmpty() -> Bool {
+  let rows: [Int] = []
+  return (rows[0]...5).isEmpty
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badClosedRangeEmpty() } }
+#endif
+EOF
+
+check_trap_pair data_capacity_oob_arg <<'EOF'
+import Foundation
+//@ verify
+func badDataCapacity() -> Data {
+  let rows: [Int] = []
+  return Data(capacity: rows[0])
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badDataCapacity() } }
+#endif
+EOF
+
+check_trap_pair array_reserve_capacity_oob_arg <<'EOF'
+//@ verify
+func badReserveCapacity() -> [Int] {
+  var b: [Int] = []
+  let rows: [Int] = []
+  b.reserveCapacity(rows[0])
+  return b
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badReserveCapacity() } }
+#endif
+EOF
+
+check_trap_pair short_circuit_lhs_trap <<'EOF'
+//@ verify
+//@ requires x == 0
+func badShortCircuit(_ x: Int) -> Bool {
+  return ((1 / x) > 0) && (x != 0)
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badShortCircuit(0) } }
+#endif
+EOF
+
+check_trap_pair inverted_range <<'EOF'
+//@ verify
+//@ requires lo == 5 && hi == 3
+func badRange(_ lo: Int, _ hi: Int) -> Range<Int> { lo..<hi }
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badRange(5, 3) } }
+#endif
+EOF
+
+check_trap_pair int_parse_bad_radix <<'EOF'
+//@ verify
+//@ requires r == 1
+func badRadix(_ r: Int) -> Int? { Int("10", radix: r) }
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badRadix(1) } }
+#endif
+EOF
+
+check_trap_pair dict_dup_sliced_data_key <<'EOF'
+import Foundation
+//@ verify
+func badDupSlicedDataDict() -> [Data: Int] {
+  let base = Data([0, 7, 7])
+  let s1 = base[1..<2]
+  let s2 = base[2..<3]
+  //@ assert s1 == s2
+  return [s1: 1, s2: 2]
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badDupSlicedDataDict() } }
+#endif
+EOF
+
+check_trap_pair set_data_insert_existing_start_index <<'EOF'
+import Foundation
+//@ verify
+func badSetDataInsertIndex() -> UInt8 {
+  let base = Data([0, 7, 7, 9])
+  let s1 = base[1..<2]
+  let s2 = base[2..<3]
+  //@ assert s1 == s2
+  var set: Set<Data> = [s1]
+  let ins = set.insert(s2)
+  return ins.memberAfterInsert[2]
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badSetDataInsertIndex() } }
+#endif
+EOF
+
+check_trap_pair set_data_remove_existing_start_index <<'EOF'
+import Foundation
+//@ verify
+func badSetDataRemoveIndex() -> UInt8 {
+  let base = Data([0, 7, 7, 9])
+  let s1 = base[1..<2]
+  let s2 = base[2..<3]
+  //@ assert s1 == s2
+  var set: Set<Data> = [s1]
+  let opt = set.remove(s2)
+  //@ assert opt != nil
+  return opt![2]
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badSetDataRemoveIndex() } }
+#endif
+EOF
+
+check_trap_pair array_drop_first_neg <<'EOF'
+//@ verify
+//@ requires n == -1
+func badDropFirst(_ n: Int) -> [Int] { Array([1, 2].dropFirst(n)) }
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badDropFirst(-1) } }
+#endif
+EOF
+
+check_trap_pair data_remove_first_neg <<'EOF'
+import Foundation
+//@ verify
+//@ requires n == -1
+func badDataRemoveFirst(_ n: Int) -> Data {
+  var d = Data([10, 20])
+  d.removeFirst(n)
+  return d
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badDataRemoveFirst(-1) } }
+#endif
+EOF
+
+check_trap_pair uint8_convert_overflow <<'EOF'
+//@ verify
+//@ requires x == 256
+func badUInt8(_ x: Int) -> UInt8 { UInt8(x) }
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badUInt8(256) } }
+#endif
+EOF
+
+check_trap_pair uint8_advanced_overflow <<'EOF'
+//@ verify
+//@ requires x == 255
+func badUInt8Adv(_ x: UInt8) -> UInt8 { x.advanced(by: 1) }
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badUInt8Adv(255) } }
+#endif
+EOF
+
+check_trap_pair empty_range_random <<'EOF'
+//@ verify
+func badEmptyRandom() -> Int {
+  let r = 5..<5
+  return Int.random(in: r)
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badEmptyRandom() } }
+#endif
+EOF
+
+check_trap_pair inverted_closed_range <<'EOF'
+//@ verify
+//@ requires lo == 5 && hi == 3
+func badClosedRange(_ lo: Int, _ hi: Int) -> ClosedRange<Int> { lo...hi }
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badClosedRange(5, 3) } }
+#endif
+EOF
+
+check_trap_pair for_closed_range_inverted_by_one <<'EOF'
+//@ verify
+//@ requires lo == 5 && hi == 4
+func badForClosedRange(_ lo: Int, _ hi: Int) -> Int {
+  var s = 0
+  for i in lo...hi { s = s + i }
+  return s
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badForClosedRange(5, 4) } }
+#endif
+EOF
+
+check_trap_pair int_intermediate_add_overflow <<'EOF'
+//@ verify
+//@ requires x == Int.max
+func badIntermediateAdd(_ x: Int) -> Int { (x + 1) - 1 }
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badIntermediateAdd(Int.max) } }
+#endif
+EOF
+
+check_trap_pair uint8_intermediate_add_overflow <<'EOF'
+//@ verify
+//@ requires x == 255
+func badIntermediateUInt8Add(_ x: UInt8) -> UInt8 { (x + 1) - 1 }
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badIntermediateUInt8Add(255) } }
+#endif
+EOF
+
+check_trap_pair substring_index_offset_stale_copy <<'EOF'
+//@ verify
+func badSubstringOffsetStale() -> Int {
+  let full = "xxabc"
+  let i2 = full.index(full.startIndex, offsetBy: 2)
+  let sub: Substring = full[i2...]
+  let copy: String = String(sub)
+  let _ = sub.index(copy.startIndex, offsetBy: 1)
+  return 0
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badSubstringOffsetStale() } }
+#endif
+EOF
+
+check_trap_pair substring_slice_prefix_stale_copy <<'EOF'
+//@ verify
+func badSubstringPrefixStale() -> Substring {
+  let full = "xxabc"
+  let i2 = full.index(full.startIndex, offsetBy: 2)
+  let sub: Substring = full[i2...]
+  let copy: String = String(sub)
+  return sub[..<copy.startIndex]
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badSubstringPrefixStale() } }
+#endif
+EOF
+
+check_trap_pair substring_slice_range_stale_copy <<'EOF'
+//@ verify
+func badSubstringRangeStale() -> Substring {
+  let full = "xxabc"
+  let i2 = full.index(full.startIndex, offsetBy: 2)
+  let sub: Substring = full[i2...]
+  let copy: String = String(sub)
+  return sub[copy.startIndex..<sub.endIndex]
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badSubstringRangeStale() } }
 #endif
 EOF
 
