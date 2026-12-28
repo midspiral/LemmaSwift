@@ -56,7 +56,7 @@ let package = Package(
         .product(name: "SwiftParserDiagnostics", package: "swift-syntax"),
       ],
       path: ".",
-      exclude: ["fixtures", "sourcekit", "README.md", "check.sh", "run-swift-test.sh", "test-fixtures.sh", "test-verification.sh", "test-naming.sh", "test-pairs.sh", "test-annotations.sh", "test-workspace.sh", "test-workspace-proof.sh", "test-compiler-context.sh", "test-root-proof.sh", "test-nominals.sh", "test-structs.sh", "test-enums.sh", "test-optionals.sh", "test-contains.sh", "test-all-satisfy.sh", "test-text.sh", "test-ls-b18.sh", "test-radix-closures.sh", "test-opaque-types.sh", "test-untyped-throws.sh", "test-soundness.sh"],
+      exclude: ["fixtures", "sourcekit", "README.md", "check.sh", "run-swift-test.sh", "test-fixtures.sh", "test-verification.sh", "test-naming.sh", "test-pairs.sh", "test-annotations.sh", "test-workspace.sh", "test-workspace-proof.sh", "test-compiler-context.sh", "test-root-proof.sh", "test-nominals.sh", "test-structs.sh", "test-enums.sh", "test-optionals.sh", "test-contains.sh", "test-all-satisfy.sh", "test-text.sh", "test-ls-b18.sh", "test-radix-closures.sh", "test-opaque-types.sh", "test-untyped-throws.sh", "test-soundness.sh", "test-conformance.sh"],
       sources: ["src"],
       linkerSettings: [.unsafeFlags(sourceKitLinkerFlags)]
     )

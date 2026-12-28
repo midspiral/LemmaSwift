@@ -416,6 +416,9 @@ private func emitAsciiParsingSupport(needs: DafnySupportNeeds) -> String {
       function ParseAsciiUnsigned(s: string): Option<nat>
       {
         if |s| == 0 then None
+        else if s[0] == '-' then
+          var mag := ParseAsciiDigits(s[1..]);
+          if mag.Some? && mag.value == 0 then Some(0) else None
         else if s[0] == '+' then ParseAsciiDigits(s[1..])
         else ParseAsciiDigits(s)
       }
@@ -469,6 +472,9 @@ private func emitAsciiParsingSupport(needs: DafnySupportNeeds) -> String {
         requires 2 <= radix <= 36
       {
         if |s| == 0 then None
+        else if s[0] == '-' then
+          var mag := ParseAsciiRadixDigits(s[1..], radix);
+          if mag.Some? && mag.value == 0 then Some(0) else None
         else if s[0] == '+' then ParseAsciiRadixDigits(s[1..], radix)
         else ParseAsciiRadixDigits(s, radix)
       }

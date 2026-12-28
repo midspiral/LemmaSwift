@@ -18,6 +18,7 @@ jobs="${LEMMASWIFT_JOBS:-$default_jobs}"
 tests=(
   test-verification.sh
   test-soundness.sh
+  test-conformance.sh
   test-optionals.sh
   test-root-proof.sh
   test-all-satisfy.sh

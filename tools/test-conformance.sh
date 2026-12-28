@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Independent Swift-vs-Dafny Differential Conformance Oracle (EN-17)
+#
+# Grounds LemmaSwift's semantic models directly against compiled Apple Swift execution:
+#   Part 1: Value conformance — runs the EXACT SAME Swift file through both
+#           (a) `lemmaswift check` (Dafny 4.11 + Z3) and
+#           (b) `swiftc` native execution.
+#   Part 2: Opaque Unicode NFC conformance — checks Swift == Dafny on canonical NFC strings.
+#   Part 3: Trap conformance — verifies that real Swift runtime traps (SIGTRAP / signal 5)
+#           are rejected by Dafny verification on the exact same Swift code.
+#   Part 4: Anti-vacuity mutation check — verifies flipping a concrete postcondition
+#           breaks BOTH compiled Swift execution and Dafny verification.
+
+tools_dir="$(cd "$(dirname "$0")" && pwd)"
+export LEMMASWIFT_DAFNY="${LEMMASWIFT_DAFNY:-$(command -v dafny)}"
+export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-/tmp/clang-cache}"
+export SWIFT_MODULECACHE_PATH="${SWIFT_MODULECACHE_PATH:-/tmp/clang-cache}"
+mkdir -p "$CLANG_MODULE_CACHE_PATH"
+
+if [[ -n "${LEMMASWIFT:-}" ]]; then
+  cli=("$LEMMASWIFT")
+elif [[ -x "$tools_dir/.build/debug/lemmaswift" ]]; then
+  cli=("$tools_dir/.build/debug/lemmaswift")
+else
+  cli=(swift run --package-path "$tools_dir" --quiet lemmaswift)
+fi
+
+swiftc_bin="${SWIFT_EXEC:-$(xcrun --find swiftc)}"
+sdk_path="$(xcrun --show-sdk-path)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/lemmaswift-conformance.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+
+echo "==> [1/4] Value conformance: LemmaSwift + Dafny vs. native Swift 6 execution"
+oracle="$tools_dir/fixtures/conformance-oracle.swift"
+"${cli[@]}" check "$oracle"
+"$swiftc_bin" -sdk "$sdk_path" -swift-version 6 -parse-as-library -DRUN_CONFORMANCE_MAIN \
+  "$oracle" -o "$tmp/conformance-oracle"
+"$tmp/conformance-oracle" | grep -Fq "SWIFT_RUNTIME_VALUE_CONFORMANCE_PASS"
+
+echo "==> [2/4] Opaque Unicode NFC conformance: Swift runtime vs. Dafny opaque profile"
+mkdir -p "$tmp/opaque-ws/Sources/OpaqueConf"
+cat > "$tmp/opaque-ws/lemmaswift.toml" <<'EOF'
+version = 1
+
+[[modules]]
+name = "OpaqueConf"
+sourceRoot = "Sources/OpaqueConf"
+proofRoot = "Proofs/OpaqueConf"
+integerModel = "swiftChecked"
+textProfile = "opaque"
+EOF
+cat > "$tmp/opaque-ws/Sources/OpaqueConf/UnicodeConf.swift" <<'EOF'
+//@ verify
+//@ ensures \result == true
+func witnessOpaqueNFC() -> Bool {
+  let precomposed = "caf\u{00E9}"
+  let decomposed = "cafe\u{0301}"
+  let set: Set<String> = [precomposed]
+  let map: [String: Int] = [precomposed: 7]
+  return (precomposed == decomposed)
+    && set.contains(decomposed)
+    && map[decomposed] == 7
+    && !precomposed.isEmpty
+}
+#if RUN_OPAQUE_MAIN
+@main struct OpaqueMain {
+  static func main() {
+    precondition(witnessOpaqueNFC(), "opaque NFC runtime mismatch")
+    print("SWIFT_RUNTIME_OPAQUE_NFC_PASS")
+  }
+}
+#endif
+EOF
+"${cli[@]}" check --config "$tmp/opaque-ws/lemmaswift.toml"
+"$swiftc_bin" -sdk "$sdk_path" -swift-version 6 -parse-as-library -DRUN_OPAQUE_MAIN \
+  "$tmp/opaque-ws/Sources/OpaqueConf/UnicodeConf.swift" -o "$tmp/opaque-conf"
+"$tmp/opaque-conf" | grep -Fq "SWIFT_RUNTIME_OPAQUE_NFC_PASS"
+
+echo "==> [3/4] Trap conformance: Swift child-process SIGTRAP (signal 5) + Dafny rejection"
+check_trap_pair() {
+  local name="$1"
+  local file="$tmp/trap_$name.swift"
+  cat > "$file"
+
+  # (a) Compile and execute in a child process; require exact SIGTRAP (signal 5 -> exit 133).
+  "$swiftc_bin" -sdk "$sdk_path" -swift-version 6 -parse-as-library -DRUN_TRAP_MAIN \
+    "$file" -o "$tmp/trap_$name"
+  local run_rc=0
+  "$tmp/trap_$name" >/dev/null 2>&1 || run_rc=$?
+  if [[ "$run_rc" -ne 133 && "$run_rc" -ne 132 ]]; then
+    echo "ERROR: trap case '$name' did not trap at Swift runtime (exit=$run_rc, expected SIGTRAP 133 / SIGILL 132)" >&2
+    exit 1
+  fi
+
+  # (b) Verify with LemmaSwift; require Dafny verification rejection (exit 1 with Dafny error).
+  local ver_out=""
+  local ver_rc=0
+  ver_out="$("${cli[@]}" check "$file" 2>&1)" || ver_rc=$?
+  if [[ "$ver_rc" -ne 1 ]] || ! printf '%s\n' "$ver_out" | grep -Fq "Dafny program verifier finished with"; then
+    echo "ERROR: trap case '$name' was not rejected by Dafny (rc=$ver_rc):" >&2
+    printf '%s\n' "$ver_out" >&2
+    exit 1
+  fi
+  echo "  TRAP CONFORMANCE OK: $name (Swift exit=$run_rc, Dafny rejected)"
+}
+
+check_trap_pair int_add_overflow <<'EOF'
+//@ verify
+func badAdd(_ x: Int) -> Int { x + 1 }
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badAdd(Int.max) } }
+#endif
+EOF
+
+check_trap_pair int_min_div_neg1 <<'EOF'
+//@ verify
+func badDiv(_ x: Int, _ y: Int) -> Int { x / y }
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badDiv(Int.min, -1) } }
+#endif
+EOF
+
+check_trap_pair int_div_zero <<'EOF'
+//@ verify
+func badDivZero(_ x: Int, _ y: Int) -> Int { x / y }
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badDivZero(1, 0) } }
+#endif
+EOF
+
+check_trap_pair data_slice_zero_index <<'EOF'
+import Foundation
+//@ verify
+func badSliceRead() -> UInt8 {
+  let d = Data([10, 20, 30])[1..<3]
+  return d[0]
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badSliceRead() } }
+#endif
+EOF
+
+check_trap_pair data_slice_insert_oob <<'EOF'
+import Foundation
+//@ verify
+func badSliceInsert() -> Data {
+  var d = Data([10, 20, 30])[1..<3]
+  d.insert(99, at: 0)
+  return d
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badSliceInsert() } }
+#endif
+EOF
+
+check_trap_pair assert_eager_line_underflow <<'EOF'
+//@ verify
+func badAssertLine(_ x: UInt) -> Int {
+  assert(true, "unused", line: x - 1)
+  return 1
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badAssertLine(0) } }
+#endif
+EOF
+
+check_trap_pair init_default_eval_before_early_return <<'EOF'
+//@ verify
+//@ ensures \result == Int.max
+func maxVal() -> Int { Int.max }
+struct BadInit {
+  var x: Int = maxVal() + 1
+  //@ verify
+  init?(skip: Bool) {
+    if skip { return nil }
+    self.x = 0
+  }
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = BadInit(skip: true) } }
+#endif
+EOF
+
+check_trap_pair forced_unwrap_nil <<'EOF'
+//@ verify
+func badUnwrap(_ x: Int?) -> Int { x! }
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badUnwrap(nil) } }
+#endif
+EOF
+
+echo "==> [4/4] Anti-vacuity mutation checks: false specs rejected by BOTH Swift & Dafny"
+check_false_spec() {
+  local name="$1"
+  local file="$tmp/mut_$name.swift"
+  cat > "$file"
+  "$swiftc_bin" -sdk "$sdk_path" -swift-version 6 -parse-as-library -DRUN_MUT_MAIN \
+    "$file" -o "$tmp/mut_$name"
+  local run_rc=0
+  "$tmp/mut_$name" >/dev/null 2>&1 || run_rc=$?
+  if [[ "$run_rc" -eq 0 ]]; then
+    echo "ERROR: mutation '$name' unexpectedly passed Swift runtime!" >&2
+    exit 1
+  fi
+  local ver_out=""
+  local ver_rc=0
+  ver_out="$("${cli[@]}" check "$file" 2>&1)" || ver_rc=$?
+  if [[ "$ver_rc" -ne 1 ]] || ! printf '%s\n' "$ver_out" | grep -Fq "Dafny program verifier finished with"; then
+    echo "ERROR: mutation '$name' was not rejected by Dafny (rc=$ver_rc)!" >&2
+    printf '%s\n' "$ver_out" >&2
+    exit 1
+  fi
+  echo "  ANTI-VACUITY OK: $name (rejected by both Swift exit=$run_rc and Dafny)"
+}
+
+check_false_spec wrong_truncating_div <<'EOF'
+//@ verify
+//@ ensures \result == -4
+func f() -> Int { (-7) / 2 }
+#if RUN_MUT_MAIN
+@main struct M { static func main() { precondition(f() == -4) } }
+#endif
+EOF
+
+check_false_spec wrong_data_insert_start_index <<'EOF'
+import Foundation
+//@ verify
+//@ ensures \result == 0
+func f() -> Int {
+  var d = Data([10, 20, 30])[1..<3]
+  d.insert(99, at: 1)
+  return d.startIndex
+}
+#if RUN_MUT_MAIN
+@main struct M { static func main() { precondition(f() == 0) } }
+#endif
+EOF
+
+echo "ALL SWIFT-VS-DAFNY CONFORMANCE ORACLE CHECKS PASSED!"

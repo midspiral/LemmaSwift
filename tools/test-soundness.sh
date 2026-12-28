@@ -578,19 +578,27 @@ func f() -> Int {
 }
 EOF
 
-# 17. Unsigned parseInt("-0") must return nil (not 0)
-expect_pass uint8-negative-zero-nil <<'EOF'
+# 17. Unsigned parseInt("-0") returns Optional(0) in Swift; "-1" returns nil (SI-29)
+expect_pass uint8-negative-zero-is-zero <<'EOF'
 //@ verify
-//@ ensures \result == nil
+//@ ensures \result == 0
 func f() -> UInt8? {
   return UInt8("-0")
 }
 EOF
 
-expect_dafny_fail uint8-negative-zero-not-zero \
+expect_pass uint8-negative-one-is-nil <<'EOF'
+//@ verify
+//@ ensures \result == nil
+func f() -> UInt8? {
+  return UInt8("-1")
+}
+EOF
+
+expect_dafny_fail uint8-negative-zero-not-nil \
   "postcondition could not be proved" <<'EOF'
 //@ verify
-//@ ensures \result == 0
+//@ ensures \result == nil
 func f() -> UInt8? {
   return UInt8("-0")
 }
