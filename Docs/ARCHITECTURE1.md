@@ -67,11 +67,11 @@ Swift sources + lemmaswift.toml
 
 ## 3. The Three Core Design Ideas
 
-1. **Compiler-Checked Specifications ([`spec.swift`](../tools/src/spec.swift), [`resolve-specs.swift`](../tools/src/resolve-specs.swift)):**
+1. **Compiler-Checked Specifications ([`spec.swift`](../tools/src/Compiler/spec.swift), [`resolve-specs.swift`](../tools/src/Compiler/resolve-specs.swift)):**
    Instead of maintaining a second typechecker for `//@ requires` / `ensures` / `invariant` / `assert`, LemmaSwift rewrites proof operators (`==>`, `<==>`, `\result`, `\old`, `forall`, `exists`) into ordinary Swift helper functions placed inside the exact enclosing type/function scope, then asks `swiftc` + SourceKit to typecheck them.
-2. **Typed Verification IR ([`ir.swift`](../tools/src/ir.swift)):**
+2. **Typed Verification IR ([`ir.swift`](../tools/src/Core/ir.swift)):**
    All modeled primitives, integer ops, strings, `Data`, collections, ranges, and `Result` operations lower to a closed `enum BuiltinOp` and `VerificationType`. That separates *understanding Swift* (stage 2) from *emitting Dafny* (stages 3–4).
-3. **Fresh Rendering + Additions-Only Proofs ([`workspace.swift`](../tools/src/workspace.swift)):**
+3. **Fresh Rendering + Additions-Only Proofs ([`workspace.swift`](../tools/src/Trust/workspace.swift)):**
    `.dfy.gen` is always regenerated from Swift. Hand-written proof hints live in `.dfy` (or standalone `proofFiles`), merged on top of `.dfy.gen`, verified in an isolated staging dir, and tracked by SHA-256 hashes in `proof-manifest.json`.
 
 ---

@@ -2,7 +2,7 @@
 
 > **Status:** Implemented  
 > **Reference:** [CODEBASE_MAP.md](CODEBASE_MAP.md), [SEMANTIC_TRANSLATION.md](SEMANTIC_TRANSLATION.md), [DIAGNOSTICS.md](DIAGNOSTICS.md)  
-> **Implementation:** [`tools/src/sourcekit.swift`](../tools/src/sourcekit.swift), [`tools/src/spec.swift`](../tools/src/spec.swift), [`tools/src/annotations.swift`](../tools/src/annotations.swift), [`tools/src/extract.swift`](../tools/src/extract.swift), [`tools/src/resolve.swift`](../tools/src/resolve.swift), [`tools/src/resolve-specs.swift`](../tools/src/resolve-specs.swift), [`tools/src/ir.swift`](../tools/src/ir.swift)  
+> **Implementation:** [`tools/src/Compiler/sourcekit.swift`](../tools/src/Compiler/sourcekit.swift), [`tools/src/Compiler/spec.swift`](../tools/src/Compiler/spec.swift), [`tools/src/Compiler/annotations.swift`](../tools/src/Compiler/annotations.swift), [`tools/src/Frontend/extract.swift`](../tools/src/Frontend/extract.swift), [`tools/src/Frontend/resolve.swift`](../tools/src/Frontend/resolve.swift), [`tools/src/Compiler/resolve-specs.swift`](../tools/src/Compiler/resolve-specs.swift), [`tools/src/Core/ir.swift`](../tools/src/Core/ir.swift)  
 > **Tests:** [`tools/check.sh`](../tools/check.sh), [`tools/test-compiler-context.sh`](../tools/test-compiler-context.sh), [`tools/test-annotations.sh`](../tools/test-annotations.sh), [`tools/test-naming.sh`](../tools/test-naming.sh)
 
 ---
@@ -58,7 +58,7 @@ SourceKit queries operate on UTF-8 byte offsets. If a source file changed on dis
 
 Rather than writing a separate typechecker and scope resolver for `//@ requires`, `//@ ensures`, `//@ invariant`, `//@ decreases`, `//@ assert`, `//@ assume`, and `//@ ghost`, LemmaSwift synthesizes temporary Swift helper functions inside a shadow copy of the source (`SpecificationSource`):
 
-1. [`spec.swift`](../tools/src/spec.swift) folds operators and rewrites the small proof-dialect extensions (`==>`, `<==>`, `\result`, `\old(...)`, `\index`, `forall(i: int, ...)`, `exists(...)`, `perm(a, b)`) into valid Swift expressions calling typed placeholder stubs.
+1. [`spec.swift`](../tools/src/Compiler/spec.swift) folds operators and rewrites the small proof-dialect extensions (`==>`, `<==>`, `\result`, `\old(...)`, `\index`, `forall(i: int, ...)`, `exists(...)`, `perm(a, b)`) into valid Swift expressions calling typed placeholder stubs.
 2. `SpecificationSource` places each helper inside the exact enclosing nominal/extension/generic scope (using `NestedTypeScopeTable` to preserve unqualified ancestor-sibling nested types) and injects the enclosing parameters, local variables in scope at that statement/loop, and `\result` (typed as `Result<T, E>` or `Result<T, any Error>` on throwing functions).
 3. `swiftc` and `sourcekitd` typecheck the synthesized helpers alongside the real Swift code. `ProofContext` maps the compiler-resolved USRs and expression types back to source bindings.
 

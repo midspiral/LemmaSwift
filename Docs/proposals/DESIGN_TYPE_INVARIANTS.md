@@ -1,11 +1,11 @@
 # [Proposal] Design: Nominal `//@ invariant` and `Codable`/`Decodable` Boundary Enforcement
 
 > [!NOTE]
-> ***Proposal* — Intentionally Not Yet Implemented:** Forward-looking design staged for review; see [SUBSET.md](SUBSET.md) for what `lemmaswift` accepts today.
+> ***Proposal* — Intentionally Not Yet Implemented:** Forward-looking design staged for review; see [SUBSET.md](../SUBSET.md) for what `lemmaswift` accepts today.
 
-> **Tracks:** [`ISSUES_FROM_STUDY.md` `KS-09`](ISSUES_FROM_STUDY.md#ks-09-struct-level--invariant-and-verified-codable-deserialization-boundaries), [`ISSUES.md` `EN-13`](ISSUES.md#en-13-throwing-initializers-custom-subscripts-property-observers-and-higher-order-closures)  
-> **Related Docs:** [DESIGN_INITIALIZERS.md](DESIGN_INITIALIZERS.md), [DESIGN_STRUCTURAL_EQUALITY_GATE.md](DESIGN_STRUCTURAL_EQUALITY_GATE.md), [DESIGN_SWIFT_CHECKED.md](DESIGN_SWIFT_CHECKED.md)  
-> **Primary Files:** [`tools/src/annotations.swift`](../tools/src/annotations.swift), [`tools/src/nominals.swift`](../tools/src/nominals.swift), [`tools/src/sourcekit.swift`](../tools/src/sourcekit.swift), [`tools/src/dafny.swift`](../tools/src/dafny.swift)
+> **Tracks:** [`ISSUES_FROM_STUDY.md` `KS-09`](../ISSUES_FROM_STUDY.md#ks-09-struct-level--invariant-and-verified-codable-deserialization-boundaries), [`ISSUES.md` `EN-13`](../ISSUES.md#en-13-throwing-initializers-custom-subscripts-property-observers-and-higher-order-closures)  
+> **Related Docs:** [DESIGN_INITIALIZERS.md](../DESIGN_INITIALIZERS.md), [DESIGN_STRUCTURAL_EQUALITY_GATE.md](../DESIGN_STRUCTURAL_EQUALITY_GATE.md), [DESIGN_SWIFT_CHECKED.md](../DESIGN_SWIFT_CHECKED.md)  
+> **Primary Files:** [`tools/src/Compiler/annotations.swift`](../../tools/src/Compiler/annotations.swift), [`tools/src/Frontend/nominals.swift`](../../tools/src/Frontend/nominals.swift), [`tools/src/Compiler/sourcekit.swift`](../../tools/src/Compiler/sourcekit.swift), [`tools/src/Core/dafny.swift`](../../tools/src/Core/dafny.swift)
 
 ---
 
@@ -211,9 +211,9 @@ KitchenScale's `Rational.swift` **already had** `//@ ensures r.isCanonical` on `
 - `//@ invariant` promotes a domain invariant to a property of the **type itself** (just like `Int64.min <= x <= Int64.max` for `Int`), making backdoor prevention mechanically checkable.
 
 **Current codebase status:**
-- **Loop `//@ invariant`:** implemented ([`annotations.swift:311-320`](../tools/src/annotations.swift#L311-L320)).
-- **Struct/enum `//@ invariant`:** not yet implemented (`documentedType` in [`annotations.swift:300-309`](../tools/src/annotations.swift#L300-L309) accepts only `contract` and `extern`).
-- **Recursive VC propagation:** mostly built in [`DafnyContext.validity`](../tools/src/dafny.swift#L74-L140) and [`transform.swift:747`](../tools/src/transform.swift#L747) (already recurses through `Optional`, `Result`, tuples, single-constructor structs, and arrays into `requires`/`ensures`/`selfOut`/loop locals; needs `Valid_<T>` plus `mathematical` mode, `Set`/`Dictionary` elements/values, and multi-constructor `enum`s).
+- **Loop `//@ invariant`:** implemented ([`annotations.swift:311-320`](../../tools/src/Compiler/annotations.swift#L311-L320)).
+- **Struct/enum `//@ invariant`:** not yet implemented (`documentedType` in [`annotations.swift:300-309`](../../tools/src/Compiler/annotations.swift#L300-L309) accepts only `contract` and `extern`).
+- **Recursive VC propagation:** mostly built in [`DafnyContext.validity`](../../tools/src/Core/dafny.swift#L74-L140) and [`transform.swift:747`](../../tools/src/Core/transform.swift#L747) (already recurses through `Optional`, `Result`, tuples, single-constructor structs, and arrays into `requires`/`ensures`/`selfOut`/loop locals; needs `Valid_<T>` plus `mathematical` mode, `Set`/`Dictionary` elements/values, and multi-constructor `enum`s).
 
 ---
 
@@ -236,7 +236,7 @@ External callers can therefore obtain or modify a `T` **only** via `public` init
 
 ### 3.2 Inside the defining module (whole-module SILGen enforces it)
 
-Inside the module (`sources` + `compilationSources`), Swift allows sibling-file extensions, implicit memberwise `init`s, and same-file synthesized `Decodable`. Rather than chasing syntax corner cases, reuse the whole-module `swiftc -emit-silgen -whole-module-optimization` pass already built for `SI-01` ([`DESIGN_STRUCTURAL_EQUALITY_GATE.md`](DESIGN_STRUCTURAL_EQUALITY_GATE.md), [`sourcekit.swift`](../tools/src/sourcekit.swift)).
+Inside the module (`sources` + `compilationSources`), Swift allows sibling-file extensions, implicit memberwise `init`s, and same-file synthesized `Decodable`. Rather than chasing syntax corner cases, reuse the whole-module `swiftc -emit-silgen -whole-module-optimization` pass already built for `SI-01` ([`DESIGN_STRUCTURAL_EQUALITY_GATE.md`](../DESIGN_STRUCTURAL_EQUALITY_GATE.md), [`sourcekit.swift`](../../tools/src/Compiler/sourcekit.swift)).
 
 In SIL, every function, initializer, extension, synthesized memberwise `init`, and `Decodable.init(from:)` in the module is lowered, and **only two low-level operations** can manufacture or mutate `T`'s stored fields:
 - `struct $T (...)` (or `enum $T, #T.<case>` for invariant-bearing enums), and
@@ -261,13 +261,13 @@ This soundness argument assumes:
 
 `Codable` / `Decodable` falls directly out of §3 with **zero `Decoder` modeling** and **zero Swift macros**:
 
-- **Why not model `Decoder` (or require macros)?** `Decoder` is an open existential (`any Decoder`) whose implementations (`JSONDecoder`, `PropertyListDecoder`, custom decoders) and `DecodingError.Context` strings are arbitrary untrusted input. From a soundness perspective, a `Decoder` is just an adversarial source of raw Swift primitives; macros break comments-only verification and are rejected by [`NominalBoundaryVisitor`](../tools/src/nominals.swift#L663-L666).
+- **Why not model `Decoder` (or require macros)?** `Decoder` is an open existential (`any Decoder`) whose implementations (`JSONDecoder`, `PropertyListDecoder`, custom decoders) and `DecodingError.Context` strings are arbitrary untrusted input. From a soundness perspective, a `Decoder` is just an adversarial source of raw Swift primitives; macros break comments-only verification and are rejected by [`NominalBoundaryVisitor`](../../tools/src/Frontend/nominals.swift#L663-L666).
 - **`Encodable` (`encode(to:)`) is always allowed:** Encoding is read-only and never emits `struct $T` or field writes. Both Swift-synthesized `encode(to:)` (still synthesized automatically when you only write a custom `init(from:)`) and custom `encode(to:)` pass §3.2 with zero extra VCs.
 - **Synthesized `Decodable` is rejected fail-closed on invariant-bearing types:** `swiftc -emit-silgen` emits `sil_witness_table ... T: Decodable` pointing to a compiler-synthesized `init(from:)` that executes `struct $T` directly in an unverified function — caught automatically by §3.2 Rule 1 (even across same-file `extension T: Codable {}`, `typealias`, `#if`, or protocol refinement).
 - **Custom `init(from:)` is admitted via delegation (§3.2 Rules 1 & 2):** An unverified `init(from:)` passes iff it contains zero direct `struct $T`/field writes/unchecked `init` calls, performs no unverified post-init mutation, and initializes `self` exclusively by calling a total `//@ verify` `init` or static factory (directly as in Example 1, or via an invariant-free `private struct Raw: Decodable` DTO as in Example 2).
 - **Composability:** Outer structs without their own `//@ invariant` (`Ingredient`) and raw-value enums without an explicit `//@ invariant` keep synthesized `Codable` for free, because Swift's synthesized `init(from:)` delegates each field to its validated `init(from:)` / `init?(rawValue:)`.
 - **Brownfield escape hatch:** Codebases that cannot edit an existing unverified `Decodable` conformance can opt in with an explicit annotation (e.g., `//@ assume_codable_invariant`) emitting a `lemma {:axiom}` surfaced by `dafny audit` (mirroring `//@ assume_final`).
-- **Scope limit (stays in Swift tests):** This proves **invariant soundness** across encode/decode boundaries, not **wire-format fidelity** (JSON key names or `decode(encode(x)) == x` round-tripping). Under `textProfile = "asciiNoCR"`, decoding non-ASCII JSON strings remains governed by the documented `asciiNoCR` caller premise ([`ISSUES.md` §7](ISSUES.md#7-documented-trust-and-scope-assumptions)).
+- **Scope limit (stays in Swift tests):** This proves **invariant soundness** across encode/decode boundaries, not **wire-format fidelity** (JSON key names or `decode(encode(x)) == x` round-tripping). Under `textProfile = "asciiNoCR"`, decoding non-ASCII JSON strings remains governed by the documented `asciiNoCR` caller premise ([`ISSUES.md` §7](../ISSUES.md#7-documented-trust-and-scope-assumptions)).
 
 ---
 
@@ -276,7 +276,7 @@ This soundness argument assumes:
 ### Phased Rollout
 
 1. **Phase 0 (Near-Term, Non-Breaking):**
-   - Land verified `init(...) throws` ([DESIGN_INITIALIZERS.md](DESIGN_INITIALIZERS.md) Alt 2, `EN-13`) so `try self.init(...)` works directly inside custom `init(from:)`.
+   - Land verified `init(...) throws` ([DESIGN_INITIALIZERS.md](../DESIGN_INITIALIZERS.md) Alt 2, `EN-13`) so `try self.init(...)` works directly inside custom `init(from:)`.
    - Optionally emit a boundary warning when a struct has `public` `//@ verify` methods with `//@ requires` on `self` while exposing synthesized `Decodable` or `public` unchecked `init`s.
 2. **Phase 1 (Nominal `//@ invariant` + Recursive `Valid_<T>`):**
    - Accept `//@ invariant` on `StructDeclSyntax` / `EnumDeclSyntax` in `annotations.swift`, typecheck via `SpecificationSource`, and wire `Valid_<T>` into `DafnyContext.validity` (including `mathematical` mode, `Set`/`Dictionary`, and multi-constructor `enum`s).

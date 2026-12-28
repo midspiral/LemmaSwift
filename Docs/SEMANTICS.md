@@ -1,8 +1,10 @@
 # LemmaSwift Semantics & Trust Model
 
-This document is the single authoritative specification of the semantics LemmaSwift upholds and the exact files in [`tools/src/Core/`](../tools/src/Core/) and [`tools/src/Trust/`](../tools/src/Trust/) that implement it.
+This document specifies the semantics LemmaSwift upholds and maps each mechanism to [`tools/src/Core/`](../tools/src/Core/), [`tools/src/Trust/`](../tools/src/Trust/), [`tools/src/Compiler/`](../tools/src/Compiler/), and [`tools/src/Frontend/`](../tools/src/Frontend/).
 
-If a Swift program is accepted by `lemmaswift check`, **every semantic rule below can be audited directly against `Core/` and `Trust/` without reading the 10k-LOC Swift surface recognizer in `Frontend/`**, and every generated `.dfy.gen` file serves as a human-inspectable translation certificate.
+The architecture splits semantic responsibility into two parts:
+- **`Core/` and `Trust/`** define and enforce the IR-to-Dafny semantics: value representations, builtin arity/evaluation/precondition obligations, checked-execution lowering, and the proof-addition/audit gate.
+- **`Frontend/` and `Compiler/`** remain part of the trusted computing base for Swift-to-IR lowering (binding Swift syntax, overloads, implicit conversions, and receiver evaluation via `swiftc`, `sourcekitd`, and SILGen). For any verified Swift file, the emitted `.dfy.gen` serves as a **human-inspectable translation certificate**, and [`tools/test-conformance.sh`](../tools/test-conformance.sh) empirically cross-checks end-to-end Swift-to-Dafny correspondence against compiled Swift 6 execution.
 
 ---
 
@@ -99,5 +101,5 @@ Configured workspaces enforce four independent integrity layers:
 ### Trusted Computing Base (TCB)
 - Apple `swiftc`, `sourcekitdInProc`, and Swift standard library on 64-bit little-endian macOS/iOS targets.
 - Dafny 4.11 and Z3.
-- The LemmaSwift translator (`tools/src/`) — bounded by readable `.dfy.gen` output and grounded against real compiled Swift execution by the **independent differential conformance oracle** [`tools/test-conformance.sh`](../tools/test-conformance.sh) (`EN-17`, verifying exact value agreement, opaque Unicode NFC agreement, child-process `SIGTRAP` trap conformance, and anti-vacuity mutations).
+- The LemmaSwift translator (`tools/src/` — both the `Frontend/`/`Compiler/` Swift-to-IR surface and the `Core/`/`Trust/` IR-to-Dafny backend), mitigated by compiler/SourceKit/SILGen authority, human-readable `.dfy.gen` translation certificates, and the **independent differential conformance oracle** [`tools/test-conformance.sh`](../tools/test-conformance.sh) (`EN-17`, verifying exact value agreement, opaque Unicode NFC agreement, child-process `SIGTRAP` trap conformance, and anti-vacuity mutations).
 - Explicit user-declared trust escapes surfaced by `dafny audit`: `//@ extern`, `//@ extern opaque(...)`, `//@ assume`, `//@ assume_final`, plus `stubModules` upstream fidelity and `asciiNoCR`/`mathematical` opt-in premises.

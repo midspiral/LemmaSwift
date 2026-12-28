@@ -3,7 +3,7 @@
 > **Status:** Current Architecture & Refactoring Design  
 > **Related Issues:** [`SI-15`](ISSUES.md#8-selected-resolved-soundness-issues), [`SI-27`](ISSUES.md#8-selected-resolved-soundness-issues), [`EN-01`](ISSUES.md#summary-table-open-non-soundness-issues--enhancements), [`EN-13`](ISSUES.md#en-13-throwing-initializers-custom-subscripts-property-observers-and-higher-order-closures)  
 > **Related Docs:** [DESIGN_THROWS.md](DESIGN_THROWS.md), [DESIGN_VALUE_SEMANTICS.md](DESIGN_VALUE_SEMANTICS.md), [DESIGN_EXTERN.md](DESIGN_EXTERN.md)  
-> **Implementation:** [`tools/src/extract.swift`](../tools/src/extract.swift), [`tools/src/resolve.swift`](../tools/src/resolve.swift), [`tools/src/statements.swift`](../tools/src/statements.swift), [`tools/src/resolve-specs.swift`](../tools/src/resolve-specs.swift), [`tools/src/nominals.swift`](../tools/src/nominals.swift)
+> **Implementation:** [`tools/src/Frontend/extract.swift`](../tools/src/Frontend/extract.swift), [`tools/src/Frontend/resolve.swift`](../tools/src/Frontend/resolve.swift), [`tools/src/Frontend/statements.swift`](../tools/src/Frontend/statements.swift), [`tools/src/Compiler/resolve-specs.swift`](../tools/src/Compiler/resolve-specs.swift), [`tools/src/Frontend/nominals.swift`](../tools/src/Frontend/nominals.swift)
 
 ---
 
@@ -15,7 +15,7 @@ Swift initializers have uniquely tricky semantics compared to ordinary functions
 - **Multiple syntactic forms:** whole-`self` assignment (`self = ...`), direct stored-field assignments (`self.x = ...` / `x = ...`), branching field assignments (`if cond { x = 1 } else { x = 2 }`), delegating `self.init(...)`, failable `init?` / `init!`, and `extension Foundation.Data` initializers.
 - **Future requirements (`EN-13`):** throwing initializers (`init(...) throws`, ubiquitous in `swift-asn1` / `swift-certificates`) and `didSet`/`willSet` observers (which Swift skips during `init`).
 
-Because initializer support grew incrementally across case studies, [`lowerInitializerBody`](../tools/src/resolve.swift#L917-L1036) now dispatches across **six separate lowering paths** with overlapping invariants and subtle corner-case gaps. This document records the exact current design, catalogs its concrete bugs and limitations, and evaluates alternatives for unifying initializer lowering.
+Because initializer support grew incrementally across case studies, [`lowerInitializerBody`](../tools/src/Frontend/resolve.swift#L917-L1036) now dispatches across **six separate lowering paths** with overlapping invariants and subtle corner-case gaps. This document records the exact current design, catalogs its concrete bugs and limitations, and evaluates alternatives for unifying initializer lowering.
 
 ---
 

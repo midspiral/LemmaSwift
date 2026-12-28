@@ -2,7 +2,7 @@
 
 > **Status:** Implemented  
 > **Reference:** [SUBSET.md](SUBSET.md#integer-model), [SUBSET.md §Types](SUBSET.md#types), [SEMANTIC_TRANSLATION.md](SEMANTIC_TRANSLATION.md)  
-> **Implementation:** [`tools/src/dafny.swift`](../tools/src/dafny.swift), [`tools/src/dafny-support.swift`](../tools/src/dafny-support.swift), [`tools/src/expressions.swift`](../tools/src/expressions.swift), [`tools/src/expressions-stdlib.swift`](../tools/src/expressions-stdlib.swift), [`tools/src/transform.swift`](../tools/src/transform.swift)  
+> **Implementation:** [`tools/src/Core/dafny.swift`](../tools/src/Core/dafny.swift), [`tools/src/Core/dafny-support.swift`](../tools/src/Core/dafny-support.swift), [`tools/src/Frontend/expressions.swift`](../tools/src/Frontend/expressions.swift), [`tools/src/Frontend/expressions-stdlib.swift`](../tools/src/Frontend/expressions-stdlib.swift), [`tools/src/Core/transform.swift`](../tools/src/Core/transform.swift)  
 > **Tests:** [`tools/test-verification.sh`](../tools/test-verification.sh), [`tools/fixtures/overflow.swift`](../tools/fixtures/overflow.swift), [`tools/fixtures/bitwise-shifts.swift`](../tools/fixtures/bitwise-shifts.swift), [`tools/fixtures/uint8.swift`](../tools/fixtures/uint8.swift)
 
 ---
@@ -31,14 +31,14 @@ For a module configured with `integerModel = "swiftChecked"`, a successful `lemm
 
 ## 2. Why ANF Statement Lowering Instead of Boundary-Only Subset Types
 
-Swift `Int` values use the subset type `SwiftInt` (`-9223372036854775808 <= value <= 9223372036854775807`) at parameter, field, and return boundaries, paired with `InInt64` / `AsInt64` for conversions. Every executable arithmetic operation lowers through [`DafnyLowering.checkedInteger`](../tools/src/transform.swift) into an ANF temporary with an explicit range assertion:
+Swift `Int` values use the subset type `SwiftInt` (`-9223372036854775808 <= value <= 9223372036854775807`) at parameter, field, and return boundaries, paired with `InInt64` / `AsInt64` for conversions. Every executable arithmetic operation lowers through [`DafnyLowering.checkedInteger`](../tools/src/Core/transform.swift) into an ANF temporary with an explicit range assertion:
 
 ```dafny
 var tmp0: int := (left + right);
 assert -9223372036854775808 <= tmp0 <= 9223372036854775807;
 ```
 
-Meanwhile, `DafnyContext.expression` in [`dafny.swift`](../tools/src/dafny.swift) renders strictly mathematical expressions for specifications and `//@ pure` functions (there is no `execution: Bool` dual mode on expression emission).
+Meanwhile, `DafnyContext.expression` in [`dafny.swift`](../tools/src/Core/dafny.swift) renders strictly mathematical expressions for specifications and `//@ pure` functions (there is no `execution: Bool` dual mode on expression emission).
 
 ### Rejected Alternative: Boundary-Only Subset Types
 
@@ -56,7 +56,7 @@ even though Swift traps on the intermediate `value + 1` before subtracting `1`. 
 
 ### Fixed-Width Integers (`UInt8`, `UInt16`, `UInt32`, `UInt64`, `Int32`, `Int64`, `UInt`)
 
-Fixed-width integer types are emitted **on demand** by [`dafny-support.swift`](../tools/src/dafny-support.swift) (via `DafnySupportNeeds.fixedInts`) with exact bit-width bounds, `.min`/`.max` constants, and checked helpers:
+Fixed-width integer types are emitted **on demand** by [`dafny-support.swift`](../tools/src/Core/dafny-support.swift) (via `DafnySupportNeeds.fixedInts`) with exact bit-width bounds, `.min`/`.max` constants, and checked helpers:
 
 - **Arithmetic & division:** checked `+`, `-`, `*`, `/`, `%`, unary `-` (for signed types), and `advanced(by:)`. Division and remainder truncate toward zero (`JSTruncDiv` / `JSRem`), matching Swift rather than Dafny's Euclidean `/` and `%`.
 - **Conversions:** `T(_:)` (trapping range precondition), `T(exactly:)` (returns `Option<T>` with no trap), and `T(bitPattern:)` (exact two's-complement bit reinterpretation between equal-width signed/unsigned types with zero axioms).
@@ -74,7 +74,7 @@ Earlier prototypes lowered bitwise operations through Dafny's fixed-width bitvec
 
 ### Implemented Encoding
 
-[`dafny-support.swift`](../tools/src/dafny-support.swift) emits pure recursive arithmetic helpers on demand (`DafnySupportNeeds.bitwiseWidths`):
+[`dafny-support.swift`](../tools/src/Core/dafny-support.swift) emits pure recursive arithmetic helpers on demand (`DafnySupportNeeds.bitwiseWidths`):
 
 - `Pow2(n)` for exact powers of two,
 - `BitAndNat`, `BitOrBounded`, `BitXorBounded`, and `BitShrNat` defined by structural recursion over bit width / quotient-remainder by 2,
@@ -86,7 +86,7 @@ This gives exact bit semantics with **zero `{:axiom}` declarations** and verifie
 
 ## 4. Recursive Structural Validity Invariants
 
-Under `swiftChecked` (and whenever any type carries a structural invariant such as `SwiftData` bounds, fixed-width fields, or `asciiNoCR` text), [`dafny.swift`](../tools/src/dafny.swift) recursively propagates validity predicates through:
+Under `swiftChecked` (and whenever any type carries a structural invariant such as `SwiftData` bounds, fixed-width fields, or `asciiNoCR` text), [`dafny.swift`](../tools/src/Core/dafny.swift) recursively propagates validity predicates through:
 
 - `Optional<T>` (`v.Some? ==> Valid(v.value)`),
 - `Result<T, E>` (validating `Ok.value` and `Err.error`),
@@ -101,7 +101,7 @@ Parameters receive generated `requires`, results receive `ensures`, and calls tr
 
 ## 5. `Foundation.Data`, `ArraySlice<T>`, `Range`, and `T.random(in:)`
 
-Several non-integer traps share the same checked-model discipline and are emitted on demand in [`dafny-support.swift`](../tools/src/dafny-support.swift):
+Several non-integer traps share the same checked-model discipline and are emitted on demand in [`dafny-support.swift`](../tools/src/Core/dafny-support.swift):
 
 1. **`Foundation.Data` with Sound Slice `startIndex`** (`DafnySupportNeeds.data`):
    - Modeled as `datatype SwiftData = MakeSwiftData(bytes: seq<SwiftUInt8>, startIndex: int)` with structural invariant `0 <= startIndex && startIndex + |bytes| <= Int64Max`.

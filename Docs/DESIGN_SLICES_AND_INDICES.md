@@ -2,8 +2,8 @@
 
 > **Status:** Design Review (Draft)  
 > **Related Issues:** [`SI-09`](ISSUES.md#si-09-substring-stringindex-aliasing-on-equal-content-strings), [`EN-12`](ISSUES.md#en-12-startindex-preserving-arrayslice-and-stringutf8view-byte-slices), [`SI-02`](ISSUES.md#8-selected-resolved-soundness-issues), [`SI-25`](ISSUES.md#8-selected-resolved-soundness-issues)  
-> **Related Docs:** [DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md), [DESIGN_SPAN_AND_BYTE_BUFFERS.md](DESIGN_SPAN_AND_BYTE_BUFFERS.md), [DESIGN_BUILTIN_MODELING.md](DESIGN_BUILTIN_MODELING.md)  
-> **Implementation:** [`tools/src/types.swift`](../tools/src/types.swift), [`tools/src/expressions.swift`](../tools/src/expressions.swift), [`tools/src/expressions-stdlib.swift`](../tools/src/expressions-stdlib.swift), [`tools/src/statements.swift`](../tools/src/statements.swift), [`tools/src/transform.swift`](../tools/src/transform.swift), [`tools/src/dafny.swift`](../tools/src/dafny.swift), [`tools/src/dafny-support.swift`](../tools/src/dafny-support.swift), [`tools/src/text.swift`](../tools/src/text.swift)
+> **Related Docs:** [DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md), [DESIGN_SPAN_AND_BYTE_BUFFERS.md](proposals/DESIGN_SPAN_AND_BYTE_BUFFERS.md), [DESIGN_BUILTIN_MODELING.md](DESIGN_BUILTIN_MODELING.md)  
+> **Implementation:** [`tools/src/Frontend/types.swift`](../tools/src/Frontend/types.swift), [`tools/src/Frontend/expressions.swift`](../tools/src/Frontend/expressions.swift), [`tools/src/Frontend/expressions-stdlib.swift`](../tools/src/Frontend/expressions-stdlib.swift), [`tools/src/Frontend/statements.swift`](../tools/src/Frontend/statements.swift), [`tools/src/Core/transform.swift`](../tools/src/Core/transform.swift), [`tools/src/Core/dafny.swift`](../tools/src/Core/dafny.swift), [`tools/src/Core/dafny-support.swift`](../tools/src/Core/dafny-support.swift), [`tools/src/Core/text.swift`](../tools/src/Core/text.swift)
 
 ---
 

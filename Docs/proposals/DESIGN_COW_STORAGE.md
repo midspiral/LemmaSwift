@@ -1,11 +1,11 @@
 # [Proposal] Design: Verifying Copy-on-Write (`_Storage` + `isKnownUniquelyReferenced`) Structs in LemmaSwift
 
 > [!NOTE]
-> ***Proposal* — Intentionally Not Yet Implemented:** This document is a forward-looking design proposal for a capability that is **not yet implemented** in `tools/` on purpose. It is staged here for design review before any implementation begins; see [SUBSET.md](SUBSET.md) for what `lemmaswift` accepts today.
+> ***Proposal* — Intentionally Not Yet Implemented:** This document is a forward-looking design proposal for a capability that is **not yet implemented** in `tools/` on purpose. It is staged here for design review before any implementation begins; see [SUBSET.md](../SUBSET.md) for what `lemmaswift` accepts today.
 
 > **Status:** *Proposal* (intentionally not yet implemented — requires review before implementation)  
 > **Motivating Case Studies:** `swift-http-types` (`HTTPRequest.PseudoHeaderFields`, `HTTPResponse.PseudoHeaderFields`), `swift-collections`, `swift-nio`, `swift-certificates`  
-> **Related Docs:** [DESIGN_VALUE_SEMANTICS.md](DESIGN_VALUE_SEMANTICS.md), [DESIGN_MUTABLE_FINAL_CLASS.md](DESIGN_MUTABLE_FINAL_CLASS.md), [DESIGN_CUSTOM_EQUATABLE.md](DESIGN_CUSTOM_EQUATABLE.md)
+> **Related Docs:** [DESIGN_VALUE_SEMANTICS.md](../DESIGN_VALUE_SEMANTICS.md), [DESIGN_MUTABLE_FINAL_CLASS.md](DESIGN_MUTABLE_FINAL_CLASS.md), [DESIGN_CUSTOM_EQUATABLE.md](DESIGN_CUSTOM_EQUATABLE.md)
 
 ---
 

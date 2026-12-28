@@ -2,7 +2,7 @@
 
 > **Status:** Implemented  
 > **Reference:** [SUBSET.md §Contracts, ghost state, and workspaces](SUBSET.md#contracts-ghost-state-and-workspaces), [PROOF_PATTERNS.md](PROOF_PATTERNS.md), [ANNOTATIONS.md](ANNOTATIONS.md)  
-> **Implementation:** [`tools/src/config.swift`](../tools/src/config.swift), [`tools/src/workspace.swift`](../tools/src/workspace.swift), [`tools/src/dafny.swift`](../tools/src/dafny.swift), [`tools/src/dafny-support.swift`](../tools/src/dafny-support.swift)  
+> **Implementation:** [`tools/src/CLI/config.swift`](../tools/src/CLI/config.swift), [`tools/src/Trust/workspace.swift`](../tools/src/Trust/workspace.swift), [`tools/src/Core/dafny.swift`](../tools/src/Core/dafny.swift), [`tools/src/Core/dafny-support.swift`](../tools/src/Core/dafny-support.swift)  
 > **Tests:** [`tools/test-workspace.sh`](../tools/test-workspace.sh), [`tools/test-workspace-proof.sh`](../tools/test-workspace-proof.sh), [`tools/test-root-proof.sh`](../tools/test-root-proof.sh)
 
 ---
@@ -62,7 +62,7 @@ A configured `lemmaswift check` never mutates `proofRoot` before Dafny succeeds:
 
 ## 5. `//@ pure` Companion Lemmas, `*_pure` Slots, and `//@ opaque`
 
-Executable Swift functions marked `//@ pure` can be called inside specifications. [`dafny.swift`](../tools/src/dafny.swift) balances SMT automation, inductive provability, and proof stability across three mechanisms:
+Executable Swift functions marked `//@ pure` can be called inside specifications. [`dafny.swift`](../tools/src/Core/dafny.swift) balances SMT automation, inductive provability, and proof stability across three mechanisms:
 
 ### 5.1 Expression-Derivable `//@ pure` Functions (Default)
 

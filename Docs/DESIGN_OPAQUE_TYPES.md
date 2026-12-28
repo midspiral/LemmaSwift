@@ -2,7 +2,7 @@
 
 > **Status:** Implemented  
 > **Reference:** [SUBSET.md §Declarations and calls](SUBSET.md#declarations-and-calls)  
-> **Implementation:** [`tools/src/extract.swift`](../tools/src/extract.swift), [`tools/src/types.swift`](../tools/src/types.swift), [`tools/src/resolve.swift`](../tools/src/resolve.swift), [`tools/src/dafny.swift`](../tools/src/dafny.swift)  
+> **Implementation:** [`tools/src/Frontend/extract.swift`](../tools/src/Frontend/extract.swift), [`tools/src/Frontend/types.swift`](../tools/src/Frontend/types.swift), [`tools/src/Frontend/resolve.swift`](../tools/src/Frontend/resolve.swift), [`tools/src/Core/dafny.swift`](../tools/src/Core/dafny.swift)  
 > **Tests:** [`tools/test-opaque-types.sh`](../tools/test-opaque-types.sh)
 
 ## 1. Motivation
@@ -156,11 +156,11 @@ Declaring `//@ extern opaque(...)` on a Swift type `T` places the following obli
 ## 5. Implementation & Test Plan
 
 - **Files to update**:
-  - [tools/src/ir.swift](../tools/src/ir.swift): add `.uuid` (or built-in opaque) and `.opaque(id: String, capability: OpaqueCapability)` to `VerificationType`, plus `VerificationOpaqueType` metadata on modules.
-  - [tools/src/extract.swift](../tools/src/extract.swift): recognize `//@ extern opaque`, `//@ extern opaque(equatable)`, and `//@ extern opaque(hashable)` on empty `extension` declarations (rejecting non-empty bodies or generic constraints).
-  - [tools/src/resolve.swift](../tools/src/resolve.swift): synthesize `Swift.Equatable` / `Swift.Hashable` compiler probes in `SpecificationSource`; register opaque type USRs & canonical spellings; update `enforceStubModuleIsolation` to permit *only* explicitly declared opaque types (while continuing to reject all other stub symbols/types and any non-externed member calls on opaque types).
-  - [tools/src/types.swift](../tools/src/types.swift) & [tools/src/nominals.swift](../tools/src/nominals.swift): map `Foundation.UUID` and registered opaque types; wire `supportsEquality` (`equatable`/`hashable`) and `supportsHashability` (`hashable`) into synthesized struct/enum conformance checks and `Set`/`Dictionary` type checks.
-  - [tools/src/dafny.swift](../tools/src/dafny.swift): emit on-demand `type SwiftUUID(==)` in `__LemmaSwiftSupport.dfy` and `type {:axiom} <Name>` / `type {:axiom} <Name>(==)` for user-declared opaque types.
+  - [tools/src/Core/ir.swift](../tools/src/Core/ir.swift): add `.uuid` (or built-in opaque) and `.opaque(id: String, capability: OpaqueCapability)` to `VerificationType`, plus `VerificationOpaqueType` metadata on modules.
+  - [tools/src/Frontend/extract.swift](../tools/src/Frontend/extract.swift): recognize `//@ extern opaque`, `//@ extern opaque(equatable)`, and `//@ extern opaque(hashable)` on empty `extension` declarations (rejecting non-empty bodies or generic constraints).
+  - [tools/src/Frontend/resolve.swift](../tools/src/Frontend/resolve.swift): synthesize `Swift.Equatable` / `Swift.Hashable` compiler probes in `SpecificationSource`; register opaque type USRs & canonical spellings; update `enforceStubModuleIsolation` to permit *only* explicitly declared opaque types (while continuing to reject all other stub symbols/types and any non-externed member calls on opaque types).
+  - [tools/src/Frontend/types.swift](../tools/src/Frontend/types.swift) & [tools/src/Frontend/nominals.swift](../tools/src/Frontend/nominals.swift): map `Foundation.UUID` and registered opaque types; wire `supportsEquality` (`equatable`/`hashable`) and `supportsHashability` (`hashable`) into synthesized struct/enum conformance checks and `Set`/`Dictionary` type checks.
+  - [tools/src/Core/dafny.swift](../tools/src/Core/dafny.swift): emit on-demand `type SwiftUUID(==)` in `__LemmaSwiftSupport.dfy` and `type {:axiom} <Name>` / `type {:axiom} <Name>(==)` for user-declared opaque types.
 - **Test matrix** (new `tools/test-opaque-types.sh` + additions to `tools/test-compiler-context.sh`):
   1. *Positive (`Foundation.UUID`)*: struct containing `UUID`, `==`/`!=`, `Set<UUID>`, `Dictionary<UUID, Int>` verifies with **0 `dafny audit` findings**.
   2. *Positive (`opaque`)*: external type stored in a modeled struct field and passed through verified functions verifies; `dafny audit` reports **exact count 1**.

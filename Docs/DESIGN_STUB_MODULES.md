@@ -2,7 +2,7 @@
 
 > **Status:** Implemented  
 > **Reference:** [SUBSET.md §Contracts, ghost state, and workspaces](SUBSET.md#contracts-ghost-state-and-workspaces)  
-> **Implementation:** [`tools/src/config.swift`](../tools/src/config.swift), [`tools/src/sourcekit.swift`](../tools/src/sourcekit.swift), [`tools/src/workspace.swift`](../tools/src/workspace.swift), [`tools/src/resolve.swift`](../tools/src/resolve.swift)  
+> **Implementation:** [`tools/src/CLI/config.swift`](../tools/src/CLI/config.swift), [`tools/src/Compiler/sourcekit.swift`](../tools/src/Compiler/sourcekit.swift), [`tools/src/Trust/workspace.swift`](../tools/src/Trust/workspace.swift), [`tools/src/Frontend/resolve.swift`](../tools/src/Frontend/resolve.swift)  
 > **Tests:** [`tools/test-compiler-context.sh`](../tools/test-compiler-context.sh), [`tools/test-workspace.sh`](../tools/test-workspace.sh), [`tools/test-opaque-types.sh`](../tools/test-opaque-types.sh), [`tools/test-soundness.sh`](../tools/test-soundness.sh)
 
 ## 1. Motivation
@@ -18,7 +18,7 @@ Concrete examples from `Signal-iOS`:
 
 LemmaSwift already handles **same-module** sibling noise cleanly via `compilationSources` (files compiled by `swiftc` for typechecking only, never verified). However, `compilationSources` cannot satisfy an external `import SomeModule`: `swiftc -typecheck` aborts on line 6 with `no such module 'LibSignalClient'` before SourceKit can even inspect the verified declaration.
 
-Passing real Xcode/SwiftPM `-I` and `-F` flags in `compilerArguments` is already supported by [sourcekit.swift](../tools/src/sourcekit.swift) and remains the gold standard in a full CI build environment. In practice, however, requiring every contributor, reviewer, or offline verification checkout to fetch and compile Rust XCFrameworks, CocoaPods/SPM graphs, or multi-million-line Xcode targets just to verify a 25-line varint decoder is a major adoption barrier.
+Passing real Xcode/SwiftPM `-I` and `-F` flags in `compilerArguments` is already supported by [sourcekit.swift](../tools/src/Compiler/sourcekit.swift) and remains the gold standard in a full CI build environment. In practice, however, requiring every contributor, reviewer, or offline verification checkout to fetch and compile Rust XCFrameworks, CocoaPods/SPM graphs, or multi-million-line Xcode targets just to verify a 25-line varint decoder is a major adoption barrier.
 
 This document proposes **`stubModules`**: a small, general, **fail-closed** workspace mechanism for unreached external imports, paired with a symmetric isolation guardrail for `compilationSources`.
 
@@ -38,7 +38,7 @@ This document proposes **`stubModules`**: a small, general, **fail-closed** work
 
 ### 3.1 Workspace Configuration (`lemmaswift.toml`)
 
-Add an optional `stubModules` array to `[[modules]]` in [config.swift](../tools/src/config.swift):
+Add an optional `stubModules` array to `[[modules]]` in [config.swift](../tools/src/CLI/config.swift):
 
 ```toml
 [[modules]]
@@ -62,7 +62,7 @@ Validation rules:
 
 ### 3.2 Compilation Pipeline
 
-Before invoking `swiftc -typecheck` and `sourcekitd` for a configured module ([workspace.swift](../tools/src/workspace.swift), [sourcekit.swift](../tools/src/sourcekit.swift)):
+Before invoking `swiftc -typecheck` and `sourcekitd` for a configured module ([workspace.swift](../tools/src/Trust/workspace.swift), [sourcekit.swift](../tools/src/Compiler/sourcekit.swift)):
 
 1. Create a deterministic, ephemeral build directory (`tmpDir`) for the run (cleaned up on exit).
 2. Compile each declared stub in listed order using the same `swiftc` executable and relevant context flags (`-sdk`, `-target`, `-target-variant`, `-swift-version`, `-module-cache-path`, `-I <tmpDir>`):
@@ -76,7 +76,7 @@ Before invoking `swiftc -typecheck` and `sourcekitd` for a configured module ([w
 
 ### 3.3 Fail-Closed Isolation Guardrails (The Soundness Mechanism)
 
-A naive `.swiftmodule` stub would be dangerous if a verified declaration accidentally called into it or relied on a stubbed type. Because SourceKit already reports `symbol.moduleName` and `symbol.typeUSR` on every resolved symbol ([sourcekit.swift](../tools/src/sourcekit.swift)), LemmaSwift can enforce **mechanical isolation**:
+A naive `.swiftmodule` stub would be dangerous if a verified declaration accidentally called into it or relied on a stubbed type. Because SourceKit already reports `symbol.moduleName` and `symbol.typeUSR` on every resolved symbol ([sourcekit.swift](../tools/src/Compiler/sourcekit.swift)), LemmaSwift can enforce **mechanical isolation**:
 
 1. **Rule 1 — Zero verified references to `stubModules` (except explicit `//@ extern opaque` types)**
    - For every `//@ verify` declaration (parameter/return types, generic constraints, body expressions/statements, and `//@` contract expressions), inspect every resolved `CompilerSymbol` (including `secondarySymbols` and modeled nominal/type references).
@@ -120,10 +120,10 @@ A naive `.swiftmodule` stub would be dangerous if a verified declaration acciden
 ## 5. Implementation & Test Plan
 
 - **Files to update**:
-  - [tools/src/config.swift](../tools/src/config.swift): parse and validate `stubModules` on `ModuleConfiguration`.
-  - [tools/src/sourcekit.swift](../tools/src/sourcekit.swift): helper to compile `stubModules` into a temp `-I` directory using inherited context flags; helper to check `typeUSR` / `moduleName` ownership.
-  - [tools/src/workspace.swift](../tools/src/workspace.swift): build module stubs during `gen`/`check`/`freshness`, include stub hashes in `proof-manifest.json`, and log active `stubModules`.
-  - [tools/src/extract.swift](../tools/src/extract.swift) & [tools/src/resolve.swift](../tools/src/resolve.swift): enforce Rules 1–3 during extraction/resolution.
+  - [tools/src/CLI/config.swift](../tools/src/CLI/config.swift): parse and validate `stubModules` on `ModuleConfiguration`.
+  - [tools/src/Compiler/sourcekit.swift](../tools/src/Compiler/sourcekit.swift): helper to compile `stubModules` into a temp `-I` directory using inherited context flags; helper to check `typeUSR` / `moduleName` ownership.
+  - [tools/src/Trust/workspace.swift](../tools/src/Trust/workspace.swift): build module stubs during `gen`/`check`/`freshness`, include stub hashes in `proof-manifest.json`, and log active `stubModules`.
+  - [tools/src/Frontend/extract.swift](../tools/src/Frontend/extract.swift) & [tools/src/Frontend/resolve.swift](../tools/src/Frontend/resolve.swift): enforce Rules 1–3 during extraction/resolution.
 - **Test matrix** (in `tools/test-compiler-context.sh` / `tools/test-workspace.sh`):
   1. *Positive*: File with `import FakeExternal` used only by an unverified sibling verifies cleanly when `FakeExternal` is in `stubModules`; `lemmaswift freshness` passes.
   2. *Negative (Rule 1 — call)*: Verified function calling a function from `FakeExternal` is rejected fail-closed.

@@ -2,7 +2,7 @@
 
 > **Status:** Implemented (branch `fix/si01-structural-equality-gate`)  
 > **Tracks:** [`ISSUES.md` SI-01](ISSUES.md#si-01-remaining-structural-equatablehashable-synthesis-gate-edge-cases) (High), [`ISSUES.md` SI-03](ISSUES.md#si-03-generic-t-equatable--t-hashable-constraint-conflation-and-spelling) (Medium)  
-> **Primary files:** [`tools/src/nominals.swift`](../tools/src/nominals.swift), [`tools/src/sourcekit.swift`](../tools/src/sourcekit.swift), [`tools/src/types.swift`](../tools/src/types.swift), [`tools/src/expressions.swift`](../tools/src/expressions.swift), [`tools/src/resolve.swift`](../tools/src/resolve.swift)  
+> **Primary files:** [`tools/src/Frontend/nominals.swift`](../tools/src/Frontend/nominals.swift), [`tools/src/Compiler/sourcekit.swift`](../tools/src/Compiler/sourcekit.swift), [`tools/src/Frontend/types.swift`](../tools/src/Frontend/types.swift), [`tools/src/Frontend/expressions.swift`](../tools/src/Frontend/expressions.swift), [`tools/src/Frontend/resolve.swift`](../tools/src/Frontend/resolve.swift)  
 > **Tests:** [`tools/test-soundness.sh`](../tools/test-soundness.sh), [`tools/test-nominals.sh`](../tools/test-nominals.sh)
 
 ---
@@ -18,7 +18,7 @@ and recursively every stored field / enum payload type (or `RawValue`) also sati
 
 ### Why the current gate in `nominals.swift` is insufficient (`SI-01`)
 
-Today, [`NominalCatalog`](../tools/src/nominals.swift) and [`nominalShape`](../tools/src/nominals.swift) infer synthesis by syntactically inspecting the nominal declaration and its local extensions, paired with a direct call-site check in [`expressions.swift`](../tools/src/expressions.swift) (`opBinding.moduleName == "Swift" || opBinding.isSynthesized`). Three concrete bypasses remain:
+Today, [`NominalCatalog`](../tools/src/Frontend/nominals.swift) and [`nominalShape`](../tools/src/Frontend/nominals.swift) infer synthesis by syntactically inspecting the nominal declaration and its local extensions, paired with a direct call-site check in [`expressions.swift`](../tools/src/Frontend/expressions.swift) (`opBinding.moduleName == "Swift" || opBinding.isSynthesized`). Three concrete bypasses remain:
 
 1. **`typealias` extensions are silently dropped (`nominals.swift:129-139, 193`):**
    `typeIdentity(_:session:)` rejects `.typealias` symbols, and `NominalCatalog.init` wraps it in `guard let target = try? typeIdentity(...) else { continue }`. Any extension written through a typealias (`typealias AC = AliasCustom; extension AC { static func == ...; func hash(into:) ...; var hashValue ... }` or `extension AC: CustomProto {}`) is completely invisible to `NominalBoundaryVisitor`, conformance checks, and member checks.
@@ -41,7 +41,7 @@ Today, [`NominalCatalog`](../tools/src/nominals.swift) and [`nominalShape`](../t
 
 ### Related generic constraint gap (`SI-03`)
 
-In [`nominals.swift:72-127`](../tools/src/nominals.swift#L72-L127), `equatableGenericParameters`, `whereClauseSupportsOnlyEquatable`, and `isSupportedExtensionWhereClause`:
+In [`nominals.swift:72-127`](../tools/src/Frontend/nominals.swift#L72-L127), `equatableGenericParameters`, `whereClauseSupportsOnlyEquatable`, and `isSupportedExtensionWhereClause`:
 1. Recognize `"Equatable"` / `"Hashable"` by raw syntax spelling rather than verifying `symbol.moduleName == "Swift"`, so a local `protocol Equatable {}` can spoof a generic constraint.
 2. Conflate `T: Equatable` and `T: Hashable` into a single `equatableGenerics: Set<String>`, allowing `T: Hashable` (e.g., `Set<T>`) to be checked with `supportsEquality` instead of `supportsHashability` (unsound when instantiated with an `opaque(equatable)` type that is not `Hashable`).
 
@@ -138,12 +138,12 @@ A modeled local nominal `T` passes the **structural `Hashable` witness check** i
 
 #### 4.3 Direct call-site checks & protocol allowlist retained as defense-in-depth
 
-- [`expressions.swift`](../tools/src/expressions.swift)'s existing direct call-site check (`opBinding.moduleName == "Swift" || opBinding.isSynthesized`) stays in place against free top-level `func ==` / `func !=` overloads and specialized `extension Box where T == Int { static func == ... }` overrides.
+- [`expressions.swift`](../tools/src/Frontend/expressions.swift)'s existing direct call-site check (`opBinding.moduleName == "Swift" || opBinding.isSynthesized`) stays in place against free top-level `func ==` / `func !=` overloads and specialized `extension Box where T == Int { static func == ... }` overrides.
 - `nominalShape`'s existing 15-protocol allowlist is retained as defense-in-depth (preserving existing `struct-tests.swift` expectations) while Layer 2 prevents even allowlisted protocols from smuggling nonstructural witnesses.
 
 ### Layer 3: Exact Generic Constraint Resolution (`SI-03`)
 
-In [`nominals.swift`](../tools/src/nominals.swift), [`extract.swift`](../tools/src/extract.swift), and [`types.swift`](../tools/src/types.swift):
+In [`nominals.swift`](../tools/src/Frontend/nominals.swift), [`extract.swift`](../tools/src/Frontend/extract.swift), and [`types.swift`](../tools/src/Frontend/types.swift):
 1. Split `equatableGenerics: Set<String>` into `equatableGenerics: Set<String>` and `hashableGenerics: Set<String>` (with `Hashable` implying `Equatable`).
 2. Resolve each generic constraint's protocol type token via `CompilerSession.symbol(at:)` and require `symbol.moduleName == "Swift"` and `symbol.usr == "s:SQ"` (`Swift.Equatable`) or `symbol.usr == "s:SH"` (`Swift.Hashable`) — rejecting spoofed local `protocol Equatable {}` / `protocol Hashable {}`.
 3. In `checkGenericEquatableBounds` and `NominalModels.reference`, check `equatableGenerics` with `supportsEquality` and `hashableGenerics` with `supportsHashability` (rejecting both `opaque(equatable)` types and `Foundation.Data` passed to `T: Hashable` parameters — direct `Set<Data>` / `Dictionary<Data, V>` normalize `startIndex == 0`, whereas generic `T: Hashable` equality compares `SwiftData` records structurally including `startIndex`).

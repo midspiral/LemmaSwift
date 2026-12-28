@@ -3,7 +3,7 @@
 > **Status:** Current Architecture & Cleanup Design  
 > **Related Issues:** [`SI-18`](ISSUES.md#si-18-specification-dialect-and-nested-local-function-edge-cases)  
 > **Related Docs:** [ANNOTATIONS.md](ANNOTATIONS.md), [DESIGN_ARCHITECTURE.md](DESIGN_ARCHITECTURE.md), [DESIGN_INITIALIZERS.md](DESIGN_INITIALIZERS.md)  
-> **Implementation:** [`tools/src/spec.swift`](../tools/src/spec.swift), [`tools/src/annotations.swift`](../tools/src/annotations.swift), [`tools/src/resolve-specs.swift`](../tools/src/resolve-specs.swift), [`tools/src/statements.swift`](../tools/src/statements.swift), [`tools/src/dafny.swift`](../tools/src/dafny.swift)
+> **Implementation:** [`tools/src/Compiler/spec.swift`](../tools/src/Compiler/spec.swift), [`tools/src/Compiler/annotations.swift`](../tools/src/Compiler/annotations.swift), [`tools/src/Compiler/resolve-specs.swift`](../tools/src/Compiler/resolve-specs.swift), [`tools/src/Frontend/statements.swift`](../tools/src/Frontend/statements.swift), [`tools/src/Core/dafny.swift`](../tools/src/Core/dafny.swift)
 
 ---
 

@@ -108,9 +108,8 @@ Contract expressions are not Swift. They read close to it, with these difference
 - `\index` refers to the zero-based iteration count inside `for x in seq` loop `//@ invariant` and `//@ assert` clauses
 - `forall(i, body)` / `exists(i, body)` quantify over `int` by default
 - `forall(i: nat, body)` / `exists(i: int, body)` use an explicit shared binder type
-- `===` and `!==` are the shared equality spellings; `==` and `!=` are accepted aliases and
-  normalize to the same syntax tree
-- `nil` and `undefined` both mean absence
+- `==` and `!=` are the equality operators (`===` and `!==` are not accepted in specifications)
+- `nil` means absence (`undefined` is not accepted; an identifier named `undefined` refers to a normal Swift binding)
 - decimal integer literals may use Swift-style separators, such as `100_000_000`
 - string literals are ordinary single-line `"..."` forms; the escape subset `\n`, `\r`, `\t`,
   `\"`, `\\`, and `\u{...}` is decoded exactly as Swift's compiler decodes it. Under

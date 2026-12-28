@@ -51,7 +51,7 @@ bindings back to source parameters, locals, and results.
 
 LemmaSwift then checks that the compiler-selected behavior has a supported
 model. `ExpressionTranslator` and the statement translator build the types,
-expressions, statements, and declarations in [ir.swift](../tools/src/ir.swift).
+expressions, statements, and declarations in [ir.swift](../tools/src/Core/ir.swift).
 `transform.swift` lowers executable behavior and safety checks;
 `dafny.swift` renders logical expressions, declarations, and support definitions.
 Missing compiler facts or unsupported behavior cause translation errors.

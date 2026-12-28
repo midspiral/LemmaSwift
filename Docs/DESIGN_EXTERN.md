@@ -3,7 +3,7 @@
 > **Status:** Design Review (Draft)  
 > **Related Issues:** [`SI-19`](ISSUES.md#si-19-remaining-extern-ignored-argument-validation-gaps), [`EN-07`](ISSUES.md#en-07-ignored-diagnostic-reason-string-on-extern-error-factory-static-funcs)  
 > **Related Docs:** [DESIGN_OPAQUE_TYPES.md](DESIGN_OPAQUE_TYPES.md), [DESIGN_STUB_MODULES.md](DESIGN_STUB_MODULES.md), [DESIGN_BROWNFIELD_IOS.md](DESIGN_BROWNFIELD_IOS.md), [SUBSET.md](SUBSET.md)  
-> **Current Implementation:** [`tools/src/annotations.swift`](../tools/src/annotations.swift), [`tools/src/extract.swift`](../tools/src/extract.swift), [`tools/src/resolve.swift`](../tools/src/resolve.swift), [`tools/src/expressions-stdlib.swift`](../tools/src/expressions-stdlib.swift), [`tools/src/dafny.swift`](../tools/src/dafny.swift)
+> **Current Implementation:** [`tools/src/Compiler/annotations.swift`](../tools/src/Compiler/annotations.swift), [`tools/src/Frontend/extract.swift`](../tools/src/Frontend/extract.swift), [`tools/src/Frontend/resolve.swift`](../tools/src/Frontend/resolve.swift), [`tools/src/Frontend/expressions-stdlib.swift`](../tools/src/Frontend/expressions-stdlib.swift), [`tools/src/Core/dafny.swift`](../tools/src/Core/dafny.swift)
 
 ---
 
@@ -53,10 +53,10 @@ A parameter is currently marked **`isModeled = false`** whenever **any** of the 
 
 ### 2.3 Call-Site Handling and `IgnoredExternArgValidator`
 
-At call sites (`externCallArguments` in [`expressions-stdlib.swift`](../tools/src/expressions-stdlib.swift)):
+At call sites (`externCallArguments` in [`expressions-stdlib.swift`](../tools/src/Frontend/expressions-stdlib.swift)):
 - Modeled arguments (`spec.isModeled == true`) are translated normally via `expression(supplied.expression, expected:)` (or via `defTranslator.expression(defaultExpr, expected:)` when omitted), enforcing all overflow/bounds/division/evaluation checks in Dafny.
 - Omitted arguments for `spec.isModeled == false` parameters are accepted **only** when their default expression passes `isSafeOmittedExternDefault(...)` (source-location macros on `Swift.String`/`StaticString`/stdlib ints, plain non-interpolated literals on built-in stdlib types, `nil` on `Swift.Optional`, or empty `[]`/`[:]` on stdlib collections — rejecting trapping expressions and custom `ExpressibleBy*Literal` conformances fail-closed).
-- Supplied arguments for `spec.isModeled == false` parameters are **not** lowered to Dafny; instead they are walked by [`IgnoredExternArgValidator`](../tools/src/expressions-stdlib.swift), a 45-line syntactic blocklist rejecting:
+- Supplied arguments for `spec.isModeled == false` parameters are **not** lowered to Dafny; instead they are walked by [`IgnoredExternArgValidator`](../tools/src/Frontend/expressions-stdlib.swift), a 45-line syntactic blocklist rejecting:
   - `SubscriptCallExprSyntax`, `ForceUnwrapExprSyntax`, `TryExprSyntax`, `FunctionCallExprSyntax`, `ClosureExprSyntax`, `AssignmentExprSyntax`, `InOutExprSyntax`, `AsExprSyntax`, `DictionaryExprSyntax`,
   - `PrefixOperatorExprSyntax` (except `!`), and
   - `InfixOperatorExprSyntax` for arithmetic, shifts, ranges (`..<`, `...`), and compound assignments.

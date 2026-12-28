@@ -234,7 +234,7 @@ Supported directives:
 Specification expressions support:
 
 - `\result` in postconditions, `==>` (implication), `<==>` (equivalence),
-  `===`/`!==`, `undefined` (alias for `nil`), `.length` (alias for `.count`);
+  `==`/`!=`, `nil`, `.length` (alias for `.count`);
 - `forall(i, p)` / `exists(i, p)` (`int` or `nat` binders);
 - `perm(a, b)` (multiset permutation `multiset(a) == multiset(b)`);
 - calls to `//@ pure` functions/methods/computed properties and pure collection

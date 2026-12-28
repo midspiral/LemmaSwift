@@ -3,7 +3,7 @@
 > **Status:** Implemented (Security-Critical TCB Specification)  
 > **Related Issues:** [`SI-22`](ISSUES.md#8-selected-resolved-soundness-issues), [`SI-23`](ISSUES.md#8-selected-resolved-soundness-issues)  
 > **Related Docs:** [DESIGN_WORKSPACE_AND_PROOFS.md](DESIGN_WORKSPACE_AND_PROOFS.md), [DESIGN_EXTERN.md](DESIGN_EXTERN.md), [DESIGN_STUB_MODULES.md](DESIGN_STUB_MODULES.md)  
-> **Implementation:** [`tools/src/proof_additions.swift`](../tools/src/proof_additions.swift), [`tools/src/workspace.swift`](../tools/src/workspace.swift)  
+> **Implementation:** [`tools/src/Trust/proof_additions.swift`](../tools/src/Trust/proof_additions.swift), [`tools/src/Trust/workspace.swift`](../tools/src/Trust/workspace.swift)  
 > **Tests:** [`tools/test-soundness.sh`](../tools/test-soundness.sh) (sections 33a–33g), [`tools/fixtures/workspace-contract-tests.swift`](../tools/fixtures/workspace-contract-tests.swift)
 
 ---
@@ -19,7 +19,7 @@ LemmaSwift lets engineers author helper lemmas, ghost functions, loop hints, and
 - declaring a bodyless helper lemma (which Dafny treats as an unproved axiom), or
 - tampering with `__LemmaSwiftSupport.dfy` or editing a file between planning and verification (TOCTOU).
 
-[DESIGN_WORKSPACE_AND_PROOFS.md](DESIGN_WORKSPACE_AND_PROOFS.md) describes the user-facing workspace workflow. This document specifies the **trusted computing base (TCB)** invariants enforced by [`proof_additions.swift`](../tools/src/proof_additions.swift) (918 LOC) and [`workspace.swift`](../tools/src/workspace.swift) (997 LOC), why each layer exists, remaining trade-offs, and potential simplifications.
+[DESIGN_WORKSPACE_AND_PROOFS.md](DESIGN_WORKSPACE_AND_PROOFS.md) describes the user-facing workspace workflow. This document specifies the **trusted computing base (TCB)** invariants enforced by [`proof_additions.swift`](../tools/src/Trust/proof_additions.swift) (918 LOC) and [`workspace.swift`](../tools/src/Trust/workspace.swift) (997 LOC), why each layer exists, remaining trade-offs, and potential simplifications.
 
 ---
 

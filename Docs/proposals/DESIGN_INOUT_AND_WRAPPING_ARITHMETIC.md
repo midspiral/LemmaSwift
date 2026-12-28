@@ -1,11 +1,11 @@
 # [Proposal] Design: Value-Type `inout` Parameters and Wrapping/Truncating Integer Arithmetic
 
 > [!NOTE]
-> ***Proposal* — Intentionally Not Yet Implemented:** This document is a forward-looking design proposal for a capability that is **not yet implemented** in `tools/` on purpose. It is staged here for design review before any implementation begins; see [SUBSET.md](SUBSET.md) for what `lemmaswift` accepts today.
+> ***Proposal* — Intentionally Not Yet Implemented:** This document is a forward-looking design proposal for a capability that is **not yet implemented** in `tools/` on purpose. It is staged here for design review before any implementation begins; see [SUBSET.md](../SUBSET.md) for what `lemmaswift` accepts today.
 
 > **Status:** *Proposal* (intentionally not yet implemented — requires review before implementation)  
 > **Motivating Case Studies:** `duckduckgo-apple-browsers` (`SharedPackages/DuckWireGuard/Sources/DuckWireGuard/HChaCha20.swift` and `BLAKE2s.swift`, explicitly marked *"experimental and have not undergone a security audit"*), `KeePassium` (Argon2/Salsa20/ChaCha20), `swift-asn1`  
-> **Related Docs:** [DESIGN_SWIFT_CHECKED.md](DESIGN_SWIFT_CHECKED.md), [DESIGN_VALUE_SEMANTICS.md](DESIGN_VALUE_SEMANTICS.md), [DESIGN_BROWNFIELD_IOS.md](DESIGN_BROWNFIELD_IOS.md)
+> **Related Docs:** [DESIGN_SWIFT_CHECKED.md](../DESIGN_SWIFT_CHECKED.md), [DESIGN_VALUE_SEMANTICS.md](../DESIGN_VALUE_SEMANTICS.md), [DESIGN_BROWNFIELD_IOS.md](../DESIGN_BROWNFIELD_IOS.md)
 
 ---
 
@@ -136,7 +136,7 @@ In Swift, `Target(truncatingIfNeeded: source)` is total for any two fixed-width 
 
 ## 4. Solver Strategy for Bitwise Shifts & Rotations
 
-LemmaSwift's pure-arithmetic `BitAnd32`/`BitOr32`/`BitXor32`/`BitShl32`/`BitShr32` ([DESIGN_BROWNFIELD_IOS.md §3](DESIGN_BROWNFIELD_IOS.md)) is ideal for **safety & framing proofs** of `HChaCha20` and `BLAKE2s` (`state.count == 16`, shift counts in `0..<32`, output length == 32, zero traps) — all of which verify in seconds without unfolding bit-level XORs.
+LemmaSwift's pure-arithmetic `BitAnd32`/`BitOr32`/`BitXor32`/`BitShl32`/`BitShr32` ([DESIGN_BROWNFIELD_IOS.md §3](../DESIGN_BROWNFIELD_IOS.md)) is ideal for **safety & framing proofs** of `HChaCha20` and `BLAKE2s` (`state.count == 16`, shift counts in `0..<32`, output length == 32, zero traps) — all of which verify in seconds without unfolding bit-level XORs.
 
 For **bit-exact functional equivalence** (e.g., proving `HChaCha20.deriveSubkey` matches an RFC test vector or proving `rotateRight(rotateRight(x, 16), 16) == x`):
 - Pure recursive `BitXorBounded` over `2^32` requires 32 recursive unfoldings and will time out Z3.

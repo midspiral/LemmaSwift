@@ -2,7 +2,7 @@
 
 > **Status:** Implemented (both Part I typed `throws(E)` / `Result<T, E>` and Part II untyped `throws` / `any Error`)  
 > **Reference:** [SUBSET.md §Declarations and calls](SUBSET.md#declarations-and-calls)  
-> **Implementation:** [`tools/src/ir.swift`](../tools/src/ir.swift), [`tools/src/expressions-stdlib.swift`](../tools/src/expressions-stdlib.swift), [`tools/src/statements.swift`](../tools/src/statements.swift), [`tools/src/dafny.swift`](../tools/src/dafny.swift), [`tools/src/dafny-support.swift`](../tools/src/dafny-support.swift)  
+> **Implementation:** [`tools/src/Core/ir.swift`](../tools/src/Core/ir.swift), [`tools/src/Frontend/expressions-stdlib.swift`](../tools/src/Frontend/expressions-stdlib.swift), [`tools/src/Frontend/statements.swift`](../tools/src/Frontend/statements.swift), [`tools/src/Core/dafny.swift`](../tools/src/Core/dafny.swift), [`tools/src/Core/dafny-support.swift`](../tools/src/Core/dafny-support.swift)  
 > **Tests:** [`tools/test-untyped-throws.sh`](../tools/test-untyped-throws.sh), [`tools/fixtures/throws-result.swift`](../tools/fixtures/throws-result.swift), [`tools/fixtures/untyped-throws.swift`](../tools/fixtures/untyped-throws.swift)
 
 ---
@@ -15,13 +15,13 @@ LemmaSwift models Swift 6 typed throwing functions (`throws(E)`) and `Swift.Resu
 datatype SwiftResult<+T, +E> = Ok(value: T) | Err(error: E)
 ```
 
-- **Lowering** ([ir.swift](../tools/src/ir.swift), [dafny.swift](../tools/src/dafny.swift)):
+- **Lowering** ([ir.swift](../tools/src/Core/ir.swift), [dafny.swift](../tools/src/Core/dafny.swift)):
   - `func f(...) throws(E) -> T` → `method f(...) returns (res: SwiftResult<T, E>)` (`SwiftResult<(), E>` for `Void`).
   - `//@ pure` throwing functions lower via CPS (`cpsLowerExpression`) to pure `function ... : SwiftResult<T, E> by method { ... }`.
   - `mutating func ... throws(E)` (`LS-B12`) returns `(self: Self, res: SwiftResult<T, E>)`, preserving `self` updates on both `Ok` and `Err` paths.
-- **Control flow** ([expressions.swift](../tools/src/expressions.swift), [statements.swift](../tools/src/statements.swift)):
+- **Control flow** ([expressions.swift](../tools/src/Frontend/expressions.swift), [statements.swift](../tools/src/Frontend/statements.swift)):
   - `throw e`, `try call(...)`, `try result.get()`, `try? expr` (with Swift's optional flattening), and `do`/`catch` (catch-all + enum-case patterns with automatic rethrow of uncovered cases).
-- **Specifications** ([resolve.swift](../tools/src/resolve.swift)): `SpecificationSource` types `\result` as `Swift.Result<T, E>` (or `Swift.Result<Swift.Void, E>`), natively checked by `swiftc` via `switch \result { case .success(let v): ... case .failure(let e): ... }`.
+- **Specifications** ([resolve.swift](../tools/src/Frontend/resolve.swift)): `SpecificationSource` types `\result` as `Swift.Result<T, E>` (or `Swift.Result<Swift.Void, E>`), natively checked by `swiftc` via `switch \result { case .success(let v): ... case .failure(let e): ... }`.
 - **Validated in `Signal-iOS`**: `Data.removeFirstVarint() throws(VarintDecodingError)`, `BackupNonce.MetadataHeader.from(prefixBytes:) throws(ParsingError)`, and `CombinedFingerprints.checkAgainst(...) throws(MatchError)` (all verified with 0 errors).
 - **Remaining limits (both parts):** rejects `rethrows`, `try!`, throwing `init`, throwing closures, `do` without `catch`, and calling throwing functions inside specifications.
 
@@ -91,7 +91,7 @@ Discarding `throw expr` blindly would hide runtime traps (`throw makeErr(1 / x)`
 
 ### 4. Implementation & Test Plan
 
-- **Files**: [ir.swift](../tools/src/ir.swift) (`.anyError`), [extract.swift](../tools/src/extract.swift) (allow untyped `throws`), [types.swift](../tools/src/types.swift) (`any Error` / `Error` → `.anyError`, `supportsEquality/Hashability = false`), [resolve.swift](../tools/src/resolve.swift) (`Result<T, any Swift.Error>` probe + `//@ extern` error `init`), [expressions.swift](../tools/src/expressions.swift) (typed → untyped widening), [statements.swift](../tools/src/statements.swift) (`throw` erasure + catch-all `do`/`catch`), [transform.swift](../tools/src/transform.swift) & [dafny.swift](../tools/src/dafny.swift) (on-demand `SwiftAnyError` + widened `tryPropagate`).
+- **Files**: [ir.swift](../tools/src/Core/ir.swift) (`.anyError`), [extract.swift](../tools/src/Frontend/extract.swift) (allow untyped `throws`), [types.swift](../tools/src/Frontend/types.swift) (`any Error` / `Error` → `.anyError`, `supportsEquality/Hashability = false`), [resolve.swift](../tools/src/Frontend/resolve.swift) (`Result<T, any Swift.Error>` probe + `//@ extern` error `init`), [expressions.swift](../tools/src/Frontend/expressions.swift) (typed → untyped widening), [statements.swift](../tools/src/Frontend/statements.swift) (`throw` erasure + catch-all `do`/`catch`), [transform.swift](../tools/src/Core/transform.swift) & [dafny.swift](../tools/src/Core/dafny.swift) (on-demand `SwiftAnyError` + widened `tryPropagate`).
 - **Test matrix** (`tools/test-untyped-throws.sh`):
   - *Positive*: basic / `//@ pure` / `Void` untyped `throws` (`0` audit findings), `mutating throws`, typed→untyped widening (`try typed()` & `try result.get()`), `try?` & catch-all `do`/`catch` + rethrow, `//@ extern` error constructor with interpolation (`1` audit finding).
   - *Negative (fail-closed)*: downcast/pattern `catch` on untyped `do`, calling untyped `throws` inside typed `throws(E)`, trapping/un-externed expression in `throw`, `==` on `Result<T, any Error>`.

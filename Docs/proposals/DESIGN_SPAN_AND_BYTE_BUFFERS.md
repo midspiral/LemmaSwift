@@ -1,11 +1,11 @@
 # [Proposal] Design: Verifying `Span<UInt8>`, `String.utf8`, and Bounded Scratch Buffers in LemmaSwift
 
 > [!NOTE]
-> ***Proposal* — Intentionally Not Yet Implemented:** This document is a forward-looking design proposal for a capability that is **not yet implemented** in `tools/` on purpose. It is staged here for design review before any implementation begins; see [SUBSET.md](SUBSET.md) for what `lemmaswift` accepts today.
+> ***Proposal* — Intentionally Not Yet Implemented:** This document is a forward-looking design proposal for a capability that is **not yet implemented** in `tools/` on purpose. It is staged here for design review before any implementation begins; see [SUBSET.md](../SUBSET.md) for what `lemmaswift` accepts today.
 
 > **Status:** *Proposal* (intentionally not yet implemented — requires review before implementation)  
 > **Motivating Case Studies:** `swift-http-types` (`HTTPFieldValue.swift` CRLF/OWS legalization, `HTTPField.tokenValidity`, `HTTPResponse.Status.isValidReasonPhrase` ISO Latin-1 bug, `HTTPResponse.Status.fieldValue`, `HTTPField.Name.init?(parsed:)`), `swift-asn1`, `swift-certificates`, `wireguard-apple`  
-> **Related Docs:** [DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md), [DESIGN_VALUE_SEMANTICS.md](DESIGN_VALUE_SEMANTICS.md), [SUBSET.md](SUBSET.md)
+> **Related Docs:** [DESIGN_SWIFT_STRINGS.md](../DESIGN_SWIFT_STRINGS.md), [DESIGN_VALUE_SEMANTICS.md](../DESIGN_VALUE_SEMANTICS.md), [SUBSET.md](../SUBSET.md)
 
 ---
 

@@ -2,7 +2,7 @@
 
 > **Status:** Partially Implemented (`opaque` and `asciiNoCR` implemented in `tools/src/`; `utf8Bytes`, `unicodeNFC`, and `grapheme` deferred)  
 > **Reference:** [SUBSET.md §Strings](SUBSET.md#strings), [SEMANTIC_TRANSLATION.md](SEMANTIC_TRANSLATION.md)  
-> **Implementation:** [`tools/src/text.swift`](../tools/src/text.swift), [`tools/src/expressions-stdlib.swift`](../tools/src/expressions-stdlib.swift), [`tools/src/dafny-support.swift`](../tools/src/dafny-support.swift)  
+> **Implementation:** [`tools/src/Core/text.swift`](../tools/src/Core/text.swift), [`tools/src/Frontend/expressions-stdlib.swift`](../tools/src/Frontend/expressions-stdlib.swift), [`tools/src/Core/dafny-support.swift`](../tools/src/Core/dafny-support.swift)  
 > **Tests:** [`tools/test-text.sh`](../tools/test-text.sh), [`tools/fixtures/text-model-tests.swift`](../tools/fixtures/text-model-tests.swift), [`tools/fixtures/string-frontend.swift`](../tools/fixtures/string-frontend.swift), [`tools/fixtures/radix-closures.swift`](../tools/fixtures/radix-closures.swift)
 
 ---
@@ -73,7 +73,7 @@ In Swift, `String.==` is Unicode canonical equivalence (scalar equality after NF
 
 ### 3.3 Zero-Axiom Dafny Representation
 
-An uninterpreted `type SwiftText(==)` with bodyless `const` literals would be flagged by `dafny audit` and require pairwise distinctness axioms. Instead, [`text.swift`](../tools/src/text.swift) emits a concrete, axiom-free wrapper datatype:
+An uninterpreted `type SwiftText(==)` with bodyless `const` literals would be flagged by `dafny audit` and require pairwise distinctness axioms. Instead, [`text.swift`](../tools/src/Core/text.swift) emits a concrete, axiom-free wrapper datatype:
 
 ```dafny
 // Text profile: opaque-canonical-unicode-1.
@@ -111,7 +111,7 @@ The one trusted premise — stamped into generated headers — is **caller valid
 
 ### 4.2 Modeled Structural Operations (Zero Axioms)
 
-Under `asciiNoCR`, [`text.swift`](../tools/src/text.swift), [`expressions-stdlib.swift`](../tools/src/expressions-stdlib.swift), and [`dafny-support.swift`](../tools/src/dafny-support.swift) model:
+Under `asciiNoCR`, [`text.swift`](../tools/src/Core/text.swift), [`expressions-stdlib.swift`](../tools/src/Frontend/expressions-stdlib.swift), and [`dafny-support.swift`](../tools/src/Core/dafny-support.swift) model:
 
 - **Literals:** decoded via SwiftSyntax (`representedLiteralValue`) and rejected if any scalar is `>= 128` or `\r`.
 - **Core operations:** `==`, `!=`, `.count`, `.isEmpty`, `+` (checked length bound under `swiftChecked`), `.hasPrefix`, `.starts(with:)`, `.hasSuffix`, `.uppercased()` (pure ASCII case folding, emitted on demand via `DafnySupportNeeds.asciiUppercased`), `.first`, `.prefix(_:)`, `.dropFirst(_:)`.

@@ -70,7 +70,7 @@ outside the verified boundary.
 
 ### 2. Basic Operators
 - **Supported**: `=`, `+`, `-`, `*`, `/`, `%`, unary `-`, compound `+=`, `-=`, `*=`, comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), ternary `a ? b : c`, nil-coalescing `??`, ranges `a..<b` and `a...b` (in `for-in` and array slicing `Array(a[lo..<hi])`), logical `!`, `&&`, `||`.
-- **Not supported**: `/=`, `%=`, unary `+`, reference identity `===`/`!==` (note: in `//@` specs, `===`/`!==` are LemmaScript compatibility aliases for `==`/`!=`), one-sided ranges (`a[i...]`, `a[..<i]`), lexicographic tuple comparisons (`(1, 2) < (1, 3)`).
+- **Not supported**: `/=`, `%=`, unary `+`, reference identity `===`/`!==`, one-sided ranges (`a[i...]`, `a[..<i]`), lexicographic tuple comparisons (`(1, 2) < (1, 3)`).
 - **Decisions (`?`)**:
   - `?` Add `/=`, `%=`, and unary `+` for completeness?
   - `?` Support one-sided range slicing (`Array(a[i...])`, `Array(a[..<i])`) alongside `dropFirst`/`prefix`?
@@ -209,7 +209,7 @@ outside the verified boundary.
 - **Decisions (`?`)**:
   - `?` **`Comparable`** (`<`, `<=`, `>`, `>=` on constrained generics `T: Comparable` — needed for verified sorting/binary search/trees)?
   - `?` **Custom `Equatable`** (requiring proof of reflexivity/symmetry/transitivity, or keep synthesized-only)?
-  - `?` **Static-dispatch user protocols** (explicit dictionary/witness passing per [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md) and [DESIGN_PROTOCOLS.md](DESIGN_PROTOCOLS.md)), or stay focused on concrete types + stdlib value protocols?
+  - `?` **Static-dispatch user protocols** (explicit dictionary/witness passing per [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md) and [DESIGN_PROTOCOLS.md](proposals/DESIGN_PROTOCOLS.md)), or stay focused on concrete types + stdlib value protocols?
 
 ### 24. Generics
 - **Supported**: Generic free functions, generic `struct`s and `enum`s, unconstrained `T`, `T: Equatable`, `T: Hashable` (lowered to Dafny `T(==)`).

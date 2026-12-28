@@ -1,17 +1,17 @@
 # [Proposal] Design: Verifying Mutable `final class` Types in LemmaSwift
 
 > [!NOTE]
-> ***Proposal* — Intentionally Not Yet Implemented:** This document is a forward-looking design proposal for a capability that is **not yet implemented** in `tools/` on purpose. It is staged here for design review before any implementation begins; see [SUBSET.md](SUBSET.md) for what `lemmaswift` accepts today.
+> ***Proposal* — Intentionally Not Yet Implemented:** This document is a forward-looking design proposal for a capability that is **not yet implemented** in `tools/` on purpose. It is staged here for design review before any implementation begins; see [SUBSET.md](../SUBSET.md) for what `lemmaswift` accepts today.
 
 > **Status:** *Proposal* (intentionally not yet implemented — requires review before implementation)  
 > **Motivating Case Studies:** `duckduckgo-apple-browsers` (`WireGuardPeer.ReplayWindow` RFC 6479 8128-packet sliding-window anti-replay bitmap; `SegmentSkipPrefixList.PrefixList`), `Signal-iOS` (`SignalServiceAddress` / stateful coordinators), `KeePassium` & `Bitwarden` vault managers  
-> **Related Docs:** [DESIGN_VALUE_SEMANTICS.md](DESIGN_VALUE_SEMANTICS.md), [DESIGN_BROWNFIELD_IOS.md](DESIGN_BROWNFIELD_IOS.md), [SUBSET.md](SUBSET.md)
+> **Related Docs:** [DESIGN_VALUE_SEMANTICS.md](../DESIGN_VALUE_SEMANTICS.md), [DESIGN_BROWNFIELD_IOS.md](../DESIGN_BROWNFIELD_IOS.md), [SUBSET.md](../SUBSET.md)
 
 ---
 
 ## 1. Problem & Motivation
 
-LemmaSwift currently verifies pure value types (`struct`, `enum`) and **stateless** `class` owners (fieldless `final class` / `private` methods, or `//@ assume_final` on fieldless non-final classes — [DESIGN_BROWNFIELD_IOS.md §7](DESIGN_BROWNFIELD_IOS.md)).
+LemmaSwift currently verifies pure value types (`struct`, `enum`) and **stateless** `class` owners (fieldless `final class` / `private` methods, or `//@ assume_final` on fieldless non-final classes — [DESIGN_BROWNFIELD_IOS.md §7](../DESIGN_BROWNFIELD_IOS.md)).
 
 In real brownfield iOS/macOS codebases, however, high-value stateful security kernels are frequently written as **`final class`es whose stored properties are purely value-typed** (arrays, integers, structs, enums) — chosen as `class` solely for in-place reference sharing across a single owning coordinator (e.g., an actor, serial queue, or parent peer object) rather than inheritance or complex aliasing graphs.
 

@@ -2,7 +2,7 @@
 
 > **Status:** Implemented  
 > **Reference:** [SUBSET.md §Stored structs and value methods](SUBSET.md#stored-structs-and-value-methods), [SUBSET.md §Enums and pattern matching](SUBSET.md#enums-and-pattern-matching), [SUBSET.md §Expressions and statements](SUBSET.md#expressions-and-statements)  
-> **Implementation:** [`tools/src/nominals.swift`](../tools/src/nominals.swift), [`tools/src/types.swift`](../tools/src/types.swift), [`tools/src/expressions.swift`](../tools/src/expressions.swift), [`tools/src/expressions-stdlib.swift`](../tools/src/expressions-stdlib.swift), [`tools/src/statements.swift`](../tools/src/statements.swift), [`tools/src/statements-switch.swift`](../tools/src/statements-switch.swift), [`tools/src/transform.swift`](../tools/src/transform.swift)  
+> **Implementation:** [`tools/src/Frontend/nominals.swift`](../tools/src/Frontend/nominals.swift), [`tools/src/Frontend/types.swift`](../tools/src/Frontend/types.swift), [`tools/src/Frontend/expressions.swift`](../tools/src/Frontend/expressions.swift), [`tools/src/Frontend/expressions-stdlib.swift`](../tools/src/Frontend/expressions-stdlib.swift), [`tools/src/Frontend/statements.swift`](../tools/src/Frontend/statements.swift), [`tools/src/Frontend/statements-switch.swift`](../tools/src/Frontend/statements-switch.swift), [`tools/src/Core/transform.swift`](../tools/src/Core/transform.swift)  
 > **Tests:** [`tools/test-nominals.sh`](../tools/test-nominals.sh), [`tools/test-structs.sh`](../tools/test-structs.sh), [`tools/test-enums.sh`](../tools/test-enums.sh), [`tools/test-optionals.sh`](../tools/test-optionals.sh), [`tools/test-verification.sh`](../tools/test-verification.sh)
 
 ---
@@ -42,7 +42,7 @@ Enums with `Int`, fixed-width integer (`UInt8`..`UInt64`, `Int32`, `Int64`, `UIn
 
 ## 3. Mutation Lowering: `mutating` Methods, `\old(...)`, and Value Paths
 
-Swift's value semantics guarantee that mutating a local `struct`, array, dictionary, set, or `self` inside a `mutating func` never aliases another variable. [`statements.swift`](../tools/src/statements.swift) and [`transform.swift`](../tools/src/transform.swift) lower all mutation into immutable functional updates:
+Swift's value semantics guarantee that mutating a local `struct`, array, dictionary, set, or `self` inside a `mutating func` never aliases another variable. [`statements.swift`](../tools/src/Frontend/statements.swift) and [`transform.swift`](../tools/src/Core/transform.swift) lower all mutation into immutable functional updates:
 
 - **`mutating func` ABI:** A `mutating` method on `Self` takes `self_in: Self` and returns `(self: Self, res: ReturnType)` (or `(self: Self)` for `Void`, or `(self: Self, res: SwiftResult<ReturnType, E>)` when combined with `throws` — preserving `self` mutations along both `Ok` and `Err` paths).
 - **`\old(expr)`:** Supported in `//@ ensures` and body invariants/assertions of `mutating` methods, evaluated against `self_in`.
@@ -54,7 +54,7 @@ Swift's value semantics guarantee that mutating a local `struct`, array, diction
 
 ## 4. `Optional` Single-Evaluation Lowering (`.optionalMatch`)
 
-`Swift.Optional<T>` lowers to `datatype Option<+T> = None | Some(value: T)` (including nested `T??`). Rather than duplicating input expressions across null checks and unwrap branches, [`expressions.swift`](../tools/src/expressions.swift), [`statements.swift`](../tools/src/statements.swift), and [`transform.swift`](../tools/src/transform.swift) funnel every branching optional form through one IR construct — **`.optionalMatch`**:
+`Swift.Optional<T>` lowers to `datatype Option<+T> = None | Some(value: T)` (including nested `T??`). Rather than duplicating input expressions across null checks and unwrap branches, [`expressions.swift`](../tools/src/Frontend/expressions.swift), [`statements.swift`](../tools/src/Frontend/statements.swift), and [`transform.swift`](../tools/src/Core/transform.swift) funnel every branching optional form through one IR construct — **`.optionalMatch`**:
 
 - **Forms unified:** nil coalescing (`a ?? b`), optional chaining (`a?.field`, `a?.method()`, `a?[i]`), `if let` / `guard let` / `while let`, and optional `switch`.
 - **Single evaluation & short-circuiting:** `.optionalMatch` evaluates its input once, binds the unwrapped payload only in the `Some` arm, and evaluates the `None` fallback only when absent (preserving side-effect/trap short-circuiting on `??` and `?.`).
