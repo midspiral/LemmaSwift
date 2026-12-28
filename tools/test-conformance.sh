@@ -205,6 +205,17 @@ func badSubstringIndex() -> Character {
 #endif
 EOF
 
+check_trap_pair array_start_index_oob_receiver <<'EOF'
+//@ verify
+func badArrayStartIndex() -> Int {
+  let rows: [[Int]] = []
+  return rows[0].startIndex
+}
+#if RUN_TRAP_MAIN
+@main struct M { static func main() { _ = badArrayStartIndex() } }
+#endif
+EOF
+
 echo "==> [4/4] Anti-vacuity mutation checks: false specs rejected by BOTH Swift & Dafny"
 check_false_spec() {
   local name="$1"

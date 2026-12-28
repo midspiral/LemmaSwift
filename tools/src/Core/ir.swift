@@ -233,6 +233,7 @@ enum BuiltinOp: String, Equatable, Hashable {
   case arrayRemoveAt = "array.removeAt"
   case arrayFirst = "array.first"
   case arrayLast = "array.last"
+  case arrayStartIndex = "array.startIndex"
   case arrayContains = "array.contains"
   case arrayDropFirst = "array.dropFirst"
   case arrayPrefix = "array.prefix"

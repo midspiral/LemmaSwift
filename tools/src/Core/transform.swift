@@ -494,17 +494,26 @@ struct DafnyLowering {
 
   private mutating func builtinExpression(_ operation: BuiltinOp,
     values: [VerificationExpression], type: VerificationType) throws -> String {
-    var arguments: [String] = []
-    for value in values { arguments.append(try expression(value)) }
-    if (operation == .intRandomInRange || operation == .intRandomInClosedRange), arguments.count == 1 {
-      let r = arguments[0]
+    let desc = operation.descriptor
+    if let expectedArity = desc.arity, values.count != expectedArity {
+      throw TranslationError("Modeled operation '\(operation.rawValue)' expected \(expectedArity) argument(s), got \(values.count)")
+    }
+    switch desc.evaluation {
+    case .specificationOnly:
+      throw TranslationError("Specification-only operation '\(operation.rawValue)' cannot appear in executable lowering")
+    case .nondeterministic:
+      let r = try expression(values[0])
       let cmp = operation == .intRandomInRange ? "<" : "<="
       write("assert (\(r)).lowerBound \(cmp) (\(r)).upperBound;")
       let result = temporary()
       write("var \(result): \(context.type(type)) :| (\(r)).lowerBound <= \(result) \(cmp) (\(r)).upperBound;")
       return result
+    case .eagerAll:
+      break
     }
-    let textOrigin = operation.descriptor.support.contains(.textIndex)
+    var arguments: [String] = []
+    for value in values { arguments.append(try expression(value)) }
+    let textOrigin = desc.support.contains(.textIndex)
       ? dynamicTextOrigin(of: values.first) : "0"
     emitBuiltinPreconditions(operation, arguments: arguments, type: type, textOrigin: textOrigin)
     let result = temporary()

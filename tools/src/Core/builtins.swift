@@ -172,7 +172,7 @@ extension BuiltinOp {
       return BuiltinDescriptor(arity: 2, dataIndex: .shiftsReceiverStartIndex)
 
     // Collections, Arrays & Sequences
-    case .collectionIsEmpty, .collectionCount, .arrayFromSlice, .arrayFirst, .arrayLast:
+    case .collectionIsEmpty, .collectionCount, .arrayFromSlice, .arrayFirst, .arrayLast, .arrayStartIndex:
       return BuiltinDescriptor(arity: 1)
     case .seqReversed:
       return BuiltinDescriptor(arity: 1, support: [.reverseSeq])
@@ -370,7 +370,7 @@ extension BuiltinOp {
          .rangeLowerBound, .rangeUpperBound, .rangeContains, .closedRangeContains, .rangeIsEmpty,
          .dataEmpty, .dataFromBytes, .dataBytes, .dataCount, .dataIsEmpty,
          .dataStartIndex, .dataEndIndex, .dataStartsWith, .dataEqual, .dataShiftOptionalIndex,
-         .collectionIsEmpty, .collectionCount, .arrayFromSlice, .arrayFirst, .arrayLast,
+         .collectionIsEmpty, .collectionCount, .arrayFromSlice, .arrayFirst, .arrayLast, .arrayStartIndex,
          .arrayContains, .seqReversed, .seqPerm,
          .setLiteral, .setFromSeq, .setContains, .setIntersection, .setSubtracting,
          .setIsSubset, .setIsSuperset, .setIsStrictSubset, .setIsStrictSuperset, .setIsDisjoint,

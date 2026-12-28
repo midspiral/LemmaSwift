@@ -3847,4 +3847,35 @@ func check(_ d: AuditedDesc) {
 }
 EOF
 
-echo "Soundness regression suite passed (226 checks)."
+# ---------------------------------------------------------------------------
+# 56. Array.startIndex receiver evaluation soundness
+# ---------------------------------------------------------------------------
+
+expect_dafny_fail array-start-index-oob-receiver-rejected \
+  "assertion might not hold" <<'EOF'
+//@ verify
+func badStartIndex(_ rows: [[Int]]) -> Int {
+  return rows[0].startIndex
+}
+EOF
+
+expect_dafny_fail array-start-index-pure-oob-receiver-rejected \
+  "index out of range" <<'EOF'
+//@ verify
+//@ pure
+func badPureStartIndex(_ rows: [[Int]]) -> Int {
+  return rows[0].startIndex
+}
+EOF
+
+expect_pass array-start-index-guarded-receiver <<'EOF'
+//@ verify
+//@ pure
+//@ requires rows.count > 0
+//@ ensures \result == 0
+func goodStartIndex(_ rows: [[Int]]) -> Int {
+  return rows[0].startIndex
+}
+EOF
+
+echo "Soundness regression suite passed (229 checks)."

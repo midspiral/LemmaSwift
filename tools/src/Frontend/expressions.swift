@@ -704,7 +704,7 @@ struct ExpressionTranslator {
           case "isEmpty": .builtin(.collectionIsEmpty, [value], .bool)
           case "first": .builtin(.arrayFirst, [value], type)
           case "last": .builtin(.arrayLast, [value], type)
-          case "startIndex": .integer("0")
+          case "startIndex": .builtin(.arrayStartIndex, [value], .int)
           case "endIndex": .count(value)
           case "indices": .builtin(.rangeMake, [.integer("0"), .count(value)], .range(.int))
           default: nil

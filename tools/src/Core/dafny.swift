@@ -579,11 +579,21 @@ extension DafnyContext {
 extension DafnyContext {
   func builtin(_ operation: BuiltinOp, arguments a: [String], argumentTypes: [VerificationType] = [], type: VerificationType,
     execution: Bool = false, evaluatedArgs: Bool = false, textOrigin: String = "0") throws -> String {
+    let desc = operation.descriptor
+    if let expectedArity = desc.arity, a.count != expectedArity {
+      throw TranslationError("Modeled operation '\(operation.rawValue)' expected \(expectedArity) argument(s), got \(a.count)")
+    }
+    if desc.evaluation == .nondeterministic {
+      throw TranslationError("Nondeterministic operation '\(operation.rawValue)' cannot appear in pure or specification expressions")
+    }
+    if execution && desc.evaluation == .specificationOnly {
+      throw TranslationError("Specification-only operation '\(operation.rawValue)' cannot appear in executable lowering")
+    }
     if let text = try dafnyTextOperation(operation, a, profile: options.textProfile, textOrigin: textOrigin) { return text }
     if let fixed = try fixedIntBuiltin(operation, arguments: a, type: type, execution: execution) { return fixed }
     if let data = dataBuiltin(operation, arguments: a, execution: execution) { return data }
     if let collection = try collectionBuiltin(operation, arguments: a, argumentTypes: argumentTypes,
-      type: type, execution: execution) { return collection }
+      type: type, execution: execution, evaluatedArgs: evaluatedArgs) { return collection }
     if let parsed = try parseIntBuiltin(operation, arguments: a, type: type) { return parsed }
     switch operation {
     case .voidUnit where a.isEmpty: return "()"
@@ -671,6 +681,7 @@ extension DafnyContext {
   }
 
   private func dataBuiltin(_ operation: BuiltinOp, arguments a: [String], execution: Bool) -> String? {
+    guard operation.descriptor.dataIndex != .notApplicable else { return nil }
     switch operation {
     case .dataEmpty where a.isEmpty: return "MakeSwiftData([], 0)"
     case .dataZeroFilled where a.count == 1: return "MakeSwiftData(seq(\(a[0]), _ => 0), 0)"
@@ -709,8 +720,10 @@ extension DafnyContext {
   }
 
   private func collectionBuiltin(_ operation: BuiltinOp, arguments a: [String],
-    argumentTypes: [VerificationType], type: VerificationType, execution: Bool) throws -> String? {
+    argumentTypes: [VerificationType], type: VerificationType, execution: Bool, evaluatedArgs: Bool) throws -> String? {
+    let normalizesDataKey = (operation.descriptor.dataIndex == .normalizesDataKey)
     func normKey(_ expr: String, _ idx: Int, forcedData: Bool = false) -> String {
+      guard normalizesDataKey else { return expr }
       let isData = forcedData || (idx < argumentTypes.count && argumentTypes[idx] == .data)
       return isData ? "MakeSwiftData((\(expr)).bytes, 0)" : expr
     }
@@ -720,7 +733,7 @@ extension DafnyContext {
       let items = a.enumerated().map { normKey($1, $0, forcedData: isDataSet) }
       return "{\(items.joined(separator: ", "))}"
     case .setFromSeq where a.count == 1:
-      if type == .set(.data) {
+      if normalizesDataKey && type == .set(.data) {
         return "SeqToSet(seq(|\(a[0])|, di requires 0 <= di < |\(a[0])| => MakeSwiftData(((\(a[0]))[di]).bytes, 0)))"
       }
       return "SeqToSet(\(a[0]))"
@@ -787,6 +800,7 @@ extension DafnyContext {
       return "(\(a[0])[..\(a[1])] + \(a[0])[\(a[1]) + 1..])"
     case .arrayFirst where a.count == 1: return "(if |\(a[0])| > 0 then Some(\(a[0])[0]) else None)"
     case .arrayLast where a.count == 1: return "(if |\(a[0])| > 0 then Some(\(a[0])[|\(a[0])| - 1]) else None)"
+    case .arrayStartIndex where a.count == 1: return evaluatedArgs ? "0" : "(var arrStart := \(a[0]); 0)"
     case .arrayContains where a.count == 2: return "(\(a[1]) in \(a[0]))"
     case .arrayDropFirst where a.count == 2: return "DropFirst(\(a[0]), \(a[1]))"
     case .arrayPrefix where a.count == 2: return "PrefixSeq(\(a[0]), \(a[1]))"
