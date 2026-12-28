@@ -95,46 +95,32 @@ struct WitnessTableEvidence: Sendable {
   let calleeFunctionRefs: [String: [String]]
 
   static func parse(_ sil: String) -> WitnessTableEvidence {
+    func mangledSymbol(in line: String, after marker: String) -> String? {
+      guard let range = line.range(of: marker) else { return nil }
+      let sym = line[range.upperBound...].prefix { !$0.isWhitespace }
+      return sym.isEmpty ? nil : "$" + sym
+    }
+    let methodKinds: [(String, RequirementKind)] = [
+      ("method #Equatable.\"==\":", .equals),
+      ("method #Hashable.hash:", .hashInto),
+      ("method #Hashable.hashValue!getter:", .hashValue),
+      ("method #Hashable._rawHashValue:", .rawHashValue),
+      ("method #RawRepresentable.rawValue!getter:", .rawValueGetter),
+    ]
     var pendingThunks: [String: RequirementKind] = [:]
     var thunkOrder: [(thunk: String, kind: RequirementKind)] = []
     var inWitnessTable = false
     let lines = sil.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     for line in lines {
-      if line.hasPrefix("sil_witness_table ") {
-        inWitnessTable = true
-        continue
-      }
-      if inWitnessTable {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        if trimmed == "}" {
-          inWitnessTable = false
-          continue
-        }
-        let kind: RequirementKind?
-        if trimmed.hasPrefix("method #Equatable.\"==\":") {
-          kind = .equals
-        } else if trimmed.hasPrefix("method #Hashable.hash:") {
-          kind = .hashInto
-        } else if trimmed.hasPrefix("method #Hashable.hashValue!getter:") {
-          kind = .hashValue
-        } else if trimmed.hasPrefix("method #Hashable._rawHashValue:") {
-          kind = .rawHashValue
-        } else if trimmed.hasPrefix("method #RawRepresentable.rawValue!getter:") {
-          kind = .rawValueGetter
-        } else {
-          kind = nil
-        }
-        if let kind, let marker = trimmed.range(of: " : @$") {
-          let rest = trimmed[marker.upperBound...]
-          let sym = rest.prefix { !$0.isWhitespace }
-          if !sym.isEmpty {
-            let thunk = "$" + sym
-            if pendingThunks[thunk] == nil {
-              pendingThunks[thunk] = kind
-              thunkOrder.append((thunk, kind))
-            }
-          }
-        }
+      if line.hasPrefix("sil_witness_table ") { inWitnessTable = true; continue }
+      guard inWitnessTable else { continue }
+      let trimmed = line.trimmingCharacters(in: .whitespaces)
+      if trimmed == "}" { inWitnessTable = false; continue }
+      if let kind = methodKinds.first(where: { trimmed.hasPrefix($0.0) })?.1,
+        let thunk = mangledSymbol(in: trimmed, after: " : @$"),
+        pendingThunks[thunk] == nil {
+        pendingThunks[thunk] = kind
+        thunkOrder.append((thunk, kind))
       }
     }
 
@@ -142,25 +128,14 @@ struct WitnessTableEvidence: Sendable {
     var activeThunk: String? = nil
     for line in lines {
       if activeThunk == nil {
-        if line.hasPrefix("sil "), let atRange = line.range(of: "@$") {
-          let rest = line[atRange.upperBound...]
-          let sym = rest.prefix { !$0.isWhitespace }
-          let full = "$" + sym
-          if pendingThunks[full] != nil {
-            activeThunk = full
-          }
+        if line.hasPrefix("sil "), let full = mangledSymbol(in: line, after: "@$"), pendingThunks[full] != nil {
+          activeThunk = full
         }
-      } else {
-        if let refRange = line.range(of: "function_ref @$") {
-          let rest = line[refRange.upperBound...]
-          let sym = rest.prefix { !$0.isWhitespace }
-          if !sym.isEmpty {
-            resolved[activeThunk!] = "$" + sym
-            activeThunk = nil
-          }
-        } else if line.hasPrefix("}") {
-          activeThunk = nil
-        }
+      } else if let ref = mangledSymbol(in: line, after: "function_ref @$") {
+        resolved[activeThunk!] = ref
+        activeThunk = nil
+      } else if line.hasPrefix("}") {
+        activeThunk = nil
       }
     }
 
@@ -173,21 +148,13 @@ struct WitnessTableEvidence: Sendable {
     var activeRefs: [String] = []
     for line in lines {
       if activeCallee == nil {
-        if line.hasPrefix("sil "), let atRange = line.range(of: "@$") {
-          let rest = line[atRange.upperBound...]
-          let sym = rest.prefix { !$0.isWhitespace }
-          let full = "$" + sym
-          if targetCallees.contains(full) && !line.trimmingCharacters(in: .whitespaces).hasSuffix(")") && line.contains("{") {
-            activeCallee = full
-            activeRefs = []
-          }
+        if line.hasPrefix("sil "), let full = mangledSymbol(in: line, after: "@$"),
+          targetCallees.contains(full), !line.trimmingCharacters(in: .whitespaces).hasSuffix(")"), line.contains("{") {
+          activeCallee = full
+          activeRefs = []
         }
       } else {
-        if let refRange = line.range(of: "function_ref @$") {
-          let rest = line[refRange.upperBound...]
-          let sym = rest.prefix { !$0.isWhitespace }
-          if !sym.isEmpty { activeRefs.append("$" + sym) }
-        }
+        if let ref = mangledSymbol(in: line, after: "function_ref @$") { activeRefs.append(ref) }
         if line.hasPrefix("}") {
           calleeFunctionRefs[activeCallee!] = activeRefs
           activeCallee = nil
@@ -196,8 +163,9 @@ struct WitnessTableEvidence: Sendable {
       }
     }
 
-    let entries = thunkOrder.map { ($0.thunk, $0.kind, resolved[$0.thunk]) }
-    return WitnessTableEvidence(thunkCallees: entries, calleeFunctionRefs: calleeFunctionRefs)
+    return WitnessTableEvidence(
+      thunkCallees: thunkOrder.map { ($0.thunk, $0.kind, resolved[$0.thunk]) },
+      calleeFunctionRefs: calleeFunctionRefs)
   }
 
   func functionRefs(in callee: String) -> [String]? {
@@ -256,6 +224,12 @@ public struct SwiftCompilationContext: Equatable, Sendable {
 }
 
 enum SwiftCompiler {
+  private static let switchFlags: Set<String> = [
+    "-enable-library-evolution", "-enable-testing", "-enable-objc-interop", "-disable-objc-interop",
+    "-warn-concurrency", "-warnings-as-errors", "-suppress-warnings",
+    "-application-extension", "-import-underlying-module", "-Onone", "-O", "-Osize",
+  ]
+
   static func arguments(sourcePath: String, moduleName: String, sourcePaths: [String]? = nil,
     context: SwiftCompilationContext = .init()) throws -> [String] {
     let contextArguments = try resolvedContextArguments(context)
@@ -284,11 +258,6 @@ enum SwiftCompiler {
       "-swift-version", "-strict-concurrency", "-enable-upcoming-feature", "-disable-upcoming-feature",
       "-enable-experimental-feature", "-disable-experimental-feature", "-module-cache-path",
       "-import-objc-header", "-resource-dir", "-clang-target", "-Xcc",
-    ]
-    let switchFlags: Set<String> = [
-      "-enable-library-evolution", "-enable-testing", "-enable-objc-interop", "-disable-objc-interop",
-      "-warn-concurrency", "-warnings-as-errors", "-suppress-warnings",
-      "-application-extension", "-import-underlying-module", "-Onone", "-O", "-Osize",
     ]
     var arguments: [String] = []
     var sdk: String?
@@ -379,11 +348,6 @@ enum SwiftCompiler {
     // Ask the selected toolchain about the effective target, rather than using
     // the host process's Int width when the caller is cross-compiling.
     let targetFlags: Set<String> = ["-target", "-target-variant", "-sdk", "-working-directory", "-resource-dir"]
-    let switchFlags: Set<String> = [
-      "-enable-library-evolution", "-enable-testing", "-enable-objc-interop", "-disable-objc-interop",
-      "-warn-concurrency", "-warnings-as-errors", "-suppress-warnings",
-      "-application-extension", "-import-underlying-module", "-Onone", "-O", "-Osize",
-    ]
     var targetArguments: [String] = []
     var index = 0
     while index < arguments.count {
@@ -414,12 +378,10 @@ enum SwiftCompiler {
     }
   }
 
-  // SourceKit may return partial facts for invalid Swift. Translation checks the
-  // original program here, before adding its specification-query helpers.
-  static func typecheck(arguments: [String]) throws {
+  private static func runSwiftc(arguments: [String], defaultError: String, failurePrefix: String? = nil) throws {
     let process = Process()
     process.executableURL = try executable()
-    process.arguments = ["-typecheck"] + arguments
+    process.arguments = arguments
     let diagnostics = Pipe()
     process.standardOutput = FileHandle.nullDevice
     process.standardError = diagnostics
@@ -427,10 +389,16 @@ enum SwiftCompiler {
     let data = diagnostics.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
     guard process.terminationReason == .exit, process.terminationStatus == 0 else {
-      let message = String(decoding: data, as: UTF8.self)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-      throw SwiftCompilerError(message.isEmpty ? "swiftc typecheck failed" : message)
+      let message = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+      let detail = message.isEmpty ? defaultError : message
+      throw SwiftCompilerError(failurePrefix.map { "\($0)\(detail)" } ?? detail)
     }
+  }
+
+  // SourceKit may return partial facts for invalid Swift. Translation checks the
+  // original program here, before adding its specification-query helpers.
+  static func typecheck(arguments: [String]) throws {
+    try runSwiftc(arguments: ["-typecheck"] + arguments, defaultError: "swiftc typecheck failed")
   }
 
   /// Run `swiftc -emit-silgen -whole-module-optimization` on the original module
@@ -441,23 +409,10 @@ enum SwiftCompiler {
     try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: tempDir) }
     let silURL = tempDir.appendingPathComponent("module.sil")
-    let process = Process()
-    process.executableURL = try executable()
-    process.arguments = ["-emit-silgen", "-whole-module-optimization", "-o", silURL.path] + arguments
-    let diagnostics = Pipe()
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = diagnostics
-    try process.run()
-    let errData = diagnostics.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    guard process.terminationReason == .exit, process.terminationStatus == 0 else {
-      let message = String(decoding: errData, as: UTF8.self)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-      throw SwiftCompilerError(message.isEmpty ? "swiftc -emit-silgen failed" : message)
-    }
-    let silData = try Data(contentsOf: silURL)
-    let silText = String(decoding: silData, as: UTF8.self)
-    return WitnessTableEvidence.parse(silText)
+    try runSwiftc(
+      arguments: ["-emit-silgen", "-whole-module-optimization", "-o", silURL.path] + arguments,
+      defaultError: "swiftc -emit-silgen failed")
+    return WitnessTableEvidence.parse(String(decoding: try Data(contentsOf: silURL), as: UTF8.self))
   }
 
   static func stubCompilerArguments(from contextArguments: [String], outputDirectory: String) -> [String] {
@@ -467,11 +422,6 @@ enum SwiftCompiler {
     ]
     let forwardSwitchFlags: Set<String> = [
       "-enable-library-evolution", "-enable-objc-interop", "-disable-objc-interop", "-application-extension",
-    ]
-    let allSwitchFlags: Set<String> = [
-      "-enable-library-evolution", "-enable-testing", "-enable-objc-interop", "-disable-objc-interop",
-      "-warn-concurrency", "-warnings-as-errors", "-suppress-warnings",
-      "-application-extension", "-import-underlying-module", "-Onone", "-O", "-Osize",
     ]
     var stubArgs: [String] = []
     var index = 0
@@ -483,7 +433,7 @@ enum SwiftCompiler {
       } else if forwardSwitchFlags.contains(arg) {
         stubArgs.append(arg)
         index += 1
-      } else if allSwitchFlags.contains(arg) {
+      } else if switchFlags.contains(arg) {
         index += 1
       } else {
         index += 2
@@ -496,20 +446,11 @@ enum SwiftCompiler {
     contextArguments: [String]) throws {
     let stubArgs = stubCompilerArguments(from: contextArguments, outputDirectory: outputDirectory)
     let outputPath = URL(fileURLWithPath: outputDirectory).appendingPathComponent("\(name).swiftmodule").path
-    let process = Process()
-    process.executableURL = try executable()
-    process.arguments = ["-emit-module", "-module-name", name, "-parse-as-library"]
-      + stubArgs + ["-emit-module-path", outputPath, sourcePath]
-    let diagnostics = Pipe()
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = diagnostics
-    try process.run()
-    let data = diagnostics.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    guard process.terminationReason == .exit, process.terminationStatus == 0 else {
-      let message = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-      throw SwiftCompilerError("Failed to compile stub module '\(name)':\n" + (message.isEmpty ? sourcePath : message))
-    }
+    try runSwiftc(
+      arguments: ["-emit-module", "-module-name", name, "-parse-as-library"]
+        + stubArgs + ["-emit-module-path", outputPath, sourcePath],
+      defaultError: sourcePath,
+      failurePrefix: "Failed to compile stub module '\(name)':\n")
   }
 
   // Select swiftc beside the loaded SourceKit library, so a PATH change after
@@ -665,41 +606,37 @@ final class CompilerSession {
       integers: ["key.offset": offset, "key.cancel_on_subsequent_request": 0],
       arrays: ["key.compilerargs": arguments])
     try validateSnapshot()
-    guard let usr = response["key.usr"] as? String, !usr.isEmpty,
-      let name = response["key.name"] as? String,
-      let displayType = response["key.typename"] as? String,
-      let kind = response["key.kind"] as? String else {
+    func decodeSymbol(_ item: [String: Any], typeOverride: String? = nil) -> CompilerSymbol? {
+      guard let usr = item["key.usr"] as? String, !usr.isEmpty,
+        let name = item["key.name"] as? String,
+        let displayType = item["key.typename"] as? String,
+        let kind = item["key.kind"] as? String else { return nil }
+      var sym = CompilerSymbol(usr: usr, name: name, type: typeOverride ?? displayType,
+        kind: kind, declarationOffset: item["key.offset"] as? Int)
+      sym.moduleName = item["key.modulename"] as? String
+      sym.typeUSR = item["key.typeusr"] as? String
+      sym.isSynthesized = (item["key.is_synthesized"] as? Int) == 1
+      return sym
+    }
+    guard let baseSymbol = decodeSymbol(response) else {
       let end = min(snapshot.count, offset + 24)
       let snippet = String(decoding: snapshot[offset..<end], as: UTF8.self).replacingOccurrences(of: "\n", with: "\\n")
       throw SwiftCompilerError("SourceKit has no complete symbol at UTF-8 offset \(offset) near '\(snippet)'")
     }
-    let declarationOffset = response["key.offset"] as? Int
     // Cursor display types erase qualification: both generic <Int> and Swift.Int
     // appear as "Int". Exact variable facts preserve the compiler's distinction.
-    let isLocal = kind.hasSuffix(".var.local") || kind.hasSuffix(".var.parameter")
+    let isLocal = baseSymbol.kind.hasSuffix(".var.local") || baseSymbol.kind.hasSuffix(".var.parameter")
     let variableTypes = isLocal ? report.types.filter {
-      $0.kind == .variable && $0.offset == declarationOffset
+      $0.kind == .variable && $0.offset == baseSymbol.declarationOffset
         && $0.length == response["key.length"] as? Int
     }.map(\.type) : []
     let canonicalTypes = Set(variableTypes)
     guard !isLocal || canonicalTypes.count == 1 else {
       throw SwiftCompilerError("SourceKit has no unique canonical variable type at \(offset)")
     }
-    var symbol = CompilerSymbol(usr: usr, name: name, type: canonicalTypes.first ?? displayType,
-      kind: kind, declarationOffset: declarationOffset)
-    symbol.moduleName = response["key.modulename"] as? String
-    symbol.typeUSR = response["key.typeusr"] as? String
-    symbol.isSynthesized = (response["key.is_synthesized"] as? Int) == 1
-    symbol.secondarySymbols = (response["key.secondary_symbols"] as? [[String: Any]] ?? []).compactMap { item in
-      guard let usr = item["key.usr"] as? String, let name = item["key.name"] as? String,
-        let type = item["key.typename"] as? String, let kind = item["key.kind"] as? String else { return nil }
-      var secondary = CompilerSymbol(usr: usr, name: name, type: type, kind: kind,
-        declarationOffset: item["key.offset"] as? Int)
-      secondary.moduleName = item["key.modulename"] as? String
-      secondary.typeUSR = item["key.typeusr"] as? String
-      secondary.isSynthesized = (item["key.is_synthesized"] as? Int) == 1
-      return secondary
-    }
+    var symbol = decodeSymbol(response, typeOverride: canonicalTypes.first)!
+    symbol.secondarySymbols = (response["key.secondary_symbols"] as? [[String: Any]] ?? [])
+      .compactMap { decodeSymbol($0) }
     symbols[offset] = symbol
     return symbol
   }

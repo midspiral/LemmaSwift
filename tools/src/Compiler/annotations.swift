@@ -186,6 +186,27 @@ final class AnnotationScanner: SyntaxVisitor {
     return false
   }
 
+  private func recordMemberClauses(_ node: some SyntaxProtocol, clauses: [SourceAnnotation],
+    allowAssumeFinal: Bool = false, allowExtern: Bool = true, externInPrefix: Bool = false,
+    externPlacementSubject: String = "declaration") throws {
+    try SourceAnnotations.validate(clauses)
+    if clauses.contains(where: { $0.kind == "extern" && !$0.text.isEmpty }) {
+      throw TranslationError("//@ extern opaque(...) can only annotate a type or empty extension declaration")
+    }
+    if !allowAssumeFinal, clauses.contains(where: { $0.kind == "assume_final" }) {
+      throw TranslationError("//@ assume_final can only annotate an instance method on a stateless non-final class")
+    }
+    if clauses.contains(where: { $0.kind == "extern" }) {
+      if !allowExtern {
+        throw TranslationError("extern must annotate the protocol requirement, not its accessor")
+      }
+      if externInPrefix {
+        throw TranslationError("extern must be placed above the \(externPlacementSubject)")
+      }
+    }
+    annotations.declarations[node.positionAfterSkippingLeadingTrivia.utf8Offset] = clauses
+  }
+
   override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
     record {
       let leading = annotations.take(annotations.attached(to: node.firstToken(viewMode: .sourceAccurate)), kinds: declarationKinds)
@@ -195,17 +216,11 @@ final class AnnotationScanner: SyntaxVisitor {
         let span = sourceSpan(at: combined[0].offset, in: node.root.cast(SourceFileSyntax.self), file: file)
         throw TranslationError("Declaration annotations (//@ requires, //@ ensures, //@ verify, ...) are not supported on nested local functions; place //@ assert inside the body instead", span: span)
       }
-      try SourceAnnotations.validate(combined)
       if combined.contains(where: { $0.kind == "verify" }), node.body == nil {
         throw TranslationError("verified declarations require an implementation body")
       }
-      if combined.contains(where: { $0.kind == "extern" && !$0.text.isEmpty }) {
-        throw TranslationError("//@ extern opaque(...) can only annotate a type or empty extension declaration")
-      }
-      if combined.contains(where: { $0.kind == "extern" }), prefix.contains(where: { $0.kind == "extern" }) {
-        throw TranslationError("extern must be placed above the function declaration")
-      }
-      annotations.declarations[node.positionAfterSkippingLeadingTrivia.utf8Offset] = combined
+      try recordMemberClauses(node, clauses: combined, allowAssumeFinal: true,
+        externInPrefix: prefix.contains(where: { $0.kind == "extern" }), externPlacementSubject: "function declaration")
     }
     return .visitChildren
   }
@@ -245,14 +260,7 @@ final class AnnotationScanner: SyntaxVisitor {
     record {
       let leading = annotations.attached(to: node.firstToken(viewMode: .sourceAccurate))
       let clauses = annotations.take(leading + bodyPrefix(node.body), kinds: declarationKinds)
-      try SourceAnnotations.validate(clauses)
-      if clauses.contains(where: { $0.kind == "extern" && !$0.text.isEmpty }) {
-        throw TranslationError("//@ extern opaque(...) can only annotate a type or empty extension declaration")
-      }
-      if clauses.contains(where: { $0.kind == "assume_final" }) {
-        throw TranslationError("//@ assume_final can only annotate an instance method on a stateless non-final class")
-      }
-      annotations.declarations[node.positionAfterSkippingLeadingTrivia.utf8Offset] = clauses
+      try recordMemberClauses(node, clauses: clauses)
     }
     return .visitChildren
   }
@@ -274,19 +282,8 @@ final class AnnotationScanner: SyntaxVisitor {
         && (node.bindingSpecifier.tokenKind == .keyword(.let) || node.bindingSpecifier.tokenKind == .keyword(.var))
       let kinds = (blocks.isEmpty && !isStoredStatic) ? Set(["contract"]) : declarationKinds
       let clauses = annotations.take(leading + prefix, kinds: kinds)
-      try SourceAnnotations.validate(clauses)
-      if clauses.contains(where: { $0.kind == "extern" && !$0.text.isEmpty }) {
-        throw TranslationError("//@ extern opaque(...) can only annotate a type or empty extension declaration")
-      }
-      if clauses.contains(where: { $0.kind == "assume_final" }) {
-        throw TranslationError("//@ assume_final can only annotate an instance method on a stateless non-final class")
-      }
-      if clauses.contains(where: { $0.kind == "extern" }) {
-        guard !prefix.contains(where: { $0.kind == "extern" }) else {
-          throw TranslationError("extern must be placed above the property declaration")
-        }
-      }
-      annotations.declarations[node.positionAfterSkippingLeadingTrivia.utf8Offset] = clauses
+      try recordMemberClauses(node, clauses: clauses,
+        externInPrefix: prefix.contains(where: { $0.kind == "extern" }), externPlacementSubject: "property declaration")
     }
     return .visitChildren
   }
@@ -295,14 +292,7 @@ final class AnnotationScanner: SyntaxVisitor {
     record {
       let leading = annotations.attached(to: node.firstToken(viewMode: .sourceAccurate))
       let clauses = annotations.take(leading + bodyPrefix(node.body), kinds: declarationKinds)
-      try SourceAnnotations.validate(clauses)
-      if clauses.contains(where: { $0.kind == "extern" }) {
-        throw TranslationError("extern must annotate the protocol requirement, not its accessor")
-      }
-      if clauses.contains(where: { $0.kind == "assume_final" }) {
-        throw TranslationError("//@ assume_final can only annotate an instance method on a stateless non-final class")
-      }
-      annotations.declarations[node.positionAfterSkippingLeadingTrivia.utf8Offset] = clauses
+      try recordMemberClauses(node, clauses: clauses, allowExtern: false)
     }
     return .visitChildren
   }

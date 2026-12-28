@@ -99,38 +99,24 @@ func specificationExpression(in parsed: SourceFileSyntax) throws -> ExprSyntax {
 }
 
 private final class SpecificationTokens: SyntaxRewriter {
-  let resultName: String
-  let helperPrefix: String
+  let escapes: [String: String]
   init(resultName: String, helperPrefix: String) {
-    self.resultName = resultName
-    self.helperPrefix = helperPrefix
+    self.escapes = ["result": resultName, "old": "\(helperPrefix)_old", "index": "\(helperPrefix)_index"]
     super.init(viewMode: .sourceAccurate)
   }
 
   override func visit(_ token: TokenSyntax) -> TokenSyntax {
     if token.tokenKind == .backslash,
       let next = token.nextToken(viewMode: .sourceAccurate),
-      (next.tokenKind == .identifier("result") || next.tokenKind == .identifier("old") || next.tokenKind == .identifier("index")),
+      case .identifier(let name) = next.tokenKind, escapes[name] != nil,
       token.endPositionBeforeTrailingTrivia == next.positionAfterSkippingLeadingTrivia {
       return token.with(\.tokenKind, .identifier(""))
     }
-    if token.tokenKind == .identifier("result"),
+    if case .identifier(let name) = token.tokenKind, let replacement = escapes[name],
       let previous = token.previousToken(viewMode: .sourceAccurate),
       previous.tokenKind == .backslash,
       previous.endPositionBeforeTrailingTrivia == token.positionAfterSkippingLeadingTrivia {
-      return token.with(\.tokenKind, .identifier(resultName))
-    }
-    if token.tokenKind == .identifier("old"),
-      let previous = token.previousToken(viewMode: .sourceAccurate),
-      previous.tokenKind == .backslash,
-      previous.endPositionBeforeTrailingTrivia == token.positionAfterSkippingLeadingTrivia {
-      return token.with(\.tokenKind, .identifier("\(helperPrefix)_old"))
-    }
-    if token.tokenKind == .identifier("index"),
-      let previous = token.previousToken(viewMode: .sourceAccurate),
-      previous.tokenKind == .backslash,
-      previous.endPositionBeforeTrailingTrivia == token.positionAfterSkippingLeadingTrivia {
-      return token.with(\.tokenKind, .identifier("\(helperPrefix)_index"))
+      return token.with(\.tokenKind, .identifier(replacement))
     }
     return token
   }
@@ -228,9 +214,6 @@ final class SpecificationValidation: SyntaxVisitor {
   override func visit(_ node: AssignmentExprSyntax) -> SyntaxVisitorContinueKind {
     reason = "assignments are not specification expressions"
     return .skipChildren
-  }
-  override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
-    return .visitChildren
   }
   override func visit(_ node: StringLiteralExprSyntax) -> SyntaxVisitorContinueKind {
     guard node.openingPounds == nil, node.openingQuote.tokenKind == .stringQuote,
