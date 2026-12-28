@@ -21,7 +21,7 @@ lemmaswift version
 | `extract` | Prints selected functions, initializers, and computed properties (names, optional enclosing `owner`, syntax, and contract annotations) as JSON (`functions`, `initializers`, `computedProperties`); it does not prove them. |
 | `gen` | Translates one Swift file and prints Dafny, or writes it to `--output`. |
 | `check` | Translates one Swift file and runs Dafny; writes `--output` only after successful verification. |
-| `version`, `--version` | Prints the CLI version string, currently `lemmaswift 0.1.0-flat-tools`. |
+| `version`, `--version` | Prints the CLI version string, currently `lemmaswift 0.1.0`. |
 | `help`, `--help`, `-h` | Prints usage. Invoking the CLI without a command also prints usage. |
 
 Direct-file commands take exactly one Swift source, not a directory. Their source path comes
@@ -30,8 +30,9 @@ before the optional flag. `--module` belongs only to `bindings` and defaults to 
 existing files are never overwritten. Without it, `gen` prints Dafny and `check` prints the prover
 transcript without retaining a proof file.
 
-Direct-file translation uses `swiftChecked` integers and `asciiNoCR` text. Direct-file `check` finds
-`dafny` on `PATH` and passes a 30-second verification time limit.
+Direct-file translation uses `swiftChecked` integers and `asciiNoCR` text. Direct-file `check`
+uses `LEMMASWIFT_DAFNY` when set (otherwise `dafny` on `PATH`) and passes a 30-second verification
+time limit.
 
 ## Configured-workspace commands
 

@@ -32,6 +32,7 @@ tests=(
   test-pairs.sh
   test-radix-closures.sh
   test-workspace-proof.sh
+  test-tutorial.sh
   test-text.sh
   test-ls-b18.sh
   test-naming.sh

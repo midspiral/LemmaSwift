@@ -80,6 +80,8 @@ explains the current output.
 
 ## Next
 
+- [Proving Binary Search](/tutorials/binary-search/) — walk through a complete proof workspace end-to-end
+- [Semantics & trust model](/semantics/) — what a passing check proves and where the trust boundaries sit
 - [Verified Swift subset](/subset/) — accepted constructs and explicit refusals
 - [Toolchain architecture](/codebase-map/) — the current compiler and proof pipeline
 - [CLI reference](/reference/cli/) — the commands in the loop

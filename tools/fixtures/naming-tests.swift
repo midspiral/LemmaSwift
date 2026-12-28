@@ -18,6 +18,12 @@ struct NamingTests {
     precondition(names.fresh() == "tmp2")
     precondition(names.name(.declaration("outer")) == "x")
     precondition(names.allocate(.declaration("runtime"), preferred: "AsInt64") == "swift_AsInt64")
+    precondition(names.allocate(.declaration("kwArray"), preferred: "array") == "swift_array")
+    precondition(names.allocate(.declaration("kwArray2"), preferred: "array2") == "swift_array2")
+    precondition(names.allocate(.declaration("kwBv8"), preferred: "bv8") == "swift_bv8")
+    precondition(names.allocate(.declaration("kwExpect"), preferred: "expect") == "swift_expect")
+    precondition(names.allocate(.declaration("bvFirst"), preferred: "bv") == "bv")
+    precondition(names.allocate(.declaration("bvSecond"), preferred: "bv") == "bv_0")
 
     func constant(_ id: String, name: String, value: String) -> VerificationFunction {
       VerificationFunction(id: id, sourceName: name, generics: [], parameters: [], resultType: .int,

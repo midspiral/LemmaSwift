@@ -225,7 +225,8 @@ struct DafnyNameAllocator {
     let base = dafnySourceName(prefix)
     var next = counters[base, default: 0]
     while true {
-      let candidate = "\(base)\(next)"
+      let rawCandidate = "\(base)\(next)"
+      let candidate = isReservedDafnyIdentifier(rawCandidate) ? "\(base)_\(next)" : rawCandidate
       next += 1
       if occupied.insert(candidate).inserted {
         counters[base] = next
@@ -277,14 +278,14 @@ func dafnyGlobalNames(_ functions: [VerificationFunction], options: DafnyOptions
            (destructorTypes[base] == nil || destructorTypes[base] == field.type) {
           chosen = base
         } else {
-          var candidate = "\(base)\(datatypeCounter)"
-          datatypeCounter += 1
-          while usedInConstructor.contains(candidate)
-            || (destructorTypes[candidate] != nil && destructorTypes[candidate] != field.type)
-            || dafnyKeywords.contains(candidate) {
-            candidate = "\(base)\(datatypeCounter)"
+          var candidate: String
+          repeat {
+            let rawCandidate = "\(base)\(datatypeCounter)"
+            candidate = isReservedDafnyIdentifier(rawCandidate) ? "\(base)_\(datatypeCounter)" : rawCandidate
             datatypeCounter += 1
-          }
+          } while usedInConstructor.contains(candidate)
+            || (destructorTypes[candidate] != nil && destructorTypes[candidate] != field.type)
+            || isReservedDafnyIdentifier(candidate)
           chosen = candidate
         }
         usedInConstructor.insert(chosen)
@@ -309,14 +310,16 @@ func dafnyGlobalNames(_ functions: [VerificationFunction], options: DafnyOptions
 }
 
 private let dafnyKeywords: Set<String> = [
-  "abstract", "as", "assert", "assume", "bool", "break", "by", "calc", "case", "char",
-  "class", "const", "constructor", "continue", "datatype", "decreases", "else", "ensures",
-  "exists", "export", "extends", "false", "forall", "for", "fresh", "function", "ghost",
-  "if", "import", "in", "include", "int", "invariant", "is", "iterator", "label", "lemma",
-  "map", "match", "method", "modifies", "module", "multiset", "nat", "new", "newtype", "null",
-  "object", "old", "opaque", "opened", "predicate", "print", "reads", "real", "refines", "requires",
-  "return", "returns", "reveal", "seq", "set", "static", "string", "then", "this", "to",
-  "trait", "true", "twostate", "type", "unchanged", "var", "while", "witness", "yield",
+  "abstract", "allocated", "array", "as", "assert", "assume", "bool", "break", "by", "calc",
+  "case", "char", "class", "codatatype", "colemma", "const", "constructor", "continue",
+  "copredicate", "datatype", "decreases", "else", "ensures", "exists", "expect", "export",
+  "extends", "false", "forall", "for", "fresh", "function", "ghost", "if", "imap", "import",
+  "in", "include", "int", "invariant", "is", "iset", "iterator", "label", "lemma", "map",
+  "match", "method", "modifies", "modify", "module", "multiset", "nameonly", "nat", "new",
+  "newtype", "null", "object", "old", "opaque", "opened", "ORDINAL", "predicate", "print",
+  "provides", "reads", "real", "refines", "requires", "return", "returns", "reveal", "reveals",
+  "seq", "set", "static", "string", "then", "this", "to", "trait", "true", "twostate", "type",
+  "unchanged", "var", "while", "witness", "yield", "yields",
   "SwiftInt", "SwiftArray", "InInt64", "AsInt64", "JSTruncDiv", "JSRem",
   "SwiftSet", "SwiftMap", "SwiftUInt8", "SwiftUInt16", "SwiftUInt32", "SwiftUInt64",
   "SwiftInt32", "SwiftInt64", "SwiftUInt", "SwiftData", "MakeSwiftData", "SwiftUUID", "SwiftRange", "SwiftClosedRange", "MakeRange", "MakeClosedRange",
@@ -335,11 +338,34 @@ private let dafnyKeywords: Set<String> = [
   "SwiftTextIndex", "SeqCompact", "MapFromSeq", "MapKeysUnionBound", "SeqFilter", "SeqFirst", "SeqFirstIndex", "SeqFirstIndexFrom", "Perm", "OpaqueText",
 ]
 
+func isReservedDafnyIdentifier(_ name: String) -> Bool {
+  if dafnyKeywords.contains(name) { return true }
+  // Dafny tokenizes `array<N>` (N >= 2, no leading zero) and `bv<N>` (N >= 0, no leading zero)
+  // as built-in type keywords rather than user identifiers.
+  if name.hasPrefix("array") {
+    let suffix = name.dropFirst(5)
+    if let first = suffix.first, first >= "1", first <= "9",
+       suffix.allSatisfy({ $0 >= "0" && $0 <= "9" }),
+       suffix != "1" {
+      return true
+    }
+  }
+  if name.hasPrefix("bv") {
+    let suffix = name.dropFirst(2)
+    if suffix == "0" { return true }
+    if let first = suffix.first, first >= "1", first <= "9",
+       suffix.allSatisfy({ $0 >= "0" && $0 <= "9" }) {
+      return true
+    }
+  }
+  return false
+}
+
 func dafnySourceName(_ source: String) -> String {
   guard !source.isEmpty, source.utf8.allSatisfy({
     (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 95
   }) else { return "v" }
-  if source.first == "_" || source.first?.isNumber == true || dafnyKeywords.contains(source) {
+  if source.first == "_" || source.first?.isNumber == true || isReservedDafnyIdentifier(source) {
     return "swift_" + source
   }
   return source

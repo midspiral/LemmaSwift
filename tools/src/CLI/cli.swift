@@ -1,6 +1,6 @@
 import Foundation
 
-let lemmaSwiftVersion = "0.1.0-flat-tools"
+let lemmaSwiftVersion = "0.1.0"
 
 @main
 enum LemmaSwiftCLI {
@@ -58,9 +58,10 @@ enum LemmaSwiftCLI {
       lemmaswift extract <source.swift>
       lemmaswift gen <source.swift> [--output <generated.dfy>]
       lemmaswift check <source.swift> [--output <generated.dfy>]
-      lemmaswift check [--config <lemmaswift.toml>] [--emit-only] [source-or-directory ...]
+      lemmaswift check [--config <lemmaswift.toml>] [--emit-only] [--timeout <seconds>] [source-or-directory ...]
+      lemmaswift gen [--config <lemmaswift.toml>] [source-or-directory ...]
       lemmaswift regen [--config <lemmaswift.toml>] [source-or-directory ...]
-      lemmaswift freshness [--config <lemmaswift.toml>]
+      lemmaswift freshness [--config <lemmaswift.toml>] [source-or-directory ...]
       lemmaswift proof-paths [--config <lemmaswift.toml>] [source-or-directory ...]
       lemmaswift version
 

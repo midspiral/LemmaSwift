@@ -4,6 +4,7 @@ dist
 src/content/docs/project-overview.md
 src/content/docs/subset.md
 src/content/docs/annotations.md
+src/content/docs/semantics.md
 src/content/docs/semantic-translation.md
 src/content/docs/diagnostics.md
 src/content/docs/codebase-map.md

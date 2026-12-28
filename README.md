@@ -166,8 +166,9 @@ and collections; use the fixture above for a first proof.
 ## Documentation and development
 
 - [Documentation index](Docs/README.md): full catalog of reference docs, implemented design docs, proposals, and historical archives.
-- [Showcase repository (`lemmaswift-showcase`)](https://github.com/midspiral/lemmaswift-showcase): 12 end-to-end verified Swift 6 + Dafny 4.11 case studies (CRDTs, AVL Ropes, Raft, Double-Entry Ledger + Order Book, Bytecode Compiler, Binary Wire Codec, DPLL SAT, Brzozowski Regex, Red-Black Trees) with 0 `dafny audit` findings and macOS SwiftUI apps.
-- [Tools guide](tools/README.md): implementation, compilation context, and tests.
+- [Semantics & trust model](Docs/SEMANTICS.md): the formal proof claim, value representations, operational semantics, and explicit TCB boundaries.
+- [Showcase repository (`lemmaswift-showcase`)](https://github.com/midspiral/lemmaswift-showcase): 17 end-to-end verified Swift 6 + Dafny 4.11 case studies (CRDTs, AVL Ropes, Raft, Double-Entry Ledger + Order Book, Bytecode Compiler, Binary Wire Codec, DPLL SAT, Brzozowski Regex, Red-Black Trees, Password Vault, Formula Spreadsheet, Decision Engine, TalkTimer, KitchenScale) with 0 `dafny audit` findings and native macOS/iOS apps.
+- [Tools guide](tools/README.md): layered implementation, compilation context, differential conformance oracle, and tests.
 - [Verified subset](Docs/SUBSET.md): current source-to-proof support.
 - [Proof patterns](Docs/PROOF_PATTERNS.md): practical Dafny proof & `swiftChecked` recipes.
 - [Design docs](Docs/README.md#design-docs): [architecture](Docs/DESIGN_ARCHITECTURE.md), [workspaces & proofs](Docs/DESIGN_WORKSPACE_AND_PROOFS.md), [value semantics](Docs/DESIGN_VALUE_SEMANTICS.md), [checked integers & data](Docs/DESIGN_SWIFT_CHECKED.md), [strings](Docs/DESIGN_SWIFT_STRINGS.md), [hashable & collections](Docs/DESIGN_SWIFT_HASHABLE.md), [generics](Docs/DESIGN_SWIFT_GENERICS.md), [throws](Docs/DESIGN_THROWS.md), [opaque types](Docs/DESIGN_OPAQUE_TYPES.md), [stub modules](Docs/DESIGN_STUB_MODULES.md), [brownfield iOS](Docs/DESIGN_BROWNFIELD_IOS.md), and [protocols proposal](Docs/proposals/DESIGN_PROTOCOLS.md).
@@ -177,8 +178,10 @@ and collections; use the fixture above for a first proof.
 - [Diagnostics](Docs/DIAGNOSTICS.md): interpreting failures.
 - [Known soundness issues](Docs/ISSUES.md): audited soundness bugs, trust boundaries, and resolved fixes.
 
-`tools/src/` contains the flat Swift implementation; `tools/fixtures/` contains
-focused regression cases. `./tools/check.sh` builds and runs the current test
-gate, including real Dafny proofs. It also requires Bash, jq, Node, and npm for
-the paired LemmaScript tests. CI additionally builds `examples/` and the Wordle
-app; a Swift build is not a proof of every example's contracts.
+`tools/src/` contains the Swift implementation organized into five dependency
+layers (`Core/`, `Trust/`, `Compiler/`, `Frontend/`, `CLI/`); `tools/fixtures/`
+contains focused regression cases. `./tools/check.sh` builds and runs the full
+test gate, including real Dafny proofs, the soundness regression suite, and the
+Swift-vs-Dafny differential conformance oracle. It also requires Bash, jq, Node,
+and npm for the paired LemmaScript tests. CI additionally builds `examples/` and
+the Wordle app; a Swift build is not a proof of every example's contracts.

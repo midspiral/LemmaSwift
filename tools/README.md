@@ -1,33 +1,33 @@
-# Flat LemmaSwift tools
+# LemmaSwift tools
 
-One executable, flat Swift source files, flat fixtures, and shell test entry
-points, following [LemmaScript's tools](https://github.com/midspiral/LemmaScript/tree/main/tools).
-Related code stays together. There is no file-length limit, file-count budget,
-or modularity gate.
+One SwiftPM executable target (`lemmaswift`), organized into five explicit
+dependency layers under `tools/src/` (`Core/` -> `Trust/` -> `Compiler/` ->
+`Frontend/` -> `CLI/`), paired with focused fixtures and shell test suites.
+See [SEMANTICS.md](../Docs/SEMANTICS.md) for the formal proof claim and trust
+model, and [CODEBASE_MAP.md](../Docs/CODEBASE_MAP.md) for the full architecture
+map.
 
 ## Where the code lives
 
-| File | Responsibility |
+| Layer / File | Responsibility |
 | --- | --- |
-| src/cli.swift | Commands, arguments, output, and direct-file checks |
-| src/annotations.swift | Read and attach `//@` directives using SwiftSyntax trivia |
-| src/extract.swift | Select declarations and reject unsupported source syntax |
-| src/spec.swift | Rewrite specification-only notation into Swift expressions |
-| src/sourcekit.swift | Invoke the toolchain, query SourceKit, and preserve compiler evidence |
-| src/resolve.swift, src/resolve-specs.swift | Translate a file or module, enforce `stubModules` isolation, and synthesize/bind compiler-checked contracts |
-| src/types.swift | Map compiler types into supported verification types |
-| src/nominals.swift | Inspect compiler-identified nominal declarations and constructors |
-| src/expressions.swift, src/expressions-stdlib.swift | Translate core, stdlib/Foundation, closure, and `try`/`Result` expressions |
-| src/statements.swift, src/statements-switch.swift | Translate statements, loops, mutations, `do`/`catch`, and exhaustive/tuple switches |
-| src/ir.swift | Verification types, typed `BuiltinOp` opcodes, expressions, statements, and functions |
-| src/transform.swift | Lower executable bodies and proof obligations |
-| src/dafny.swift, src/dafny-support.swift | Emit Dafny declarations, pure bodies, on-demand support library, and run the verifier |
-| src/text.swift | Text profiles (`asciiNoCR`, `opaque`) and Dafny text-model emission |
-| src/config.swift, src/proof_additions.swift, src/workspace.swift | Project configuration, proof-addition validation, proof merging, `dafny audit`, freshness, and file writes |
+| `src/Core/ir.swift` | Verification types, typed `BuiltinOp` opcodes, `isPureAtomic`, IR nodes, unified walkers, and source-located diagnostics |
+| `src/Core/builtins.swift` | Exhaustive `BuiltinDescriptor` contracts + `executablePreconditions` for all 120 `BuiltinOp`s and pre-emission `validateVerificationFunctions` IR invariant gate |
+| `src/Core/text.swift` | Text profiles (`asciiNoCR`, `opaque`) and Dafny text-model emission |
+| `src/Core/dafny.swift`, `src/Core/dafny-support.swift` | Emit Dafny declarations, pure logical bodies, on-demand axiom-free support library, and invoke `dafny` |
+| `src/Core/transform.swift` | Lower executable bodies, closure safety blocks, and `SwiftTextIndex` provenance tracking |
+| `src/Trust/proof_additions.swift` | Full Dafny lexer, additions-only proof gate, and line-level `dafny audit` reconciliation |
+| `src/Trust/workspace.swift` | Workspace rendering, three-way proof merging, freshness, staged verification, rich failed-proof diagnostics, and atomic manifest commits |
+| `src/Compiler/sourcekit.swift` | Toolchain-paired `swiftc` + in-process `sourcekitd`, cached queries, SILGen structural witness oracle, and snapshot validation |
+| `src/Compiler/annotations.swift`, `src/Compiler/spec.swift`, `src/Compiler/resolve-specs.swift` | Attach `//@` trivia, rewrite specification notation, and synthesize/bind single-parse compiler-checked spec helpers |
+| `src/Frontend/extract.swift`, `src/Frontend/nominals.swift`, `src/Frontend/types.swift` | Declaration selection, nominal catalogs, structural `Equatable`/`Hashable` gating, and verification type mapping |
+| `src/Frontend/expressions.swift`, `src/Frontend/expressions-stdlib.swift` | Core and stdlib/Foundation expression translation via evaluation-preserving `MatchedMemberCall`/`evalInOrder`/`emitBuiltin` combinators, closures, `try`/`Result`, and allowlist-validated ignored `//@ extern` arguments |
+| `src/Frontend/statements.swift`, `src/Frontend/statements-switch.swift`, `src/Frontend/resolve.swift` | Statements, loops, mutations, `do`/`catch`, switches, unified per-field initializers, `stubModules` isolation, and module coordination |
+| `src/CLI/cli.swift`, `src/CLI/config.swift`, `src/CLI/extract-export.swift` | CLI dispatch, `lemmaswift.toml` configuration, and JSON extract export |
 
-All these files are directly inside `tools/src`; they are not separate modules.
-`tools/sourcekit` contains only the C interoperability header and module map.
-Tests and source fixtures live in `tools/test-*.sh` and the flat `tools/fixtures` directory.
+All five layer directories compile into the single `LemmaSwiftTools` executable
+target. `tools/sourcekit` contains only the C interoperability header and module
+map. Tests and source fixtures live in `tools/test-*.sh` and `tools/fixtures/`.
 
 ## Who decides what Swift means?
 
@@ -128,13 +128,14 @@ uses the same global declaration order in every emitted file. Unicode fallback
 names and numeric suffixes do not include temporary compiler paths.
 
 This preserves shadowing without capture: outer `x`, outer `x_2`, and inner `x`
-can become `x`, `x_2`, and `x0`. One increasing counter serves all generated names
-in a scope, checking every candidate against names already allocated. Temporaries
-use `tmp`, results use `res`, and quantifier binders use `q` or `i`, followed by
-the counter. Source names stay readable when available. Pure companions also
-participate in allocation. Fresh names can change generated proof text;
-use `regen` and explicitly port additions if a merge conflicts. Do not
-delete authored proofs to refresh them.
+can become `x`, `x_2`, and `x0`. Each base name has its own independent suffix
+counter (results allocate `res0` before body binding, temporaries start at `tmp1`,
+quantifier binders use `q`/`i`, and module datatypes/opaque types are emitted in
+canonical `(name, id)` order), so adding an unrelated local or type does not
+renumber unrelated bindings elsewhere in a method or module. Source names stay
+readable when available. Pure companions also participate in allocation. When
+generated names do change, use `regen` (or `check --emit-only`) and explicitly
+port additions if a merge conflicts; do not delete authored proofs to refresh them.
 
 ## Stored structs and value methods
 
@@ -311,8 +312,12 @@ The built executable is `tools/.build/debug/lemmaswift`; use
 only after proof succeeds. Paths belonging to a configured module select that
 module. `regen`, `freshness`, and `proof-paths` operate on configured workspaces.
 
-`check.sh` builds and runs compiler-binding, verification, backend-naming, annotation, workspace,
-nominal-catalog, struct/enum-integration, text-model, and paired LemmaScript tests.
+`check.sh` builds and runs compiler-binding, verification, soundness regression
+(`test-soundness.sh`), Swift-vs-Dafny differential conformance (`test-conformance.sh`,
+verifying exact value agreement, opaque Unicode NFC, child-process `SIGTRAP` trap
+conformance, and anti-vacuity mutations), tutorial verification (`test-tutorial.sh`),
+backend-naming, annotation, workspace, nominal-catalog, struct/enum-integration,
+text-model, and paired LemmaScript tests.
 The contains, all-satisfy, struct, enum, optional, and annotation scripts share `run-swift-test.sh`
 for compiler setup, linking, and temporary-executable cleanup. It takes fixture
 filenames followed by optional `--` runtime arguments; the test cases stay in

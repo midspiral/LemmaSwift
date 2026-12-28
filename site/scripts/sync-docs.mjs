@@ -19,6 +19,12 @@ const DOCS = [
   { src: "Docs/SUBSET.md", out: "subset.md", route: "/subset/" },
   { src: "Docs/ANNOTATIONS.md", out: "annotations.md", route: "/annotations/" },
   {
+    src: "Docs/SEMANTICS.md",
+    out: "semantics.md",
+    route: "/semantics/",
+    title: "Semantics & trust model",
+  },
+  {
     src: "Docs/SEMANTIC_TRANSLATION.md",
     out: "semantic-translation.md",
     route: "/semantic-translation/",
@@ -37,6 +43,7 @@ const LINK_NAMES = new Map([
   ["/project-overview/", "Project overview"],
   ["/subset/", "Verified Swift subset"],
   ["/annotations/", "Annotations and contract language"],
+  ["/semantics/", "Semantics & trust model"],
   ["/semantic-translation/", "Semantic translation"],
   ["/diagnostics/", "Diagnostic output"],
   ["/codebase-map/", "Toolchain architecture"],

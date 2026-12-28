@@ -47,8 +47,8 @@ dafny --version
 ```
 
 Use Dafny 4.11.0, the version installed and checked by CI. The CLI does not itself enforce that
-version. Direct-file `check` finds `dafny` on `PATH`; configured workspace checks also accept
-`LEMMASWIFT_DAFNY` as an executable path.
+version. Both direct-file and configured-workspace `check` use `LEMMASWIFT_DAFNY` when set,
+otherwise `dafny` on `PATH`.
 
 ## Try a file
 

@@ -93,5 +93,5 @@ expect_failure "extra source" "optional --module" bindings "$source_path" "$sour
 expect_failure "unknown command" "unknown command" unsupported-command
 
 run_cli --help | grep -Fq "Usage:" || fail "help is missing"
-run_cli --version | grep -Fq "0.1.0-flat-tools" || fail "version is missing"
+run_cli --version | grep -Fxq "lemmaswift 0.1.0" || fail "version is missing"
 echo "Fixture bindings passed."

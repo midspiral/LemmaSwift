@@ -86,6 +86,7 @@ Both the earlier unconfigured direct-file check and the configured module use `s
 
 ## Next
 
+- [Proving Binary Search](/tutorials/binary-search/) — prove a real algorithm with loop invariants, overflow checking, and an authored Dafny theorem
 - [Annotations and contracts](/annotations/) — add invariants, decreases clauses, and assertions
 - [Verified Swift subset](/subset/) — know which Swift forms can enter a proof
 - [How the loop works](/how-the-loop-works/) — preserve proof additions as the source changes
