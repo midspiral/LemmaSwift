@@ -204,14 +204,7 @@ struct ExpressionTranslator {
       return .builtin(.optionalNone, [], type)
     }
     if let value = syntax.as(StringLiteralExprSyntax.self) {
-      if type == .character {
-        try TextProfile(validating: textProfile).require(.textChars)
-        let decoded = try decodeTextLiteral(value, profile: textProfile)
-        guard decoded.unicodeScalars.count == 1 else {
-          throw TranslationError("Character literal must be a single ASCII character")
-        }
-        return .builtin(.charLiteral, [.text(decoded)], .character)
-      }
+      if type == .character { return try decodeCharacterLiteral(value) }
       guard type == .text else { throw TranslationError("String literal does not have Swift.String type") }
       return .text(try decodeTextLiteral(value, profile: textProfile))
     }
@@ -375,6 +368,15 @@ struct ExpressionTranslator {
     throw TranslationError("Reference is not a compiler-bound local or parameter: \(name.trimmedDescription)")
   }
 
+  func decodeCharacterLiteral(_ literal: StringLiteralExprSyntax) throws -> VerificationExpression {
+    try TextProfile(validating: textProfile).require(.textChars)
+    let decoded = try decodeTextLiteral(literal, profile: textProfile)
+    guard decoded.unicodeScalars.count == 1 else {
+      throw TranslationError("Character literal must be a single ASCII character")
+    }
+    return .builtin(.charLiteral, [.text(decoded)], .character)
+  }
+
   private func characterLiteralCall(_ call: FunctionCallExprSyntax) throws -> VerificationExpression? {
     guard call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty,
       call.arguments.count == 1,
@@ -385,12 +387,7 @@ struct ExpressionTranslator {
       binding.moduleName == "Swift" else {
       return nil
     }
-    try TextProfile(validating: textProfile).require(.textChars)
-    let decoded = try decodeTextLiteral(literal, profile: textProfile)
-    guard decoded.unicodeScalars.count == 1 else {
-      throw TranslationError("Character literal must be a single ASCII character")
-    }
-    return .builtin(.charLiteral, [.text(decoded)], .character)
+    return try decodeCharacterLiteral(literal)
   }
 
   private func swiftIntegerCalleeType(_ call: FunctionCallExprSyntax) -> VerificationType? {
@@ -1739,17 +1736,15 @@ struct ExpressionTranslator {
       try TextProfile(validating: textProfile).require(.textConcat)
       return .builtin(.textConcat, [lhs, rhs], .text)
     }
-    if spelling == "..<", case .range(let elem) = type, elem.isIntegerLike {
+    if let (rangeOp, elem): (BuiltinOp, VerificationType) = switch (spelling, type) {
+      case ("..<", .range(let e)) where e.isIntegerLike: (.rangeMake, e)
+      case ("...", .closedRange(let e)) where e.isIntegerLike: (.closedRangeMake, e)
+      default: nil
+    } {
       let lhs = try expression(syntax.leftOperand, expected: elem)
       let rhs = try expression(syntax.rightOperand, expected: elem)
       try requireSwiftOperator(op)
-      return .builtin(.rangeMake, [lhs, rhs], type)
-    }
-    if spelling == "...", case .closedRange(let elem) = type, elem.isIntegerLike {
-      let lhs = try expression(syntax.leftOperand, expected: elem)
-      let rhs = try expression(syntax.rightOperand, expected: elem)
-      try requireSwiftOperator(op)
-      return .builtin(.closedRangeMake, [lhs, rhs], type)
+      return .builtin(rangeOp, [lhs, rhs], type)
     }
     if ["<", "<=", ">", ">="].contains(spelling), type == .bool {
       let lhs = try expression(syntax.leftOperand)
@@ -1760,13 +1755,8 @@ struct ExpressionTranslator {
       }
       if lhs.type == .text && rhs.type == .text {
         try requireSwiftOperator(op)
-        let builtinOp: BuiltinOp
-        switch spelling {
-        case "<": builtinOp = .textLess
-        case "<=": builtinOp = .textLessOrEqual
-        case ">": builtinOp = .textGreater
-        default: builtinOp = .textGreaterOrEqual
-        }
+        let textCmp: [String: BuiltinOp] = ["<": .textLess, "<=": .textLessOrEqual, ">": .textGreater, ">=": .textGreaterOrEqual]
+        let builtinOp = textCmp[spelling]!
         try TextProfile(validating: textProfile).require(builtinOp)
         return .builtin(builtinOp, [lhs, rhs], .bool)
       }
@@ -1801,23 +1791,13 @@ struct ExpressionTranslator {
       try requireSwiftOperator(op)
       return .binary(spelling, lhs, rhs, type)
     }
-    let operandType: VerificationType
-    if ["&&", "||"].contains(spelling) {
-      operandType = .bool
-    } else if ["+", "-", "*", "/", "%", "&", "|", "^"].contains(spelling) {
-      operandType = type.isIntegerLike ? type : .int
-    } else {
-      operandType = .int
-    }
+    let isBoolOp = spelling == "&&" || spelling == "||"
+    let isIntOp = ["+", "-", "*", "/", "%", "&", "|", "^"].contains(spelling)
+    let operandType: VerificationType = isBoolOp ? .bool : (isIntOp && type.isIntegerLike ? type : .int)
     let lhs = try expression(syntax.leftOperand, expected: operandType)
     let rhs = try expression(syntax.rightOperand, expected: operandType)
-    let accepted: Bool
-    switch spelling {
-    case "+", "-", "*", "/", "%", "&", "|", "^":
-      accepted = lhs.type.isIntegerLike && lhs.type == rhs.type && lhs.type == type
-    case "&&", "||": accepted = lhs.type == .bool && rhs.type == .bool && type == .bool
-    default: accepted = false
-    }
+    let accepted = (isIntOp && lhs.type.isIntegerLike && lhs.type == rhs.type && lhs.type == type)
+      || (isBoolOp && lhs.type == .bool && rhs.type == .bool && type == .bool)
     guard accepted else { throw TranslationError("No verification model for operator '\(spelling)'") }
     try requireSwiftOperator(op)
     return .binary(spelling, lhs, rhs, type)

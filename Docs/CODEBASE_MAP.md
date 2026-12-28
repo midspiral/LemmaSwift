@@ -28,7 +28,6 @@ fixtures live together in `tools/fixtures/`.
 
 | File | Responsibility |
 |---|---|
-| [Trust/config.swift](../tools/src/Trust/config.swift) | `lemmaswift.toml`, configuration discovery, module roots, and defaults. |
 | [Trust/proof_additions.swift](../tools/src/Trust/proof_additions.swift) | Full Dafny lexer and additions-only proof validator: verifies kept baseline lines token-for-token, rejects bypass attributes/keywords, guards generated headers/bodies, and reconciles `dafny audit` output against Swift-emitted axioms. |
 | [Trust/workspace.swift](../tools/src/Trust/workspace.swift) | Module source selection, fresh rendering, additions-only proof merging, manifest hashes, freshness, verification staging, and write planning. |
 
@@ -54,11 +53,13 @@ fixtures live together in `tools/fixtures/`.
 | [Frontend/statements-switch.swift](../tools/src/Frontend/statements-switch.swift) | Translate exhaustive `switch` statements/expressions, tuple-pattern switches, and `if case`/`guard case` pattern matching. |
 | [Frontend/resolve.swift](../tools/src/Frontend/resolve.swift) | Coordinate module sessions, source-backed declaration/signature facts, unified per-field initializer lowering (`lowerInitializerBody`), `stubModules` isolation, and module translation into verification IR. |
 
-### Layer 5: `tools/src/CLI/` (Entry Point)
+### Layer 5: `tools/src/CLI/` (Entry Point, Configuration, & Extract Export)
 
 | File | Responsibility |
 |---|---|
 | [CLI/cli.swift](../tools/src/CLI/cli.swift) | Commands, arguments, single-file output, and workspace dispatch. |
+| [CLI/config.swift](../tools/src/CLI/config.swift) | `lemmaswift.toml`, configuration discovery, module roots, and defaults. |
+| [CLI/extract-export.swift](../tools/src/CLI/extract-export.swift) | `extract` command JSON export of candidate verified callables, owners, and contracts. |
 
 The small [sourcekit/](../tools/sourcekit/) directory exposes the official
 sourcekitd C API to Swift.

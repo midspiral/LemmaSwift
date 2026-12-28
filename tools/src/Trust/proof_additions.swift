@@ -321,47 +321,34 @@ enum ProofAdditions {
     return nil
   }
 
+  private static let disallowedAttributePairs: [(prefix: String, name: String, reason: String)] = [
+    ("{:", "axiom", "{:axiom} attributes are not allowed in proof additions; give the declaration a proof or body"),
+    ("@", "Axiom", "@Axiom attributes are not allowed in proof additions; give the declaration a proof or body"),
+    ("{:", "only", "{:only} attributes are not allowed in proof additions; they skip verification of other declarations"),
+    ("@", "VerifyOnly", "@VerifyOnly attributes are not allowed in proof additions; they skip verification of other declarations"),
+    ("{:", "extern", "{:extern} attributes are not allowed in proof additions; declare externs in Swift with //@ extern"),
+  ]
+
   private static func trustsFact(_ tokens: [DafnyToken], at k: Int) -> (reason: String, end: Int)? {
     let t = tokens[k].text
     let following = (k + 1 < tokens.count) ? tokens[k + 1].text : nil
     let prev = (k > 0) ? tokens[k - 1].text : nil
 
-    if t == "assume", prev != "." {
-      return ("assume statements are not allowed in proof additions; prove the fact instead", k)
-    }
-    if t == "expect", prev != "." {
-      return ("expect statements are not allowed in proof additions; prove the fact instead", k)
+    if (t == "assume" || t == "expect"), prev != "." {
+      return ("\(t) statements are not allowed in proof additions; prove the fact instead", k)
     }
     if t == "decreases", prev != ".", following == "*" {
       return ("`decreases *` is not allowed in proof additions; provide a termination metric instead", k + 1)
     }
-    if t == "{:", following == "axiom" {
-      return ("{:axiom} attributes are not allowed in proof additions; give the declaration a proof or body", k + 1)
+    if let match = disallowedAttributePairs.first(where: { $0.prefix == t && $0.name == following }) {
+      return (match.reason, k + 1)
     }
-    if t == "@", following == "Axiom" {
-      return ("@Axiom attributes are not allowed in proof additions; give the declaration a proof or body", k + 1)
-    }
-    if t == "{:", following == "verify" {
-      let isVerifyTrue = (k + 3 < tokens.count && tokens[k + 2].text == "true" && tokens[k + 3].text == "}")
-      if !isVerifyTrue {
+    if t == "{:", let following, (following == "verify" || following == "termination") {
+      let isExplicitTrue = (k + 3 < tokens.count && tokens[k + 2].text == "true" && tokens[k + 3].text == "}")
+      if !isExplicitTrue {
         let close = findMatchingBrace(tokens, from: k) ?? (k + 1)
-        return ("{:verify ...} attributes that disable verification are not allowed in proof additions", close)
-      }
-    }
-    if t == "{:", following == "only" {
-      return ("{:only} attributes are not allowed in proof additions; they skip verification of other declarations", k + 1)
-    }
-    if t == "@", following == "VerifyOnly" {
-      return ("@VerifyOnly attributes are not allowed in proof additions; they skip verification of other declarations", k + 1)
-    }
-    if t == "{:", following == "extern" {
-      return ("{:extern} attributes are not allowed in proof additions; declare externs in Swift with //@ extern", k + 1)
-    }
-    if t == "{:", following == "termination" {
-      let isTermTrue = (k + 3 < tokens.count && tokens[k + 2].text == "true" && tokens[k + 3].text == "}")
-      if !isTermTrue {
-        let close = findMatchingBrace(tokens, from: k) ?? (k + 1)
-        return ("{:termination ...} attributes that disable termination checks are not allowed in proof additions", close)
+        let kind = following == "verify" ? "verification" : "termination checks"
+        return ("{:\(following) ...} attributes that disable \(kind) are not allowed in proof additions", close)
       }
     }
     if t == "include", prev != ".", following == "\"\"" {
@@ -792,21 +779,15 @@ enum ProofAdditions {
       }
 
       // Token is on an added line inside a generated declaration header.
-      if atHeaderClauseLevel {
-        if text == "requires" {
-          report(t.line, "added requires clauses are not allowed in generated declaration headers; strengthen preconditions in Swift instead")
-          inSpecClause = true
-          inAddedClause = true
-        } else if allowedAddedHeaderClauses.contains(text) {
-          inSpecClause = true
-          inAddedClause = true
-        } else if !inAddedClause && !reportedExtendLines.contains(t.line) {
-          reportedExtendLines.insert(t.line)
-          report(t.line, "added lines in a generated declaration header must start a new ensures, modifies, reads, or decreases clause and may not extend a generated signature or clause")
-        }
-      } else if !inAddedClause && !reportedExtendLines.contains(t.line) {
-        reportedExtendLines.insert(t.line)
-        report(t.line, "added lines in a generated declaration header must start a new ensures, modifies, reads, or decreases clause and may not extend a generated signature or clause")
+      if atHeaderClauseLevel && text == "requires" {
+        report(t.line, "added requires clauses are not allowed in generated declaration headers; strengthen preconditions in Swift instead")
+        inSpecClause = true
+        inAddedClause = true
+      } else if atHeaderClauseLevel && allowedAddedHeaderClauses.contains(text) {
+        inSpecClause = true
+        inAddedClause = true
+      } else {
+        reportHeaderExtensionIfNeeded(line: t.line, isAdded: true)
       }
     }
 

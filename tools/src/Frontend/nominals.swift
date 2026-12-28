@@ -426,19 +426,12 @@ final class NominalCatalog {
     session: CompilerSession, parent: String?,
     externalParentModule: String? = nil) throws {
     let symbol = try session.symbol(at: name.positionAfterSkippingLeadingTrivia.utf8Offset)
-    let parsed = Parser.parse(source: "typealias __Nominal = \(symbol.type)")
-    guard let alias = parsed.statements.first?.item.as(TypeAliasDeclSyntax.self),
-      let metatype = alias.initializer.value.as(MetatypeTypeSyntax.self),
+    guard let baseSpelling = Self.metatypeBaseSpelling(symbol.type),
       let module = symbol.moduleName else {
       throw TranslationError("SourceKit did not provide a canonical nominal metatype: \(symbol.name)")
     }
-    var baseSpelling = metatype.baseType.trimmedDescription
-    if let angle = baseSpelling.firstIndex(of: "<") {
-      baseSpelling = String(baseSpelling[..<angle])
-    }
     let ownerModule = externalParentModule ?? module
-    let canonical = (baseSpelling.hasPrefix("Foundation.") || baseSpelling.hasPrefix("Swift.") || baseSpelling.hasPrefix(ownerModule + "."))
-      ? baseSpelling : (ownerModule + "." + baseSpelling)
+    let canonical = Self.qualifyModulePrefix(baseSpelling, module: ownerModule)
     let mangledNominal: String?
     if symbol.usr.hasPrefix("s:") {
       mangledNominal = String(symbol.usr.dropFirst(2))
@@ -466,11 +459,23 @@ final class NominalCatalog {
     unsupportedOwners[symbol.usr] = "class-, actor-, and protocol-owned verification requires a separate model"
     if !generic { nonGenericUnsupportedOwners.insert(symbol.usr) }
     if let module = symbol.moduleName, let base = Self.metatypeBaseSpelling(symbol.type) {
-      let canonical = (base.hasPrefix("Foundation.") || base.hasPrefix("Swift.") || base.hasPrefix(module + "."))
-        ? base : (module + "." + base)
-      ownerCanonicalNames[symbol.usr] = canonical
+      ownerCanonicalNames[symbol.usr] = Self.qualifyModulePrefix(base, module: module)
     }
     for member in members { try collect(member.decl, session: session, parent: symbol.usr, genericParent: generic) }
+  }
+
+  private static let builtinPrimitives: Set<String> = [
+    "Int", "UInt8", "UInt16", "UInt32", "UInt64", "Int32", "Int64", "UInt",
+    "Bool", "String", "Substring", "Character", "Void", "Data", "UUID",
+    "Array", "ArraySlice", "Set", "Dictionary", "Optional", "Result", "Range", "ClosedRange",
+  ]
+
+  private static func qualifyModulePrefix(_ base: String, module: String,
+    allowContainers: Bool = false, allowBuiltins: Bool = false) -> String {
+    if base.hasPrefix("Foundation.") || base.hasPrefix("Swift.") || base.hasPrefix(module + ".") { return base }
+    if allowContainers && (base.hasPrefix("(") || base.hasPrefix("[")) { return base }
+    if allowBuiltins && builtinPrimitives.contains(base) { return base }
+    return module + "." + base
   }
 
   private static func metatypeBaseSpelling(_ compilerType: String, stripGenerics: Bool = true) -> String? {
@@ -513,10 +518,7 @@ final class NominalCatalog {
       return
     }
     if let resolvedBase = Self.metatypeBaseSpelling(symbol.type, stripGenerics: false) {
-      let needsModule = !resolvedBase.hasPrefix("Swift.") && !resolvedBase.hasPrefix("Foundation.")
-        && !resolvedBase.hasPrefix(ownerModule + ".") && !resolvedBase.hasPrefix("(")
-        && !resolvedBase.hasPrefix("[")
-      let qualified = needsModule ? (ownerModule + "." + resolvedBase) : resolvedBase
+      let qualified = Self.qualifyModulePrefix(resolvedBase, module: ownerModule, allowContainers: true)
       if qualified != aliasCanonical && resolvedBase != alias.name.text {
         recordTypeAlias(aliasCanonical, target: qualified, module: ownerModule)
         return
@@ -564,19 +566,7 @@ final class NominalCatalog {
           let targetBase = Self.metatypeBaseSpelling(targetSym.type, stripGenerics: genericClause != nil) else {
       return nil
     }
-    let builtinPrimitives: Set<String> = [
-      "Int", "UInt8", "UInt16", "UInt32", "UInt64", "Int32", "Int64", "UInt",
-      "Bool", "String", "Substring", "Character", "Void", "Data", "UUID",
-      "Array", "ArraySlice", "Set", "Dictionary", "Optional", "Result", "Range", "ClosedRange",
-    ]
-    let baseQualified: String
-    if targetBase.hasPrefix("Swift.") || targetBase.hasPrefix("Foundation.")
-      || targetBase.hasPrefix(targetModule + ".") || targetBase.hasPrefix("(")
-      || targetBase.hasPrefix("[") || builtinPrimitives.contains(targetBase) {
-      baseQualified = targetBase
-    } else {
-      baseQualified = targetModule + "." + targetBase
-    }
+    let baseQualified = Self.qualifyModulePrefix(targetBase, module: targetModule, allowContainers: true, allowBuiltins: true)
     guard let genericClause else { return baseQualified }
     var args: [String] = []
     for arg in genericClause.arguments {

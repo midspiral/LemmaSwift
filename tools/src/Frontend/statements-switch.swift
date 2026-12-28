@@ -460,16 +460,10 @@ extension ExpressionTranslator {
       }
       throw TranslationError("Scalar switch supports only literal case patterns without where clauses (and default)")
     }
-    if type == .character {
-      if let lit = expr.as(StringLiteralExprSyntax.self),
-        lit.segments.allSatisfy({ $0.is(StringSegmentSyntax.self) }) {
-        try TextProfile(validating: textProfile).require(.textChars)
-        let decoded = try decodeTextLiteral(lit, profile: textProfile)
-        guard decoded.unicodeScalars.count == 1 else {
-          throw TranslationError("Character literal must be a single ASCII character")
-        }
-        return .builtin(.charLiteral, [.text(decoded)], .character)
-      }
+    if type == .character,
+      let lit = expr.as(StringLiteralExprSyntax.self),
+      lit.segments.allSatisfy({ $0.is(StringSegmentSyntax.self) }) {
+      return try decodeCharacterLiteral(lit)
     }
     if type == .text {
       if let lit = expr.as(StringLiteralExprSyntax.self),
@@ -659,6 +653,28 @@ extension ExpressionTranslator {
     var sawDefault = false
     var nestedArms: [String: NestedOuterSwitchArm<Body>] = [:]
     var nestedOrder: [String] = []
+    func flushNestedArms(defaultBody: Body?) throws {
+      for outerID in nestedOrder {
+        guard var entry = nestedArms[outerID] else { continue }
+        if let defaultBody {
+          for innerCtor in entry.innerCtors where !entry.coveredInner.contains(innerCtor.id) {
+            entry.innerCases.append(VerificationMatchCase(constructorID: innerCtor.id,
+              bindings: innerCtor.fields.map { _ in nil }, body: defaultBody))
+            entry.coveredInner.insert(innerCtor.id)
+          }
+        } else {
+          guard entry.coveredInner == Set(entry.innerCtors.map(\.id)) else {
+            throw TranslationError("Enum switch must cover every case or provide a default")
+          }
+        }
+        let innerMatch = VerificationMatch(input: .variable(entry.temp.id, entry.temp.type), cases: entry.innerCases)
+        cases.append(VerificationMatchCase(constructorID: outerID, bindings: [entry.temp],
+          body: wrapSwitchMatch(innerMatch, target: target)))
+        covered.insert(outerID)
+      }
+      nestedArms.removeAll()
+      nestedOrder.removeAll()
+    }
     for item in syntax.cases {
       guard let arm = item.as(SwitchCaseSyntax.self), arm.attribute == nil, !sawDefault else {
         throw TranslationError("Conditional/attributed switch cases and cases after default are unsupported")
@@ -668,20 +684,7 @@ extension ExpressionTranslator {
       if arm.label.is(SwitchDefaultLabelSyntax.self) {
         sawDefault = true
         let body = try translate(&branch, arm)
-        for outerID in nestedOrder {
-          guard var entry = nestedArms[outerID] else { continue }
-          for innerCtor in entry.innerCtors where !entry.coveredInner.contains(innerCtor.id) {
-            entry.innerCases.append(VerificationMatchCase(constructorID: innerCtor.id,
-              bindings: innerCtor.fields.map { _ in nil }, body: body))
-            entry.coveredInner.insert(innerCtor.id)
-          }
-          let innerMatch = VerificationMatch(input: .variable(entry.temp.id, entry.temp.type), cases: entry.innerCases)
-          cases.append(VerificationMatchCase(constructorID: outerID, bindings: [entry.temp],
-            body: wrapSwitchMatch(innerMatch, target: target)))
-          covered.insert(outerID)
-        }
-        nestedArms.removeAll()
-        nestedOrder.removeAll()
+        try flushNestedArms(defaultBody: body)
         for constructor in constructors where !covered.contains(constructor.id) {
           cases.append(VerificationMatchCase(constructorID: constructor.id,
             bindings: constructor.fields.map { _ in nil }, body: body))
@@ -782,16 +785,7 @@ extension ExpressionTranslator {
       cases.append(VerificationMatchCase(constructorID: pattern.constructor.id, bindings: bindings,
         body: try translate(&branch, arm)))
     }
-    for outerID in nestedOrder {
-      guard let entry = nestedArms[outerID] else { continue }
-      guard entry.coveredInner == Set(entry.innerCtors.map(\.id)) else {
-        throw TranslationError("Enum switch must cover every case or provide a default")
-      }
-      let innerMatch = VerificationMatch(input: .variable(entry.temp.id, entry.temp.type), cases: entry.innerCases)
-      cases.append(VerificationMatchCase(constructorID: outerID, bindings: [entry.temp],
-        body: wrapSwitchMatch(innerMatch, target: target)))
-      covered.insert(outerID)
-    }
+    try flushNestedArms(defaultBody: nil)
     guard covered == Set(constructors.map(\.id)) else {
       throw TranslationError("Enum switch must cover every case or provide a default")
     }

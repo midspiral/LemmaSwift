@@ -1441,17 +1441,11 @@ func emitDafny(_ functions: [VerificationFunction], options requested: DafnyOpti
     + declarations.joined(separator: "\n\n") + "\n"
 }
 
-func verifyDafny(_ source: String) throws -> String {
-  let directory = FileManager.default.temporaryDirectory
-    .appendingPathComponent("lemmaswift-dafny-" + UUID().uuidString, isDirectory: true)
-  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-  defer { try? FileManager.default.removeItem(at: directory) }
-  let input = directory.appendingPathComponent("verification.dfy")
-  try source.write(to: input, atomically: true, encoding: .utf8)
+func runDafnyProcess(arguments: [String], directory: URL) throws -> (exitCode: Int32, terminatedNormally: Bool, output: String) {
   let process = Process()
   let binary = ProcessInfo.processInfo.environment["LEMMASWIFT_DAFNY"]
   process.executableURL = URL(fileURLWithPath: binary ?? "/usr/bin/env")
-  process.arguments = (binary == nil ? ["dafny"] : []) + ["verify", "--allow-warnings=false", "--verification-time-limit", "30", input.path]
+  process.arguments = (binary == nil ? ["dafny"] : []) + arguments
   process.currentDirectoryURL = directory
   let output = Pipe()
   process.standardOutput = output
@@ -1459,10 +1453,23 @@ func verifyDafny(_ source: String) throws -> String {
   try process.run()
   let data = output.fileHandleForReading.readDataToEndOfFile()
   process.waitUntilExit()
-  let message = String(decoding: data, as: UTF8.self)
-    .trimmingCharacters(in: .whitespacesAndNewlines)
-  guard process.terminationReason == .exit, process.terminationStatus == 0 else {
-    throw TranslationError(message.isEmpty ? "Dafny verification failed" : message)
+  let transcript = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+  return (process.terminationStatus, process.terminationReason == .exit, transcript)
+}
+
+func verifyDafny(_ source: String) throws -> String {
+  let directory = FileManager.default.temporaryDirectory
+    .appendingPathComponent("lemmaswift-dafny-" + UUID().uuidString, isDirectory: true)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let input = directory.appendingPathComponent("verification.dfy")
+  try source.write(to: input, atomically: true, encoding: .utf8)
+  let result = try runDafnyProcess(
+    arguments: ["verify", "--allow-warnings=false", "--verification-time-limit", "30", input.path],
+    directory: directory
+  )
+  guard result.terminatedNormally, result.exitCode == 0 else {
+    throw TranslationError(result.output.isEmpty ? "Dafny verification failed" : result.output)
   }
-  return message
+  return result.output
 }

@@ -76,6 +76,34 @@ extension ExpressionTranslator {
     return output
   }
 
+  private mutating func lowerDirectEffectfulBinding(
+    _ expr: ExprSyntax,
+    targetType: VerificationType,
+    localID: String?,
+    reduceID: String?,
+    tryMutID: String?,
+    mutID: String?,
+    omitVoidResult: Bool = false
+  ) throws -> (stmts: [VerificationStatement], resultID: String)? {
+    if let localID, let localCall = try localFunctionCallStatements(expr, targetID: localID, targetType: targetType) {
+      return ([.declare(localID, targetType)] + localCall, localID)
+    }
+    if let reduceID, let reduceStmts = try reduceCallStatements(expr, targetID: reduceID, targetType: targetType) {
+      return (reduceStmts, reduceID)
+    }
+    if let tryMutID {
+      let bindParam = (omitVoidResult && targetType == .void) ? nil : VerificationParameter(id: tryMutID, type: targetType)
+      if let tryMut = try tryMutatingMethodCall(expr, bindResult: bindParam) {
+        return (tryMut, tryMutID)
+      }
+    }
+    if let mutID, let call = expr.as(FunctionCallExprSyntax.self),
+      let mutStmts = try mutatingMethodStatements(call, bindResult: VerificationParameter(id: mutID, type: targetType)) {
+      return (mutStmts, mutID)
+    }
+    return nil
+  }
+
   private mutating func variableDeclarationStatements(_ declaration: VariableDeclSyntax) throws -> [VerificationStatement] {
     guard declaration.attributes.isEmpty, declaration.modifiers.isEmpty, declaration.bindings.count == 1,
       let binding = declaration.bindings.first, binding.accessorBlock == nil else {
@@ -144,23 +172,10 @@ extension ExpressionTranslator {
         output.append(.labeledBlock(label: label,
           body: try inner.statements(closure.statements, resultType: type, implicitReturn: true)))
       } else if let initializer = binding.initializer,
-        let localCall = try localFunctionCallStatements(initializer.value, targetID: symbol.usr, targetType: type) {
+        let (effectStmts, _) = try lowerDirectEffectfulBinding(initializer.value, targetType: type,
+          localID: symbol.usr, reduceID: symbol.usr, tryMutID: symbol.usr, mutID: symbol.usr) {
         variables[symbol.usr] = type
-        output.append(.declare(symbol.usr, type))
-        output += localCall
-      } else if let initializer = binding.initializer,
-        let reduceStmts = try reduceCallStatements(initializer.value, targetID: symbol.usr, targetType: type) {
-        variables[symbol.usr] = type
-        output += reduceStmts
-      } else if let initializer = binding.initializer,
-        let tryMut = try tryMutatingMethodCall(initializer.value, bindResult: VerificationParameter(id: symbol.usr, type: type)) {
-        variables[symbol.usr] = type
-        output += tryMut
-      } else if let initializer = binding.initializer,
-        let call = initializer.value.as(FunctionCallExprSyntax.self),
-        let mutatingStmts = try mutatingMethodStatements(call, bindResult: VerificationParameter(id: symbol.usr, type: type)) {
-        variables[symbol.usr] = type
-        output += mutatingStmts
+        output += effectStmts
       } else if let initializer = binding.initializer,
         let (prelude, rawResult) = try unwrapCollectionMutation(initializer.value) {
         let value = try wrapInOptionalIfNeeded(rawResult, to: type)
@@ -227,16 +242,10 @@ extension ExpressionTranslator {
     if value.is(NilLiteralExprSyntax.self), case .optional = resultType {
       return [.returned(.builtin(.optionalNone, [], resultType))]
     }
-    if let localCall = try localFunctionCallStatements(value, targetID: "#ret_local:\(off)", targetType: resultType) {
-      return [.declare("#ret_local:\(off)", resultType)] + localCall + [.returned(.variable("#ret_local:\(off)", resultType))]
-    }
-    if let reduceStmts = try reduceCallStatements(value, targetID: "#ret_reduce:\(off)", targetType: resultType) {
-      return reduceStmts + [.returned(.variable("#ret_reduce:\(off)", resultType))]
-    }
-    let tryMutID = "#ret_try_mut:\(off)"
-    if let tryMut = try tryMutatingMethodCall(value,
-      bindResult: resultType == .void ? nil : VerificationParameter(id: tryMutID, type: resultType)) {
-      return tryMut + [.returned(resultType == .void ? nil : .variable(tryMutID, resultType))]
+    if let (stmts, resultID) = try lowerDirectEffectfulBinding(value, targetType: resultType,
+      localID: "#ret_local:\(off)", reduceID: "#ret_reduce:\(off)",
+      tryMutID: "#ret_try_mut:\(off)", mutID: nil, omitVoidResult: true) {
+      return stmts + [.returned(resultType == .void ? nil : .variable(resultID, resultType))]
     }
     if let (prelude, rawResult) = try unwrapCollectionMutation(value) {
       return prelude + [.returned(try wrapInOptionalIfNeeded(rawResult, to: resultType))]
@@ -390,18 +399,10 @@ extension ExpressionTranslator {
         return prelude + [.returned(value)]
       }
       let retOff = syntax.positionAfterSkippingLeadingTrivia.utf8Offset
-      if let reduceStmts = try reduceCallStatements(syntax, targetID: "#impret_red:\(retOff)", targetType: resultType) {
-        return finishImplicitReturn(reduceStmts, .variable("#impret_red:\(retOff)", resultType))
-      }
-      if let tryExpr = syntax.as(TryExprSyntax.self),
-        let tryMut = try tryMutatingMethodCall(ExprSyntax(tryExpr),
-          bindResult: VerificationParameter(id: "#impret:\(retOff)", type: resultType)) {
-        return finishImplicitReturn(tryMut, .variable("#impret:\(retOff)", resultType))
-      }
-      if let call = syntax.as(FunctionCallExprSyntax.self),
-        let mutatingStmts = try mutatingMethodStatements(call,
-          bindResult: VerificationParameter(id: "#impret:\(retOff)", type: resultType)) {
-        return finishImplicitReturn(mutatingStmts, .variable("#impret:\(retOff)", resultType))
+      if let (stmts, resultID) = try lowerDirectEffectfulBinding(syntax, targetType: resultType,
+        localID: nil, reduceID: "#impret_red:\(retOff)",
+        tryMutID: "#impret:\(retOff)", mutID: "#impret:\(retOff)") {
+        return finishImplicitReturn(stmts, .variable(resultID, resultType))
       }
       return finishImplicitReturn([], try expression(syntax, expected: resultType))
     }
@@ -591,6 +592,17 @@ extension ExpressionTranslator {
       invariants: invariants, body: body)]
   }
 
+  private func iterableSequence(_ expr: VerificationExpression,
+    allowText: Bool = true) throws -> (seq: VerificationExpression, elem: VerificationType)? {
+    if case .sequence(let elem) = expr.type { return (expr, elem) }
+    if expr.type == .data { return (.builtin(.dataBytes, [expr], .sequence(.uint8)), .uint8) }
+    if allowText && expr.type == .text {
+      try TextProfile(validating: textProfile).require(.textChars)
+      return (.builtin(.textChars, [expr], .sequence(.character)), .character)
+    }
+    return nil
+  }
+
   private enum ReversedForResult {
     case statements([VerificationStatement])
     case sequence(VerificationExpression)
@@ -640,17 +652,10 @@ extension ExpressionTranslator {
           invariants: invariants, body: [.bind(iterID, .int, iterValue)] + body),
       ])
     }
-    if revBase.type == .text {
-      try TextProfile(validating: textProfile).require(.textChars)
-      return .sequence(.builtin(.seqReversed, [.builtin(.textChars, [revBase], .sequence(.character))], .sequence(.character)))
+    guard let (seq, elem) = try iterableSequence(revBase) else {
+      throw TranslationError("for loops support reversed() only on arrays, Data, and asciiNoCR String")
     }
-    if revBase.type == .data {
-      return .sequence(.builtin(.seqReversed, [.builtin(.dataBytes, [revBase], .sequence(.uint8))], .sequence(.uint8)))
-    }
-    if case .sequence(let elemType) = revBase.type {
-      return .sequence(.builtin(.seqReversed, [revBase], .sequence(elemType)))
-    }
-    throw TranslationError("for loops support reversed() only on arrays, Data, and asciiNoCR String")
+    return .sequence(.builtin(.seqReversed, [seq], .sequence(elem)))
   }
 
   private func forSequenceOrRangeStatement(_ syntax: ForStmtSyntax, iterID: String,
@@ -671,16 +676,7 @@ extension ExpressionTranslator {
           inclusive: seq.type == .closedRange(.int), invariants: invariants, body: body),
       ]
     }
-    let loweredSeq: VerificationExpression
-    let elemType: VerificationType
-    if seq.type == .data {
-      loweredSeq = .builtin(.dataBytes, [seq], .sequence(.uint8)); elemType = .uint8
-    } else if seq.type == .text {
-      try TextProfile(validating: textProfile).require(.textChars)
-      loweredSeq = .builtin(.textChars, [seq], .sequence(.character)); elemType = .character
-    } else if case .sequence(let elem) = seq.type {
-      loweredSeq = seq; elemType = elem
-    } else {
+    guard let (loweredSeq, elemType) = try iterableSequence(seq) else {
       throw TranslationError("for loops support only integer ranges (..< / ...), arrays, Data, and asciiNoCR String")
     }
     let (invariants, body) = try lowerForBody(syntax, iterID: iterID, elemType: elemType, indexID: indexID,
@@ -1874,15 +1870,7 @@ extension ExpressionTranslator {
           upper: .builtin(.rangeUpperBound, [rangeVar], .int), inclusive: inclusive, invariants: [], body: [block]),
       ]
     }
-    let seqExpr: VerificationExpression
-    let elemType: VerificationType
-    if case .sequence(let elem) = receiver.type { seqExpr = receiver; elemType = elem }
-    else if receiver.type == .text {
-      try TextProfile(validating: textProfile).require(.textChars)
-      seqExpr = .builtin(.textChars, [receiver], .sequence(.character)); elemType = .character
-    } else if receiver.type == .data {
-      seqExpr = .builtin(.dataBytes, [receiver], .sequence(.uint8)); elemType = .uint8
-    } else { return nil }
+    guard let (seqExpr, elemType) = try iterableSequence(receiver) else { return nil }
     let initVal = try expression(initialSyntax, expected: targetType)
     let (loopElemID, block) = try lowerReduceStep(elemType: elemType, elemID: "#reduce_elem:\(off)", stepLabel: "reduce_step_\(off)")
     if case .variable = seqExpr {
@@ -1903,17 +1891,7 @@ extension ExpressionTranslator {
     guard binding.moduleName == "Swift" else { return nil }
     guard let (_, closure) = extractInlineClosure(call, leadingArgs: 0) else { return nil }
     let receiver = try memberReceiver(base)
-    let seqExpr: VerificationExpression
-    let elemType: VerificationType
-    if case .sequence(let elem) = receiver.type {
-      seqExpr = receiver
-      elemType = elem
-    } else if receiver.type == .data {
-      seqExpr = .builtin(.dataBytes, [receiver], .sequence(.uint8))
-      elemType = .uint8
-    } else {
-      return nil
-    }
+    guard let (seqExpr, elemType) = try iterableSequence(receiver, allowText: false) else { return nil }
     let off = call.positionAfterSkippingLeadingTrivia.utf8Offset
     var (inner, paramIDs) = try bindClosureParameters(
       closure, types: [elemType],

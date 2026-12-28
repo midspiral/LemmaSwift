@@ -5,6 +5,9 @@ struct TranslationError: Error, CustomStringConvertible {
   let description: String
   init(_ description: String) { self.description = description }
 }
+func runDafnyProcess(arguments: [String], directory: URL) throws -> (exitCode: Int32, terminatedNormally: Bool, output: String) {
+  throw TranslationError("stub dafny process; not invoked in workspace contract tests")
+}
 struct TranslationInput { let path: String; let source: String }
 struct StubModuleInput { let name: String; let path: String; let source: String }
 struct SwiftCompilationContext {
