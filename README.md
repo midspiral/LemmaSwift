@@ -21,11 +21,11 @@ capabilities of the backend.
 
 ## Install and try it
 
-The package requires macOS 14 or later. The exercised setup is **arm64 macOS,
-Xcode 26.5 / Apple Swift 6.3.2, and Dafny 4.11.0**. SwiftSyntax is pinned to
-603.0.2; SourceKit must come from the selected Swift toolchain. The manifest's
-`swift-tools-version: 6.1` is not a claim that Swift 6.1 has been validated.
-Current verifier CI runs on macOS; Linux integration is unvalidated.
+Requires **macOS 14+** with a Swift toolchain (tested in CI on **Apple Silicon
+macOS, Xcode 26.5 / Swift 6.3.2**, and **Dafny 4.11.0**; Linux is untested).
+LemmaSwift links against SourceKit from your active Swift toolchain and pins
+`swift-syntax` to `603.0.2`—`swift-tools-version: 6.1` in `tools/Package.swift`
+is a manifest minimum, not a tested Swift version.
 
 From a clone of this repository:
 
