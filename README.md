@@ -174,6 +174,7 @@ tutorial, or explore [`lemmaswift-showcase`](https://github.com/midspiral/lemmas
 
 ## Documentation and development
 
+- [Get Started with LemmaSwift](Docs/GET_STARTED.md) & [`for-agents/`](for-agents/README.md): quickstart guide plus drop-in `AGENTS.md` and a cross-agent `lemmaswift` skill (`SKILL.md`).
 - [Documentation overview](Docs/README.md): map of the language, semantics, design, and architecture documentation.
 - [Verified Swift subset](Docs/SUBSET.md): accepted Swift declarations, types, expressions, statements, contracts, and workspaces.
 - [Annotations and specification language](Docs/ANNOTATIONS.md): `//@` directive placement, contract syntax, pure functions, and proof patterns.

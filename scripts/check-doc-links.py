@@ -2,8 +2,8 @@
 """Dead-link and documentation-hygiene checker for LemmaSwift.
 
 Uses Python 3 standard library only. Validates:
-1. Docs/ contains ONLY {README.md, ARCHITECTURE.md, DESIGN.md, SUBSET.md,
-   SEMANTICS.md, ANNOTATIONS.md} and zero subdirectories.
+1. Docs/ contains ONLY {README.md, GET_STARTED.md, ARCHITECTURE.md, DESIGN.md,
+   SUBSET.md, SEMANTICS.md, ANNOTATIONS.md} and zero subdirectories.
 2. Every relative Markdown link (and Starlight site route link under
    site/src/content/docs/) resolves with exact filename case to an existing
    file or directory in the repository, ignoring fenced code blocks and inline
@@ -33,6 +33,7 @@ from urllib.parse import unquote
 EXPECTED_DOCS = frozenset(
     {
         "README.md",
+        "GET_STARTED.md",
         "ARCHITECTURE.md",
         "DESIGN.md",
         "SUBSET.md",
@@ -60,6 +61,8 @@ IGNORED_DIRS = frozenset(
 SITE_SYNCED_ROUTES = {
     "/project-overview/": "README.md",
     "/project-overview": "README.md",
+    "/get-started/": "Docs/GET_STARTED.md",
+    "/get-started": "Docs/GET_STARTED.md",
     "/subset/": "Docs/SUBSET.md",
     "/subset": "Docs/SUBSET.md",
     "/annotations/": "Docs/ANNOTATIONS.md",
@@ -187,9 +190,10 @@ class RepoInspector:
                 clean = entry.strip("/")
                 if "/" in clean or clean.endswith(".md"):
                     ignored.add(f"site/{clean}")
-        # Always skip the 6 generated sync-docs outputs as well.
+        # Always skip the 7 generated sync-docs outputs as well.
         for synced_out in (
             "project-overview.md",
+            "get-started.md",
             "subset.md",
             "annotations.md",
             "semantics.md",

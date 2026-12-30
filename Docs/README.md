@@ -7,6 +7,7 @@
 | Document | Scope |
 | --- | --- |
 | [`README.md`](README.md) | This documentation map and topic index. |
+| [`GET_STARTED.md`](GET_STARTED.md) | Quickstart for setting up an iOS/Swift repo (`Core` / `App` split, `lemmaswift.toml`, `for-agents/` rules & skill, and verification loop). |
 | [`SUBSET.md`](SUBSET.md) | Accepted Swift declarations, types, expressions, statements, contracts, and workspace features, along with explicit fail-closed boundaries. |
 | [`ANNOTATIONS.md`](ANNOTATIONS.md) | `//@` directive placement rules, declaration and loop/statement contracts, specification expressions, `//@ pure` functions, and Dafny proof patterns. |
 | [`SEMANTICS.md`](SEMANTICS.md) | The formal proof claim, verification modes and value domains, representation invariants, operational lowering semantics, proof integrity and audit gate, and trusted computing base boundaries. |
@@ -14,10 +15,12 @@
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | System boundaries (`swiftc`/SourceKit, `tools/src/` layers, Dafny/`dafny audit`), end-to-end translation pipeline, file-by-file codebase map, diagnostics guide, and build/test reference. |
 | [`../README.md`](../README.md) | Project overview, installation, CLI command summary, and `lemmaswift.toml` quickstart. |
 | [`../tools/README.md`](../tools/README.md) | `tools/` package overview, `compilationSources` / `stubModules` / `compilerArguments` configuration, differential conformance testing, and suite execution. |
+| [`../for-agents/README.md`](../for-agents/README.md) | Drop-in `AGENTS.md` rules and bundled `lemmaswift` skill for coding agents. |
 
 ## Topic Guide
 
 - **Getting started and CLI usage**
+  - End-to-end iOS/Swift repo setup and coding-agent rules: [`GET_STARTED.md`](GET_STARTED.md), [`../for-agents/README.md`](../for-agents/README.md)
   - Building `lemmaswift` and installing Dafny 4.11.0: [`../README.md#install-and-try-it`](../README.md#install-and-try-it)
   - Direct-file vs. configured-workspace commands: [`../README.md#commands`](../README.md#commands)
   - `lemmaswift.toml` modules and compilation context: [`../README.md#project-configuration`](../README.md#project-configuration), [`../tools/README.md#compilation-context`](../tools/README.md#compilation-context)
