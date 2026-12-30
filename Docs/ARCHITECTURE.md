@@ -8,7 +8,7 @@ For the formal proof claim and trust model, see [SEMANTICS.md](SEMANTICS.md). Fo
 - **[Pipeline](#pipeline)** — End-to-end 5-stage flow from Swift sources and `lemmaswift.toml` to verified proofs and `proof-manifest.json`.
 - **[Codebase Map](#codebase-map)** — File-by-file reference for all 23 Swift files under `tools/src/`.
 - **[Diagnostics](#diagnostics)** — Interpreting compiler, frontend, `<name>_pure` slot, and staged Dafny verification/audit errors.
-- **[Building and Testing](#building-and-testing)** — `swift build` commands, environment variables, and the 23 suites in `tools/check.sh`.
+- **[Building and Testing](#building-and-testing)** — `swift build` commands, environment variables, and the 22 suites in `tools/check.sh`.
 
 ---
 
@@ -252,7 +252,7 @@ swift build --package-path tools -c release --show-bin-path
 LEMMASWIFT="$(swift build --package-path tools --show-bin-path)/lemmaswift" ./tools/test-verification.sh
 ```
 
-[`tools/check.sh`](../tools/check.sh) builds `lemmaswift`, precompiles the shared `LemmaSwiftCore` test library once via [`tools/run-swift-test.sh`](../tools/run-swift-test.sh) (`--prebuild-only`), and executes all 23 shell test suites in parallel (scheduled longest-first):
+[`tools/check.sh`](../tools/check.sh) builds `lemmaswift`, precompiles the shared `LemmaSwiftCore` test library once via [`tools/run-swift-test.sh`](../tools/run-swift-test.sh) (`--prebuild-only`), and executes all 22 shell test suites in parallel (scheduled longest-first):
 
 | Suite | Coverage |
 | --- | --- |
@@ -260,7 +260,6 @@ LEMMASWIFT="$(swift build --package-path tools --show-bin-path)/lemmaswift" ./to
 | [`tools/test-soundness.sh`](../tools/test-soundness.sh) | Soundness regressions covering fail-closed rejections, SILGen witness-hijack defenses, evaluation order, `ProofAdditions` bypass attempts, `dafny audit` reconciliation, and Dafny proof failures. |
 | [`tools/test-conformance.sh`](../tools/test-conformance.sh) | Differential Swift-vs-Dafny oracle running identical Swift inputs through `lemmaswift check` and compiled `swiftc` execution (value agreement, opaque NFC equality, `SIGTRAP` trap rejection, and anti-vacuity mutations). |
 | [`tools/test-optionals.sh`](../tools/test-optionals.sh) | `Optional` and `T!` runtime and proof checks (`if let`, `guard let`, `while let`, `??`, chaining, switches, single-operand evaluation, and overload refusals) via `run-swift-test.sh`. |
-| [`tools/test-root-proof.sh`](../tools/test-root-proof.sh) | Root workspace verification (`example/Proofs`), freshness checking, and proof-tree drift detection across a multi-file Swift module. |
 | [`tools/test-all-satisfy.sh`](../tools/test-all-satisfy.sh) | Pure inline collection closures (`allSatisfy`, `map`, `filter`, `first(where:)`, `firstIndex(where:)`) in executable bodies and specifications via `run-swift-test.sh`. |
 | [`tools/test-compiler-context.sh`](../tools/test-compiler-context.sh) | Multi-file `compilationSources`, `sources` selection, `-I` modules, Objective-C bridging headers, `stubModules` isolation, `compilerArguments` validation, and dependency freshness. |
 | [`tools/test-enums.sh`](../tools/test-enums.sh) | Associated-value, generic, raw-value, and recursive `indirect` enums, exhaustive `switch` statements/expressions, and unsupported pattern refusals via `run-swift-test.sh`. |
@@ -271,7 +270,7 @@ LEMMASWIFT="$(swift build --package-path tools --show-bin-path)/lemmaswift" ./to
 | [`tools/test-annotations.sh`](../tools/test-annotations.sh) | `//@` trivia attachment, orphan/duplicate diagnostics, `__lemma_` helper non-leakage, `//@ opaque` + `//@ pure` rules, and `lemmaswift extract` JSON schema v1 export. |
 | [`tools/test-pairs.sh`](../tools/test-pairs.sh) | Paired verification comparison between `lemmaswift` and LemmaScript `0.6.1` (`LSC` or isolated temporary `npm` package) on shared integer and array fixtures. |
 | [`tools/test-radix-closures.sh`](../tools/test-radix-closures.sh) | `Int(_:radix:)` and fixed-width radix parsing under `asciiNoCR` and `swiftChecked`, plus fail-closed rejection of non-constant radices in collection closures. |
-| [`tools/test-workspace-proof.sh`](../tools/test-workspace-proof.sh) | Workspace lifecycle with real Dafny: nested/quoted paths, `dfyconfig.toml` escaping, `ProofMerge` preservation across `regen` and `check`, relocation freshness, and staged failure diagnostics. |
+| [`tools/test-workspace-proof.sh`](../tools/test-workspace-proof.sh) | Workspace lifecycle with real Dafny: nested/quoted paths, `dfyconfig.toml` escaping, `ProofMerge` preservation across `regen` and `check`, default whole-module scanning, relocation freshness, `dafny audit`, and staged failure diagnostics. |
 | [`tools/test-tutorial.sh`](../tools/test-tutorial.sh) | Extracts and verifies code blocks, `lemmaswift.toml` configs, authored proofs, and Swift harnesses directly from `site/src/content/docs/tutorials/`. |
 | [`tools/test-text.sh`](../tools/test-text.sh) | `TextProfile` (`asciiNoCR` and `opaque`) unit and Dafny verification/audit checks, confirming NFC literal normalization, capability gating, and zero audit findings. |
 | [`tools/test-ls-b18.sh`](../tools/test-ls-b18.sh) | Constrained extensions with concrete same-type `where` clauses, tuple switches, fixed-width ASCII parsing bounds, and `opaque` rejection of `asciiNoCR`-only operations. |

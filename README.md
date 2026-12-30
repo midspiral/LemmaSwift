@@ -50,6 +50,11 @@ standalone `.swift` file and pass its path to `check`.
 To use `lemmaswift` without its repository-relative path, add the directory
 reported by `swift build --package-path tools --show-bin-path` to your `PATH`.
 
+## Case studies
+
+- **Brownfield:** [`midspiral/Signal-iOS-lemmaswift`](https://github.com/midspiral/Signal-iOS-lemmaswift/tree/lemmaswift) ([overview](https://github.com/midspiral/Signal-iOS-lemmaswift/blob/lemmaswift/README_LemmaSwift.md)) — in-place, comments-only verification of unmodified Signal-iOS Swift code.
+- **Greenfield:** [`midspiral/lemmaswift-showcase`](https://github.com/midspiral/lemmaswift-showcase) — end-to-end verified Swift 6 + Dafny projects and native macOS/iOS apps.
+
 ## What is supported?
 
 - Selected free functions, `struct`/`enum` instance, `static`, and `mutating`
@@ -164,14 +169,6 @@ with its `.dfy.gen` baseline in code review alongside the automated
 additions-only and `dafny audit` checks; see
 [Proof integrity and audit gate](Docs/SEMANTICS.md#proof-integrity-and-audit-gate).
 
-The root `lemmaswift.toml` verifies the Wordle attempt-number rule and has a
-module/proof-preservation regression test. The legacy
-[`examples/`](examples/README.md) workspace configures unsupported `textProfile`
-names (`utf8Bytes`, `unicodeNFC`, `grapheme`); for end-to-end verified examples,
-use the fixture above, follow the
-[Proving Binary Search](site/src/content/docs/tutorials/binary-search.md)
-tutorial, or explore [`lemmaswift-showcase`](https://github.com/midspiral/lemmaswift-showcase).
-
 ## Documentation and development
 
 - [Get Started with LemmaSwift](Docs/GET_STARTED.md) & [`for-agents/`](for-agents/README.md): quickstart guide plus drop-in `AGENTS.md` and a cross-agent `lemmaswift` skill (`SKILL.md`).
@@ -182,12 +179,10 @@ tutorial, or explore [`lemmaswift-showcase`](https://github.com/midspiral/lemmas
 - [Design](Docs/DESIGN.md): how compiler bindings, value types, checked integers, strings, collections, generics, error handling, external boundaries, builtins, and proof workspaces are modeled.
 - [Architecture](Docs/ARCHITECTURE.md): system boundaries, translation pipeline, codebase map, diagnostics, and build/test guide.
 - [Tools guide](tools/README.md): `tools/` package layout, compilation context, differential conformance oracle, and test suites.
-- [Showcase repository (`lemmaswift-showcase`)](https://github.com/midspiral/lemmaswift-showcase): 17 end-to-end verified Swift 6 + Dafny 4.11 case studies (CRDTs, AVL Ropes, Raft, Double-Entry Ledger + Order Book, Bytecode Compiler, Binary Wire Codec, DPLL SAT, Brzozowski Regex, Red-Black Trees, Password Vault, Formula Spreadsheet, Decision Engine, TalkTimer, KitchenScale) with 0 `dafny audit` findings and native macOS/iOS apps.
 
 `tools/src/` contains the Swift implementation organized into five dependency
 layers (`Core/`, `Trust/`, `Compiler/`, `Frontend/`, `CLI/`); `tools/fixtures/`
 contains focused regression cases. `./tools/check.sh` builds and runs the full
 test gate, including real Dafny proofs, the soundness regression suite, and the
 Swift-vs-Dafny differential conformance oracle. It also requires Bash, jq, Node,
-and npm for the paired LemmaScript tests. CI additionally builds `examples/` and
-the Wordle app; a Swift build is not a proof of every example's contracts.
+and npm for the paired LemmaScript tests.

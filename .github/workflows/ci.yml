@@ -55,19 +55,6 @@ jobs:
             brew install ripgrep
           fi
 
-      # check.sh builds the current tools and runs the fixture/proof suites.
-      # Historical proof workspaces still use the pre-migration generator.
+      # check.sh builds the tools and runs the full fixture, soundness, and proof suites.
       - name: Test Swift toolchain
         run: ./scripts/swift-toolchain-test.sh
-
-      - name: Build verifier examples
-        run: ./scripts/swift-examples-build.sh
-
-      - name: Ensure XcodeGen is available
-        run: |
-          if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
-          fi
-
-      - name: Build example app
-        run: ./scripts/build-example.sh
