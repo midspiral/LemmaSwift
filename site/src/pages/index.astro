@@ -32,7 +32,7 @@ const description = "Write contracts in Swift comments and use LemmaSwift to pro
     <meta property="og:image" content={new URL("/screenshot.jpeg", Astro.site)} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="LemmaSwift homepage with an orange origami swift and the headline “Prove your Swift code.”" />
+    <meta property="og:image:alt" content="LemmaSwift homepage with three keys spelling //@ and the headline “Prove your Swift code.”" />
     <meta name="twitter:card" content="summary_large_image" />
     <ThemeProvider />
   </head>
@@ -72,17 +72,8 @@ const description = "Write contracts in Swift comments and use LemmaSwift to pro
             </div>
           </div>
 
-          <div class="flight" aria-hidden="true">
-            <svg viewBox="0 0 640 480" fill="none">
-              <path class="trail" d="M-46 433C20 435 108 398 90 341S-33 370 48 393Q119 414 279 307" />
-              <path class="guides" d="M-8 34H452M42 6V225M205 462 549 118M-16 411 630 151M407 172H656M578 75V356" />
-              <g class="points">
-                <path d="M36 34h12m-6-6v12M446 34h12m-6-6v12M572 304h12m-6-6v12M199 462h12m-6-6v12" />
-                <circle cx="578" cy="172" r="4" />
-                <circle cx="90" cy="341" r="4" />
-              </g>
-            </svg>
-            <img src="/swift.webp" width="1536" height="1024" alt="" fetchpriority="high" />
+          <div class="keys" aria-hidden="true">
+            <img src="/contract-keys.svg" width="640" height="480" alt="" fetchpriority="high" />
           </div>
         </div>
       </section>
@@ -273,13 +264,13 @@ const description = "Write contracts in Swift comments and use LemmaSwift to pro
     stroke-linecap: round;
   }
 
-  .flight {
+  .keys {
     position: relative;
     aspect-ratio: 640 / 480;
     margin: -6% -5% -6% 2%;
   }
 
-  .flight::before {
+  .keys::before {
     content: "";
     position: absolute;
     inset: -35% -45% -35% -25%;
@@ -291,37 +282,11 @@ const description = "Write contracts in Swift comments and use LemmaSwift to pro
     mask-image: radial-gradient(ellipse, black 5%, transparent 69%);
   }
 
-  .flight img, .flight svg {
-    position: absolute;
+  .keys img {
+    position: relative;
     width: 100%;
     height: auto;
-    top: 6.67%;
-  }
-
-  .flight svg {
-    overflow: visible;
-    top: 0;
-    stroke: var(--orange);
-  }
-
-  .flight img {
-    filter: drop-shadow(0 22px 18px #b339071a);
-  }
-
-  .trail {
-    stroke-dasharray: 5 6;
-    stroke-width: 1.4;
-    opacity: 0.7;
-  }
-
-  .guides {
-    stroke: var(--sl-color-gray-3);
-    opacity: 0.22;
-  }
-
-  .points {
-    stroke-width: 1.5;
-    fill: var(--sl-color-black);
+    display: block;
   }
 
   #how-it-works {
@@ -369,7 +334,7 @@ const description = "Write contracts in Swift comments and use LemmaSwift to pro
       justify-content: center;
     }
 
-    .flight {
+    .keys {
       width: min(95%, 30rem);
       margin: 1.75rem auto 0;
     }
