@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="6" fill="#ce3e0b"/>
-  <text x="16" y="22" font-family="system-ui,sans-serif" font-size="16" font-weight="600" fill="white" text-anchor="middle">LS</text>
+  <title>LemmaSwift folded-paper L</title>
+  <path fill="#f15b24" d="M3 2 14 15 4 27Z"/>
+  <path fill="#cc400e" d="m4 27 10-12 8 4 4-5 5 5-5 1-6 7Z"/>
+  <path fill="#ff995f" d="m4 27 10-12 8 4Z"/>
 </svg>
