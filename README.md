@@ -50,6 +50,11 @@ standalone `.swift` file and pass its path to `check`.
 To use `lemmaswift` without its repository-relative path, add the directory
 reported by `swift build --package-path tools --show-bin-path` to your `PATH`.
 
+## Case studies
+
+- **Brownfield:** [`midspiral/Signal-iOS-lemmaswift`](https://github.com/midspiral/Signal-iOS-lemmaswift/tree/lemmaswift) ([overview](https://github.com/midspiral/Signal-iOS-lemmaswift/blob/lemmaswift/README_LemmaSwift.md)) — in-place, comments-only verification of unmodified Signal-iOS Swift code.
+- **Greenfield:** [`midspiral/lemmaswift-showcase`](https://github.com/midspiral/lemmaswift-showcase) — end-to-end verified Swift 6 + Dafny projects and native macOS/iOS apps.
+
 ## What is supported?
 
 - Selected free functions, `struct`/`enum` instance, `static`, and `mutating`
@@ -168,7 +173,6 @@ See [SI-35](Docs/ISSUES.md#si-35-proofadditions-structural-gate-bypasses-deferre
 - [Get Started with LemmaSwift](Docs/GET_STARTED.md) & [`for-agents/`](for-agents/README.md): quickstart guide plus drop-in `AGENTS.md` and a cross-agent `lemmaswift` skill (`SKILL.md`).
 - [Documentation index](Docs/README.md): full catalog of reference docs, implemented design docs, proposals, and historical archives.
 - [Semantics & trust model](Docs/SEMANTICS.md): the formal proof claim, value representations, operational semantics, and explicit TCB boundaries.
-- [Showcase repository (`lemmaswift-showcase`)](https://github.com/midspiral/lemmaswift-showcase): 17 end-to-end verified Swift 6 + Dafny 4.11 case studies (CRDTs, AVL Ropes, Raft, Double-Entry Ledger + Order Book, Bytecode Compiler, Binary Wire Codec, DPLL SAT, Brzozowski Regex, Red-Black Trees, Password Vault, Formula Spreadsheet, Decision Engine, TalkTimer, KitchenScale) with 0 `dafny audit` findings and native macOS/iOS apps.
 - [Tools guide](tools/README.md): layered implementation, compilation context, differential conformance oracle, and tests.
 - [Verified subset](Docs/SUBSET.md): current source-to-proof support.
 - [Proof patterns](Docs/PROOF_PATTERNS.md): practical Dafny proof & `swiftChecked` recipes.
