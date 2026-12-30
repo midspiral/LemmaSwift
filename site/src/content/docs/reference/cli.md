@@ -121,9 +121,11 @@ Workspace generation writes:
 Never edit `.dfy.gen`. Add proof material on separate lines in `.dfy`; do not change, remove, or
 reorder generated lines. `regen` and configured `check` preserve additions with a three-way merge
 and refuse conflicts. The additions-only gate lexes Dafny (including nested `/* ... */` comments)
-and verifies every generated line token-for-token, so no comment or wrapper can hide or alter
-generated obligations, and bypass constructs such as `assume`, `expect`, `{:axiom}`, or
-`{:verify false}` are rejected on added lines.
+and verifies every generated line token-for-token, rejecting bypass constructs such as `assume`,
+`expect`, `{:axiom}`, or `{:verify false}` on added lines and reconciling `dafny audit` output
+against explicit Swift trust directives. Review authored `.dfy` additions against their `.dfy.gen`
+baselines in code review alongside these automated checks; see
+[Proof integrity and audit gate](/semantics/#proof-integrity-and-audit-gate).
 
 ## Exit behavior
 

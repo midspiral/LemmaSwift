@@ -10,7 +10,7 @@ Uses Python 3 standard library only. Validates:
    code spans.
 3. Every #anchor fragment on a Markdown link (both intra-file #foo and
    cross-file path.md#foo) matches an actual GitHub-slugged heading in the
-   target Markdown file.
+   target Markdown file (and Starlight route anchors match Starlight headings).
 4. Every #L123 or #L123-L456 line-range fragment on a source-file link lies
    within [1, total_lines] of that target file.
 5. Zero references remain in scanned Markdown files, site/astro.config.mjs,
@@ -25,6 +25,7 @@ from bisect import bisect_right
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import unicodedata
 from urllib.parse import unquote
@@ -50,6 +51,8 @@ IGNORED_DIRS = frozenset(
         ".cache",
         ".swiftpm",
         ".vscode",
+        "DerivedData",
+        ".derivedData",
     }
 )
 
@@ -81,6 +84,11 @@ RETIRED_TOKENS = (
     "PROOF_PATTERNS",
     "SUBSET_TSPL",
     "DOCUMENTATION_DRIFT",
+    "ARCHITECTURE1",
+    "ARRAY_PREDICATES_ROADMAP",
+    "GEN_ROADMAP",
+    "LEMMA_SWIFT_DAFNY_PLAN",
+    "TALKTIMER_PAIN_POINTS",
     "/semantic-translation/",
     "/diagnostics/",
     "/codebase-map/",
@@ -95,14 +103,14 @@ REF_DEF_RE = re.compile(
 )
 HTML_ANCHOR_RE = re.compile(r"""<a\s+[^>]*?(?:id|name)=["']([^"']+)["']""", re.IGNORECASE)
 LINE_RANGE_RE = re.compile(r"^L(\d+)(?:-L(\d+))?$")
-FRONTMATTER_TITLE_RE = re.compile(r"""^title:\s*(?:"((?:\\.|[^"])*)"|'([^']*)'|(.+?))\s*$""")
 
 
 class RepoInspector:
     def __init__(self, repo_root: Path) -> None:
         self.repo_root = repo_root.resolve()
         self._dir_entries: dict[Path, set[str]] = {}
-        self._headings_cache: dict[Path, set[str]] = {}
+        # Cache maps resolved file -> (github_headings, starlight_headings)
+        self._headings_cache: dict[Path, tuple[set[str], set[str]]] = {}
         self._line_count_cache: dict[Path, int] = {}
         self.violations: list[tuple[str, int, str]] = []
         self.links_checked = 0
@@ -149,16 +157,15 @@ class RepoInspector:
             self._line_count_cache[resolved] = cached
         return cached
 
-    def headings_of(self, md_path: Path) -> set[str]:
+    def headings_of(self, md_path: Path, *, for_starlight: bool = False) -> set[str]:
         resolved = md_path.resolve()
         cached = self._headings_cache.get(resolved)
         if cached is None:
             text = resolved.read_text(encoding="utf-8")
-            is_site_doc = self._is_site_content_doc(resolved)
-            headings, _ = parse_markdown(text, include_frontmatter_title=is_site_doc)
-            self._headings_cache[resolved] = headings
-            cached = headings
-        return cached
+            gh_headings, sl_headings, _ = parse_markdown(text)
+            cached = (gh_headings, sl_headings)
+            self._headings_cache[resolved] = cached
+        return cached[1] if for_starlight else cached[0]
 
     def _is_site_content_doc(self, path: Path) -> bool:
         site_docs = self.repo_root / "site" / "src" / "content" / "docs"
@@ -168,6 +175,60 @@ class RepoInspector:
         except ValueError:
             return False
 
+    def _site_gitignored_rel_paths(self) -> set[str]:
+        """Parse site/.gitignore so generated site pages are skipped even outside .git."""
+        ignored: set[str] = set()
+        site_gitignore = self.repo_root / "site" / ".gitignore"
+        if site_gitignore.is_file():
+            for raw_line in site_gitignore.read_text(encoding="utf-8").splitlines():
+                entry = raw_line.strip()
+                if not entry or entry.startswith("#") or entry.startswith("!"):
+                    continue
+                clean = entry.strip("/")
+                if "/" in clean or clean.endswith(".md"):
+                    ignored.add(f"site/{clean}")
+        # Always skip the 6 generated sync-docs outputs as well.
+        for synced_out in (
+            "project-overview.md",
+            "subset.md",
+            "annotations.md",
+            "semantics.md",
+            "architecture.md",
+            "design.md",
+        ):
+            ignored.add(f"site/src/content/docs/{synced_out}")
+        return ignored
+
+    def _filter_git_ignored(self, candidates: list[Path]) -> list[Path]:
+        site_ignored = self._site_gitignored_rel_paths()
+        filtered: list[Path] = []
+        for p in candidates:
+            rel = self.rel_str(p)
+            if rel in site_ignored or any(rel.startswith(prefix + "/") for prefix in site_ignored):
+                continue
+            filtered.append(p)
+
+        if not filtered or not (self.repo_root / ".git").exists():
+            return filtered
+
+        try:
+            rel_inputs = "\n".join(self.rel_str(p) for p in filtered) + "\n"
+            proc = subprocess.run(
+                ["git", "-C", str(self.repo_root), "check-ignore", "--stdin"],
+                input=rel_inputs,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode in (0, 1):
+                git_ignored = {line.strip() for line in proc.stdout.splitlines() if line.strip()}
+                if git_ignored:
+                    filtered = [p for p in filtered if self.rel_str(p) not in git_ignored]
+        except OSError:
+            pass
+
+        return filtered
+
     def collect_markdown_files(self) -> list[Path]:
         found: list[Path] = []
         for dirpath, dirnames, filenames in os.walk(self.repo_root):
@@ -176,7 +237,7 @@ class RepoInspector:
             for fname in sorted(filenames):
                 if fname.endswith(".md"):
                     found.append(cur / fname)
-        return sorted(found, key=self.rel_str)
+        return self._filter_git_ignored(sorted(found, key=self.rel_str))
 
     def check_docs_directory(self) -> None:
         docs_dir = self.repo_root / "Docs"
@@ -268,8 +329,9 @@ class RepoInspector:
         rel_src = self.rel_str(md_path)
         text = md_path.read_text(encoding="utf-8")
         is_site_doc = self._is_site_content_doc(md_path)
-        headings, links = parse_markdown(text, include_frontmatter_title=is_site_doc)
-        self._headings_cache[md_path.resolve()] = headings
+        gh_headings, sl_headings, links = parse_markdown(text)
+        self._headings_cache[md_path.resolve()] = (gh_headings, sl_headings)
+        own_headings = sl_headings if is_site_doc else gh_headings
 
         for line_num, raw_dest in links:
             self.links_checked += 1
@@ -292,7 +354,7 @@ class RepoInspector:
                 anchor = unquote(frag_part or "")
                 if not anchor:
                     self.add_violation(rel_src, line_num, f"empty anchor fragment in '{raw_dest}'")
-                elif anchor not in headings:
+                elif anchor not in own_headings:
                     self.add_violation(
                         rel_src,
                         line_num,
@@ -320,7 +382,14 @@ class RepoInspector:
                     continue
 
                 if frag_part is not None:
-                    self._validate_target_fragment(rel_src, line_num, raw_dest, target, frag_part)
+                    self._validate_target_fragment(
+                        rel_src,
+                        line_num,
+                        raw_dest,
+                        target,
+                        frag_part,
+                        for_starlight=True,
+                    )
                 continue
 
             # Relative repository file/directory link
@@ -341,7 +410,14 @@ class RepoInspector:
                 continue
 
             if frag_part is not None:
-                self._validate_target_fragment(rel_src, line_num, raw_dest, target, frag_part)
+                self._validate_target_fragment(
+                    rel_src,
+                    line_num,
+                    raw_dest,
+                    target,
+                    frag_part,
+                    for_starlight=False,
+                )
 
     def _validate_target_fragment(
         self,
@@ -350,6 +426,8 @@ class RepoInspector:
         raw_dest: str,
         target: Path,
         frag_part: str,
+        *,
+        for_starlight: bool,
     ) -> None:
         self.anchors_checked += 1
         anchor = unquote(frag_part)
@@ -368,7 +446,7 @@ class RepoInspector:
             return
 
         if target.suffix.lower() == ".md":
-            target_headings = self.headings_of(target)
+            target_headings = self.headings_of(target, for_starlight=for_starlight)
             if anchor not in target_headings:
                 self.add_violation(
                     rel_src,
@@ -612,22 +690,48 @@ def parse_bracket_and_dest(text: str, open_bracket_idx: int) -> tuple[str, int] 
     return (text[open_bracket_idx + 1 : close_bracket], after_idx)
 
 
-def mask_html_comments(text: str) -> str:
-    """Replace HTML comments outside code spans/fences with spaces, keeping newlines."""
-    def repl(match: re.Match[str]) -> str:
-        return "".join("\n" if c == "\n" else " " for c in match.group(0))
+def mask_html_comments_outside_code(text: str) -> str:
+    """Replace HTML comments outside inline code spans with spaces, keeping newlines."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            out.append(text[i : i + 2])
+            i += 2
+            continue
+        if ch == "`":
+            end = i
+            while end < n and text[end] == "`":
+                end += 1
+            ticks = end - i
+            close = find_closing_backticks(text, end, ticks)
+            if close != -1:
+                out.append(text[i : close + ticks])
+                i = close + ticks
+                continue
+            out.append(text[i:end])
+            i = end
+            continue
+        if text.startswith("<!--", i):
+            close_comment = text.find("-->", i + 4)
+            end_comment = n if close_comment == -1 else close_comment + 3
+            out.append("".join("\n" if c == "\n" else " " for c in text[i:end_comment]))
+            i = end_comment
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
-    return re.sub(r"<!--.*?-->", repl, text, flags=re.DOTALL)
 
-
-def parse_markdown(
-    text: str,
-    *,
-    include_frontmatter_title: bool = False,
-) -> tuple[set[str], list[tuple[int, str]]]:
-    """Return (heading_slugs, [(line_number, link_destination), ...])."""
-    slugger = GitHubSlugger()
-    headings: set[str] = set()
+def parse_markdown(text: str) -> tuple[set[str], set[str], list[tuple[int, str]]]:
+    """Return (github_headings, starlight_headings, [(line_number, link_destination), ...])."""
+    gh_slugger = GitHubSlugger()
+    sl_slugger = GitHubSlugger()
+    gh_headings: set[str] = set()
+    # Starlight renders the page title as <h1 id="_top"> rather than a slugged H1 anchor.
+    sl_headings: set[str] = {"_top"}
     links: list[tuple[int, str]] = []
     ref_defs: dict[str, str] = {}
 
@@ -636,8 +740,9 @@ def parse_markdown(
 
     idx = 0
     total_lines = len(raw_lines)
+    has_frontmatter = False
 
-    # Handle YAML frontmatter at top of file if present.
+    # Strip YAML frontmatter lines (preserving line numbering).
     if total_lines > 0 and raw_lines[0].rstrip("\r\n") == "---":
         end_fm = -1
         for j in range(1, total_lines):
@@ -645,15 +750,7 @@ def parse_markdown(
                 end_fm = j
                 break
         if end_fm != -1:
-            if include_frontmatter_title:
-                for j in range(1, end_fm):
-                    m = FRONTMATTER_TITLE_RE.match(raw_lines[j].strip())
-                    if m:
-                        fm_title = m.group(1) or m.group(2) or m.group(3) or ""
-                        fm_title = fm_title.replace('\\"', '"').replace("\\\\", "\\")
-                        if fm_title:
-                            headings.add(slugger.slug(fm_title))
-                        break
+            has_frontmatter = True
             for j in range(0, end_fm + 1):
                 masked_lines.append("\n" if raw_lines[j].endswith("\n") else "")
             idx = end_fm + 1
@@ -692,10 +789,13 @@ def parse_markdown(
         masked_lines.append(stripped_nl + nl)
         idx += 1
 
-    cleaned = mask_html_comments("".join(masked_lines))
+    cleaned = mask_html_comments_outside_code("".join(masked_lines))
     cleaned_lines = cleaned.splitlines(keepends=True)
 
     # First pass over non-fenced lines: collect headings, HTML anchors, and ref link defs.
+    # Note: sync-docs.mjs strips a leading `# Title` H1 when converting repo docs into Starlight
+    # pages (if it is the first non-empty line), so Starlight pages do not carry that H1 slug.
+    saw_nonempty_body_line = has_frontmatter
     body_lines_for_inline: list[str] = []
     for line_no, line in enumerate(cleaned_lines, start=1):
         stripped_nl = line.rstrip("\r\n")
@@ -703,10 +803,18 @@ def parse_markdown(
 
         hm = ATX_HEADING_RE.match(stripped_nl)
         if hm:
-            headings.add(slugger.slug(hm.group(2)))
+            hashes, heading_body = hm.group(1), hm.group(2)
+            gh_headings.add(gh_slugger.slug(heading_body))
+            is_stripped_leading_h1 = not saw_nonempty_body_line and len(hashes) == 1
+            if not is_stripped_leading_h1:
+                sl_headings.add(sl_slugger.slug(heading_body))
+            saw_nonempty_body_line = True
+        elif stripped_nl.strip():
+            saw_nonempty_body_line = True
 
         for am in HTML_ANCHOR_RE.finditer(stripped_nl):
-            headings.add(am.group(1))
+            gh_headings.add(am.group(1))
+            sl_headings.add(am.group(1))
 
         rm = REF_DEF_RE.match(stripped_nl)
         if rm:
@@ -791,7 +899,7 @@ def parse_markdown(
         if ref_key not in ref_defs:
             links.append((ref_line, f"__unresolved_reference__:{ref_key}"))
 
-    return headings, links
+    return gh_headings, sl_headings, links
 
 
 def run_checks(repo_root: Path) -> int:

@@ -85,6 +85,11 @@ function rewriteNonFencedChunk(sourcePath, chunk) {
       broken.push(`${sourcePath} → ${rawPath}`)
       return match
     }
+    if (resolved.startsWith("site/src/content/docs/") && resolved.endsWith(".md")) {
+      const slug = resolved.slice("site/src/content/docs/".length, -".md".length)
+      const siteRoute = slug === "index" ? "/" : slug.endsWith("/index") ? `/${slug.slice(0, -"/index".length)}/` : `/${slug}/`
+      return `[${label}](${siteRoute}${anchor})`
+    }
     const kind = statSync(absolute).isDirectory() ? "tree" : "blob"
     return `[${label}](${GH}/${kind}/${BRANCH}/${resolved}${anchor})`
   })

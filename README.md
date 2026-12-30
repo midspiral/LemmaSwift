@@ -130,7 +130,7 @@ Two frontend text profiles are supported:
 
 Unconfigured `gen` and `check` accept `--output new-file.dfy`; the file must not
 already exist. Configured `check` accepts `--emit-only` and `--timeout seconds`.
-See the [CLI reference](https://docs.lemmaswift.org/reference/cli/) for argument
+See the [CLI reference](site/src/content/docs/reference/cli.md) for argument
 placement and configuration discovery.
 
 ## Project configuration
@@ -165,9 +165,12 @@ additions-only and `dafny audit` checks; see
 [Proof integrity and audit gate](Docs/SEMANTICS.md#proof-integrity-and-audit-gate).
 
 The root `lemmaswift.toml` verifies the Wordle attempt-number rule and has a
-module/proof-preservation regression test. The full
-[`examples/`](examples/README.md) configuration selects unsupported text profiles
-and collections; use the fixture above for a first proof.
+module/proof-preservation regression test. The legacy
+[`examples/`](examples/README.md) workspace configures unsupported `textProfile`
+names (`utf8Bytes`, `unicodeNFC`, `grapheme`); for end-to-end verified examples,
+use the fixture above, follow the
+[Proving Binary Search](site/src/content/docs/tutorials/binary-search.md)
+tutorial, or explore [`lemmaswift-showcase`](https://github.com/midspiral/lemmaswift-showcase).
 
 ## Documentation and development
 

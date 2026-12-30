@@ -11,9 +11,13 @@ Compile the Swift packages from the repository root:
 swift build --package-path examples
 ```
 
-A Swift build checks the program, not its contracts. The complete
-[`lemmaswift.toml`](lemmaswift.toml) workspace cannot be verified by the current
-frontend: it selects unsupported text profiles and dictionary operations.
+A Swift build checks the program, not its contracts. Running `lemmaswift check`
+on the complete [`lemmaswift.toml`](lemmaswift.toml) workspace fails because three
+legacy modules configure unsupported `textProfile` names (`utf8Bytes`, `unicodeNFC`,
+`grapheme` — only `asciiNoCR` and `opaque` are supported) and
+`Sources/LemmaSwiftKeyExamples/Inventory.swift` writes an unlabeled `Sku(1, 7)`
+constructor in its `//@ ensures` clause instead of Swift's labeled
+`Sku(vendor: 1, item: 7)`.
 
 For a working first proof, run:
 
@@ -21,19 +25,21 @@ For a working first proof, run:
 swift run --package-path tools lemmaswift check tools/fixtures/contracts.swift
 ```
 
-See [the supported subset](../Docs/SUBSET.md) and
-[verification fixtures](../tools/fixtures/) for supported operations and their
-tests.
+See [the supported subset](../Docs/SUBSET.md),
+[verification fixtures](../tools/fixtures/), the
+[Proving Binary Search](../site/src/content/docs/tutorials/binary-search.md)
+tutorial, and [`lemmaswift-showcase`](https://github.com/midspiral/lemmaswift-showcase)
+for end-to-end verified Swift modules and tests.
 
 ## Contents
 
 | Source directory | Examples |
 | --- | --- |
 | `Sources/LemmaSwiftExamples` | Arithmetic, array traversal, and append cases paired with LemmaScript |
-| `Sources/LemmaSwiftTextExamples` | UTF-8 byte budgets; selects unmigrated `utf8Bytes` |
-| `Sources/LemmaSwiftNFCExamples` | Canonical text and raw enums; selects unmigrated `unicodeNFC` (see `textProfile = "opaque"` for canonical NFC equality) |
-| `Sources/LemmaSwiftGraphemeExamples` | Display budgets and initials; selects unmigrated `grapheme` |
-| `Sources/LemmaSwiftKeyExamples` | Struct-keyed dictionaries (`[Sku: Int]`), supported by the Value-Semantics Core |
+| `Sources/LemmaSwiftTextExamples` | UTF-8 byte budgets; configures unsupported `textProfile = "utf8Bytes"` |
+| `Sources/LemmaSwiftNFCExamples` | Canonical text and raw enums; configures unsupported `textProfile = "unicodeNFC"` (use `textProfile = "opaque"` for canonical NFC equality) |
+| `Sources/LemmaSwiftGraphemeExamples` | Display budgets and initials; configures unsupported `textProfile = "grapheme"` |
+| `Sources/LemmaSwiftKeyExamples` | Struct-keyed dictionaries (`[Sku: Int]`; dictionary types are supported, though `Inventory.swift` has a legacy unlabeled `Sku(1, 7)` spec call) |
 
 The configuration selects `mathematical` integers. Proofs in this model do not
 establish Swift overflow safety; use `swiftChecked` for that obligation.
