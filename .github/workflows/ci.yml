@@ -3,7 +3,21 @@ name: CI
 on:
   push:
     branches: [main]
+    paths:
+      - 'tools/**'
+      - 'scripts/**'
+      - '.github/workflows/ci.yml'
+      - 'site/src/content/docs/tutorials/**'
+      - 'Docs/GET_STARTED.md'
+      - 'for-agents/**'
   pull_request:
+    paths:
+      - 'tools/**'
+      - 'scripts/**'
+      - '.github/workflows/ci.yml'
+      - 'site/src/content/docs/tutorials/**'
+      - 'Docs/GET_STARTED.md'
+      - 'for-agents/**'
   workflow_dispatch:
 
 permissions:
@@ -20,7 +34,7 @@ jobs:
     # https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md
     # Linux remains unvalidated for the direct SourceKit/CryptoKit integration.
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 20
 
     steps:
       - name: Checkout
