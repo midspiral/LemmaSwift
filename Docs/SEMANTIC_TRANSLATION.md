@@ -48,8 +48,8 @@ functions: they still supply compiler context and nominal declarations.
 targets, including selected free functions.
 
 Specifications need compiler facts too. `spec.swift` rewrites proof notation
-such as `\result`, implication, quantifiers, and `.length` into Swift expressions.
-`resolve.swift` inserts temporary helpers into copies of the source.
+such as `\result`, `\old`, `\index`, `perm(a, b)`, implication, quantifiers, and `.length`
+into Swift expressions. `resolve-specs.swift` inserts temporary helpers into copies of the source.
 SourceKit supplies their types and bindings; `ProofContext` connects those
 bindings back to source parameters, locals, and results.
 
@@ -102,15 +102,15 @@ range obligation. The precondition makes that obligation provable. In
 | --- | --- |
 | `Bool` | `bool` |
 | `Int` | `SwiftInt` in checked mode; `int` in mathematical mode |
-| `UInt8` & fixed-width integers (`UInt16`, `UInt32`, `UInt64`, `Int32`, `Int64`, `UInt`) | Checked subset types (`SwiftUInt8`, `SwiftUInt16`, …) with exact bit-width bounds, checked arithmetic, pure-arithmetic bitwise/shift helpers, `T(_:)`/`T(exactly:)`/`T(bitPattern:)`, overflow-reporting ops, and zero-axiom `T.random(in:)` |
+| `UInt8` & fixed-width integers (`UInt16`, `UInt32`, `UInt64`, `Int32`, `Int64`, `UInt`) | Checked subset types (`SwiftUInt8`, `SwiftUInt16`, …) with exact bit-width bounds, checked arithmetic, pure-arithmetic bitwise/shift helpers (including unary `~`), `T(_:)`/`T(exactly:)`/`T(bitPattern:)`/`T(truncatingIfNeeded:)`, `.bigEndian`, `isMultiple(of:)`, overflow-reporting ops, and zero-axiom `T.random(in:)` |
 | `Foundation.Data` | `SwiftData(bytes: seq<SwiftUInt8>, startIndex: int)` preserving Foundation slice `startIndex` soundness |
 | `Foundation.UUID` | Built-in on-demand `type SwiftUUID(==, !new)` (zero audit findings) |
 | `//@ extern opaque(...)` | Audited `type {:axiom} Name(!new)` or `type {:axiom} Name(==, !new)` with `swiftc` conformance probes |
 | `Range<T>` / `ClosedRange<T>` | `SwiftRange<T>` / `SwiftClosedRange<T>` with bounds validity |
 | `String` & `Character` | `SwiftText` (`asciiNoCR` ASCII sequence + `SwiftCharacter`/`SwiftTextIndex`, or `opaque` canonical NFC scalar sequence) |
 | `[T]` / `Array<T>` & `ArraySlice<T>` | `SwiftArray<T>` in checked mode (`seq<T>` in mathematical mode); fail-closed `ArraySlice` |
-| `Set<T>` | Finite `set<T>` for modeled `Hashable` element types |
-| `Dictionary<K, V>` | Finite `map<K, V>` for modeled `Hashable` keys and modeled values |
+| `Set<T>` | `SwiftSet<T>` in checked mode (`set<T>` in mathematical mode) for modeled `Hashable` element types |
+| `Dictionary<K, V>` | `SwiftMap<K, V>` in checked mode (`map<K, V>` in mathematical mode) for modeled `Hashable` keys and modeled values |
 | Tuples `(A, B, ...)` | Dafny tuples with positional (`.0`, `.1`) and labeled projection |
 | `T?` | `Option<+T> = None \| Some(value: T)` |
 | `Result<T, E>` | `SwiftResult<+T, +E> = Ok(value: T) \| Err(error: E)` |
@@ -135,8 +135,9 @@ execute. Record-constructor arguments are evaluated in source order before
 being placed in datatype-field order.
 
 Record construction uses the compiler-selected synthesized memberwise initializer
-or an admitted direct-field-assignment initializer. Enum construction and switch
-patterns use compiler-selected case identities. An exhaustive enum switch
+or a verified local initializer (`init` / `init?` / `init!`, including stored-property
+defaults, guards, branching initialization, and `self.init` delegation). Enum construction
+and switch patterns use compiler-selected case identities. An exhaustive enum switch
 becomes a constructor match: payload bindings exist only in their case.
 Recursive records/enums describe finite values, not reference identity or
 cyclic heaps. Swift checks legal storage; Dafny checks the inductive datatypes
@@ -148,7 +149,8 @@ Nested optionals preserve the distinction between `nil` and `.some(nil)`.
 Explicit `!` and compiler-authorized implicit unwraps require proof that the
 payload exists; they do not add a non-nil assumption.
 
-Swift 6 typed throwing declarations (`throws(E)`) lower to `SwiftResult<T, E>`
+Swift 6 typed throwing declarations (`throws(E)`, including `//@ pure` throwing
+functions and throwing computed properties) lower to `SwiftResult<T, E>`
 values (`Ok(v)` on normal return, `Err(e)` on `throw`), and untyped `throws`
 lowers to `SwiftResult<T, SwiftAnyError>` using an on-demand zero-axiom
 `datatype SwiftAnyError = AnyError` (including `mutating throws`, which returns
@@ -160,9 +162,10 @@ automatic rethrow; downcast/pattern catches on untyped `do` are rejected
 fail-closed). `rethrows`, `try!`, and throwing initializers are rejected.
 
 Synthesized `Equatable` (`==` / `!=`) and `Hashable` conformances on structs and
-enums are admitted after checking that every stored field/payload uses a modeled
-structural equality and no custom `static func ==` or `hash(into:)` overrides
-it; custom equality remains rejected. Local field/path updates (`record.field = v`,
+enums are admitted after checking via whole-module `swiftc -emit-silgen` witness-table
+inspection that every stored field/payload uses a modeled structural equality and
+no custom `static func ==` or `hash(into:)` overrides it; custom equality remains
+rejected. Local field/path updates (`record.field = v`,
 `arr[i].field = v`) and `mutating` methods lower to pure value updates and
 return the updated receiver. See [types](SUBSET.md#types) and
 [expressions and statements](SUBSET.md#expressions-and-statements) for the exact
@@ -175,9 +178,12 @@ Two text profiles are supported in `lemmaswift.toml`:
 - `textProfile = "asciiNoCR"` (default): maps `String` to `SwiftText`—ASCII
   scalars excluding carriage return, with UTF-8 length at most
   `9223372036854775807`. Admits ordinary non-interpolated ASCII literals, `==`,
-  `!=`, `.count`, `.isEmpty`, `+`, `.hasPrefix`, `.hasSuffix`, and collection
-  membership. The ASCII/no-CR domain travels as a proof premise, not runtime
-  validation.
+  `!=`, `<`/`<=`/`>`/`>=`, `.count`, `.isEmpty`, `+`, `.hasPrefix`, `.starts(with:)`,
+  `.hasSuffix`, `.uppercased()`, `.lowercased()`, `.first`, `.last`, `.prefix(_:)`,
+  `.dropFirst(_:)`, `.dropLast(_:)`, `Character`, function-local `String.Index`,
+  `Array(string)`, `String.append`, ASCII integer/radix parsing, pure closures,
+  and collection membership. The ASCII/no-CR domain travels as a proof premise,
+  not runtime validation.
 - `textProfile = "opaque"` (see [DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md#3-the-opaque-text-profile-canonical-unicode-strings)): models
   arbitrary valid Swift Unicode `String` values by their canonical NFC scalar
   sequence with zero caller premise and zero axioms. Admits any non-interpolated
@@ -204,21 +210,25 @@ generator derives the logical body when it can; otherwise it leaves a companion
 logical-body slot for an authored definition. Dafny must check the relationship
 to the executable body. Pure postconditions are emitted as companion
 `<name>_ensures` lemmas so proofs requiring induction or case splits can live in
-`.dfy`. Specification calls may target selected `//@ pure` free functions,
+`.dfy` (unless paired with `//@ opaque`, which emits `function {:opaque}` with
+`ensures` directly on the function and `reveal <name>();` inside `by method`).
+Specification calls may target selected `//@ pure` free functions,
 value-type methods, verified computed properties, and pure inline collection
 combinators.
 
 `//@ invariant` supplies loop invariants for `while` and `for` loops.
-`//@ decreases` supplies integer termination measures for supported functions
-and loops; Dafny may infer termination when no measure is given. Recursive
-datatype support does not prove recursive function termination. A loop condition
-requiring method-call lowering needs an explicit decreases measure.
+`//@ decreases` supplies integer termination measures for recursive functions
+and `while` loops (required on `while` loops because they lower to `while true { ... break }`;
+rejected on `for` loops because the loop range supplies termination). Recursive
+datatype support does not prove recursive function termination.
 
 `//@ type` can refine a supported `Int` binding or result to `int` or `nat`;
 it does not change Swift's type system. Preconditions, refinements, and
 assumptions are not inserted as executable Swift checks. `//@ extern` emits a
 trusted `function {:axiom}` or `method {:axiom}` signature without translating
-its body, making trusted boundaries explicit to `dafny audit`.
+its body, and `//@ assume_final` emits a `lemma {:axiom} <name>_assume_final()`
+marker on stateless non-`final` class methods, making trusted boundaries explicit
+to `dafny audit`.
 See [contracts, ghost state, and workspaces](SUBSET.md#contracts-ghost-state-and-workspaces)
 for proof syntax.
 
@@ -226,19 +236,24 @@ for proof syntax.
 
 A configured module emits source-owned `.dfy.gen` baselines and `.dfy` proof
 files under its `proofRoot`, plus `__LemmaSwiftSupport.dfy` and its baseline,
-a `dfyconfig.toml`, and a workspace `proof-manifest.json`.
-The Dafny project names the support and authored proof files; they share one
-declaration scope. The manifest records configuration, sources, compilation
-context, dependency hashes, and generated/proof artifact hashes.
+a `dfyconfig.toml`, and a workspace `proof-manifest.json` (and may configure
+`proofFiles` for standalone authored proofs and `stubModules` for isolated
+unreached imports).
+The Dafny project names the support, standalone proof, and authored proof files;
+they share one declaration scope. The manifest records configuration, sources,
+compilation context, dependency hashes, and generated/proof artifact hashes.
 
 Authored proof additions belong in `.dfy`, never `.dfy.gen`.
-The workspace merges additions onto fresh generated code, rejecting replacement
-or deletion of baseline lines and ambiguous insertion anchors. Preserve both
-files; deleting them to regenerate would discard authored proofs.
+The workspace merges additions onto fresh generated code, running structural
+`ProofAdditions` checks (subject to [SI-35](ISSUES.md#si-35-proofadditions-structural-gate-bypasses-deferred-design-pass))
+and rejecting replacement or deletion of baseline lines and ambiguous insertion
+anchors. Preserve both files; deleting them to regenerate would discard authored proofs.
 
-Ordinary configured `check` verifies the freshly rendered, merged artifacts in
-a staging directory before committing planned writes. `regen` and
-`check --emit-only` update artifacts without claiming Dafny verification.
+Ordinary configured `check` runs both `dafny verify` and `dafny audit` (reconciling
+every audit finding line-by-line against authorized Swift trust escapes) on the
+freshly rendered, merged artifacts in a staging directory before committing
+planned writes. `regen` and `check --emit-only` update artifacts without claiming
+Dafny verification.
 `freshness` renders again and compares recorded artifacts; it is not a proof
 run. Direct-file output is separate and refuses to overwrite an existing file.
 See the [tools guide](../tools/README.md) for commands.
