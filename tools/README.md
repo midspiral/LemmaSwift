@@ -328,19 +328,6 @@ proof preservation, imports, bridging headers, source selection, and freshness.
 Struct/enum-integration tests also use real Dafny. The shell tools require Bash and jq;
 proofs require Dafny; the default paired reference also requires Node and npm.
 
-The root `example/Proofs` workspace verifies `WordRules.attemptNumber` with all
-19 compilation sources. On the tested toolchain, run
-`scripts/lemmaswift-check.sh lemmaswift.toml` to check freshness
-before verification and reject proof-tree drift. The configuration base is
-recorded as `.` so a different checkout path alone does not make this workspace
-stale; external compiler, SDK, and dependency identities remain tracked.
-
-CI runs the focused suite and builds the Swift examples and Wordle app.
-It does not verify the complete `examples/Proofs` workspace:
-`examples/lemmaswift.toml` selects unsupported text profiles and keyed
-collections. Use the fixture commands above for a first check. Building the
-examples is not proof of their contracts.
-
 The paired reference is **LemmaScript 0.6.1**, installed in an isolated temporary
 project with lifecycle scripts disabled. No global installation is changed.
 `LSC=/absolute/path/to/lsc` overrides the reference;

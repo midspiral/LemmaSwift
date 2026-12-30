@@ -31,8 +31,7 @@ playground.xcworkspace
 
 .build/
 
-# XcodeGen output
-Wordle.xcodeproj/
+# Xcode build output
 DerivedData/
 
 # CocoaPods

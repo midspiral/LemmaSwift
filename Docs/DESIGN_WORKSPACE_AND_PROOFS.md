@@ -3,7 +3,7 @@
 > **Status:** Implemented  
 > **Reference:** [SUBSET.md §Contracts, ghost state, and workspaces](SUBSET.md#contracts-ghost-state-and-workspaces), [PROOF_PATTERNS.md](PROOF_PATTERNS.md), [ANNOTATIONS.md](ANNOTATIONS.md)  
 > **Implementation:** [`tools/src/CLI/config.swift`](../tools/src/CLI/config.swift), [`tools/src/Trust/workspace.swift`](../tools/src/Trust/workspace.swift), [`tools/src/Core/dafny.swift`](../tools/src/Core/dafny.swift), [`tools/src/Core/dafny-support.swift`](../tools/src/Core/dafny-support.swift)  
-> **Tests:** [`tools/test-workspace.sh`](../tools/test-workspace.sh), [`tools/test-workspace-proof.sh`](../tools/test-workspace-proof.sh), [`tools/test-root-proof.sh`](../tools/test-root-proof.sh)
+> **Tests:** [`tools/test-workspace.sh`](../tools/test-workspace.sh), [`tools/test-workspace-proof.sh`](../tools/test-workspace-proof.sh)
 
 ---
 
@@ -21,7 +21,7 @@ LemmaSwift solves this through a **baseline-plus-additions workspace model** pai
 
 ## 2. Artifact Layout per Configured Module
 
-Each `[[modules]]` entry in `lemmaswift.toml` (supporting single-line and multi-line TOML arrays with `#` comments and trailing commas) produces module artifacts under its `proofRoot`, plus one workspace-level `proof-manifest.json` in the common ancestor of all `proofRoot`s (or the parent directory of `proofRoot` for single-module workspaces, e.g. `example/Proofs/proof-manifest.json`):
+Each `[[modules]]` entry in `lemmaswift.toml` (supporting single-line and multi-line TOML arrays with `#` comments and trailing commas) produces module artifacts under its `proofRoot`, plus one workspace-level `proof-manifest.json` in the common ancestor of all `proofRoot`s (or the parent directory of `proofRoot` for single-module workspaces, e.g. `Proofs/proof-manifest.json`):
 
 | Artifact | Owner | Purpose |
 | --- | --- | --- |
