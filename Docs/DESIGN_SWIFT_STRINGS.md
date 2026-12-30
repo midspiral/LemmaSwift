@@ -38,7 +38,7 @@ To avoid unsound shortcuts, LemmaSwift organizes string verification around **na
 | `textProfile` | Profile identity | Status in `tools/` | Caller premise | Admitted surface |
 | --- | --- | --- | --- | --- |
 | `opaque` | `opaque-canonical-unicode-1` | **Implemented** | **None** (any valid Unicode Swift `String`) | Arbitrary non-interpolated Unicode literals (NFC-normalized), `==`, `!=`, `.isEmpty`, `Set<String>`, `Dictionary<String, V>`, `[String].contains`, raw-value `enum: String`. Rejects `.count`, `+`, `.hasPrefix`, `.hasSuffix`, `Character`, indexing. |
-| `asciiNoCR` | `ascii-no-cr-1` | **Implemented** (current default) | ASCII scalars without `\r` (and `Int64` length bound under `swiftChecked`) | Everything in `opaque` (within ASCII-no-CR) plus `.count`, `+`, lexicographic `<`/`<=`/`>`/`>=`, `.hasPrefix`, `.starts(with:)`, `.hasSuffix`, `.uppercased()`, `.first`, `.prefix(_:)`, `.dropFirst(_:)`, `Substring` / `String(sub)`, `String.Index` (`startIndex`, `endIndex`, `index(_:offsetBy:)`, slicing/subscripting), `Character`, `String(Character)`, `Array(string)`, `String.append(Character)`, `for c in str` / `.reversed()`, collection closures on `String`, and pure ASCII `Int(str)` / `T(str, radix:)`. |
+| `asciiNoCR` | `ascii-no-cr-1` | **Implemented** (current default) | ASCII scalars without `\r` (and `Int64` length bound under `swiftChecked`) | Everything in `opaque` (within ASCII-no-CR) plus `.count`, `+`, lexicographic `<`/`<=`/`>`/`>=`, `.hasPrefix`, `.starts(with:)`, `.hasSuffix`, `.uppercased()`, `.lowercased()`, `.first`, `.last`, `.prefix(_:)`, `.dropFirst(_:)`, `.dropLast(_:)`, `Substring` / `String(sub)` / `Substring(str)`, function-local `String.Index` (`startIndex`, `endIndex`, `index(_:offsetBy:)`, same-origin `==`/`!=`, slicing/subscripting), `Character`, `String(Character)`, `Array(string)`, `String.append(Character)`, `String.append(String)`, `for c in str` / `.reversed()`, collection closures on `String`, and pure ASCII `Int(str)` / `T(str, radix:)`. |
 | `utf8Bytes` | `utf8-bytes-1` | **Deferred** (rejected by frontend) | None | Unrestricted scalar model for `.utf8.count`, `.unicodeScalars.count`, `.isEmpty`, `+`; refuses `==` and `.count`. |
 | `unicodeNFC` | `unicode-nfc-1` | **Deferred** (rejected by frontend) | None (trusts pinned UCD NFC summary) | Canonical-equivalence equality on general Unicode via versioned UCD tables. |
 | `grapheme` | `grapheme-1` | **Deferred** (rejected by frontend) | None (trusts pinned UAX #29 tables) | Grapheme `.count`, `Character`, `.hasPrefix`/`.hasSuffix` on general Unicode. |
@@ -100,9 +100,11 @@ Why this works cleanly in Dafny 4.11+:
 ### 4.1 Domain Invariant
 
 ```dafny
-predicate ValidAsciiNoCR(s: string) {
-  forall i | 0 <= i < |s| :: (s[i] as int) < 128 && s[i] != '\r'
+predicate IsASCIIWithoutCR(s: string) {
+  forall i :: 0 <= i < |s| ==> s[i] as int < 128 && s[i] as int != 13
 }
+
+type SwiftText = s: string | IsASCIIWithoutCR(s) && |s| <= 9223372036854775807 witness ""
 ```
 
 On this domain, every scalar is its own extended grapheme cluster and no two distinct strings are canonically equivalent. Excluding `\r` eliminates the only ASCII multi-scalar cluster (`\r\n`), making concatenation exact and `.count` strictly additive (`|a + b| == |a| + |b|`).
@@ -114,9 +116,17 @@ The one trusted premise — stamped into generated headers — is **caller valid
 Under `asciiNoCR`, [`text.swift`](../tools/src/Core/text.swift), [`expressions-stdlib.swift`](../tools/src/Frontend/expressions-stdlib.swift), and [`dafny-support.swift`](../tools/src/Core/dafny-support.swift) model:
 
 - **Literals:** decoded via SwiftSyntax (`representedLiteralValue`) and rejected if any scalar is `>= 128` or `\r`.
-- **Core operations:** `==`, `!=`, `.count`, `.isEmpty`, `+` (checked length bound under `swiftChecked`), `.hasPrefix`, `.starts(with:)`, `.hasSuffix`, `.uppercased()` (pure ASCII case folding, emitted on demand via `DafnySupportNeeds.asciiUppercased`), `.first`, `.prefix(_:)`, `.dropFirst(_:)`.
+- **Core operations:** `==`, `!=`, `.count`, `.isEmpty`, `+` (checked length bound under `swiftChecked`), `.hasPrefix`, `.starts(with:)`, `.hasSuffix`, `.uppercased()` (`DafnySupportNeeds.asciiUppercased`), `.lowercased()` (`DafnySupportNeeds.asciiLowercased`), `.first`, `.last`, `.prefix(_:)`, `.dropFirst(_:)`, `.dropLast(_:)` (`DafnySupportNeeds.dropLast`), `String.append(String)`, `Substring(str)` / `String(sub)`.
 - **Lexicographic ordering (`<`, `<=`, `>`, `>=`):** lowered via on-demand `AsciiLexLess` with a proved, zero-axiom strict total order lemma (`DafnySupportNeeds.asciiLexLess`). On ASCII-no-CR strings, Swift's canonical scalar-wise `<` agrees identically with byte/scalar lexicographic order.
-- **Sound `String.Index` and `Substring` (`DafnySupportNeeds.textIndex`):** `String.Index` is modeled as `datatype SwiftTextIndex = SwiftTextIndex(source: SwiftText, offset: int)` carrying the owning string provenance and offset. `startIndex`, `endIndex`, `index(_:offsetBy:)` (requiring `0 <= offset <= |source|`), subscripting `s[idx]`, and range slicing (`s[a..<b]`, `s[..<n]`, `s[n...]`, `s[...]`) check both bounds and index provenance so an index from one string cannot silently subscript another.
+- **Sound function-local `String.Index` and `Substring` (`DafnySupportNeeds.textIndex`, `SI-09`, `SI-31`):** `String.Index` is modeled as a 3-field provenance record:
+  ```dafny
+  type SwiftTextOrigin = n: int | n >= 1 witness 1
+  datatype SwiftTextIndex = SwiftTextIndex(source: SwiftText, origin: int, offset: int)
+  function SwiftTextIndexEq(a: SwiftTextIndex, b: SwiftTextIndex): bool
+    requires a.origin > 0 && a.source == b.source && a.origin == b.origin
+  { a.offset == b.offset }
+  ```
+  `DafnyLowering` (`tools/src/Core/transform.swift`) tracks monotonic per-binding/per-mutation origins so equal-content slices or mutated bindings get distinct origins, `startIndex`/`endIndex`/`index(_:offsetBy:)`/subscripting/slicing (`s[a..<b]`, `s[..<n]`, `s[n...]`, `s[...]`) check both bounds and exact origin match, and `validateVerificationFunctions` (`tools/src/Core/builtins.swift`) isolates `String.Index` strictly to function-local scope (rejecting `String.Index` in function signatures, calls, stored properties, enum payloads, `Set`, and `Dictionary`).
 - **`Character` (`DafnySupportNeeds.characters`):** modeled as a single ASCII-no-CR character (`SwiftCharacter`), supporting 1-character literals, `String(Character)`, `Array(string)`, `String.append(Character)`, `for c in str`, `for c in str.reversed()`, and pure collection closures (`map`, `compactMap`, `filter`, `allSatisfy`, `contains`).
 - **Pure ASCII radix parsing (`DafnySupportNeeds.parseAsciiInt` / `parseAsciiRadix`):** `Int(str)` and `T(str, radix: r)` (`2...36`) lower to zero-axiom pure Dafny parsers matching Swift's exact sign/digit/overflow rules and returning `Option<T>`.
 
