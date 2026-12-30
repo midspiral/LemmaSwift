@@ -1,9 +1,9 @@
 # [Proposal] Design: Value-Type `inout` Parameters and Wrapping/Truncating Integer Arithmetic
 
 > [!NOTE]
-> ***Proposal* — Intentionally Not Yet Implemented:** This document is a forward-looking design proposal for a capability that is **not yet implemented** in `tools/` on purpose. It is staged here for design review before any implementation begins; see [SUBSET.md](../SUBSET.md) for what `lemmaswift` accepts today.
+> ***Proposal* — Partially Implemented:** Core `inout` parameters, wrapping arithmetic (`&+`, `&-`, `&*`), `Range.map`, `flatMap`, `Array +=`, and bitvector mode remain **not yet implemented** in `tools/` and are staged here for design review. One item originally motivated here — **`T(truncatingIfNeeded:)`** (§3.2) — has since **shipped** under `EN-08`; see [SUBSET.md](../SUBSET.md) for what `lemmaswift` accepts today.
 
-> **Status:** *Proposal* (intentionally not yet implemented — requires review before implementation)  
+> **Status:** *Proposal* (`T(truncatingIfNeeded:)` shipped; `inout`, wrapping arithmetic, and collection/bitvector items remain unimplemented)  
 > **Motivating Case Studies:** `duckduckgo-apple-browsers` (`SharedPackages/DuckWireGuard/Sources/DuckWireGuard/HChaCha20.swift` and `BLAKE2s.swift`, explicitly marked *"experimental and have not undergone a security audit"*), `KeePassium` (Argon2/Salsa20/ChaCha20), `swift-asn1`  
 > **Related Docs:** [DESIGN_SWIFT_CHECKED.md](../DESIGN_SWIFT_CHECKED.md), [DESIGN_VALUE_SEMANTICS.md](../DESIGN_VALUE_SEMANTICS.md), [DESIGN_BROWNFIELD_IOS.md](../DESIGN_BROWNFIELD_IOS.md)
 
@@ -11,11 +11,11 @@
 
 ## 1. Problem & Motivation
 
-Pure-Swift cryptographic primitives and low-level binary codecs rely heavily on three idioms that LemmaSwift currently rejects fail-closed:
+Pure-Swift cryptographic primitives and low-level binary codecs rely heavily on three idioms, of which two remain rejected fail-closed by LemmaSwift today:
 
-1. **Value-type `inout` helper functions** (e.g., `quarterRound(&state, 0, 4, 8, 12)` in `HChaCha20.swift:60`, `compress(&state, block: ..., count: ..., last: ...)` and `mix(&work, ...)` in `BLAKE2s.swift:79,97`).
-2. **Wrapping modular arithmetic** (`&+`, `&-`, `&*`, `&+=`, `&-=`, `&*=`) for ARX ciphers (ChaCha20, BLAKE2s, SHA-256, SipHash), where modular wraparound modulo $2^{32}$ or $2^{64}$ is intentional rather than an overflow bug.
-3. **Truncating integer conversions** (`UInt8(truncatingIfNeeded: word >> ($0 * 8))` in `HChaCha20.swift:80`, `WireGuardCrypto.swift:113`, `BLAKE2s.swift:71`) and **fixed-width bit rotations** (`(word >> count) | (word << (32 - count))` in `HChaCha20.swift:72`).
+1. **Value-type `inout` helper functions** (e.g., `quarterRound(&state, 0, 4, 8, 12)` in `HChaCha20.swift:60`, `compress(&state, block: ..., count: ..., last: ...)` and `mix(&work, ...)` in `BLAKE2s.swift:79,97`) — **not yet implemented**.
+2. **Wrapping modular arithmetic** (`&+`, `&-`, `&*`, `&+=`, `&-=`, `&*=`) for ARX ciphers (ChaCha20, BLAKE2s, SHA-256, SipHash), where modular wraparound modulo $2^{32}$ or $2^{64}$ is intentional rather than an overflow bug — **not yet implemented**.
+3. **Truncating integer conversions** (`UInt8(truncatingIfNeeded: word >> ($0 * 8))` in `HChaCha20.swift:80`, `WireGuardCrypto.swift:113`, `BLAKE2s.swift:71`) — **shipped under `EN-08`** (`fixedTruncatingIfNeeded` in [`expressions-stdlib.swift:341-347`](../../tools/src/Frontend/expressions-stdlib.swift#L341-L347) and [`dafny.swift:713-719`](../../tools/src/Core/dafny.swift#L713-L719)) — alongside **fixed-width bit rotations** (`(word >> count) | (word << (32 - count))` in `HChaCha20.swift:72`, already expressible via checked bitwise shifts).
 
 ### Concrete Example: `HChaCha20.swift` (`duckduckgo-apple-browsers`)
 
@@ -121,11 +121,11 @@ For **signed** width $W$ with half-range $H = 2^{W-1}$ and modulus $M = 2^W$ (un
 - **Zero axioms**: Every `WrapSignedW` is a 2-line transparent Dafny function verified automatically!
 - **Under `integerModel = "mathematical"`**: Wrapping operators on `Int` are rejected fail-closed (`Wrapping arithmetic on Int requires integerModel = "swiftChecked"`), while wrapping operators on explicit fixed-width types (`UInt32`, `UInt64`, `Int32`, `Int64`, `UInt8`, `UInt16`) remain well-defined and allowed!
 
-### 3.2 `T(truncatingIfNeeded: x)`
-In Swift, `Target(truncatingIfNeeded: source)` is total for any two fixed-width integer types `Target` and `Source` (preserving low bits via modulo $2^{W_{\text{target}}}$ and sign-extending/wrapping when signed):
-- Target unsigned $M = 2^W$: `((x as int) % M)` (in Dafny, Euclidean `%` maps negative signed `x` to the exact two's-complement unsigned residue in `[0, M - 1]`! E.g., `(-1) % 256 == 255`!).
-- Target signed $W$: `WrapSignedW(x as int)`.
-- Again **zero axioms**, and valid under `swiftChecked` (or fixed-width targets under `mathematical`).
+### 3.2 `T(truncatingIfNeeded: x)` *(Implemented under `EN-08`)*
+This piece is **already implemented** in `tools/` (`BuiltinOp.fixedTruncatingIfNeeded` in [`ir.swift:200`](../../tools/src/Core/ir.swift#L200), [`expressions-stdlib.swift:341-347`](../../tools/src/Frontend/expressions-stdlib.swift#L341-L347), and [`dafny.swift:713-719`](../../tools/src/Core/dafny.swift#L713-L719)) with the exact zero-axiom modulo semantics below:
+- Target unsigned $M = 2^W$: `((x as int) % M)` (in Dafny, Euclidean `%` maps negative signed `x` to the exact two's-complement unsigned residue in `[0, M - 1]`, e.g., `(-1) % 256 == 255`).
+- Target signed $W$: `(var trVal := ((x as int) % M); if trVal <= max then trVal else trVal - M)` wrapped in `AsIntW` when checked.
+- Zero axioms, supported across all modeled fixed-width integer types and `Int`.
 
 ### 3.3 Additional Small Collection/Range Operations Used by `HChaCha20` & `BLAKE2s`
 - `Range<Int>.map { ... }` (e.g., `(0..<8).map { littleEndianWord(keyBytes, at: $0 * 4) }`, `(0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) }`) — lowers to a sequence comprehension `seq(hi - lo, i => ...)`, zero axioms.
@@ -158,7 +158,7 @@ For **bit-exact functional equivalence** (e.g., proving `HChaCha20.deriveSubkey`
 2. Multiple disjoint `inout` arguments (`swapTwo(&a, &b)` with distinct local roots, plus disjoint struct fields `bump(&pair.first, &pair.second)`).
 3. Throwing `inout` method verifying copy-out mutation is preserved on `Err` return path.
 4. Wrapping `&+`, `&-`, `&*` on `UInt8`/`UInt32`/`UInt64`/`Int` (including `UInt8.max &+ 1 == 0`, `UInt8(0) &- 1 == 255`, `Int.max &+ 1 == Int.min`).
-5. `UInt8(truncatingIfNeeded:)` on `UInt32` and negative `Int` (`UInt8(truncatingIfNeeded: -1) == 255`).
+5. *(Already covered by existing `EN-08` tests)* `UInt8(truncatingIfNeeded:)` on `UInt32` and negative `Int` (`UInt8(truncatingIfNeeded: -1) == 255`).
 
 ### Negative Tests (`tools/test-inout-wrapping.sh`)
 1. Overlapping `inout` roots `swapTwo(&x, &x)` rejected fail-closed.

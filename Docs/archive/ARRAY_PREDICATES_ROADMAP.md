@@ -1,5 +1,15 @@
 # Array predicate support and roadmap
 
+> **Historical Archive (Frozen):** This early planning document predates the
+> current `tools/` collection-closure implementation and is retained for
+> historical context only. Its present-tense subset statements are superseded
+> by [SUBSET.md](../SUBSET.md),
+> [DESIGN_COLLECTION_CLOSURES.md](../DESIGN_COLLECTION_CLOSURES.md), and
+> [DESIGN_SWIFT_HASHABLE.md](../DESIGN_SWIFT_HASHABLE.md), which cover the
+> shipped pure inline closure combinators (`map`, `compactMap`, `filter`,
+> `allSatisfy`, `contains(where:)`, `first(where:)`, `firstIndex(where:)`,
+> `lastIndex(where:)`, `zip.map`, `reduce`, `forEach`, and `Dictionary.merging`).
+
 The supported slices are deliberately small: `Array<Int>.contains(where:)` and
 `allSatisfy(_:)` with a total Boolean predicate in an ordinary, non-generic
 `//@ verify` free function.

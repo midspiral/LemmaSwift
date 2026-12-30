@@ -1,9 +1,15 @@
 # Design: Specification Dialect, Helper Cloning, Ghosts, and `//@ pure` Synthesis (`SI-18`)
 
-> **Status:** Current Architecture & Cleanup Design  
-> **Related Issues:** [`SI-18`](ISSUES.md#si-18-specification-dialect-and-nested-local-function-edge-cases)  
+> **Status:** Implemented (`SI-18`, Option G1 ghosts, combined body cloning, and `try derivedLogicalBody` shipped; Options P1/L1 remain open design questions)  
+> **Related Issues:** [`SI-18`](ISSUES.md#8-selected-resolved-soundness-issues) *(resolved)*  
 > **Related Docs:** [ANNOTATIONS.md](ANNOTATIONS.md), [DESIGN_ARCHITECTURE.md](DESIGN_ARCHITECTURE.md), [DESIGN_INITIALIZERS.md](DESIGN_INITIALIZERS.md)  
 > **Implementation:** [`tools/src/Compiler/spec.swift`](../tools/src/Compiler/spec.swift), [`tools/src/Compiler/annotations.swift`](../tools/src/Compiler/annotations.swift), [`tools/src/Compiler/resolve-specs.swift`](../tools/src/Compiler/resolve-specs.swift), [`tools/src/Frontend/statements.swift`](../tools/src/Frontend/statements.swift), [`tools/src/Core/dafny.swift`](../tools/src/Core/dafny.swift)
+
+> [!IMPORTANT]
+> **Current Shipped Design vs. History:**
+> - **Shipped today:** `SI-18` (#1 legacy `undefined`/`===` rewrites removed; #2 nested local `func` declaration annotations rejected fail-closed), local-function body-assert USR remapping (`extract.swift:491-494`), **Option G1** offset-keyed ghost IDs + combined body cloning (`resolve-specs.swift:455-512, 1126`), and `try derivedLogicalBody(...)` error propagation (`dafny.swift:1459`).
+> - **Still open:** `//@ pure` design choices **Options P1 vs. P2** (`ensures` placement on transparent `//@ pure`) and **Options L1 vs. L2** (explicit diagnostic vs. implicit `_pure` loop fallback), plus logical-body skipping of `//@ assume`/`//@ ghost` (§3.2, §4.3).
+> - **Preserved history below:** §3.1 retains the full original `SI-18` and ghost/pure defect analyses alongside their fixes; §4 retains all evaluated options (including G1 *Shipped* vs. G2 *Not Chosen*).
 
 ---
 
@@ -32,84 +38,89 @@ Because this pipeline is dense and undocumented as a design spec, subtle corner 
   - **Loops** (`loops[loopOffset]`): `WhileStmtSyntax` and `ForStmtSyntax` (`L212-219, 310-321`); consumes `invariant` and `decreases` (forbids `decreases` on `for`).
 
 ### 2.2 Dialect Rewriting (`spec.swift`)
-`parseSpecification(_:resultName:helperPrefix:)` (`L43-72`):
-1. `SpecificationTokens` (`L101-139`): rewrites `\result` → `<resultName>`, `\old` → `<prefix>_old`, `\index` → `<prefix>_index`, and **`===` → `==` / `!==` → `!=` unconditionally (`L135-136`)**.
-2. Custom `OperatorTable` (`L46-63, 87-91`): folds `==>` (right-assoc) and `<==>` (right-assoc) above `FunctionArrowPrecedence`.
-3. `SpecificationValidation` (`L212-262`): rejects unknown `\foo` (`KeyPathExprSyntax`), regex literals, assignments, interpolated string literals, and closures outside the 9 modeled collection-closure methods.
-4. `SpecificationRewriter` (`L143-210`):
-   - `a ==> b` → `(!(a)) || (b)` (`L155`); `a <==> b` → `(!(!(a))) == (!(!(b)))` (`L156-159`).
-   - **Unconditionally rewrites any identifier named `undefined` → `nil` (`L164-167`)**.
-   - `perm(a, b)` → `<prefix>_perm(a, b)` (`L173-181`).
-   - `forall(x: int|nat, body)` / `exists(...)` → `<prefix>_(forall|exists)_(int|nat)({ (x: Swift.Int) -> Swift.Bool in return <body> })` (`L182-199`).
+`parseSpecification(_:resultName:helperPrefix:)` (`L45-74`):
+1. `SpecificationTokens` (`L107-139`): rewrites `\result` → `<resultName>`, `\old` → `<prefix>_old`, `\index` → `<prefix>_index` (legacy `===`/`!==` rewrites were removed in `SI-18`).
+2. Custom `OperatorTable`: folds `==>` (right-assoc) and `<==>` (right-assoc) above `FunctionArrowPrecedence`.
+3. `SpecificationValidation`: rejects unknown `\foo` (`KeyPathExprSyntax`), regex literals, assignments, interpolated string literals, and closures outside the modeled collection-closure methods.
+4. `SpecificationRewriter` (`L143-195`):
+   - `a ==> b` → `(!(a)) || (b)`; `a <==> b` → `(!(!(a))) == (!(!(b)))`. (Legacy `undefined` → `nil` rewrite was removed in `SI-18`.)
+   - `perm(a, b)` → `<prefix>_perm(a, b)`.
+   - `forall(x: int|nat, body)` / `exists(...)` → `<prefix>_(forall|exists)_(int|nat)({ (x: Swift.Int) -> Swift.Bool in return <body> })`.
 
 ### 2.3 Helper Synthesis & USR Remapping (`resolve-specs.swift`)
-- **In-place private owner exposure (`exposePrivateNestedOwners`, `L216, 563-592`):** overwrites the 7 UTF-8 bytes of `private` on nested enclosing types with 7 ASCII spaces so appended `extension Outer.Inner { ... }` helpers typecheck while keeping every source byte offset identical!
-- **`NestedTypeScopeTable` (`L12-168`):** qualifies unqualified ancestor nested type references (`Inner` → `Outer.Inner`) inside appended extension helpers.
-- **`EditedSource` (`L1119-1141`):** applies UTF-8 byte edits in reverse order and exposes `translatedOffset(_:)` to map any original local/parameter byte offset to its exact offset inside the cloned helper.
+- **In-place private owner exposure (`exposePrivateNestedOwners`):** overwrites the 7 UTF-8 bytes of `private` on nested enclosing types with 7 ASCII spaces so appended `extension Outer.Inner { ... }` helpers typecheck while keeping every source byte offset identical!
+- **`NestedTypeScopeTable` (`L12-165`):** qualifies unqualified ancestor nested type references (`Inner` → `Outer.Inner`) inside appended extension helpers.
+- **`EditedSource` (`L1173-1190`):** applies UTF-8 byte edits in reverse order and exposes `translatedOffset(_:)` to map any original local/parameter byte offset to its exact offset inside the cloned helper.
 - **Helper forms:**
   - *Declaration clauses (`insertion == nil`)*: synthesize `func <name>(..., <resultName>: <ResultType>) -> Swift.Bool|Int { return <expr> }` (stripping `mutating`, `throws`, `@inlinable`; rewriting `init` → `static func`; binding `let <resultName>: <PropType> = self.<prop>` for non-throwing properties).
-  - *Body clauses (`insertion != nil`, functions/properties/initializers)*: clone the full body, inject preceding `//@ ghost` declarations (`renderPrecedingGhosts`, `L544-558`) plus `let <marker>: <Swift.Bool|Int> = <expr>; _ = <marker>` at `insertion - start` (`ProofSites`, `L803-856`).
-- **`ProofContext` USR remapping (`L860-1101`):**
-  - Walks the original declaration with `LocalSyntaxCollector` (`extract.swift:484-505`), translates each identifier's offset via `helper.start + helper.edited.translatedOffset(sourceOffset - sourceStart)`, queries SourceKit at both offsets, and binds `translator.aliases[cloned.usr] = original.usr`!
-  - Remaps injected preceding ghosts by scanning the cloned helper outside `originalClonedOffsets` (`L945-958`) and binding `cloned.usr` → `"ghost#\(owner)#\(ident)"`.
-  - For `ensures`, aliases the synthesized result parameter/binding to `"result"` (`L959-971`).
+  - *Body clauses (`insertion != nil`, functions/properties/initializers)*: `cloneCombinedBody` / `combinedBodyInsertionEdits` (`L455-512, 691-703, 747-758`) clones the body once per declaration, inserting all `//@ ghost` declarations and `let <marker>: <Swift.Bool|Int> = <expr>; _ = <marker>` checks at their exact lexical offsets (`ProofSites`).
+- **`ProofContext` USR remapping (`L975-1155`):**
+  - Walks the original declaration with `LocalSyntaxCollector` (`extract.swift:484-505`, including nested `FunctionDeclSyntax` parameters/bodies), translates each identifier's offset via `helper.start + helper.edited.translatedOffset(sourceOffset - sourceStart)`, queries SourceKit at both offsets, and binds `translator.aliases[cloned.usr] = original.usr`!
+  - Remaps injected ghosts by declaration offset (`L1126`), binding `cloned.usr` → `"ghost#\(owner)#\(ghost.offset)"` (Option G1 — preventing collisions between same-named ghosts in disjoint branches).
+  - For `ensures`, aliases the synthesized result parameter/binding to `"result"`.
 
-### 2.4 `//@ pure` Synthesis (`dafny.swift:858-1232, 1302-1394`)
-- `derivedLogicalBody` (`L1071-1193`) symbolically lowers loop-free pure statement lists into a single Dafny expression (inlining single-use/atomic locals, emitting `var b := rhs; tail` for multi-use locals, CPS-lowering `tryPropagate` via `lowerPureExpression` at `L886-996`, and updating nested structs via `functionalPathUpdate` at `L1206-1232`).
-- Emits `function F(...) { <logical> } by method { <DafnyLowering> }` (`L1353-1380`).
-- **Contract placement difference (`L1355-1357, 1385-1387`):**
+### 2.4 `//@ pure` Synthesis (`dafny.swift:949-1340, 1426-1495`)
+- `derivedLogicalBody` symbolically lowers loop-free pure statement lists into a single Dafny expression (inlining single-use/atomic locals, emitting `var b := rhs; tail` for multi-use locals, CPS-lowering `tryPropagate` via `lowerPureExpression`, and updating nested structs via `functionalPathUpdate`).
+- Emits `function F(...) { <logical> } by method { <DafnyLowering> }`.
+- **Contract placement difference (`L1462-1488`):**
   - `//@ pure //@ opaque`: attaches `ensures` directly on `function {:opaque} F(...)` and puts `reveal F();` at top of `by method`.
   - Default transparent `//@ pure`: omits `ensures` from `function F(...)` and emits a separate `lemma F_ensures(...)` with `{}` body.
-- **Fallback slot (`L1350-1358, 1381-1384`):** when `derivedLogicalBody` returns `nil` (or throws, silently caught by `try?`!), emits `function F(...) { F_pure(...) } by method { ... }` plus a **bodyless** `function F_pure(...)` requiring manual completion in `.dfy`.
+- **Fallback slot (`L1459-1491`):** calls `try derivedLogicalBody(...)` (propagating real `TranslationError`s directly instead of swallowing them); when `derivedLogicalBody` returns `nil` (loops, `mutating` calls, `do`/`catch`), emits `function F(...) { F_pure(...) } by method { ... }` plus a **bodyless** `function F_pure(...)` requiring manual completion in `.dfy`.
 
 ---
 
-## 3. Concrete Bugs & Hairy Edge Cases Found
+## 3. Audit Status: Historical Resolved Bugs & Remaining Sharp Edges
 
-### 3.1 Open `SI-18` Soundness / Correctness Gaps
-1. **`SI-18 #1` — Unconditional `undefined` → `nil` and `===`/`!==` → `==`/`!=` (`spec.swift:135-136, 164-167`):**
-   - Legacy carryover from LemmaScript (JavaScript). In Swift, a parameter or local legitimately named `undefined` gets silently rewritten to `nil` in every specification, and `===`/`!==` (Swift reference-identity operators) get silently rewritten to value equality `==`/`!=`!
-2. **`SI-18 #2` — Nested local `func` declaration annotations silently swallowed (`annotations.swift:175-193`, `statements.swift:1733-1763`):**
-   - `AnnotationScanner.visit(FunctionDeclSyntax)` consumes `requires`, `ensures`, `decreases`, `verify`, `pure`, `type` on nested local functions (so the orphan check never fires!), while `ProofSites` and `registerLocalFunction` ignore `annotations.declaration(localFn)` completely.
-3. **Newly discovered local-function body-assert remapping bug (`extract.swift:504`, `resolve-specs.swift:905-915`):**
-   - `ProofSites` walks *into* nested local function bodies (collecting body/trailing `//@ assert` clauses), **but** `LocalSyntaxCollector` skips nested `FunctionDeclSyntax` (`override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind { .skipChildren }` at `extract.swift:504`)!
-   - Result: an `//@ assert` inside a nested local `func` that references a parameter or local of that local function has no USR alias in `ProofContext` and fails to resolve!
+### 3.1 Historical Bugs Resolved in `SI-18` & Follow-Ups
 
-### 3.2 Ghost & `//@ pure` Sharp Edges
-4. **Ghost preceding-clause filtering uses lexical offset, not control-flow dominance (`resolve-specs.swift:290, 366, 455`):**
-   - `preceding = ghosts.filter { $0.offset < annotation.offset }`. If a `//@ ghost let g = ...` is declared inside an `if` branch (lines 10–12), a later `//@ assert` on line 20 *after* the `if` gets `g` injected into the cloned helper at line 11 — which works cleanly only because Swift's own scoping in the cloned helper keeps `g` local to the `if` block (so `swiftc` rejects referencing `g` on line 20). However, if two sibling `if`/`else` branches both declare `//@ ghost let g = ...` with different types or if a ghost inside a `return`-ing branch precedes a later annotation, `renderPrecedingGhosts` still injects both into the cloned helper, and `ProofContext` keys ghost IDs only by `"ghost#\(owner)#\(name)"` (`L953`) — risking name collision between two same-named ghosts in disjoint branches!
-5. **`//@ pure` silently swallows `derivedLogicalBody` errors (`dafny.swift:1350`):**
-   - `try? derivedLogicalBody(...)` converts any `TranslationError` (or unsupported loop/local-func/do-catch) into a bodyless `F_pure(...)` declaration with no CLI message explaining why Dafny failed verification.
-6. **`//@ pure` ignores `//@ ghost`/`//@ assert`/`//@ assume` in the logical body (`dafny.swift:1189`):**
-   - In `derivedLogicalBody`, `.asserted`, `.assumed`, `.ghostBind`, and `.ghostAssign` are skipped (they run only inside `by method { ... }`). That means a `//@ pure` function using `//@ assume` to prove an `assert` inside its body can pass `by method` while the pure `function` header fails well-formedness (e.g. a division or index check inside the logical expression that depended on the `//@ assume`)!
-7. **Transparent `//@ pure` omits `ensures` from the `function` header (`dafny.swift:1355`):**
-   - Callers of a transparent `//@ pure` function do not automatically receive its `ensures` clauses as postconditions on `function F(...)` (only via the separate `lemma F_ensures(...)` or unfolding `F`'s body), which surprises users whenever Z3 chooses not to unfold a recursive or large `//@ pure` function.
+1. ~~**`SI-18 #1` — Unconditional `undefined` → `nil` and `===`/`!==` → `==`/`!=`:**~~
+   - *Historical cause:* Legacy carryover from LemmaScript (JavaScript) in `spec.swift`. A Swift parameter or local legitimately named `undefined` was silently rewritten to `nil` in every specification, and `===`/`!==` (Swift reference-identity operators) were silently rewritten to value equality `==`/`!=`.
+   - **Resolved:** Deleted from `spec.swift:107-195`; regression-tested in `test-soundness.sh` `54a–54f`.
+2. ~~**`SI-18 #2` — Nested local `func` declaration annotations silently swallowed:**~~
+   - *Historical cause:* `AnnotationScanner.visit(FunctionDeclSyntax)` consumed `requires`, `ensures`, `decreases`, `verify`, `pure`, `type` on nested local functions (suppressing the orphan check), while `ProofSites` and `registerLocalFunction` ignored `annotations.declaration(localFn)` completely.
+   - **Resolved:** Rejected fail-closed via `isNestedLocalFunction` in `annotations.swift:175-187, 214-217`.
+3. ~~**Local-function body-assert remapping bug:**~~
+   - *Historical cause:* `ProofSites` walked *into* nested local function bodies (collecting body/trailing `//@ assert` clauses), **but** `LocalSyntaxCollector` skipped nested `FunctionDeclSyntax` (`.skipChildren`) — so an `//@ assert` inside a nested local `func` referencing a local-function parameter or local had no USR alias in `ProofContext` and failed to resolve.
+   - **Resolved:** `LocalSyntaxCollector` now collects nested `FunctionDeclSyntax` parameters and visits children (`extract.swift:491-494`).
+4. ~~**Ghost preceding-clause filtering & name-keyed collisions:**~~
+   - *Historical cause:* Earlier `renderPrecedingGhosts` filtered `ghosts.filter { $0.offset < annotation.offset }` and `ProofContext` keyed ghost IDs only by `"ghost#\(owner)#\(name)"`, risking name collisions between two same-named ghosts in disjoint `if`/`else` or `switch` arms.
+   - **Resolved (Option G1):** `ProofContext` now keys ghosts by declaration offset `"ghost#\(owner)#\(ghost.offset)"` (`resolve-specs.swift:1126`, verified in `test-soundness.sh:3745-3759`), and `cloneCombinedBody` replaced per-clause `renderPrecedingGhosts`.
+5. ~~**`//@ pure` silently swallowing `derivedLogicalBody` errors:**~~
+   - *Historical cause:* `try? derivedLogicalBody(...)` converted any `TranslationError` (not just unsupported loops/do-catch) into a bodyless `F_pure(...)` declaration with no CLI error explaining why Dafny failed.
+   - **Resolved:** `dafny.swift:1459` now uses `try derivedLogicalBody(...)` (verified by `en25-pure-reports-nonpure-error`).
+
+### 3.2 Remaining `//@ pure` Sharp Edges *(Still Open)*
+1. **`//@ pure` ignores `//@ ghost`/`//@ assert`/`//@ assume` in the logical body (`dafny.swift:1290`):**
+   - In `derivedLogicalBody`, `.asserted`, `.assumed`, `.ghostBind`, and `.ghostAssign` are skipped (they run only inside `by method { ... }`). That means a `//@ pure` function using `//@ assume` to prove an `assert` inside its body can pass `by method` while the pure `function` header fails well-formedness (e.g. a division or index check inside the logical expression that depended on the `//@ assume`).
+2. **Transparent `//@ pure` omits `ensures` from the `function` header (`dafny.swift:1462`):**
+   - Callers of a transparent `//@ pure` function do not automatically receive its `ensures` clauses as postconditions on `function F(...)` (only via the separate `lemma F_ensures(...)` or unfolding `F`'s body; use `//@ opaque` when direct header `ensures` is desired), which surprises users whenever Z3 chooses not to unfold a recursive or large `//@ pure` function.
+3. **Loop-containing `//@ pure` functions still emit an implicit bodyless `F_pure` slot** (`dafny.swift:1488-1491`).
 
 ---
 
 ## 4. Design Alternatives
 
-### 4.1 Closing `SI-18 #1` and `#2` (Straightforward — No Trade-off)
-- **Remove `undefined` → `nil` and `===`/`!==` → `==`/`!=` from `spec.swift`** (verify zero fixtures rely on JS-style `undefined`/`===` first; Swift users write `nil`, `==`, `!=`).
-- **Reject declaration annotations on nested local `func`s** in `registerLocalFunction` (or `AnnotationScanner` when inside a function/init/getter body): throw `"Declaration annotations (//@ requires, //@ ensures, ...) are not supported on nested local functions; place //@ assert inside the body instead"` — fail-closed, zero silent drops.
-- **Fix local-func body `//@ assert` USR remapping:** either let `LocalSyntaxCollector` collect local-function parameters/locals when `includeBody == true` (so `//@ assert x > 0` inside a local `func helper(_ x: Int)` actually works!) or explicitly reject body annotations inside local functions.
+### 4.1 Closing `SI-18 #1` and `#2` *(Shipped)*
+- **Remove `undefined` → `nil` and `===`/`!==` → `==`/`!=` from `spec.swift`** *(Shipped)* — Swift users write `nil`, `==`, `!=`.
+- **Reject declaration annotations on nested local `func`s** *(Shipped)* — fail-closed in `AnnotationScanner`, zero silent drops.
+- **Fix local-func body `//@ assert` USR remapping** *(Shipped)* — `LocalSyntaxCollector` visits nested `FunctionDeclSyntax` parameters and bodies so `//@ assert x > 0` inside a local `func helper(_ x: Int)` resolves cleanly.
 
-### 4.2 Ghost Variable Identity & Scoping
-- **Option G1 (Scope-keyed ghost IDs — Recommended):** Key ghost IDs by declaration offset `"ghost#\(owner)#\(ghost.offset)"` instead of `"ghost#\(owner)#\(ghost.name)"`, and match cloned ghost declarations by `translatedOffset` (just like ordinary locals!) instead of name matching. Eliminates same-name collisions across disjoint `if`/`else` or `switch` arms!
-- **Option G2 (Keep name-keyed ghosts, reject duplicate names per function):** Simpler (~5 LOC check in `SpecificationSource`), bans shadowing/redeclaring the same ghost name anywhere in a function.
+### 4.2 Ghost Variable Identity & Scoping *(Option G1 Shipped)*
+- **Option G1 (Scope-keyed ghost IDs — *Chosen & Shipped*):** Key ghost IDs by declaration offset `"ghost#\(owner)#\(ghost.offset)"` instead of `"ghost#\(owner)#\(ghost.name)"`, and match cloned ghost declarations by translated offset (just like ordinary locals) instead of name matching. Eliminates same-name collisions across disjoint `if`/`else` or `switch` arms!
+- **Option G2 (Keep name-keyed ghosts, reject duplicate names per function — *Not Chosen*):** Simpler (~5 LOC check in `SpecificationSource`), bans shadowing/redeclaring the same ghost name anywhere in a function.
 
-### 4.3 `//@ pure` Postconditions & Loop Fallbacks
-- **On `ensures` placement (`dafny.swift:1355`):**
-  - **Option P1 (Always attach `ensures` on `function F(...)`):** Every `//@ pure` function gets its `ensures` directly on `function F(...)` (matching `//@ pure //@ opaque` and `//@ extern //@ pure`), and the separate `F_ensures` lemma is no longer needed! Dafny verifies the `ensures` directly on `function F(...)` (and callers immediately get the postconditions without unfolding!).
-  - **Option P2 (Keep companion `F_ensures` lemma):** Useful only when a `//@ pure` function's postcondition requires a manual inductive proof in `.dfy` that cannot be stated inside the single-expression `function` body (since Dafny `function` bodies can contain `assert`/`calc` statements before the return expression, Option P1 still supports authored proof hints via `ProofAdditions`!).
+### 4.3 `//@ pure` Postconditions & Loop Fallbacks *(Still Open)*
+- **On `ensures` placement (`dafny.swift:1462`):**
+  - **Option P1 (Always attach `ensures` on `function F(...)`):** Every `//@ pure` function gets its `ensures` directly on `function F(...)` (matching `//@ pure //@ opaque` and `//@ extern //@ pure`), and the separate `F_ensures` lemma is no longer needed. Dafny verifies the `ensures` directly on `function F(...)` and callers immediately get the postconditions without unfolding.
+  - **Option P2 (Current — Keep companion `F_ensures` lemma):** Useful when a `//@ pure` function's postcondition requires a manual inductive proof in `.dfy` that cannot be stated inside the single-expression `function` body (though since Dafny `function` bodies can contain `assert`/`calc` statements before the return expression, Option P1 still supports authored proof hints via `ProofAdditions`).
 - **On `//@ pure` with loops / `derivedLogicalBody == nil`:**
-  - **Option L1 (Explicit CLI diagnostic / opt-in slot — Recommended):** Fail closed with a clear diagnostic (`"//@ pure function 'f' contains a loop or statement without a closed-form logical body; remove //@ pure or declare //@ pure(slot) to author 'f_pure' in .dfy"`) instead of silently emitting an unverified bodyless `f_pure` that fails Dafny mysteriously. Also stop using `try?` at `dafny.swift:1350` so real `TranslationError`s surface directly.
-  - **Option L2 (Keep implicit `_pure` slot, emit CLI notice):** Keep current behavior but print a clear message pointing to `f_pure` when verification fails.
+  - **Option L1 (Explicit CLI diagnostic / opt-in slot — Recommended):** Fail closed with a clear diagnostic (`"//@ pure function 'f' contains a loop or statement without a closed-form logical body; remove //@ pure or declare //@ pure(slot) to author 'f_pure' in .dfy"`) instead of silently emitting an unverified bodyless `f_pure` that fails Dafny mysteriously. *(Stopping `try?` swallowing has already shipped at `dafny.swift:1459`.)*
+  - **Option L2 (Current — Keep implicit `_pure` slot, emit CLI notice):** Keep current behavior and optionally print a clear message pointing to `F_pure` when verification fails.
 
 ---
 
 ## 5. Open Questions
 
-1. Should we delete the legacy `undefined` → `nil` and `===`/`!==` rewrites (`SI-18 #1`) outright (after verifying no test fixtures use them)?
-2. For transparent `//@ pure` functions, should we attach `ensures` directly to `function F(...)` (Option P1) or keep the companion `lemma F_ensures(...)` (Option P2) because some case studies (`Signal-iOS`, `lemmaswift-showcase`) attach inductive proofs to `F_ensures`?
-3. For `//@ pure` functions with loops, should we require an explicit opt-in or fail with a clear diagnostic (Option L1) instead of silently emitting a bodyless `F_pure`?
+1. ~~Should we delete the legacy `undefined` → `nil` and `===`/`!==` rewrites (`SI-18 #1`) outright?~~ *(Settled — Shipped.)*
+2. For transparent `//@ pure` functions *(Open)*, should we attach `ensures` directly to `function F(...)` (Option P1) or keep the companion `lemma F_ensures(...)` (Option P2) because some case studies (`Signal-iOS`, `lemmaswift-showcase`) attach inductive proofs to `F_ensures`?
+3. For `//@ pure` functions with loops *(Open)*, should we require an explicit opt-in or fail with a clear diagnostic (Option L1) instead of silently emitting a bodyless `F_pure`?
