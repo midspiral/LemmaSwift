@@ -1,175 +1,173 @@
-# Annotation reference
+# Annotations and Specification Language
 
-Annotations are `//@` comments. Where they may be written decides what they may talk about.
-This reference describes the current `tools/` frontend. The
-[verified subset](SUBSET.md) lists the Swift types and operations available in
-contracts and function bodies.
+LemmaSwift specifications live inside `//@` line comments. The Swift compiler ignores them completely—adding zero runtime dependencies or overhead—while `lemmaswift` parses them, typechecks them against your enclosing Swift scope via `swiftc` and SourceKit, and lowers them into Dafny contracts and proof steps.
 
-## On a declaration
+See [SUBSET.md](SUBSET.md) for the Swift types and operations admitted in verified code and contracts, and [SEMANTICS.md](SEMANTICS.md) for the formal proof claim and trust model.
 
-| directive | argument | meaning |
-|---|---|---|
-| `//@ contract` | prose | what the declaration is for. Documentation; never proved. |
-| `//@ verify` | — | prove this declaration (function, method, `init`/`init?`/`init!`, or computed property including `get throws` and optional unverified `set`). Without it, contracts are documentation. |
-| `//@ pure` | — | keep the declaration logically callable. An imperative implementation becomes a Dafny `function by method`. |
-| `//@ opaque` | — | requires `//@ pure` (incompatible with `//@ extern`). Emits `function {:opaque}` with `ensures` directly on the function and `reveal <name>();` inside `by method`, hiding the body from callers unless explicitly revealed in Dafny proofs (zero `dafny audit` findings). |
-| `//@ extern` | — | emit a trusted `function {:axiom}` or `method {:axiom}` with its contracts (for non-mutating functions, properties, stored `static let`/`static var`, or `Error` `init`s) and skip body translation (visible to `dafny audit`). Mutually exclusive with `//@ verify`; when paired with `//@ pure`, `Never` returns and omitted unmodeled/defaulted parameters are disallowed. |
-| `//@ extern opaque` | `opaque` / `opaque(equatable)` / `opaque(hashable)` | declare an audited uninterpreted Dafny value type (`type {:axiom}`) with `swiftc`-verified conformance probes and zero structural leakage (visible to `dafny audit`). |
-| `//@ assume_final` | — | requires `//@ verify`. Opt-in brownfield escape hatch for a non-`final`, non-`private` instance method on a stateless (fieldless, `self`-free) non-`final` `class`. Verifies the base implementation and emits an explicit `lemma {:axiom} <name>_assume_final()` so `dafny audit` surfaces the non-override trust assumption (1 finding per method). |
-| `//@ requires` | expression | a precondition callers must establish. |
-| `//@ ensures` | expression | a postcondition this declaration promises. `\result` names the return value. |
-| `//@ decreases` | integer expression | a measure that strictly decreases on every recursive call. |
-| `//@ type` | `name int\|nat` | refine an `Int` parameter, result, or `let`/`var` local to Dafny `int` or `nat`. Use `\result` for the result. |
+---
 
-## On a statement, inside a body
+## Placement Rules
 
-| directive | argument | meaning |
-|---|---|---|
-| `//@ invariant` | expression | holds before and after every iteration of its `while` or `for` loop. |
-| `//@ decreases` | expression | a measure that strictly decreases on a `while` loop, proving termination. Required on `while` loops (which lower to `while true { ... break }`); rejected on `for` loops (whose range supplies termination). |
-| `//@ assert` | expression | a claim the prover must discharge at this point. |
-| `//@ assume` | expression | a claim taken on trust at this point. Emitted as `assume {:axiom}`. |
-| `//@ ghost let` / `//@ ghost var` | `name[: Type] = expression` | bind a proof-only local ghost variable (`ghost var` in Dafny), erased at Swift runtime. |
-| `//@ ghost` | `name = expression` | update an existing proof-only ghost variable inside a loop or block. |
+Placement is enforced syntactically over the original Swift token stream ([`tools/src/Compiler/annotations.swift`](../tools/src/Compiler/annotations.swift)):
 
-`assert`, `assume`, and `ghost` directives attach to the statement immediately below them (or at the
-end of a block) and execute as proof steps at that point. A blank line breaks attachment, and an
-unattached `//@` comment is reported rather than ignored.
-
-## Placement and attachment
-
-Declaration directives may be written immediately above the declaration or as the uninterrupted
-annotation prefix at the start of its body, with two restrictions: `//@ extern` must be placed
-immediately above the declaration (never in a body prefix), and nested local `func` declarations
-reject all declaration annotations. When both placements are allowed and used, their clauses
-compose in source order: declaration-leading clauses first, then body-prefix clauses. Duplicate
-singleton directives and duplicate `type` targets remain errors.
-
-`//@ extern` marks a trusted boundary declaration and is mutually exclusive with `//@ verify`
-(combining them is an error; `//@ extern` selects the declaration on its own and may be paired with
-`//@ pure`, `//@ requires`, and `//@ ensures`). LemmaSwift emits a Dafny `{:axiom}` signature without
-translating its Swift body, so callers can verify against its contract while `dafny audit` flags the
-assumption.
-
-`//@ assume_final` is an opt-in brownfield boundary for comments-only verification of upstream Swift
-classes that cannot be marked `final`. By default, LemmaSwift requires `final` (on the class or method)
-or `private` for verified stateless `class` instance methods so subclasses cannot silently override the
-verified implementation (`private` `self`-free methods are admitted even on stateful non-generic
-classes). Adding `//@ assume_final` alongside `//@ verify` on a non-`final`,
-non-`private` stateless `class` instance method keeps all statelessness checks intact (no non-static
-stored or observer properties, no `self` reference) and emits a `lemma {:axiom} <name>_assume_final()`
-marker so `dafny audit` records the non-override assumption explicitly. Placing `//@ assume_final` on
-an already-`final`/`private` method, a stateful class, a `static` method, or a non-class declaration
-is an error.
-
-Loop `invariant` clauses work immediately before a `while` or `for` loop, at the uninterrupted start
-of its braced body, or split across both placements (invariants compose). Loop `decreases` clauses
-work the same way on `while` loops (writing two decreases measures for one loop is an error), and
-are rejected on `for` loops because the loop range supplies termination.
-
-At an exact nested-construct boundary, the enclosing construct owns its body-prefix annotations.
-This is LemmaScript's rule and removes the otherwise unavoidable ambiguity:
+- **Own-line comments only:** Every `//@` directive must occupy its own line, preceded only by spaces or tabs. Trailing `//@` comments after Swift code on the same line are rejected.
+- **Contiguous attachment (no orphan comments):** Directives attach across uninterrupted `//@` lines immediately preceding their target. A blank line or ordinary `//` comment breaks attachment, and any unattached `//@` comment fails closed with an `orphan specification` error rather than being silently ignored.
+- **Declarations:** On functions, methods, initializers (`init` / `init?` / `init!`), and computed properties (above `var`, at the start of `{ ... }`, or above/inside an explicit `get { ... }`), declaration directives may be written immediately above the declaration, as an uninterrupted prefix at the start of its body, or split across both. When both are used, leading clauses come first in source order, followed by body-prefix clauses.
+  - *Restrictions:* `//@ extern` must appear **above** the declaration (never inside a body prefix, and on a protocol property requirement rather than its `get` accessor). `//@ extern opaque(...)` may only appear above a `struct`, `enum`, `class`, or empty `extension` declaration. Stored `static let` / `static var` properties accept declaration directives above the property; non-static stored properties without accessors and `protocol` declarations accept only `//@ contract`. Nested local `func` helpers inside a body reject all declaration annotations (use `//@ assert` inside the local function body instead).
+- **Loops:** `//@ invariant` and `//@ decreases` (on `while` loops) may appear immediately above the loop, as an uninterrupted prefix at the start of the loop's `{ ... }` body, or split across both (`invariant` clauses compose; writing two `decreases` clauses on one loop is an error).
+- **Nested-construct disambiguation:** When an enclosing function or loop body begins immediately with an inner loop, body-prefix annotations at the opening brace belong to the **enclosing** construct. Place the inner loop's annotations at the start of the inner loop's body:
 
 ```swift
 while outer < limit {
   //@ invariant outer <= limit
+  //@ decreases limit - outer
   while inner < limit {
     //@ invariant inner <= limit
-    inner = inner + 1
+    //@ decreases limit - inner
+    inner += 1
   }
+  outer += 1
 }
 ```
 
-The same rule makes `decreases` at the beginning of a function apply to recursive calls even when
-the first statement is a loop. Put that loop's measure at the start of the loop body. Away from
-such an overlap, before-construct and body-prefix placement mean the same thing.
+The same rule ensures that `//@ decreases` at the top of a recursive function body applies to the function even when its first statement is a loop.
 
-## Integer refinements
+- **Statements and block ends:** `//@ assert`, `//@ assume`, and `//@ ghost` attach immediately above a statement in a code block, accessor block, or `switch` case arm, or immediately before the closing `}` of a code block.
 
-`Int` uses the selected integer model: `swiftChecked` by default for both
-unconfigured files and configured modules (or `mathematical` when explicitly set
-in `lemmaswift.toml`). A declaration-wide refinement changes the Dafny binding:
+---
+
+## Declaration Directives
+
+| Directive | Argument | Meaning |
+| --- | --- | --- |
+| `//@ verify` | — | Translate and prove this function, method, `init` / `init?` / `init!`, or computed property (including `get throws` and properties with an unverified `set`). Without `//@ verify` or `//@ extern`, contracts remain unverified documentation. |
+| `//@ pure` | — | Make the declaration callable inside specifications. Lowers an executable body to a Dafny `function ... by method { ... }`. |
+| `//@ opaque` | — | Requires `//@ pure` (incompatible with `//@ extern`). Emits `function {:opaque}` with `ensures` directly on the function header and `reveal <name>();` in `by method`, hiding the body from callers (`0` `dafny audit` findings). |
+| `//@ requires` | `<bool-expr>` | Precondition that callers must establish. Repeatable. |
+| `//@ ensures` | `<bool-expr>` | Postcondition promised on return. `\result` names the return value. Repeatable. |
+| `//@ decreases` | `<int-expr>` | Integer termination measure that strictly decreases (bounded below by `0`) on recursive calls. At most one per declaration. |
+| `//@ type` | `<target> int\|nat` | Refine a Swift `Int` parameter, initialized local, or `\result` to Dafny `int` or `nat`. Repeatable for distinct targets. |
+| `//@ extern` | — | Skip body translation and emit an audited `function {:axiom}` or `method {:axiom}` with its contracts (for non-mutating functions, computed properties, stored `static let` / `static var`, or non-failable `Error` `init`s). Mutually exclusive with `//@ verify`. |
+| `//@ extern opaque` | `opaque` \| `opaque(equatable)` \| `opaque(hashable)` | On a non-generic nominal type or empty `extension T {}`, emit an audited uninterpreted Dafny value type (`type {:axiom}`) with `swiftc`-verified conformance probes. |
+| `//@ assume_final` | — | Requires `//@ verify`. Brownfield opt-in for a non-`final`, non-`private` stateless (`self`-free) instance method on a fieldless non-`final` `class`; verifies the body and emits `lemma {:axiom} <name>_assume_final()` so `dafny audit` records the non-override assumption. |
+| `//@ contract` | `<prose>` | Human-readable summary comment; parsed for attachment hygiene and never proved. Repeatable. |
+
+### Directive Compatibility and Integer Refinements
+
+- **Singleton rules:** `verify`, `pure`, `opaque`, `extern`, `assume_final`, and `decreases` may each appear at most once per declaration. `verify` and `extern` cannot be combined; `opaque` requires `pure` and rejects `extern` (and when `extern` is paired with `pure`, `Never` returns and omitted unmodeled/defaulted parameters are disallowed); `assume_final` requires `verify` and is rejected on `final`, `private`, `static`, stateful-class, or non-class declarations. See [DESIGN.md](DESIGN.md#external-boundaries-opaque-types-and-stub-modules).
+- **Integer refinements (`//@ type`):** Refines how an `Int` binding is typed in Dafny without altering Swift's runtime `Int`:
 
 ```swift
-//@ type start nat
+//@ verify
+//@ type count nat
 //@ type \result nat
+func doubleCount(_ count: Int) -> Int { ... }
 ```
 
-`nat` adds a nonnegative-integer refinement; `int` follows the selected integer
-model (`SwiftInt` in checked mode, unbounded `int` in mathematical mode).
-Targets may be parameters, uniquely named initialized `let`/`var` local bindings in functions/methods/initializers, or `\result` (computed properties only allow `\result`; uninitialized or shadowed locals cannot be refined).
-A target must exist and must have Swift type `Int`; misspelled, duplicate, or non-`Int` targets are
-errors, never ignored. The refinement does not change Swift's runtime type.
+`nat` constrains the binding to nonnegative integers (`>= 0`); `int` uses the module's `integerModel` (`SwiftInt` under `swiftChecked`, unbounded `int` under `mathematical`). Valid targets are `\result` (when the return type is `Int`) and uniquely named parameters or initialized `let` / `var` locals of type `Int` in functions, methods, and initializers (computed properties allow `\result` only; shadowed, uninitialized, duplicate, or non-`Int` targets are rejected).
 
-## The specification dialect
+---
 
-Contract expressions are not Swift. They read close to it, with these differences:
+## Loop and Statement Directives
 
-- ordinary integer arithmetic is mathematical in specifications, regardless of the module's
-  executable integer model
-- `==>` implies, `<==>` iff — both right-associative
-- `\result` is the return value, and exists only in `ensures`
-- `\old(expr)` evaluates `expr` against the pre-state `self` and initial function parameters (not locals or ghosts) in `ensures` clauses and body proofs of `mutating` methods
-- `\index` refers to the zero-based iteration count inside `for` loops (sequence `for x in seq`, range `lo..<hi`/`lo...hi`/`range.reversed()`, and `zip(...)`) in `//@ invariant`, `//@ assert`, `//@ assume`, and `//@ ghost` clauses
-- `forall(i, body)` / `exists(i, body)` quantify over `int` by default
-- `forall(i: nat, body)` / `exists(i: int, body)` use an explicit shared binder type
-- `==` and `!=` are the equality operators (`===` and `!==` are not accepted in specifications)
-- `nil` means absence (`undefined` is not accepted; an identifier named `undefined` refers to a normal Swift binding)
-- decimal integer literals may use Swift-style separators, such as `100_000_000`
-- string literals are ordinary single-line `"..."` forms; the escape subset `\n`, `\r`, `\t`,
-  `\"`, `\\`, and `\u{...}` is decoded exactly as Swift's compiler decodes it. Under
-  `textProfile = "asciiNoCR"`, the decoded value must be ASCII without `\r` (so `"\u{E9}"` and
-  `"\r"` are refused); under `textProfile = "opaque"`, arbitrary Unicode literals are accepted and
-  NFC-normalized at translation time. Swift's raw `#"..."#` delimiters, multiline `"""` forms, and
-  `\(...)` interpolation are not accepted in a specification (in Swift bodies, safe interpolation is
-  only admitted inside ignored `//@ extern` diagnostic arguments and `assert`/`precondition`/`fatalError` messages)
-- `.length` is rewritten to `.count` for supported collections (`Array`, `Set`, `Dictionary`) and
-  `asciiNoCR` `String` values
-- `perm(a, b)` states that two arrays are multiset permutations (`multiset(a) == multiset(b)`)
-- calls inside specifications may target selected `//@ pure` free functions, instance/`static`
-  methods, verified computed properties, struct/enum constructors, and pure inline collection
-  combinators (`map`, `compactMap`, `filter`, `allSatisfy`, `contains(where:)`, `first(where:)`,
-  `firstIndex(where:)`, `lastIndex(where:)`, `zip(a, b).map`, and `Dictionary.merging(_:uniquingKeysWith:)`);
-  both labeled and unlabeled Swift arguments are supported
-- an exhaustive `switch` can be the complete specification expression. It shares statement-switch
-  lowering and supports enum/`Optional`/`Result` cases (including grouped patterns like `case .a, .b:`,
-  multi-case matching payload bindings, and single-level nested single-payload patterns like
-  `case .outer(.inner(let v)):`), tuple switches (`switch (a, b)`), integer range patterns,
-  `static let`/`UInt8(ascii:)`/verified pure static property patterns, `Equatable` struct and
-  `opaque(equatable)` switches, `case let x:`, and scalar literal cases (`Int`, `Bool`, `Character`,
-  `String`, plus `default`); each arm contains one expression
-- for Swift 6 typed-throwing functions/computed properties (`throws(E)`) and untyped throwing
-  functions/computed properties (`throws`), `\result` in `//@ ensures` has type `Result<T, E>` or
-  `Result<T, any Swift.Error>` (so postconditions can match
-  `switch \result { case .success(let v): ...; case .failure(let e): ... }` or compare
-  `\result == .success(...)` / `.failure(...)` when `T` and `E` are `Equatable`)
-- `condition ? thenValue : elseValue` selects one of two values; it binds tighter than `==>` and
-  looser than `||`, and a trailing conditional folds to the right
-- comparisons do not chain
+| Directive | Argument | Meaning |
+| --- | --- | --- |
+| `//@ invariant` | `<bool-expr>` | Loop invariant checked on entry and preserved by every iteration of a `while` or `for` loop. Repeatable. |
+| `//@ decreases` | `<int-expr>` | Termination measure for a `while` loop (at most one per loop). **Required** on `while` loops; **rejected** on `for` loops (whose range or sequence supplies termination). |
+| `//@ assert` | `<bool-expr>` | Proof obligation that Dafny must discharge at this program point. |
+| `//@ assume` | `<bool-expr>` | Unchecked premise at this program point; emits `assume {:axiom}` and surfaces in `dafny audit`. |
+| `//@ ghost let` / `//@ ghost var` | `<name>[: <Type>] = <expr>` | Declare a proof-only local Dafny `ghost var` (typechecked by `swiftc` and erased at Swift runtime). |
+| `//@ ghost` | `<name> = <expr>` | Reassign a previously declared ghost variable in scope with a value of matching type. |
 
-Parser recognition alone does not make an operation verifiable: consult [SUBSET.md](SUBSET.md) for
-the exact supported types, operators, and refusal boundaries.
+---
 
-For example, this postcondition states both the selected case and the value of its payload:
+## Specification Expressions
+
+Each contract, invariant, assertion, or ghost right-hand side is a single expression parsed with Swift's grammar extended by LemmaSwift's proof operators ([`tools/src/Compiler/spec.swift`](../tools/src/Compiler/spec.swift), [`tools/src/Compiler/resolve-specs.swift`](../tools/src/Compiler/resolve-specs.swift)):
+
+- **Mathematical integer arithmetic:** `+`, `-`, `*`, `/`, `%`, and unary `-` in specifications always operate over unbounded mathematical integers (`int`), even when the module's executable code uses `swiftChecked`. You can write `//@ requires a + b <= Int.max` directly without the specification itself overflowing.
+- **Logical operators and precedence:** Standard Swift operator precedences apply from tightest to loosest, with two right-associative proof operators inserted between ternary `?:` and function arrow `->`:
+  1. Postfix projections/calls/subscripts, prefix `!` / `-` / `~`
+  2. Bitwise shifts (`<<`, `>>` — `BitwiseShiftPrecedence`)
+  3. Multiplicative and bitwise AND (`*`, `/`, `%`, `&` — `MultiplicationPrecedence`)
+  4. Additive and bitwise OR/XOR (`+`, `-`, `|`, `^` — `AdditionPrecedence`)
+  5. Range formation (`..<`, `...` — `RangeFormationPrecedence`)
+  6. Non-chaining comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=` — `ComparisonPrecedence`)
+  7. Conjunction `&&`, then disjunction `||`
+  8. Ternary conditional `cond ? thenExpr : elseExpr` (right-associative)
+  9. Implication `==>` (right-associative: `p ==> q ==> r` means `p ==> (q ==> r)`)
+  10. Equivalence `<==>` (right-associative, `Bool` operands only)
+
+  Prefer separate `//@ requires`, `//@ ensures`, or `//@ invariant` lines over one large `&&` chain so Dafny reports pinpoint diagnostics per clause.
+
+- **Proof escapes (`\result`, `\old`, `\index`):**
+  - `\result` is valid only in `//@ ensures`. For throwing declarations (`throws(E)` or `throws`), `\result` has type `Result<ReturnType, E>` or `Result<ReturnType, any Swift.Error>` (`Result<Void, ...>` for `Void` throwing functions). For `init?`, `\result` has type `Self?`; for non-failable `init`, `Self`.
+  - `\old(expr)` evaluates `expr` in the entry state (pre-state `self` and initial parameters, not locals or ghost variables) inside `//@ ensures` and body proof directives of `mutating` methods.
+  - `\index` names the zero-based `Int` iteration count inside `for` loops (over sequences `for x in xs`, ranges `lo..<hi` / `lo...hi` / `.reversed()`, and `zip(...)`) in `//@ invariant`, `//@ assert`, `//@ assume`, and `//@ ghost`.
+  - Swift key paths (`\Type.property`) and other backslash escapes are rejected.
+
+- **Quantifiers and built-in specification helpers:**
+  - `forall(i, predicate)` and `exists(i, predicate)` quantify `i` over Dafny `int` by default.
+  - `forall(i: nat, predicate)` and `exists(i: int, predicate)` specify an explicit `int` or `nat` binder domain (`_` wildcard binders and standalone Swift closures are rejected).
+  - `perm(a, b)` states multiset permutation equality (`multiset(a) == multiset(b)`) for two `[T]` arrays of the same equality-supporting element type.
+  - `.length` is accepted in specifications as an alias for `.count` on `Array`, `Set`, `Dictionary`, and `asciiNoCR` `String`.
+
+- **Calls, literals, and `switch` expressions:**
+  - Specification calls may target `//@ pure` functions, methods, and computed properties (with labeled or unlabeled arguments), struct/enum constructors, and pure inline collection combinators (`map`, `compactMap`, `filter`, `allSatisfy`, `contains(where:)`, `first(where:)`, `firstIndex(where:)`, `lastIndex(where:)`, `zip(a, b).map`, `Dictionary.merging(_:uniquingKeysWith:)`).
+  - Equality uses `==` and `!=` (`===` and `!==` are rejected); optional absence uses `nil`.
+  - String literals must be single-line `"..."` literals without `\(...)` interpolation, raw `#"..."#` delimiters, or multiline `"""` quotes; escapes `\n`, `\r`, `\t`, `\"`, `\\`, and `\u{...}` are decoded by Swift's rules and validated against the active `textProfile`. Regex literals and assignments are rejected.
+  - An exhaustive `switch` expression (one expression per case arm; no `where` guards or multi-level nested non-tuple patterns) can serve as the complete specification expression:
 
 ```swift
-enum Lookup { case found(Int); case missing }
+enum ParseError: Error, Equatable { case empty, overflow }
 
 //@ verify
-//@ ensures switch input { case .found(let value): \result == value; case .missing: \result == 0 }
-func value(_ input: Lookup) -> Int {
-  switch input {
-  case .found(let value): return value
-  case .missing: return 0
+//@ ensures switch \result { case .success(let v): v >= 0; case .failure(let e): e == .empty || e == .overflow }
+func parseNonNegative(_ text: String) throws(ParseError) -> Int { ... }
+```
+
+---
+
+## Pure Functions and Proof Patterns
+
+### Writing Checked Overflow Bounds
+
+Under the default `swiftChecked` model, executable `Int` operations must stay within `[-2^63, 2^63 - 1]` and collection sizes within `Int64.max`:
+
+- **Midpoints and differences:** State `//@ requires 0 <= lo && lo <= hi` and compute `lo + (hi - lo) / 2` in Swift rather than `(lo + hi) / 2`, which overflows when `lo + hi > Int.max`.
+- **Nonlinear products (`a * b`):** Z3 does not automatically deduce `a * b <= 1_000_000_000_000` from separate bounds `0 <= a <= 1_000_000` and `0 <= b <= 1_000_000`. State the product bound directly (`//@ requires a * b <= Int.max`), bound one factor by a constant, or discharge the product bound with a small inductive helper lemma in `proofFiles`.
+- **Collection growth and dictionary merges:** Appending to an array requires room below `Int.max` (`//@ requires xs.count < Int.max`). For `a.merging(b, uniquingKeysWith: ...)`, LemmaSwift automatically invokes `MapKeysUnionBound`, so `//@ requires a.count + b.count <= Int.max` suffices.
+
+### Transparent vs. Opaque Pure Functions
+
+Choose between transparent and opaque pure functions based on whether callers need automatic body unfolding:
+
+- **Transparent `//@ pure` (default):** Emits an open Dafny `function` whose definition callers can unfold directly. Any `//@ ensures` clauses are emitted on a companion `lemma <name>_ensures(...)` rather than on the `function` header so inductive or case-split proofs can be written in `.dfy` without blocking translation; callers that need the postcondition invoke `<name>_ensures(...)`. If the Swift body uses loops that are not auto-derived into a single logical expression, LemmaSwift emits a bodyless `function <name>_pure(...)` slot in `.dfy` for you to define, and Dafny's `by method` block proves your logical expression matches the imperative Swift body.
+- **Opaque `//@ pure` (`//@ pure` + `//@ opaque`):** Emits `function {:opaque}` with `//@ ensures` placed **directly on the function header** and `reveal <name>();` inside `by method` (`0` `dafny audit` findings). Use `//@ opaque` for large or recursive specifications where callers should rely on postconditions without unfolding the function body in Z3.
+
+### Sequence Prefix Loop Invariants
+
+When verifying a `for` loop over a sequence or range, relate the accumulator to the processed prefix `0 ..< \index` and trigger array/sequence quantifiers via indexing (`xs[k]`) rather than element membership:
+
+```swift
+//@ verify
+//@ ensures \result <==> forall(k, 0 <= k && k < xs.count ==> xs[k] >= 0)
+func allNonNegative(_ xs: [Int]) -> Bool {
+  for x in xs {
+    //@ invariant 0 <= \index && \index <= xs.count
+    //@ invariant forall(k, 0 <= k && k < \index ==> xs[k] >= 0)
+    if x < 0 { return false }
   }
+  return true
 }
 ```
 
-The switch is the whole proof expression because Swift permits switch expressions only directly
-as a return, throw, or assignment source. Use multiple contract clauses when another independent
-fact is needed. `where` clauses, multi-level nested non-tuple patterns, and
-non-exhaustive matches remain outside the specification subset.
+Index-quantified invariants (`0 <= k && k < \index ==> P(xs[k])`) match `xs[\index]` immediately on each step without extra membership lemmas.
 
-Use separate `//@ requires`, `//@ ensures`, or `//@ invariant` lines when you
-want separate proof clauses. A conjunction written in one expression stays in
-that expression.
+### Authored Proof Additions and Standalone Proof Files
+
+- **Local proof hints vs. standalone `proofFiles`:** Add local assertions, `_ensures` lemma bodies, and `_pure` definitions directly to the generated `.dfy` file under `proofRoot` (never edit `.dfy.gen`; `ProofMerge` preserves `.dfy` additions across `lemmaswift check` and `regen`). Put multi-function algebraic, refinement, or data-structure theorems in standalone `proofFiles = ["Invariants.dfy"]` in `lemmaswift.toml` so generated `.dfy` files remain concise.
+- **Keeping large Dafny 4.11 proofs fast and warning-free:**
+  - Add `{:isolate_assertions}` and explicit `return;` statements at the end of each branch on large multi-arm inductive lemmas so Z3 checks each case as a small independent query.
+  - Omit `(==)` on ghost `lemma` type parameters (`lemma PreservesValid<T>(...)` rather than `lemma PreservesValid<T(==)>(...)`), because Dafny 4.11 rejects redundant equality bounds on ghost lemmas under `--allow-warnings=false`.
+  - Configured `lemmaswift check` runs `dafny audit` automatically and fails on any unauthorized assumption; run `dafny audit <proofRoot>/dfyconfig.toml` directly in CI if your project additionally forbids all Swift-level trust directives (`//@ extern`, `//@ assume`, `//@ assume_final`).

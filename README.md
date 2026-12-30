@@ -96,9 +96,10 @@ reported by `swift build --package-path tools --show-bin-path` to your `PATH`.
   brownfield Xcode workspaces.
 
 See the [verified subset](Docs/SUBSET.md) for exact limits and explicit
-refusals, [brownfield iOS design decisions](Docs/DESIGN_BROWNFIELD_IOS.md) for
-how real production Swift files are verified in-place, and
-[proof patterns](Docs/PROOF_PATTERNS.md) for practical verification recipes.
+refusals, [annotations and proof patterns](Docs/ANNOTATIONS.md#pure-functions-and-proof-patterns)
+for practical verification recipes, and
+[external boundaries and stub modules](Docs/DESIGN.md#external-boundaries-opaque-types-and-stub-modules)
+for verifying production Swift modules in place.
 
 ### What a proof means
 
@@ -107,10 +108,10 @@ how real production Swift files are verified in-place, and
 | Unconfigured single-file `gen` / `check` | `swiftChecked`: prove supported executable `Int` arithmetic stays within 64-bit Swift `Int`. |
 | Configured module | `swiftChecked`: same 64-bit checked default; opt into unbounded executable `Int` explicitly with `integerModel = "mathematical"` (which does not prove Swift overflow safety). |
 
-Specification arithmetic is mathematical in both models; see [the proof claim](Docs/SEMANTIC_TRANSLATION.md#the-proof-claim) for the authoritative defaults and model semantics. A successful check proves the translated contracts and safety obligations for inputs satisfying the preconditions and model domains. `//@ assume` adds a trusted premise; it is not proved. `gen` alone is not a proof.
+Specification arithmetic is mathematical in both models; see [the proof claim](Docs/SEMANTICS.md#the-proof-claim) for the authoritative defaults and model semantics. A successful check proves the translated contracts and safety obligations for inputs satisfying the preconditions and model domains. `//@ assume` adds a trusted premise; it is not proved. `gen` alone is not a proof.
 
 Two frontend text profiles are supported:
-- `textProfile = "opaque"` ([design doc](Docs/DESIGN_SWIFT_STRINGS.md#3-the-opaque-text-profile-canonical-unicode-strings)): models any
+- `textProfile = "opaque"` ([string design](Docs/DESIGN.md#strings-and-string-indices)): models any
   valid Swift Unicode `String` by its canonical NFC scalar sequence with zero
   caller premise and zero axioms (admits `==`, `!=`, `.isEmpty`, `Set`/`Dictionary`/array
   membership; rejects `.count`, `+`, `.hasPrefix`, `.hasSuffix`).
@@ -134,7 +135,7 @@ Two frontend text profiles are supported:
 
 Unconfigured `gen` and `check` accept `--output new-file.dfy`; the file must not
 already exist. Configured `check` accepts `--emit-only` and `--timeout seconds`.
-See the [CLI reference](https://docs.lemmaswift.org/reference/cli/) for argument
+See the [CLI reference](site/src/content/docs/reference/cli.md) for argument
 placement and configuration discovery.
 
 ## Project configuration
@@ -164,24 +165,20 @@ Keep authored additions in `.dfy`; do not edit `.dfy.gen` or discard additions
 to resolve a regeneration conflict.
 
 **Review any hand-written Dafny additions.** Compare each edited `.dfy` file
-with its `.dfy.gen` baseline. A change can alter the meaning of generated code
-even when `check` succeeds and `dafny audit` reports zero findings.
-See [SI-35](Docs/ISSUES.md#si-35-proofadditions-structural-gate-bypasses-deferred-design-pass).
+with its `.dfy.gen` baseline in code review alongside the automated
+additions-only and `dafny audit` checks; see
+[Proof integrity and audit gate](Docs/SEMANTICS.md#proof-integrity-and-audit-gate).
 
 ## Documentation and development
 
 - [Get Started with LemmaSwift](Docs/GET_STARTED.md) & [`for-agents/`](for-agents/README.md): quickstart guide plus drop-in `AGENTS.md` and a cross-agent `lemmaswift` skill (`SKILL.md`).
-- [Documentation index](Docs/README.md): full catalog of reference docs, implemented design docs, proposals, and historical archives.
-- [Semantics & trust model](Docs/SEMANTICS.md): the formal proof claim, value representations, operational semantics, and explicit TCB boundaries.
-- [Tools guide](tools/README.md): layered implementation, compilation context, differential conformance oracle, and tests.
-- [Verified subset](Docs/SUBSET.md): current source-to-proof support.
-- [Proof patterns](Docs/PROOF_PATTERNS.md): practical Dafny proof & `swiftChecked` recipes.
-- [Design docs](Docs/README.md#design-docs): [architecture](Docs/DESIGN_ARCHITECTURE.md), [workspaces & proofs](Docs/DESIGN_WORKSPACE_AND_PROOFS.md), [value semantics](Docs/DESIGN_VALUE_SEMANTICS.md), [checked integers & data](Docs/DESIGN_SWIFT_CHECKED.md), [strings](Docs/DESIGN_SWIFT_STRINGS.md), [hashable & collections](Docs/DESIGN_SWIFT_HASHABLE.md), [generics](Docs/DESIGN_SWIFT_GENERICS.md), [throws](Docs/DESIGN_THROWS.md), [opaque types](Docs/DESIGN_OPAQUE_TYPES.md), [stub modules](Docs/DESIGN_STUB_MODULES.md), [brownfield iOS](Docs/DESIGN_BROWNFIELD_IOS.md), and [protocols proposal](Docs/proposals/DESIGN_PROTOCOLS.md).
-- [Annotations](Docs/ANNOTATIONS.md): contract syntax and placement.
-- [Semantic translation](Docs/SEMANTIC_TRANSLATION.md): how Swift operations become Dafny obligations.
-- [Codebase map](Docs/CODEBASE_MAP.md): source files and translation flow.
-- [Diagnostics](Docs/DIAGNOSTICS.md): interpreting failures.
-- [Known soundness issues](Docs/ISSUES.md): audited soundness bugs, trust boundaries, and resolved fixes.
+- [Documentation overview](Docs/README.md): map of the language, semantics, design, and architecture documentation.
+- [Verified Swift subset](Docs/SUBSET.md): accepted Swift declarations, types, expressions, statements, contracts, and workspaces.
+- [Annotations and specification language](Docs/ANNOTATIONS.md): `//@` directive placement, contract syntax, pure functions, and proof patterns.
+- [Semantics and trust model](Docs/SEMANTICS.md): the formal proof claim, verification modes, representation invariants, lowering semantics, and trust boundaries.
+- [Design](Docs/DESIGN.md): how compiler bindings, value types, checked integers, strings, collections, generics, error handling, external boundaries, builtins, and proof workspaces are modeled.
+- [Architecture](Docs/ARCHITECTURE.md): system boundaries, translation pipeline, codebase map, diagnostics, and build/test guide.
+- [Tools guide](tools/README.md): `tools/` package layout, compilation context, differential conformance oracle, and test suites.
 
 `tools/src/` contains the Swift implementation organized into five dependency
 layers (`Core/`, `Trust/`, `Compiler/`, `Frontend/`, `CLI/`); `tools/fixtures/`

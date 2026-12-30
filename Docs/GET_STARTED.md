@@ -90,7 +90,7 @@ Or paste the core rules directly into `AGENTS.md` at your project root:
 ## Architecture Split
 - Put domain models, state transitions, invariants, and calculations in `Sources/Core` as value types (`struct`, `enum`).
 - Keep SwiftUI, UIKit, Combine, `Double`/floating-point formatting, `JSONDecoder`/`Codable` I/O, networking, and `class`/`actor` state in `Sources/App`.
-- Consult https://docs.lemmaswift.org/llms.txt, `/subset/`, `/annotations/`, and `/diagnostics/` when hitting unsupported Swift forms.
+- Consult https://docs.lemmaswift.org/llms.txt, `/subset/`, `/annotations/`, and `/architecture/#diagnostics` when hitting unsupported Swift forms.
 
 ## Writing Contracts & Protecting Boundaries
 - Mark verified declarations with `//@ verify` (add `//@ pure` if called inside other contracts).
@@ -203,4 +203,4 @@ The agent loops on four commands:
 
 - [Verified Swift subset](SUBSET.md) — accepted Swift constructs and explicit refusals
 - [Annotation reference](ANNOTATIONS.md) — `//@` directives, `\old(...)`, quantifiers, and loop invariants
-- [Diagnostics](DIAGNOSTICS.md) — interpreting compiler, frontend, and Dafny verification errors
+- [Architecture & diagnostics](ARCHITECTURE.md#diagnostics) — interpreting compiler, frontend, and Dafny verification errors

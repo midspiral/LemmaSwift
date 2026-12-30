@@ -121,19 +121,21 @@ Workspace generation writes:
 Never edit `.dfy.gen`. Add proof material on separate lines in `.dfy`; do not change, remove, or
 reorder generated lines. `regen` and configured `check` preserve additions with a three-way merge
 and refuse conflicts. The additions-only gate lexes Dafny (including nested `/* ... */` comments)
-and verifies every generated line token-for-token, so no comment or wrapper can hide or alter
-generated obligations, and bypass constructs such as `assume`, `expect`, `{:axiom}`, or
-`{:verify false}` are rejected on added lines.
+and verifies every generated line token-for-token, rejecting bypass constructs such as `assume`,
+`expect`, `{:axiom}`, or `{:verify false}` on added lines and reconciling `dafny audit` output
+against explicit Swift trust directives. Review authored `.dfy` additions against their `.dfy.gen`
+baselines in code review alongside these automated checks; see
+[Proof integrity and audit gate](/semantics/#proof-integrity-and-audit-gate).
 
 ## Exit behavior
 
 Success exits zero. Invalid commands, malformed inputs, unsupported syntax, stale workspaces,
 merge conflicts, and failed Dafny verification exit nonzero. Errors are printed to stderr with a
 `lemmaswift:` prefix; compiler and Dafny details are included where available. See
-[Diagnostic output](/diagnostics/).
+[Diagnostics](/architecture/#diagnostics).
 
 ## Next
 
 - [Installation](/installation/) — build the current CLI
 - [How the loop works](/how-the-loop-works/) — understand the generated/manual proof pair
-- [Toolchain architecture](/codebase-map/) — implementation and test locations
+- [Architecture](/architecture/) — implementation, pipeline, diagnostics, and test locations

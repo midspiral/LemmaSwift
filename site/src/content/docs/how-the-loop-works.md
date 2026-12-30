@@ -75,13 +75,14 @@ authored `proofFiles` alongside generated `.dfy` units. Unsupported constructs s
 before a proof can be claimed.
 
 A failure can mean a false contract, an unmet call precondition, a possible modeled trap, an
-insufficient proof, a merge conflict, or unsupported Swift. The [diagnostics guide](/diagnostics/)
-explains the current output.
+insufficient proof, a merge conflict, or unsupported Swift. The
+[diagnostics guide](/architecture/#diagnostics) explains the current output.
 
 ## Next
 
 - [Proving Binary Search](/tutorials/binary-search/) — walk through a complete proof workspace end-to-end
 - [Semantics & trust model](/semantics/) — what a passing check proves and where the trust boundaries sit
 - [Verified Swift subset](/subset/) — accepted constructs and explicit refusals
-- [Toolchain architecture](/codebase-map/) — the current compiler and proof pipeline
+- [Architecture](/architecture/) — the compiler-to-Dafny pipeline, codebase map, and diagnostics
+- [Design](/design/) — how value types, integers, strings, collections, and workspaces are modeled
 - [CLI reference](/reference/cli/) — the commands in the loop

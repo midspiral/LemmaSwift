@@ -67,6 +67,6 @@ See the [verified Swift subset](/subset/) for the exact boundary.
 - [Proving Binary Search](/tutorials/binary-search/) — prove overflow freedom, soundness, completeness, and an authored Dafny theorem end-to-end
 - [Verified Swift subset](/subset/) — the exact acceptance and refusal boundary
 
-Read [semantics & trust model](/semantics/) for the formal proof claim and trust boundaries,
-[semantic translation](/semantic-translation/) for the proof models, and
-[toolchain architecture](/codebase-map/) for the implementation flow.
+Read [semantics & trust model](/semantics/) for the formal proof claim and lowering semantics,
+[design](/design/) for subsystem modeling decisions, and
+[architecture](/architecture/) for the compiler-to-Dafny pipeline and codebase map.
