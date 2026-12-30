@@ -267,5 +267,9 @@ swiftc Sources/SearchCore/BinarySearch.swift main.swift -o search-demo
 - [Verified Swift subset](/subset/) — structs, enums, `Data`, `UUID`, `Result`, typed `throws`,
   sets, dictionaries, and pure collection closures
 - [Diagnostics](/diagnostics/) — how to read staged proof failures and merge conflicts
-- [LemmaSwift Showcase](https://github.com/midspiral/lemmaswift-showcase) — 17 larger verified
-  Swift apps using this exact loop
+- [Signal-iOS with LemmaSwift (`midspiral/Signal-iOS-lemmaswift`)](https://github.com/midspiral/Signal-iOS-lemmaswift/tree/lemmaswift) —
+  brownfield comments-only verification of 145 production declarations across 35 unmodified
+  Signal-iOS Swift files ([results summary](https://github.com/midspiral/Signal-iOS-lemmaswift/blob/lemmaswift/README_LemmaSwift.md))
+- [LemmaSwift Showcase (`midspiral/lemmaswift-showcase`)](https://github.com/midspiral/lemmaswift-showcase)
+  *(soon to be public)* — 17 greenfield verified Swift 6 case studies and 16 macOS/iOS apps using
+  this exact loop

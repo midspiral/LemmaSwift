@@ -201,6 +201,8 @@ The agent loops on four commands:
 
 ## Next
 
+- [Signal-iOS with LemmaSwift (`midspiral/Signal-iOS-lemmaswift`)](https://github.com/midspiral/Signal-iOS-lemmaswift/tree/lemmaswift) — real-world brownfield verification (145 declarations across 35 unmodified production Signal-iOS Swift files; see [`README_LemmaSwift.md`](https://github.com/midspiral/Signal-iOS-lemmaswift/blob/lemmaswift/README_LemmaSwift.md))
+- [LemmaSwift Showcase (`midspiral/lemmaswift-showcase`)](https://github.com/midspiral/lemmaswift-showcase) *(soon to be public)* — 17 greenfield Swift 6 + Dafny 4.11 case studies and 16 macOS/iOS SwiftUI apps following this `Core` / `App` split
 - [Verified Swift subset](SUBSET.md) — accepted Swift constructs and explicit refusals
 - [Annotation reference](ANNOTATIONS.md) — `//@` directives, `\old(...)`, quantifiers, and loop invariants
 - [Diagnostics](DIAGNOSTICS.md) — interpreting compiler, frontend, and Dafny verification errors

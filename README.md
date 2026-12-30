@@ -50,6 +50,13 @@ standalone `.swift` file and pass its path to `check`.
 To use `lemmaswift` without its repository-relative path, add the directory
 reported by `swift build --package-path tools --show-bin-path` to your `PATH`.
 
+## Real-world examples
+
+- **Brownfield (in-place, comments-only) — [`midspiral/Signal-iOS-lemmaswift`](https://github.com/midspiral/Signal-iOS-lemmaswift/tree/lemmaswift)** ([highlights & results](https://github.com/midspiral/Signal-iOS-lemmaswift/blob/lemmaswift/README_LemmaSwift.md)):
+  Formally verifies **145 production Swift declarations** across **35 unmodified Signal-iOS source files** (23 `swiftChecked` modules, 1,055 Dafny obligations, 0 executable Swift lines modified) — covering safety-number commutativity and QR tamper detection, 80-byte message padding round-trip, LEB128 varints and backup header framing, X.509 ASN.1 DER parsing, call status FSMs, group admin-lockout invariants, and ring-buffer/ordered data structures, surfacing 7 real production bugs/crashes.
+- **Greenfield case studies *(soon to be public)* — [`midspiral/lemmaswift-showcase`](https://github.com/midspiral/lemmaswift-showcase)**:
+  A curated collection of **17 end-to-end verified Swift 6 + Dafny 4.11 projects** (**8,356 proof obligations**, **0 `dafny audit` findings**, and **16 runnable macOS/iOS SwiftUI apps**), including CRDTs, AVL Ropes, Raft, Double-Entry Ledger + Order Book, Bytecode Compiler, Binary Wire Codec, DPLL SAT, Brzozowski Regex, Red-Black Trees, Password Vault, Formula Spreadsheet, Decision Engine, TalkTimer, and KitchenScale.
+
 ## What is supported?
 
 - Selected free functions, `struct`/`enum` instance, `static`, and `mutating`
@@ -173,7 +180,8 @@ and collections; use the fixture above for a first proof.
 - [Get Started with LemmaSwift](Docs/GET_STARTED.md) & [`for-agents/`](for-agents/README.md): quickstart guide plus drop-in `AGENTS.md` and a cross-agent `lemmaswift` skill (`SKILL.md`).
 - [Documentation index](Docs/README.md): full catalog of reference docs, implemented design docs, proposals, and historical archives.
 - [Semantics & trust model](Docs/SEMANTICS.md): the formal proof claim, value representations, operational semantics, and explicit TCB boundaries.
-- [Showcase repository (`lemmaswift-showcase`)](https://github.com/midspiral/lemmaswift-showcase): 17 end-to-end verified Swift 6 + Dafny 4.11 case studies (CRDTs, AVL Ropes, Raft, Double-Entry Ledger + Order Book, Bytecode Compiler, Binary Wire Codec, DPLL SAT, Brzozowski Regex, Red-Black Trees, Password Vault, Formula Spreadsheet, Decision Engine, TalkTimer, KitchenScale) with 0 `dafny audit` findings and native macOS/iOS apps.
+- [Brownfield Signal-iOS verification (`Signal-iOS-lemmaswift`)](https://github.com/midspiral/Signal-iOS-lemmaswift/tree/lemmaswift): 23 `swiftChecked` modules across 35 unmodified Signal-iOS files (145 verified declarations, 1,055 proof obligations, comments-only; see [`README_LemmaSwift.md`](https://github.com/midspiral/Signal-iOS-lemmaswift/blob/lemmaswift/README_LemmaSwift.md)).
+- [Greenfield showcase (`lemmaswift-showcase`)](https://github.com/midspiral/lemmaswift-showcase) *(soon to be public)*: 17 end-to-end verified Swift 6 + Dafny 4.11 case studies (8,356 proof obligations, 0 `dafny audit` findings, and 16 native macOS/iOS SwiftUI apps).
 - [Tools guide](tools/README.md): layered implementation, compilation context, differential conformance oracle, and tests.
 - [Verified subset](Docs/SUBSET.md): current source-to-proof support.
 - [Proof patterns](Docs/PROOF_PATTERNS.md): practical Dafny proof & `swiftChecked` recipes.

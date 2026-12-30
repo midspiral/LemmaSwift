@@ -2,6 +2,7 @@
 
 > **Status:** Implemented (cross-cutting overview; detailed designs live in [DESIGN_SWIFT_CHECKED.md](DESIGN_SWIFT_CHECKED.md), [DESIGN_VALUE_SEMANTICS.md](DESIGN_VALUE_SEMANTICS.md), [DESIGN_WORKSPACE_AND_PROOFS.md](DESIGN_WORKSPACE_AND_PROOFS.md), [DESIGN_STUB_MODULES.md](DESIGN_STUB_MODULES.md), [DESIGN_OPAQUE_TYPES.md](DESIGN_OPAQUE_TYPES.md), and [DESIGN_THROWS.md](DESIGN_THROWS.md))  
 > **Reference:** [SUBSET.md](SUBSET.md)  
+> **Case study:** [`midspiral/Signal-iOS-lemmaswift`](https://github.com/midspiral/Signal-iOS-lemmaswift/tree/lemmaswift) ([`README_LemmaSwift.md`](https://github.com/midspiral/Signal-iOS-lemmaswift/blob/lemmaswift/README_LemmaSwift.md))  
 > **Tests:** [`tools/test-verification.sh`](../tools/test-verification.sh), [`tools/test-workspace.sh`](../tools/test-workspace.sh), [`tools/test-opaque-types.sh`](../tools/test-opaque-types.sh), [`tools/test-untyped-throws.sh`](../tools/test-untyped-throws.sh), [`tools/test-soundness.sh`](../tools/test-soundness.sh), [`tools/test-conformance.sh`](../tools/test-conformance.sh)
 
 This document summarizes the general Swift verification models and workspace design decisions implemented so existing production Swift code can be verified **in-place, comments-only** (without modifying executable Swift code, signatures, or imports).

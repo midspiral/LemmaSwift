@@ -58,6 +58,11 @@ value types with initializers, methods, verified computed properties, audited `/
 `//@ extern opaque` boundaries, `stubModules` isolation, and synthesized `Equatable` / `Hashable`.
 See the [verified Swift subset](/subset/) for the exact boundary.
 
+## Real-world examples
+
+- **Brownfield (in-place, comments-only):** [Signal-iOS with LemmaSwift (`midspiral/Signal-iOS-lemmaswift`)](https://github.com/midspiral/Signal-iOS-lemmaswift/tree/lemmaswift) ([results summary](https://github.com/midspiral/Signal-iOS-lemmaswift/blob/lemmaswift/README_LemmaSwift.md)) — 23 `swiftChecked` modules verifying 145 production declarations across 35 unmodified Signal-iOS files (1,055 proof obligations, 0 executable Swift lines modified, 7 real production bugs/crashes surfaced).
+- **Greenfield showcase *(soon to be public)*:** [LemmaSwift Showcase (`midspiral/lemmaswift-showcase`)](https://github.com/midspiral/lemmaswift-showcase) — 17 end-to-end verified Swift 6 + Dafny 4.11 case studies (8,356 proof obligations, 0 `dafny audit` findings, and 16 runnable macOS/iOS SwiftUI apps, including CRDTs, AVL Ropes, Raft, Ledger + Order Book, Bytecode Compiler, Wire Codec, DPLL SAT, Regex, Red-Black Trees, Password Vault, Spreadsheet, TalkTimer, and KitchenScale).
+
 ## Where to start
 
 - [Installation](/installation/) — build the source toolchain and check the pinned dependencies
