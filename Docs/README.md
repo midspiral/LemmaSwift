@@ -8,7 +8,7 @@ All repository documentation lives in `Docs/`. Documents are grouped by role: **
 
 | Document | Purpose |
 | --- | --- |
-| [GET_STARTED_IOS.md](GET_STARTED_IOS.md) | Concise quickstart for building an iOS app with a coding agent (`Core` / `App` split, `lemmaswift.toml`, `AGENTS.md` rules, and verification loop). |
+| [GET_STARTED.md](GET_STARTED.md) | Concise quickstart for building an iOS app with a coding agent (`Core` / `App` split, `lemmaswift.toml`, `AGENTS.md` rules, and verification loop). |
 | [SEMANTICS.md](SEMANTICS.md) | **Authoritative formal semantics, representation invariants, proof claim, and TCB boundaries (cross-linked to `tools/src/Core/` and `Trust/`).** |
 | [SUBSET.md](SUBSET.md) | Authoritative acceptance matrix for the Value-Semantics Core (types, expressions, statements, contracts, workspaces). |
 | [SUBSET_TSPL.md](SUBSET_TSPL.md) | Chapter-by-chapter mapping of *The Swift Programming Language* (TSPL) against LemmaSwift's verified core. |
