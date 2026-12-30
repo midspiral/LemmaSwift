@@ -2,7 +2,9 @@
 set -euo pipefail
 
 tools_dir="$(cd "$(dirname "$0")" && pwd)"
-command -v dafny >/dev/null || { echo "ERROR: workspace proofs require Dafny" >&2; exit 1; }
+dafny="${LEMMASWIFT_DAFNY:-dafny}"
+command -v "$dafny" >/dev/null || { echo "ERROR: workspace proofs require Dafny" >&2; exit 1; }
+command -v jq >/dev/null || { echo "ERROR: workspace proofs require jq" >&2; exit 1; }
 if [[ -n "${LEMMASWIFT:-}" ]]; then
   cli=("$LEMMASWIFT")
 else
@@ -63,7 +65,7 @@ proof="$test_dir/Proofs/Core/Selected folder/Nested \"proof\"/Core.dfy"
 [[ -f "$proof" && -f "$proof.gen" ]] || fail "proof artifacts did not mirror the nested source path"
 grep -Fxq 'includes = ["Selected folder/Nested \"proof\"/Core.dfy","__LemmaSwiftSupport.dfy"]' "$project" \
   || fail "project does not list the exact module proof inputs with valid escaping"
-if ! dafny verify --verification-time-limit 30 "$project" >"$test_dir/direct-proof" 2>&1; then
+if ! "$dafny" verify --verification-time-limit 30 "$project" >"$test_dir/direct-proof" 2>&1; then
   sed -n '1,100p' "$test_dir/direct-proof" >&2
   fail "Dafny rejected the published nested project"
 fi
@@ -107,7 +109,88 @@ cp -R "$test_dir/Sources" "$test_dir/Proofs" "$relocated/"
 "${cli[@]}" freshness --config "$relocated/lemmaswift.toml" >"$test_dir/relocated-freshness"
 "${cli[@]}" check --config "$relocated/lemmaswift.toml" >"$test_dir/relocated-check"
 grep -Fq "0 errors" "$test_dir/relocated-check" || fail "relocated complete module did not verify"
+if ! "$dafny" audit "$relocated/Proofs/Core/dfyconfig.toml" >"$test_dir/relocated-audit" 2>&1; then
+  sed -n '1,100p' "$test_dir/relocated-audit" >&2
+  fail "Dafny rejected the relocated audit"
+fi
+audit_summary="$(sed -n '/^Dafny auditor completed with /p' "$test_dir/relocated-audit")"
+[[ "$audit_summary" == "Dafny auditor completed with 0 findings" ]] || {
+  sed -n '1,100p' "$test_dir/relocated-audit" >&2
+  fail "relocated audit did not report zero findings"
+}
 diff -r "$test_dir/Proofs" "$relocated/Proofs" || fail "relocated check changed committed proof inputs"
+
+# Default whole-module scan (sources unset): unverified sibling files still belong to the
+# compilation module and manifest sourceHashes, while only verified files emit proofs.
+whole_a="$test_dir/whole-a"
+whole_b="$test_dir/whole-b"
+mkdir -p "$whole_a/Sources/Core/Rules" "$whole_a/Sources/Core/Support" "$test_dir/unrelated"
+cat >"$whole_a/lemmaswift.toml" <<'TOML'
+version = 1
+
+[[modules]]
+name = "Core"
+sourceRoot = "Sources/Core"
+proofRoot = "Proofs/Core"
+TOML
+cat >"$whole_a/Sources/Core/Support/Types.swift" <<'SWIFT'
+public enum Rules {}
+public struct UnverifiedHelper {
+  public let label: String
+}
+SWIFT
+cat >"$whole_a/Sources/Core/Rules/AttemptRules.swift" <<'SWIFT'
+extension Rules {
+  //@ pure
+  //@ verify
+  //@ requires completed >= 0
+  //@ requires maximum > 0
+  //@ ensures \result >= 1
+  //@ ensures \result <= maximum
+  public static func attemptNumber(completed: Int, maximum: Int) -> Int {
+    if completed >= maximum {
+      return maximum
+    } else {
+      return completed + 1
+    }
+  }
+}
+SWIFT
+(
+  cd "$test_dir/unrelated"
+  "${cli[@]}" check --config "$whole_a/lemmaswift.toml" >"$test_dir/whole-check" 2>"$test_dir/whole-check.err" \
+    || { sed -n '1,100p' "$test_dir/whole-check.err" >&2; fail "whole-module check failed"; }
+  grep -Fq "0 errors" "$test_dir/whole-check" || fail "whole-module check did not report 0 errors"
+  "${cli[@]}" freshness --config "$whole_a/lemmaswift.toml" >"$test_dir/whole-fresh-a" \
+    || fail "whole-module freshness failed"
+)
+jq -e '
+  (.modules | length) == 1 and
+  (.modules[0] |
+    .configuration.name == "Core" and
+    .configuration.sources == null and
+    .configuration.compilationSources == null and
+    (.sourceHashes | keys | sort) == ["Rules/AttemptRules.swift", "Support/Types.swift"] and
+    (.generatedHashes | keys | sort) == ["Rules/AttemptRules.dfy", "__LemmaSwiftSupport.dfy"] and
+    (.proofHashes | keys | sort) == ["Rules/AttemptRules.dfy", "__LemmaSwiftSupport.dfy"] and
+    .verified == true)
+' "$whole_a/Proofs/proof-manifest.json" >/dev/null || {
+  jq '.modules' "$whole_a/Proofs/proof-manifest.json" >&2
+  fail "whole-module manifest did not track all compilation inputs and exact proof artifacts"
+}
+mkdir "$whole_b"
+cp "$whole_a/lemmaswift.toml" "$whole_b/"
+cp -R "$whole_a/Sources" "$whole_a/Proofs" "$whole_b/"
+(
+  cd "$test_dir/unrelated"
+  "${cli[@]}" freshness --config "$whole_b/lemmaswift.toml" >"$test_dir/whole-fresh-b" \
+    || fail "relocated whole-module workspace was not fresh"
+  "${cli[@]}" check --config "$whole_b/lemmaswift.toml" >"$test_dir/whole-check-b" \
+    || fail "relocated whole-module check failed"
+)
+"$dafny" audit "$whole_b/Proofs/Core/dfyconfig.toml" | grep -Fq "Dafny auditor completed with 0 findings" \
+  || fail "relocated whole-module audit did not report zero findings"
+diff -r "$whole_a/Proofs" "$whole_b/Proofs" || fail "relocated whole-module check modified proofs"
 
 # Do not broaden the existing path policy to make encoding tests pass.
 sed 's/Selected folder"/Selected folder\\\\forbidden.swift"/' "$test_dir/lemmaswift.toml" >"$test_dir/backslash.toml"

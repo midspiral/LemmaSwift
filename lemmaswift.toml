@@ -1,7 +1,0 @@
-version = 1
-
-[[modules]]
-name = "Core"
-sourceRoot = "example/Sources/Core"
-proofRoot = "example/Proofs/Core"
-integerModel = "mathematical"

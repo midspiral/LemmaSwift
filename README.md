@@ -163,11 +163,6 @@ with its `.dfy.gen` baseline. A change can alter the meaning of generated code
 even when `check` succeeds and `dafny audit` reports zero findings.
 See [SI-35](Docs/ISSUES.md#si-35-proofadditions-structural-gate-bypasses-deferred-design-pass).
 
-The root `lemmaswift.toml` verifies the Wordle attempt-number rule and has a
-module/proof-preservation regression test. The full
-[`examples/`](examples/README.md) configuration selects unsupported text profiles
-and collections; use the fixture above for a first proof.
-
 ## Documentation and development
 
 - [Get Started with LemmaSwift](Docs/GET_STARTED.md) & [`for-agents/`](for-agents/README.md): quickstart guide plus drop-in `AGENTS.md` and a cross-agent `lemmaswift` skill (`SKILL.md`).
@@ -189,5 +184,4 @@ layers (`Core/`, `Trust/`, `Compiler/`, `Frontend/`, `CLI/`); `tools/fixtures/`
 contains focused regression cases. `./tools/check.sh` builds and runs the full
 test gate, including real Dafny proofs, the soundness regression suite, and the
 Swift-vs-Dafny differential conformance oracle. It also requires Bash, jq, Node,
-and npm for the paired LemmaScript tests. CI additionally builds `examples/` and
-the Wordle app; a Swift build is not a proof of every example's contracts.
+and npm for the paired LemmaScript tests.
