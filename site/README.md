@@ -1,6 +1,8 @@
 # LemmaSwift website
 
-The landing page at `/` and the documentation at `/docs/` share one Astro build.
+The landing page at `/` and the Starlight documentation at `/docs/` share one Astro build.
+GitHub Pages serves both at `docs.lemmaswift.org`.
+
 Edit `src/pages/index.astro` for the landing page and `src/styles/custom.css` for
 the shared light and dark colors. For the social preview, capture the top of
 the light homepage at 1200 × 630 after a release and save it to `public/screenshot.jpeg`.
@@ -40,8 +42,8 @@ npm run dev        # http://localhost:4321
 npm run build      # static site → dist/
 ```
 
-## CI
+## CI & Deploy
 
-Pushes to `main` and pull requests run `.github/workflows/site.yml`, which builds the site and
-validates its links. Publishing is not configured. `public/CNAME` records the intended custom
-domain, `docs.lemmaswift.org`; hosting and DNS require separate setup.
+Pushes to `main`, pull requests, and manual dispatches run `.github/workflows/site.yml`, which
+builds the site and validates its links. Runs on `main` (pushes and manual dispatches) also upload
+`site/dist` and deploy to GitHub Pages (`docs.lemmaswift.org`, configured via `public/CNAME`).

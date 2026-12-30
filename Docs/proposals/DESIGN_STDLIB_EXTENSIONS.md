@@ -37,18 +37,13 @@ extension UInt {
 }
 ```
 
-Currently, LemmaSwift handles external extensions via a narrow, hardcoded 3-type special case in [`resolve.swift`](../../tools/src/Frontend/resolve.swift) (`externalExtensionOwnerType`):
+Currently, LemmaSwift handles external extensions via a narrow special case in [`resolve.swift:519-541`](../../tools/src/Frontend/resolve.swift#L519-L541) (`externalExtensionOwnerType`) covering `Data`, `UUID`, `String`, and audited `//@ extern opaque(...)` types:
 
 ```swift
-if spelling == "Data" || spelling == "Foundation.Data" {
-  return ("#ext:Foundation.Data", .data)
-}
-if spelling == "UUID" || spelling == "Foundation.UUID" {
-  return ("#ext:Foundation.UUID", .uuid)
-}
-if spelling == "String" || spelling == "Swift.String" {
-  return ("#ext:Swift.String", .text)
-}
+if spelling == "Data" || spelling == "Foundation.Data" { return ("#ext:Foundation.Data", .data) }
+if spelling == "UUID" || spelling == "Foundation.UUID" { return ("#ext:Foundation.UUID", .uuid) }
+if spelling == "String" || spelling == "Swift.String" { return ("#ext:Swift.String", .text) }
+// plus SourceKit lookup into `nominals.opaqueTypesByID[sym.usr]`
 ```
 
 Any verified method, computed property, or initializer inside `extension Int`, `extension UInt8`, `extension Array where Element == UInt8`, `extension [UInt8]`, `extension Array`, or `extension FixedWidthInteger` is rejected with:
@@ -57,7 +52,7 @@ Any verified method, computed property, or initializer inside `extension Int`, `
 Extensions on unmodeled types, classes, or protocols are unsupported
 ```
 
-Even for the three currently supported external types, support is asymmetric (`#ext:Foundation.Data` is hardcoded in five separate places across `resolve.swift`, `expressions.swift`, and `expressions-stdlib.swift` for initializers and `mutating` methods, while `String` and `UUID` follow partial paths).
+Even for the currently supported external types, support is asymmetric (`#ext:Foundation.Data` is hardcoded in separate places across `resolve.swift`, `expressions.swift`, and `expressions-stdlib.swift` for initializers and `mutating` methods, while `String`, `UUID`, and opaque types follow narrower paths).
 
 ---
 
@@ -72,17 +67,17 @@ Matching `ext.extendedType.trimmedDescription` breaks under valid Swift equivale
 - `extension [UInt8]` (Swift 5.7+ sugar `ArrayTypeSyntax`)
 - `typealias Octets = [UInt8]; extension Octets`
 
-If two extensions on the same underlying type receive different synthetic owner IDs (e.g., `"#ext:Swift.Array<UInt8>"` vs `"#ext:[UInt8]"`), unqualified self-calls to `mutating` methods (`statements.swift:1282`: `sig.ownerTypeID == selfParam.ownerTypeID`) and initializer lookup (`expressions-stdlib.swift:270`) will silently disagree.
+If two extensions on the same underlying type receive different synthetic owner IDs (e.g., `"#ext:Swift.Array<UInt8>"` vs `"#ext:[UInt8]"`), unqualified self-calls to `mutating` methods (`statements.swift:1345`: `sig.ownerTypeID == selfParam.ownerTypeID`) and initializer lookup (`expressions-stdlib.swift:472`) will silently disagree.
 
-### 2.2 Asymmetric Constraint Handling Between Methods, Properties, and Initializers
-- `signature` (`resolve.swift:354`) only calls `enclosingExtensionConstraints` when `ownerTypeID != nil` (project-defined nominals).
-- `propertySignature` (`resolve.swift:538-540`) calls `enclosingExtensionConstraints` unconditionally with `ownerGenerics = []`, which throws `"Constrained extension requirement is unsupported: Element == UInt8"` for any computed property inside `extension Array where Element == UInt8`.
-- `initializerSignature` (`resolve.swift:645, 712`) and `translateModuleCore` (`resolve.swift:214`) hardcode `ownerTypeID == "#ext:Foundation.Data"` instead of using the resolved `externalOwner.type`.
+### 2.2 Remaining Owner Hardcoding and External `where` Clauses
+- `signature`, `propertySignature`, and `initializerSignature` now share unified owner resolution via `resolveCallableOwner` (`resolve.swift:362-405`), which only invokes `enclosingExtensionConstraints` when `ownerTypeID != nil` (project-defined nominals).
+- However, `externalExtensionOwnerType` (`resolve.swift:519-541`) does not parse `ext.genericWhereClause` on stdlib containers (e.g., `extension Array where Element == UInt8`), so constrained stdlib extensions still need dedicated owner-constraint extraction.
+- `initializerSignature` (`resolve.swift:612`), `lowerDataInitializerBody` (`resolve.swift:658`), `translateModuleCore` (`resolve.swift:223`), `expressions.swift:438`, and `expressions-stdlib.swift:472` still hardcode `Foundation.Data` (`"#ext:Foundation.Data"` / `.data`) instead of using the resolved `externalOwner.type`.
 
 ### 2.3 Incomplete Member-Access Dispatch for Stdlib Receivers
-In `expressions.swift:498-529` (`translateMemberAccess`):
-- `.int`, `.uint8`, `.fixedInt`, and `.bool` receivers fall through to `default: return nil` — they never invoke `verifiedComputedProperty`, so `x._bytesNeededToEncode` on `Int` fails even if the property itself is extracted.
-- `.sequence` routes to `collectionMemberAccess`, which returns `nil` for non-`Swift` properties instead of falling back to `verifiedComputedProperty`.
+In `expressions.swift:578-645` (`translateMemberAccess`):
+- `.int`, `.uint8`, `.fixedInt` (aside from `.bigEndian` on `UInt16`/`UInt32`/`UInt64` at lines 635–641), and `.bool` receivers fall through to `default: return nil` — they never invoke `verifiedComputedProperty`, so `x._bytesNeededToEncode` on `Int` fails even if the property itself is extracted.
+- `.sequence`, `.arraySlice`, `.set`, and `.dictionary` route to `collectionMemberAccess`, which returns `nil` for non-`Swift` properties instead of falling back to `verifiedComputedProperty`.
 - Builtin stdlib checks must strictly verify `binding.moduleName == "Swift"` (or check `signaturesByID[binding.usr]` first) so a user-defined extension property/method in the current module can never collide with or be shadowed by hardcoded stdlib rules.
 
 ### 2.4 Implicit Generic Parameters of Stdlib Containers
@@ -92,7 +87,7 @@ In `extension Array { func second() -> Element? }`, `Element` is **not** declare
 - If the method also declares its own generic parameter with a colliding name or references associated typealiases like `Index` (`Range<Index>` in `extension Array where Element == UInt8`), surface syntax cannot resolve them — SourceKit's canonicalized parameter types must remain the single source of truth.
 
 ### 2.5 Specification Helper Synthesis (`resolve-specs.swift` & `extract.swift`)
-LemmaSwift typechecks `//@ requires`, `//@ ensures`, `//@ invariant`, and `//@ decreases` by injecting synthesized helper functions into a shadow `extension <sourceOwner> <whereClause>` at the end of the source file (`extract.swift:363-412`, `resolve-specs.swift`).
+LemmaSwift typechecks `//@ requires`, `//@ ensures`, `//@ invariant`, and `//@ decreases` by injecting synthesized helper functions into a shadow `extension <sourceOwner> <whereClause>` at the end of the source file (`extract.swift:358-407`, `resolve-specs.swift`).
 - `extension [UInt8] { ... }` produces `sourceOwner == "[UInt8]"`; `extension [UInt8] { private func __lemma_... }` is valid Swift 5.7+, whereas `private extension [UInt8]` or nested `extension` combinations require care with access control (`private` vs `fileprivate` vs `@inlinable`).
 - For `extension Array where Element == UInt8`, `sourceOwner` is `"Array"` and `sourceExtensionWhereClause` is `" where Element == UInt8"`, which already synthesizes valid `extension Array where Element == UInt8 { ... }` — but chained constraints (`where Element == UInt8, ...`) or qualified `Self.Element == UInt8` must be handled consistently between `extract.swift` and `resolve.swift`.
 
@@ -163,7 +158,7 @@ Instead of matching raw `ext.extendedType.trimmedDescription`:
 
 | Owner Type | Non-mutating methods & computed properties | `mutating` methods | `init` / `init?` |
 |---|---|---|---|
-| `Int`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `UInt`, `Int32`, `Int64`, `Bool` | Supported | Supported (`self` reassigned as value) | Supported (non-throwing / failable; throwing deferred to `DESIGN_THROWING_INITS.md`) |
+| `Int`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `UInt`, `Int32`, `Int64`, `Bool` | Supported | Supported (`self` reassigned as value) | Supported (non-throwing / failable; throwing initializers tracked under [`EN-13`](../ISSUES.md#en-13-throwing-initializers-custom-subscripts-property-observers-and-higher-order-closures) / [DESIGN_INITIALIZERS.md](../DESIGN_INITIALIZERS.md)) |
 | `Array<T>` (concrete or generic) | Supported | Supported (`self` updated as `seq<T>`, including `self.append`, `self[i] = ...`, calling sibling `mutating` methods) | Supported (via `self = ...`) |
 | `Set<T>`, `Dictionary<K, V>` | Supported | Supported (subject to `validateHashableKeyType`) | Supported |
 | `Optional<T>` | Supported | Supported | Supported |
@@ -171,13 +166,13 @@ Instead of matching raw `ext.extendedType.trimmedDescription`:
 | `Swift.String` | Supported | Phase 2+ (respecting `textProfile`) | Phase 2+ |
 | `Foundation.UUID` | Supported | Rejected (opaque value representation) | Rejected unless `//@ extern` |
 | `@opaque` types | Supported | Rejected (already enforced) | Rejected unless `//@ extern` |
-| `ArraySlice<T>` | Deferred to `DESIGN_ARRAY_SLICE.md` (`startIndex` fidelity) | Deferred to `DESIGN_ARRAY_SLICE.md` | Deferred to `DESIGN_ARRAY_SLICE.md` |
+| `ArraySlice<T>` | Deferred (see [DESIGN_SLICES_AND_INDICES.md](../DESIGN_SLICES_AND_INDICES.md) for `startIndex` fidelity) | Deferred ([DESIGN_SLICES_AND_INDICES.md](../DESIGN_SLICES_AND_INDICES.md)) | Deferred ([DESIGN_SLICES_AND_INDICES.md](../DESIGN_SLICES_AND_INDICES.md)) |
 
 ### 3.3 Unified Dispatch & Lowering Rules
 
 1. **Remove `#ext:Foundation.Data` special cases**:
-   - In `resolve.swift` (`translateModuleCore`, `signature`, `propertySignature`, `initializerSignature`), derive `selfType` uniformly from `externalOwner.selfType` rather than checking `ownerTypeID == "#ext:Foundation.Data"`.
-   - In `propertySignature`, only call `enclosingExtensionConstraints` when `ownerTypeID != nil` (matching `signature`), letting `externalExtensionOwner` own external `where` clauses.
+   - In `resolve.swift` (`translateModuleCore`, `resolveCallableOwner`, `initializerSignature`, `lowerDataInitializerBody`), derive `selfType` uniformly from `externalOwner.selfType` rather than checking `ownerTypeID == "#ext:Foundation.Data"` or `.data`.
+   - Keep external `where` clauses owned by `externalExtensionOwner` inside `resolveCallableOwner`, while `enclosingExtensionConstraints` remains scoped to project-defined nominals (`ownerTypeID != nil`).
    - In `expressions.swift` (`failableInitCall` / `recordConstruction`) and `expressions-stdlib.swift`, generalize constructor dispatch from `#ext:Foundation.Data` to any external owner with `allowsInitializers == true` whose USR is registered in `signaturesByID`.
 2. **Member-access dispatch (`expressions.swift:translateMemberAccess`)**:
    - Check `verifiedComputedProperty` as a fallback for `.int`, `.uint8`, `.fixedInt`, `.bool`, `.sequence`, `.set`, `.dictionary`, `.optional`, `.text`, and `.data` whenever the member is not a built-in stdlib property (`binding.moduleName != "Swift"` / not handled by builtin rules).
@@ -205,7 +200,7 @@ For protocol extensions such as `extension FixedWidthInteger { var neededBytes: 
 ## 4. Phased Implementation Plan
 
 ### Phase 1 — Concrete Modeled Stdlib Value Extensions
-- Replace the 3-entry string match in `externalExtensionOwnerType` (`resolve.swift`) with SourceKit-backed canonical resolution for all concrete modeled stdlib/Foundation value types: `Int`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `UInt`, `Int32`, `Int64`, `Bool`, `String`, `Data`, `UUID`.
+- Replace the narrow spelling match in `externalExtensionOwnerType` (`resolve.swift:519-541`) with SourceKit-backed canonical resolution for all concrete modeled stdlib/Foundation value types (`Int`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `UInt`, `Int32`, `Int64`, `Bool`, `String`, `Data`, `UUID`) alongside existing audited opaque types.
 - Wire `verifiedComputedProperty` fallback in `expressions.swift:translateMemberAccess` for `.int`, `.uint8`, `.fixedInt`, `.bool`, `.sequence`, `.set`, `.dictionary`, `.optional`.
 - Remove `#ext:Foundation.Data` hardcoding in `resolve.swift`, `expressions.swift`, and `expressions-stdlib.swift`.
 - **Files touched:** `resolve.swift`, `expressions.swift`, `expressions-stdlib.swift`.
@@ -213,11 +208,11 @@ For protocol extensions such as `extension FixedWidthInteger { var neededBytes: 
 
 ### Phase 2 — Constrained Concrete Generic Stdlib Extensions
 - Support `extension Array where Element == T`, `extension [T]`, `extension Optional where Wrapped == T`, `extension Set where Element == T`, `extension Dictionary where Key == K, Value == V` (with `T`/`K`/`V` any concrete modeled type, including project `struct`/`enum` types).
-- Fix `propertySignature` (`resolve.swift:538`) so external `where` clauses are handled by `externalExtensionOwner` instead of failing `enclosingExtensionConstraints`.
+- Ensure `resolveCallableOwner` delegates external `where` clauses to `externalExtensionOwner` consistently across methods, computed properties, and initializers.
 - Canonicalize owner IDs across `Array where Element == UInt8`, `Swift.Array where Element == Swift.UInt8`, `[UInt8]`, and `typealias`es.
 - Verify `mutating` self-calls (`writeIdentifier` calling `self.writeUsing7BitBytesASN1Discipline`) and associated typealiases (`Range<Index>` -> `Range<Int>`).
 - **Files touched:** `resolve.swift`, `extract.swift`, `expressions.swift`, `statements.swift`.
-- **Immediate payoff:** Unlocks `Array._moveRange(offset:range:)`, `Array.writeUsing7BitBytesASN1Discipline(unsignedInteger:)`, and `Array.writeIdentifier(_:constructed:)` in `swift-asn1` (alongside tiny fixed-width integer stdlib builtins `bitWidth`, `leadingZeroBitCount`, `truncatingIfNeeded`).
+- **Immediate payoff:** Unlocks `Array._moveRange(offset:range:)`, `Array.writeUsing7BitBytesASN1Discipline(unsignedInteger:)`, and `Array.writeIdentifier(_:constructed:)` in `swift-asn1` (alongside fixed-width integer stdlib builtins `bitWidth` and `leadingZeroBitCount`; `T(truncatingIfNeeded:)` is already shipped).
 
 ### Phase 3 — Unconstrained & `Equatable`-Constrained Generic Stdlib Extensions
 - Support `extension Array`, `extension Array where Element: Equatable`, `extension Optional`, `extension Set`, `extension Dictionary` by injecting the container's implicit generic parameters (`Element`, `Wrapped`, `Key`, `Value`) into `FunctionSignature.generics` / `equatableGenerics`.
@@ -242,7 +237,7 @@ For protocol extensions such as `extension FixedWidthInteger { var neededBytes: 
   - `extension Array where Element == UInt8` with:
     - a `mutating func` taking `Range<Index>` (associated typealias),
     - a `mutating func` calling another `mutating func` on `self` (both `self.helper(...)` and unqualified `helper(...)`),
-    - a computed property inside the constrained extension (regression test for `propertySignature`),
+    - a computed property inside the constrained extension (verifying `resolveCallableOwner` handles external `where` clauses for properties as well as methods),
     - calling a method declared in `extension [UInt8]` from inside `extension Array where Element == Swift.UInt8` (canonical owner ID equivalence).
   - `extension Array where Element == MyStruct` (project-defined nominal element type).
   - `extension Optional where Wrapped == Int` with a verified pure helper method.
@@ -254,7 +249,7 @@ For protocol extensions such as `extension FixedWidthInteger { var neededBytes: 
 - **Unsupported extension targets**:
   - `extension Array where Element: Comparable` (unsupported constraint) -> rejected with explicit constraint diagnostic.
   - `extension AnyObject` / `extension NSObject` / unmodeled class or protocol -> rejected.
-  - `extension ArraySlice where Element == UInt8` (until `DESIGN_ARRAY_SLICE.md` lands) -> rejected cleanly rather than unsoundly assuming `startIndex == 0`.
+  - `extension ArraySlice where Element == UInt8` (until `ArraySlice` extensions are explicitly designed atop [DESIGN_SLICES_AND_INDICES.md](../DESIGN_SLICES_AND_INDICES.md)) -> rejected cleanly rather than unsoundly assuming `startIndex == 0`.
 - **Mutability & purity soundness**:
   - `mutating func` on `extension UUID` or `extension OpaqueType` -> rejected.
   - `mutating func` annotated `//@ pure` on `extension Array where Element == UInt8` -> rejected.

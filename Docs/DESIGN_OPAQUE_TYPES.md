@@ -2,7 +2,7 @@
 
 > **Status:** Implemented  
 > **Reference:** [SUBSET.md §Declarations and calls](SUBSET.md#declarations-and-calls)  
-> **Implementation:** [`tools/src/Frontend/extract.swift`](../tools/src/Frontend/extract.swift), [`tools/src/Frontend/types.swift`](../tools/src/Frontend/types.swift), [`tools/src/Frontend/resolve.swift`](../tools/src/Frontend/resolve.swift), [`tools/src/Core/dafny.swift`](../tools/src/Core/dafny.swift)  
+> **Implementation:** [`tools/src/Frontend/extract.swift`](../tools/src/Frontend/extract.swift), [`tools/src/Frontend/types.swift`](../tools/src/Frontend/types.swift), [`tools/src/Frontend/resolve.swift`](../tools/src/Frontend/resolve.swift), [`tools/src/Core/dafny.swift`](../tools/src/Core/dafny.swift), [`tools/src/Core/dafny-support.swift`](../tools/src/Core/dafny-support.swift)  
 > **Tests:** [`tools/test-opaque-types.sh`](../tools/test-opaque-types.sh)
 
 ## 1. Motivation
@@ -28,23 +28,23 @@ In [DESIGN_STUB_MODULES.md](DESIGN_STUB_MODULES.md) (§4), `stubModules` was del
 | --- | :---: | :---: | :---: | --- |
 | **1. Hardcode individual types (`UUID`, etc.)** | Yes | Yes (fixed Foundation semantics) | No (cannot cover app/SDK types like `Aci`, `IdentityKey`) | **Good for `Foundation.UUID` only** |
 | **2. Relax `stubModules` Rule 1 globally** | Yes | **No** — silently turns unreached shims into un-audited proof assumptions | Yes | **Rejected** |
-| **3. Two-tier design: Built-in `Foundation.UUID` + Explicit Audited Opaque Types (`type {:axiom}`)** | Yes | **Yes** — compiler-checked protocol conformances + 1 `dafny audit` finding per user-declared opaque type | Yes | **Proposed** |
+| **3. Two-tier design: Built-in `Foundation.UUID` + Explicit Audited Opaque Types (`type {:axiom}`)** | Yes | **Yes** — compiler-checked protocol conformances + 1 `dafny audit` finding per user-declared opaque type | Yes | **Implemented** |
 
 ---
 
-## 3. Proposed Design
+## 3. Design
 
 ### 3.1 Two-Tier Scope
 
 1. **Tier A — Well-known Foundation value type (`Foundation.UUID`)**:
-   - Modeled directly as `type SwiftUUID(==)` in `__LemmaSwiftSupport.dfy` (emitted on demand via `SupportNeeds`), analogous to `Foundation.Data` (`SwiftData`).
+   - Modeled directly as `type SwiftUUID(==, !new)` in `__LemmaSwiftSupport.dfy` (emitted on demand via `DafnySupportNeeds`), analogous to `Foundation.Data` (`SwiftData`).
    - Supports passing, returning, storing in modeled structs/enums/optionals/arrays/tuples, `==`/`!=`, and `Set<UUID>` / `Dictionary<UUID, V>` keys.
    - Zero `dafny audit` findings, because `Foundation.UUID`'s 128-bit value semantics and total structural `Equatable`/`Hashable` behavior are fixed by Foundation.
    - Constructors/formatters with side effects or string parsing (`UUID()`, `UUID(uuidString:)`, `.uuidString`) remain unsupported unless separately modeled.
 
 2. **Tier B — User-declared audited opaque types**:
    - Explicitly marks a non-generic external or unmodeled type (e.g. `LibSignalClient.Aci`, `LibSignalClient.IdentityKey`, `SignalServiceAddress`, `Foundation.URL`) as an abstract value type with a declared capability level.
-   - Always lowers to a Dafny **`type {:axiom}`** declaration so `dafny audit` mechanically surfaces every opaque-type assumption.
+   - Always lowers to a Dafny **`type {:axiom}`** declaration with `!new` (`type {:axiom} T(!new)` or `type {:axiom} T(==, !new)`) so `dafny audit` mechanically surfaces every opaque-type assumption.
 
 ### 3.2 Capability Levels
 
@@ -52,15 +52,15 @@ Every declared opaque type specifies one of three monotonically increasing capab
 
 | Capability | Dafny Declaration | Permitted in Verified Swift | Rejected (Fail-Closed) |
 | --- | --- | --- | --- |
-| `opaque` | `type {:axiom} T` | Parameters, returns, locals, fields of modeled structs/enums/tuples/optionals/arrays, arguments/returns of `//@ extern` functions | `==`/`!=`, `Set<T>`, `Dictionary<T, V>`, member/field/method access, `init(...)`, mutation |
-| `equatable` | `type {:axiom} T(==)` | Everything in `opaque`, plus `==`/`!=` and synthesized `Equatable` on containing structs/enums | `Set<T>`, `Dictionary<T, V>`, member/field/method access, `init(...)`, mutation |
-| `hashable` | `type {:axiom} T(==)` | Everything in `equatable`, plus `Set<T>`, `Dictionary<T, V>` keys, and synthesized `Hashable` on containing structs/enums | Member/field/method access, `init(...)`, mutation |
+| `opaque` | `type {:axiom} T(!new)` | Parameters, returns, locals, fields of modeled structs/enums/tuples/optionals/arrays, arguments/returns of `//@ extern` functions | `==`/`!=`, `Set<T>`, `Dictionary<T, V>`, member/field/method access, `init(...)`, mutation |
+| `equatable` | `type {:axiom} T(==, !new)` | Everything in `opaque`, plus `==`/`!=` and synthesized `Equatable` on containing structs/enums | `Set<T>`, `Dictionary<T, V>`, member/field/method access, `init(...)`, mutation |
+| `hashable` | `type {:axiom} T(==, !new)` | Everything in `equatable`, plus `Set<T>`, `Dictionary<T, V>` keys, and synthesized `Hashable` on containing structs/enums | Member/field/method access, `init(...)`, mutation |
 
-Explicit operations on an opaque type (for example, `SignalServiceAddress.init(_ serviceId: ServiceId)` or `Fingerprint.dataRepresentation() -> Data`) are **not** granted automatically; they must be declared separately via existing `//@ extern` function/property contracts (each producing its own `dafny audit` finding).
+Explicit operations on an opaque type (for example, `SignalServiceAddress.init(_ serviceId: ServiceId)` or `Fingerprint.dataRepresentation() -> Data`) are **not** granted automatically; they must be declared separately via existing `//@ extern` function/property contracts (each producing its own `dafny audit` finding) or verified computed-property extensions on the opaque type.
 
 ### 3.3 Declaration Surface & Compiler Conformance Probe
 
-We propose reusing the existing `//@ extern` directive family in Swift companion files (`sources`), keeping all trust boundaries in one uniform, compiler-checked syntax:
+LemmaSwift reuses the existing `//@ extern` directive family in Swift companion files (`sources`), keeping all trust boundaries in one uniform, compiler-checked syntax:
 
 ```swift
 // In LemmaSwiftSupport/GroupMembershipExterns.swift (listed in `sources`):
@@ -76,28 +76,26 @@ extension LibSignalClient.ServiceId {}
 extension LibSignalClient.IdentityKey {}
 ```
 
-*(For a local unmodeled type declared in `compilationSources` or the same module, `//@ extern opaque(hashable)` can sit either on the declaration itself or on an empty `extension LocalType {}` in an `Externs.swift` file — preserving strictly comments-only edits on existing production files.)*
+*(For a local unmodeled type declared in `compilationSources` or the same module, `//@ extern opaque(hashable)` can sit either directly on a non-generic `struct`/`enum`/`class` declaration or on an empty `extension LocalType {}` in an `Externs.swift` file — preserving strictly comments-only edits on existing production files. Empty extensions carrying `//@ extern opaque(...)` cannot have an `inheritanceClause`, `where` clause, or body members, and opaque declarations are rejected inside functions, protocols, and `#if` blocks.)*
 
 **Compiler-verified capability check**:
-Rather than trusting a string annotation, `SpecificationSource` synthesizes a zero-runtime compile-time Swift probe for each declared opaque type:
+Rather than trusting a string annotation, `opaqueProbeDeclarations` (`tools/src/Frontend/resolve.swift`) synthesizes a zero-runtime compile-time Swift probe for each declared opaque type:
 
 ```swift
 // For `//@ extern opaque(equatable)` on T:
 func __lemma_opaque_check_0(_ x: LibSignalClient.Aci) {
-  func requireEquatable<__E: Swift.Equatable>(_: __E) {}
-  requireEquatable(x)
+  func __reqEq<__E: Swift.Equatable>(_: __E) {}
+  __reqEq(x)
 }
 
 // For `//@ extern opaque(hashable)` on T:
 func __lemma_opaque_check_1(_ x: LibSignalClient.Aci) {
-  func requireHashable<__H: Swift.Hashable>(_: __H) {}
-  requireHashable(x)
+  func __reqHash<__H: Swift.Hashable>(_: __H) {}
+  __reqHash(x)
 }
 ```
 
-If the Swift type does not actually conform to `Equatable` or `Hashable` in the compiler's type system, `swiftc -typecheck` rejects it immediately before any Dafny code is emitted.
-
-*(Alternative: declaring `opaqueTypes = ["LibSignalClient.Aci:hashable", ...]` in `lemmaswift.toml` — see §6 Question 1.)*
+If the Swift type does not actually conform to `Equatable` or `Hashable` in the compiler's type system, `swiftc -typecheck` rejects it immediately before any Dafny code is emitted. Built-in redeclarations and conflicting capabilities on the same type are also rejected (`tools/src/Frontend/types.swift`).
 
 ### 3.4 Fail-Closed Guardrails & Interaction with `stubModules`
 
@@ -112,7 +110,7 @@ If the Swift type does not actually conform to `Equatable` or `Hashable` in the 
      - `type {:extern} OpaqueB(==)` → **0 `dafny audit` findings** (silent assumption!)
      - `type {:axiom} OpaqueC(==)` → **1 `dafny audit` finding**:
        `Warning: OpaqueC: Declaration has explicit {:axiom} attribute. Possible mitigation: Provide a proof or test.`
-   - Therefore, every Tier B opaque type **must** emit `type {:axiom} <DafnyName>` (or `type {:axiom} <DafnyName>(==)`), ensuring `dafny audit` reports 100% of opaque-type trust boundaries alongside `//@ extern` functions.
+   - Therefore, every Tier B opaque type **must** emit `type {:axiom} <DafnyName>(!new)` (or `type {:axiom} <DafnyName>(==, !new)`), ensuring `dafny audit` reports 100% of opaque-type trust boundaries alongside `//@ extern` functions.
    - Empirically verified on Dafny 4.11.0: `type {:axiom} OpaqueId(==)` works directly inside `set<OpaqueId>`, `map<OpaqueId, V>`, modeled `datatype` fields, `Option<OpaqueId>`, and definite-assignment `method` locals/returns without requiring a `(0)` default-value or inhabitance assumption.
 
 3. **Zero Structural Leakage**:
@@ -153,15 +151,15 @@ Declaring `//@ extern opaque(...)` on a Swift type `T` places the following obli
 
 ---
 
-## 5. Implementation & Test Plan
+## 5. Implementation & Test Coverage
 
-- **Files to update**:
-  - [tools/src/Core/ir.swift](../tools/src/Core/ir.swift): add `.uuid` (or built-in opaque) and `.opaque(id: String, capability: OpaqueCapability)` to `VerificationType`, plus `VerificationOpaqueType` metadata on modules.
-  - [tools/src/Frontend/extract.swift](../tools/src/Frontend/extract.swift): recognize `//@ extern opaque`, `//@ extern opaque(equatable)`, and `//@ extern opaque(hashable)` on empty `extension` declarations (rejecting non-empty bodies or generic constraints).
-  - [tools/src/Frontend/resolve.swift](../tools/src/Frontend/resolve.swift): synthesize `Swift.Equatable` / `Swift.Hashable` compiler probes in `SpecificationSource`; register opaque type USRs & canonical spellings; update `enforceStubModuleIsolation` to permit *only* explicitly declared opaque types (while continuing to reject all other stub symbols/types and any non-externed member calls on opaque types).
-  - [tools/src/Frontend/types.swift](../tools/src/Frontend/types.swift) & [tools/src/Frontend/nominals.swift](../tools/src/Frontend/nominals.swift): map `Foundation.UUID` and registered opaque types; wire `supportsEquality` (`equatable`/`hashable`) and `supportsHashability` (`hashable`) into synthesized struct/enum conformance checks and `Set`/`Dictionary` type checks.
-  - [tools/src/Core/dafny.swift](../tools/src/Core/dafny.swift): emit on-demand `type SwiftUUID(==)` in `__LemmaSwiftSupport.dfy` and `type {:axiom} <Name>` / `type {:axiom} <Name>(==)` for user-declared opaque types.
-- **Test matrix** (new `tools/test-opaque-types.sh` + additions to `tools/test-compiler-context.sh`):
+- **Implementation files**:
+  - [tools/src/Core/ir.swift](../tools/src/Core/ir.swift): `.uuid` and `.opaque(id: String, capability: OpaqueCapability)` on `VerificationType`, plus `VerificationOpaqueType` metadata on modules.
+  - [tools/src/Frontend/extract.swift](../tools/src/Frontend/extract.swift): recognize `//@ extern opaque`, `//@ extern opaque(equatable)`, and `//@ extern opaque(hashable)` on empty `extension` declarations (rejecting non-empty bodies, `inheritanceClause`, or generic constraints) and directly on non-generic `struct`/`enum`/`class` declarations (rejecting declarations inside functions, protocols, or `#if` blocks).
+  - [tools/src/Frontend/resolve.swift](../tools/src/Frontend/resolve.swift): synthesize `Swift.Equatable` / `Swift.Hashable` compiler probes (`opaqueProbeDeclarations` using `__reqEq`/`__reqHash`); register opaque type USRs & canonical spellings; allow verified computed-property and `//@ extern` extensions on opaque types; enforce `stubModules` Rule 1 while permitting explicitly declared opaque types.
+  - [tools/src/Frontend/types.swift](../tools/src/Frontend/types.swift) & [tools/src/Frontend/nominals.swift](../tools/src/Frontend/nominals.swift): map `Foundation.UUID` and registered opaque types; reject built-in redeclarations or conflicting capabilities; wire `supportsEquality` (`equatable`/`hashable`) and `supportsHashability` (`hashable`) into synthesized struct/enum conformance checks and `Set`/`Dictionary` type checks.
+  - [tools/src/Core/dafny-support.swift](../tools/src/Core/dafny-support.swift) & [tools/src/Core/dafny.swift](../tools/src/Core/dafny.swift): emit on-demand `type SwiftUUID(==, !new)` in `__LemmaSwiftSupport.dfy` and `type {:axiom} <Name>(!new)` / `type {:axiom} <Name>(==, !new)` for user-declared opaque types via `DafnySupportNeeds`.
+- **Test matrix** ([`tools/test-opaque-types.sh`](../tools/test-opaque-types.sh)):
   1. *Positive (`Foundation.UUID`)*: struct containing `UUID`, `==`/`!=`, `Set<UUID>`, `Dictionary<UUID, Int>` verifies with **0 `dafny audit` findings**.
   2. *Positive (`opaque`)*: external type stored in a modeled struct field and passed through verified functions verifies; `dafny audit` reports **exact count 1**.
   3. *Positive (`equatable` / `hashable`)*: stub-module type declared `//@ extern opaque(hashable)` used in `==`, `Set<T>`, `Dictionary<T, V>`, and modeled enum associated value verifies; `dafny audit` reports **exact count 1**.
@@ -173,14 +171,9 @@ Declaring `//@ extern opaque(...)` on a Swift type `T` places the following obli
 
 ---
 
-## 6. Open Questions for Review
+## 6. Settled Design Decisions
 
-1. **Declaration surface (`//@ extern opaque(...)` in Swift vs. `opaqueTypes` in `lemmaswift.toml`)**:
-   - Putting `//@ extern opaque(hashable)` on an empty `extension LibSignalClient.Aci {}` in `Externs.swift` keeps all trust boundaries in one Swift `//@ extern` mechanism, works in both single-file `lemmaswift check` and workspace mode, and gets automatic `swiftc` name + conformance checking.
-   - Alternatively, `opaqueTypes = ["LibSignalClient.Aci:hashable"]` in `lemmaswift.toml` keeps config centralized in TOML alongside `stubModules`. Which surface do you prefer?
-2. **Built-in `Foundation.UUID` audit policy**:
-   - Should `Foundation.UUID` be a zero-axiom built-in (`type SwiftUUID(==)` in `__LemmaSwiftSupport.dfy`, like `Foundation.Data`), or require explicit `//@ extern opaque(hashable)` with a `dafny audit` finding?
-3. **Reference-backed opaque types (`class`)**:
-   - In `Signal-iOS`, `Aci`/`ServiceId`/`IdentityKey` are value types (`struct`/`enum`), whereas `SignalServiceAddress` (used in `GroupMembership.hasProfileKeyInGroup`) is an ObjC-bridged immutable `class`. Should `//@ extern opaque(...)` accept `class` types (covered by the `type {:axiom}` audit finding + value-semantics assumption in §4), or restrict v1 to `struct`/`enum` value types?
-4. **Dafny type characteristics (`(==)` vs. `(==, !new)`)**:
-   - Should `equatable`/`hashable` emit `type {:axiom} Name(==)` or `type {:axiom} Name(==, !new)` (explicitly declaring heap-independence in Dafny)?
+1. **Declaration surface:** Uses Swift `//@ extern opaque(...)` annotations (on empty `extension T {}` or directly on non-generic `struct`/`enum`/`class`), not TOML `opaqueTypes`, so single-file `check` and workspace mode share one compiler-checked surface.
+2. **Built-in `Foundation.UUID`:** Emitted on demand as zero-axiom `type SwiftUUID(==, !new)` in `__LemmaSwiftSupport.dfy` (`0` `dafny audit` findings).
+3. **Reference-backed opaque types (`class`):** Accepted under `//@ extern opaque(...)`, covered by the `type {:axiom}` audit finding and §4's value-semantics assumption.
+4. **Dafny type characteristics:** Emits `(!new)` / `(==, !new)` for both `SwiftUUID` and Tier B opaque types to declare heap-independence explicitly in Dafny.

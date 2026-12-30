@@ -1,9 +1,15 @@
-# Design: `//@ extern` Boundaries, Ignored Parameters, and Soundness (`SI-19`, `EN-07`)
+# Design: `//@ extern` Boundaries, Ignored Parameters, and Soundness (`SI-19`, `SI-34`, `EN-07`)
 
-> **Status:** Design Review (Draft)  
-> **Related Issues:** [`SI-19`](ISSUES.md#si-19-remaining-extern-ignored-argument-validation-gaps), [`EN-07`](ISSUES.md#en-07-ignored-diagnostic-reason-string-on-extern-error-factory-static-funcs)  
+> **Status:** Partially Implemented (`SI-19` & `SI-34` shipped via Alternative 2 compiler-checked allowlist; `EN-07` & Alternative 3/4 explicit opt-in remain open)  
+> **Related Issues:** [`SI-19`](ISSUES.md#8-selected-resolved-soundness-issues) *(resolved)*, [`SI-34`](ISSUES.md#8-selected-resolved-soundness-issues) *(resolved)*, [`EN-07`](ISSUES.md#en-07-ignored-diagnostic-reason-string-on-extern-error-factory-static-funcs) *(open)*  
 > **Related Docs:** [DESIGN_OPAQUE_TYPES.md](DESIGN_OPAQUE_TYPES.md), [DESIGN_STUB_MODULES.md](DESIGN_STUB_MODULES.md), [DESIGN_BROWNFIELD_IOS.md](DESIGN_BROWNFIELD_IOS.md), [SUBSET.md](SUBSET.md)  
 > **Current Implementation:** [`tools/src/Compiler/annotations.swift`](../tools/src/Compiler/annotations.swift), [`tools/src/Frontend/extract.swift`](../tools/src/Frontend/extract.swift), [`tools/src/Frontend/resolve.swift`](../tools/src/Frontend/resolve.swift), [`tools/src/Frontend/expressions-stdlib.swift`](../tools/src/Frontend/expressions-stdlib.swift), [`tools/src/Core/dafny.swift`](../tools/src/Core/dafny.swift)
+
+> [!IMPORTANT]
+> **Current Shipped Design vs. History:**
+> - **Shipped today (Alternative 2):** `SI-19` and `SI-34` are closed by the compiler-backed allowlist in `validateIgnoredExternArgument` / `isSafeInterpolatedExpression` ([`expressions-stdlib.swift:1318-1523`](../tools/src/Frontend/expressions-stdlib.swift#L1318-L1523)) and `isSafeOmittedExternDefault` ([`resolve.swift:1405-1451`](../tools/src/Frontend/resolve.swift#L1405-L1451)); regular defaulted modeled parameters lower their default expression into Dafny when omitted ([`expressions-stdlib.swift:397-404`](../tools/src/Frontend/expressions-stdlib.swift#L397-L404)).
+> - **Still open (`EN-07`):** Implicit parameter-dropping heuristics remain in place, and `annotations.swift:142-145` still accepts only bare `//@ extern` or `opaque(...)` — so **Alternative 3 + Alternative 4** (§6) remains the recommended long-term cleanup for explicit opt-in and error-factory `static func` parity.
+> - **Preserved history below:** §4.1 retains the original `IgnoredExternArgValidator` soundness failures (`Bomb` example) that motivated `SI-19`/`SI-34`; §5–§6 retain all six evaluated alternatives and the Alternative 3 + 4 recommendation.
 
 ---
 
@@ -24,7 +30,7 @@ This document records **exact current behavior** in `tools/src/`, surveys **empi
 
 ### 2.1 Declaration Surfaces Supported Today
 
-| Swift Declaration | Annotations | Dafny Emission (`dafny.swift:1270-1301`) | `dafny audit` Finding |
+| Swift Declaration | Annotations | Dafny Emission (`dafny.swift:1409-1424`) | `dafny audit` Finding |
 | --- | --- | --- | --- |
 | Free / static / instance `func` | `//@ extern` | `method {:axiom}` (impure, nondeterministic across calls) | Yes |
 | Free / static / instance `func` | `//@ extern` + `//@ pure` | `function {:axiom}` (deterministic; callable in specs) | Yes |
@@ -34,11 +40,11 @@ This document records **exact current behavior** in `tools/src/`, surveys **empi
 | Type or empty `extension T {}` | `//@ extern opaque[(equatable\|hashable)]` | `type {:axiom} T(!new)` / `T(==, !new)` (see [DESIGN_OPAQUE_TYPES.md](DESIGN_OPAQUE_TYPES.md)) | Yes |
 
 Explicitly rejected combinations today:
-- `//@ extern` + `//@ verify`, `//@ extern` + `//@ opaque`, `//@ extern` + `mutating`, `//@ extern` + `inout` parameters.
+- `//@ extern` + `//@ verify`, `//@ extern` + `//@ opaque`, `//@ extern` + `//@ assume_final`, `//@ extern` + `mutating`, `//@ extern` + `inout` parameters.
 - `//@ extern` + `//@ pure` returning `Never` (would introduce an inconsistent global function axiom).
-- `//@ extern` + `//@ pure` with any omitted/unmodeled parameter (rejected at `resolve.swift:439-441`, because a pure function's result could depend on an omitted argument).
-- Failable `//@ extern init?` (`resolve.swift:619-621`).
-- Unmatched arguments at an `//@ extern` call site (`expressions-stdlib.swift:209-211`).
+- `//@ extern` + `//@ pure` with any omitted/unmodeled parameter (rejected at `resolve.swift:483-485`, because a pure function's result could depend on an omitted argument).
+- Failable `//@ extern init?` (`resolve.swift:586-588`).
+- Unmatched arguments at an `//@ extern` call site (`expressions-stdlib.swift:414-416`).
 
 ### 2.2 When Parameters Are Silently Dropped (`isModeled = false`)
 
@@ -51,15 +57,12 @@ A parameter is currently marked **`isModeled = false`** whenever **any** of the 
 3. **Its Swift type has no verification model** (`verificationType(...)` fails, e.g. `StaticString`, closures, unmodeled structs/classes).
 4. **Error-initializer `String` special case**: on a `//@ extern init` that has **no** `//@ requires` or `//@ ensures` clauses, any `String` parameter (`mapped == .text`) is also marked `isModeled = false`.
 
-### 2.3 Call-Site Handling and `IgnoredExternArgValidator`
+### 2.3 Call-Site Handling and Compiler-Checked Allowlist (`SI-19`, `SI-34`)
 
 At call sites (`externCallArguments` in [`expressions-stdlib.swift`](../tools/src/Frontend/expressions-stdlib.swift)):
 - Modeled arguments (`spec.isModeled == true`) are translated normally via `expression(supplied.expression, expected:)` (or via `defTranslator.expression(defaultExpr, expected:)` when omitted), enforcing all overflow/bounds/division/evaluation checks in Dafny.
-- Omitted arguments for `spec.isModeled == false` parameters are accepted **only** when their default expression passes `isSafeOmittedExternDefault(...)` (source-location macros on `Swift.String`/`StaticString`/stdlib ints, plain non-interpolated literals on built-in stdlib types, `nil` on `Swift.Optional`, or empty `[]`/`[:]` on stdlib collections — rejecting trapping expressions and custom `ExpressibleBy*Literal` conformances fail-closed).
-- Supplied arguments for `spec.isModeled == false` parameters are **not** lowered to Dafny; instead they are walked by [`IgnoredExternArgValidator`](../tools/src/Frontend/expressions-stdlib.swift), a 45-line syntactic blocklist rejecting:
-  - `SubscriptCallExprSyntax`, `ForceUnwrapExprSyntax`, `TryExprSyntax`, `FunctionCallExprSyntax`, `ClosureExprSyntax`, `AssignmentExprSyntax`, `InOutExprSyntax`, `AsExprSyntax`, `DictionaryExprSyntax`,
-  - `PrefixOperatorExprSyntax` (except `!`), and
-  - `InfixOperatorExprSyntax` for arithmetic, shifts, ranges (`..<`, `...`), and compound assignments.
+- Omitted arguments for `spec.isModeled == false` parameters are accepted **only** when their default expression passes `isSafeOmittedExternDefault(...)` (`resolve.swift:1405-1451`: source-location macros on `Swift.String`/`StaticString`/stdlib ints, plain non-interpolated literals on built-in stdlib types including `Double`/`Float`/`Substring` and signed numeric literals, `nil` on `Swift.Optional`, or empty `[]`/`[:]` on stdlib collections — rejecting trapping expressions and custom `ExpressibleBy*Literal` conformances fail-closed).
+- Supplied arguments for `spec.isModeled == false` parameters are **not** lowered to Dafny; instead they are checked by the **compiler-backed allowlist** in [`expressions-stdlib.swift:1318-1523`](../tools/src/Frontend/expressions-stdlib.swift) (`validateIgnoredExternArgument`, `validateIgnoredExternExpr`, `isSafeIgnoredProperty`, `isSafeInterpolatedExpression`), which replaced the earlier `IgnoredExternArgValidator` blocklist and closed `SI-19` and `SI-34` (rejecting trapping computed properties, custom postfix operators, IUO unwraps, `TextOutputStreamable` interpolation, and unverified `CustomStringConvertible`/`CustomDebugStringConvertible` `description`/`debugDescription` getters).
 
 ---
 
@@ -83,9 +86,9 @@ Surveying all `//@ extern` annotations across `LemmaSwift/tools` and the real-wo
 
 ## 4. What Is Odd / Broken in the Current Design
 
-### 4.1 Soundness Gaps (`SI-19`)
+### 4.1 Historical Soundness Gaps (`SI-19`, `SI-34` — Closed by Shipped Alternative 2)
 
-Because dropped arguments are still **eagerly evaluated by Swift at the call site** inside the `//@ verify` caller before entering the `//@ extern` callee, any trap or mutation in a dropped argument violates verification soundness while staying invisible to Dafny:
+Because dropped arguments are still **eagerly evaluated by Swift at the call site** inside the `//@ verify` caller before entering the `//@ extern` callee, any trap or mutation in a dropped argument violates verification soundness while staying invisible to Dafny. The original motivating failure mode against the earlier `IgnoredExternArgValidator` syntactic blocklist was:
 
 ```swift
 struct Bomb {
@@ -99,16 +102,16 @@ struct MyError: Error {
 
 //@ verify
 func check(_ b: Bomb) throws(MyError) -> Int {
-  throw MyError(code: 1, reason: b.label)   // Dafny verifies trap-free; Swift crashes!
+  throw MyError(code: 1, reason: b.label)   // Earlier blocklist missed this; now rejected fail-closed!
 }
 ```
 
-Because `IgnoredExternArgValidator` is a **syntactic blocklist**, four distinct Swift mechanisms still bypass it on supplied ignored arguments (item 5 — omitted trapping default arguments — is now fixed via `isSafeOmittedExternDefault` and modeled default lowering):
-1. **Trapping computed properties** (`b.label` is a `MemberAccessExprSyntax`).
-2. **String interpolation** (`"bad \(b)"` calls `CustomStringConvertible.description`, which executes arbitrary Swift code and can trap or mutate).
-3. **Custom postfix operators** (`PostfixOperatorExprSyntax` invokes arbitrary `postfix func`).
-4. **Implicitly unwrapped optionals (IUO)** (passing a `nil` `String!` to a `String` parameter traps via implicit force-unwrap).
-5. ~~**Omitted trapping default arguments**~~ *(Fixed: modeled defaulted params are lowered in Dafny, and ignored omitted defaults are restricted to a strict stdlib-typed constant allowlist.)*
+The earlier syntactic blocklist missed five distinct Swift mechanisms — **all five are now closed** by `validateIgnoredExternArgument` / `isSafeInterpolatedExpression` (`expressions-stdlib.swift:1318-1523`) and `isSafeOmittedExternDefault` (`resolve.swift:1405-1451`):
+1. ~~**Trapping computed properties** (`b.label` is a `MemberAccessExprSyntax`)~~ — **Resolved (`SI-19`):** resolved via compiler symbols & `isSafeIgnoredProperty`, rejecting arbitrary computed properties.
+2. ~~**String interpolation** (`"bad \(b)"` calls `CustomStringConvertible.description`, which executes arbitrary Swift code and can trap or mutate)~~ — **Resolved (`SI-19`, `SI-34`):** rejects `TextOutputStreamable` and admits only stdlib primitives or verified-total `description`/`debugDescription` getters.
+3. ~~**Custom postfix operators** (`PostfixOperatorExprSyntax` invokes arbitrary `postfix func`)~~ — **Resolved (`SI-19`):** allowlist rejects `PostfixOperatorExprSyntax`.
+4. ~~**Implicitly unwrapped optionals (IUO)** (passing a `nil` `String!` to a `String` parameter traps via implicit force-unwrap)~~ — **Resolved (`SI-19`):** rejects IUO coercions.
+5. ~~**Omitted trapping default arguments**~~ — **Resolved:** modeled defaulted params are lowered in Dafny, and ignored omitted defaults are restricted to a strict stdlib-typed constant allowlist (`isSafeOmittedExternDefault`).
 
 ### 4.2 Design Inconsistencies & Surprises
 
@@ -128,7 +131,7 @@ Even setting `SI-19` aside, the remaining implicit-dropping rules are hard to ex
 | Alternative | Soundness (`SI-19`) | Fixes `EN-07`? | Eliminates Hidden Dropping? | Brownfield Ergonomics | Implementation Size |
 | --- | --- | :---: | :---: | --- | --- |
 | **A1. Strict FFI Only (Zero Dropped Params)** | Strong (by construction) | No | **Yes** | Poor for `Logger.warn` / `reason: "\(x)"` | Small |
-| **A2. Keep Implicit Dropping, Flip Validator to Allowlist** | Strong (compiler-checked allowlist + default check) | Only if rule #4 copied to `static func` | No (heuristics remain) | High (zero fixture churn) | Small–Medium |
+| **A2. Keep Implicit Dropping, Flip Validator to Allowlist** *(Shipped)* | Strong (compiler-checked allowlist + default check) | Only if rule #4 copied to `static func` | No (heuristics remain) | High (zero fixture churn) | Small–Medium |
 | **A3. Explicit Parameter Opt-In (`//@ extern(ignore: ...)`) + Allowlist** | Strong | **Yes** (uniform for `func`/`init`) | **Yes** | Medium–High (explicit annotations on ~15 extern decls) | Medium |
 | **A4. Evaluate & Discard Modeled Args/Interpolations + Explicit Opt-In** | **Strongest** (checks real expressions like `"\(a[i])"`) | **Yes** | **Yes** | **Very High** (bounds-checked interpolation & defaults work!) | Medium |
 | **A5. Expand §7 Trust Boundary (Document Dropped Args as Trusted)** | Weak (call-site traps unverified) | Only if heuristic extended | No | High | Tiny (docs only) |
@@ -150,7 +153,7 @@ Even setting `SI-19` aside, the remaining implicit-dropping rules are hard to ex
 
 ---
 
-### Alternative 2: Keep Implicit Dropping, Flip `IgnoredExternArgValidator` to a Strict Compiler-Checked Allowlist
+### Alternative 2: Keep Implicit Dropping, Flip `IgnoredExternArgValidator` to a Strict Compiler-Checked Allowlist *(Shipped for `SI-19`/`SI-34`)*
 
 **Idea:** Keep the existing parameter-dropping mechanism (optionally fixing the worst quirk by no longer dropping modeled defaulted params when supplied, or extending rule #4 to error factories for `EN-07`), and replace the syntactic blocklist with a **compiler-checked allowlist**:
 
@@ -279,25 +282,28 @@ extension CertificateError {
 
 ## 6. Recommendation & Open Questions
 
-### Recommended Direction: **Alternative 3 + Alternative 4** (Explicit Opt-In + Evaluate & Discard)
+### What Shipped vs. Recommended Long-Term Direction
 
-If we want `//@ extern` to be both **conceptually clean** and **sound without whack-a-mole blocklists**, the cleanest combination is:
+- **Shipped today (`SI-19`, `SI-34`):** **Alternative 2** (strict compiler-checked allowlist in `expressions-stdlib.swift:1318-1523` + `isSafeOmittedExternDefault` in `resolve.swift:1405-1451`) was chosen first to close all five `SI-19`/`SI-34` soundness gaps with zero migration churn across existing case studies. Regular defaulted modeled parameters also now lower their default expression into Dafny when omitted (`expressions-stdlib.swift:397-404`).
+- **Not yet implemented (`EN-07`):** `tools/src/Compiler/annotations.swift:142-145` still permits only empty `//@ extern` or `opaque(...)` (Alternative 3 `//@ extern(ignore: ...)` and Alternative 4 Evaluate & Discard have not landed yet), so error-factory `static func`s still lack parity with rule #4 on error `init`s.
+
+### Recommended Long-Term Direction: **Alternative 3 + Alternative 4** (Explicit Opt-In + Evaluate & Discard)
+
+If we want `//@ extern` to become both **conceptually clean** and **sound without allowlist maintenance**, the originally recommended long-term combination remains:
 
 1. **Stop silently dropping parameters by default:**
    - Omitted Swift magic source-location defaults (`#file`, `#fileID`, `#filePath`, `#line`, `#column`, `#function`) remain allowed automatically (they are compile-time constants that cannot trap).
    - Every other parameter on a `//@ extern` declaration is modeled by default.
    - Any parameter meant to be omitted from the Dafny signature must be declared explicitly (either per-parameter `//@ extern(ignore: reason, message)` or via `//@ extern diagnostic` on `Void`/`Never`/`Error` sinks — **Question 1 below**).
-2. **Replace `IgnoredExternArgValidator` with Evaluate & Discard (Alternative 4):**
+2. **Replace the static allowlist with Evaluate & Discard (Alternative 4):**
    - Lower modeled argument expressions and string-interpolation subexpressions through the normal `ExpressionTranslator` in Swift left-to-right argument order and emit `.discard(...)` so Dafny checks all traps (overflow, bounds, division, preconditions).
    - Allow string interpolation only when every interpolated subexpression has a primitive type (`Int`/`UInt*`/`Bool`/`String`/`Character`) with trap-free stdlib formatting (rejecting arbitrary `CustomStringConvertible` types unless modeled).
-   - Reject trapping omitted defaults (`= fatalError()`) by allowing only trivial constant defaults (magic literals, plain literals, empty `[]`/`[:]`, payload-free enum cases) when a defaulted parameter is omitted.
-   - Reject IUO coercions, unmodeled computed properties (`b.label`), and custom postfix operators fail-closed.
+   - Keep rejecting trapping omitted defaults (`= fatalError()`) by allowing only trivial constant defaults (magic literals, plain literals, empty `[]`/`[:]`, payload-free enum cases) when a defaulted parameter is omitted.
+   - Keep rejecting IUO coercions, unmodeled computed properties (`b.label`), and custom postfix operators fail-closed.
 
-*(If minimizing annotation churn in existing case studies is higher priority than removing implicit dropping, **Alternative 2** — flipping `IgnoredExternArgValidator` to a compiler-checked allowlist + checking omitted defaults — is the smallest sound fix that closes `SI-19` with zero breaking changes.)*
+### Open Questions (Settled vs. Open for `EN-07`)
 
-### Open Questions for Review
-
-1. **Annotation surface:** Do you prefer explicit per-parameter `//@ extern(ignore: message, file, line)`, role-based `//@ extern diagnostic`, or keeping implicit dropping for `#file`/`#line`/`@autoclosure`/error-`String` and tightening only validation (Alternative 2)?
-2. **Defaulted modeled parameters:** On `//@ extern func foo(x: Int = 0)`, should omitting `x` lower the default `0` into Dafny as a normal modeled argument (so `foo()` calls `foo(0)` in Dafny), or require explicit `ignore:`?
-3. **Interpolation of non-primitive types:** In `swift-certificates` / `swift-asn1` (`"duplicate \(oid)"` where `oid` is an opaque `ASN1ObjectIdentifier`), is rejecting custom `CustomStringConvertible` interpolation acceptable, or should opaque types be allowed to opt into a `//@ extern opaque(..., printable)` / trusted-description capability?
-4. **Reachable `@autoclosure` logging (`Logger.warn("...")`):** Should LemmaSwift conservatively check the autoclosure body for traps (assuming logging may be enabled at runtime, matching Alternative 4), or only allow trap-free allowlisted expressions?
+1. **Annotation surface *(Open)*:** Should we add explicit per-parameter `//@ extern(ignore: message, file, line)` (Alternative 3), role-based `//@ extern diagnostic` (Alternative 6), or extend rule #4 to error-returning `static func`s while keeping Alternative 2?
+2. **Defaulted modeled parameters *(Settled — Shipped)*:** On `//@ extern func foo(x: Int = 0)`, omitting `x` now lowers the default `0` into Dafny as a normal modeled argument (`expressions-stdlib.swift:397-404`).
+3. **Interpolation of non-primitive types *(Open)*:** In `swift-certificates` / `swift-asn1` (`"duplicate \(oid)"` where `oid` is an opaque `ASN1ObjectIdentifier`), is rejecting custom `CustomStringConvertible` interpolation acceptable, or should opaque types be allowed to opt into a `//@ extern opaque(..., printable)` / trusted-description capability?
+4. **Reachable `@autoclosure` logging (`Logger.warn("...")`) *(Open)*:** Should LemmaSwift eventually check the autoclosure body via Evaluate & Discard (`.discard(...)`, Alternative 4), or stay with the static allowlist (Alternative 2)?

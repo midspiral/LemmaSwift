@@ -8,6 +8,7 @@ All repository documentation lives in `Docs/`. Documents are grouped by role: **
 
 | Document | Purpose |
 | --- | --- |
+| [GET_STARTED.md](GET_STARTED.md) | Concise quickstart for building an iOS app with a coding agent (`Core` / `App` split, `lemmaswift.toml`, `AGENTS.md` rules, and verification loop). |
 | [SEMANTICS.md](SEMANTICS.md) | **Authoritative formal semantics, representation invariants, proof claim, and TCB boundaries (cross-linked to `tools/src/Core/` and `Trust/`).** |
 | [SUBSET.md](SUBSET.md) | Authoritative acceptance matrix for the Value-Semantics Core (types, expressions, statements, contracts, workspaces). |
 | [SUBSET_TSPL.md](SUBSET_TSPL.md) | Chapter-by-chapter mapping of *The Swift Programming Language* (TSPL) against LemmaSwift's verified core. |
@@ -15,7 +16,6 @@ All repository documentation lives in `Docs/`. Documents are grouped by role: **
 | [SEMANTIC_TRANSLATION.md](SEMANTIC_TRANSLATION.md) | High-level Swift-to-Dafny proof claim and lowering semantics. |
 | [DIAGNOSTICS.md](DIAGNOSTICS.md) | Interpreting Swift compiler, LemmaSwift frontend, and Dafny verification errors. |
 | [CODEBASE_MAP.md](CODEBASE_MAP.md) | File-by-file map of [`tools/src/`](../tools/src/) and translation flow. |
-| [ARCHITECTURE1.md](ARCHITECTURE1.md) | One-page architecture overview, pipeline stages, and current seam map. |
 | [PROOF_PATTERNS.md](PROOF_PATTERNS.md) | Practical Dafny proof and `swiftChecked` verification recipes. |
 | [ISSUES.md](ISSUES.md) | Catalogue of known soundness issues, trust boundaries, and resolved soundness fixes. |
 | [ISSUES_FROM_STUDY.md](ISSUES_FROM_STUDY.md) | Prioritized improvements (`KS-01`–`KS-11`) surfaced by the KitchenScale Plain Swift vs. LemmaSwift iOS case study. |
@@ -61,6 +61,7 @@ These documents are forward-looking design proposals staged under [`Docs/proposa
 
 Frozen documents from the removed `toolchain/` verifier and early planning, retained under [`Docs/archive/`](archive/) for historical context only:
 
+- [archive/ARCHITECTURE1.md](archive/ARCHITECTURE1.md) — early one-page pipeline and seam-map draft (superseded by [DESIGN_ARCHITECTURE.md](DESIGN_ARCHITECTURE.md) and [CODEBASE_MAP.md](CODEBASE_MAP.md)).
 - [archive/DESIGN_PRE_MIGRATION.md](archive/DESIGN_PRE_MIGRATION.md) — pre-migration `toolchain/` architecture (replaced by [DESIGN_ARCHITECTURE.md](DESIGN_ARCHITECTURE.md)).
 - [archive/GEN_ROADMAP.md](archive/GEN_ROADMAP.md) — early Dafny generation roadmap.
 - [archive/DESIGN_GENERIC_FREE_FUNCTIONS.md](archive/DESIGN_GENERIC_FREE_FUNCTIONS.md) — historical Stage 0 standalone generics design (superseded by [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md)).

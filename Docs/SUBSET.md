@@ -14,20 +14,20 @@ See the [tools guide](../tools/README.md) for commands and the
 
 - `//@ verify` selects a declaration for translation. Supported targets are:
   - free functions;
-  - `struct` and `enum` instance methods, `static` methods, `mutating` methods, and `init` / `init?` initializers (including stored-property default values and `self.init` delegation);
-  - `extension Foundation.Data` instance/mutating methods, initializers (`init` / `init?` delegating via `self.init(...)`), and computed properties;
-  - stateless `static func` declarations on `class` owners (no instance/heap access), and stateless (`self`-free) instance methods on fieldless non-generic `class` owners when the class or method is `final`/`private` (or explicitly annotated `//@ assume_final`, which emits an auditable `lemma {:axiom} <name>_assume_final()` visible to `dafny audit`);
-  - verified computed properties (`//@ verify` on a getter `var name: T { ... }`);
+  - `struct` and `enum` instance methods, `static` methods, `mutating` methods, and `init` / `init?` / `init!` initializers (including stored-property default values and `self.init` delegation);
+  - `extension Foundation.Data`, `extension Foundation.UUID`, `extension Swift.String`, and `extension <OpaqueType>` verified members (and `Foundation.Data` initializers `init` / `init?` delegating via `self.init(...)`);
+  - stateless `static func` declarations on `class` owners (no instance/heap access), and stateless (`self`-free) instance methods on non-generic `class` owners when the method is `private` (even on stateful classes) or on fieldless non-generic `class` owners when the class or method is `final` (or explicitly annotated `//@ assume_final`, which emits an auditable `lemma {:axiom} <name>_assume_final()` visible to `dafny audit`);
+  - verified computed properties (`//@ verify` on a getter `var name: T { ... }`, including `get throws` / `get throws(E)` and properties with an optional unverified `set`);
   - `Void`-returning functions and `mutating` methods.
-- `//@ extern` on a function, `static func`, computed property, or stored `static let` constant emits a trusted `function {:axiom}` or `method {:axiom}`
-  with its contracts and skips body translation (visible to `dafny audit`). Supports default
-  parameters (`#fileID`/`#function`/`#line`), `@autoclosure` diagnostic parameters (rejecting
+- `//@ extern` on a function, `static func`, computed property, or stored `static let`/`static var` constant emits a trusted `function {:axiom}` or `method {:axiom}`
+  with its contracts and skips body translation (visible to `dafny audit`). It is mutually exclusive with `//@ verify`. Supports default
+  parameters (`#fileID`/`#function`/`#line`), `@autoclosure` diagnostic parameters (with a compiler-checked allowlist rejecting
   trapping/mutating ignored diagnostic arguments), `Void` calls, and `Never`-returning functions (`ensures false`).
 - `//@ extern opaque`, `//@ extern opaque(equatable)`, and `//@ extern opaque(hashable)` on an empty `extension T {}` or non-generic `struct`/`enum`/`class` declare an audited uninterpreted Dafny type (`type {:axiom} T(!new)` or `type {:axiom} T(==, !new)`, visible to `dafny audit`), with `swiftc`-verified `Equatable`/`Hashable` conformance probes, zero structural leakage (no field reads, memberwise init, or `mutating` methods), and narrow explicit-allowlist support alongside `stubModules`. See [DESIGN_OPAQUE_TYPES.md](DESIGN_OPAQUE_TYPES.md).
 - Selected declarations may have unconstrained generic parameters (`T`),
   `Equatable` / `Hashable` constraints (`T: Equatable`, `T: Hashable`, or generic
   `where` clauses `where T: Equatable`, lowered to Dafny `T(==)`), or constrained
-  extensions with members (`extension Box where T == Void` / `where T: Equatable` /
+  extensions with members (`extension Box where T == ConcreteType` / `where T: Equatable` /
   `where T: Hashable`, including `Void` generic arguments).
 - Calls to selected free functions, value-type instance/static methods, and
   verified computed properties use the compiler-selected USR identity,
@@ -48,14 +48,14 @@ See the [tools guide](../tools/README.md) for commands and the
   `Result<ReturnType, any Swift.Error>` (untyped; inspect via root `switch \result { case .success(let v): ...; case .failure: ... }`).
   `//@ extern` may also annotate non-failable `init(...)` on `Error`-conforming types
   (verified by `swiftc` `Error`-conformance probe, audited by `dafny audit`, with
-  `IgnoredExternArgValidator` checking ignored diagnostic/interpolated arguments).
+  the compiler-checked allowlist in `validateIgnoredExternArgument` checking ignored diagnostic/interpolated arguments).
   See [DESIGN_THROWS.md](DESIGN_THROWS.md).
 
 Function effects (`async`, `rethrows`),
-`where` clauses beyond `Equatable`/`Hashable`, parameter packs, `inout`
+`where` clauses beyond `Equatable`/`Hashable` and concrete same-type constraints, parameter packs, `inout`
 parameters, variadic parameters, and
-instance methods on classes, actors, protocols, or capturing/recursive nested functions are rejected.
-(Non-capturing, non-recursive nested local `func` helpers inside verified bodies are supported by inline lowering. Default parameter values on verified function declarations are verified universally over all argument values; verified call sites must pass all arguments explicitly.)
+stateful (`self`-referencing) or non-`final`/non-`private` (without `//@ assume_final`) instance methods on classes, actors, protocols, or capturing/recursive nested functions are rejected.
+(Non-capturing, non-recursive nested local `func` helpers inside verified bodies are supported by inline lowering. Default parameter values on verified declarations are verified universally over all argument values, and verified call sites may omit defaulted arguments.)
 
 ## Types
 
@@ -63,22 +63,22 @@ instance methods on classes, actors, protocols, or capturing/recursive nested fu
 | --- | --- |
 | `Bool` | Dafny `bool`. |
 | `Int` | Integer representation selected by the integer model below; the exercised Swift target is 64-bit. |
-| Fixed-width integers (`UInt8`, `UInt16`, `UInt32`, `UInt64`, `Int32`, `Int64`, `UInt`) | Checked subset types with exact bit-width bounds, `.min`/`.max`, checked arithmetic, bitwise/shift ops (`& \| ^ << >>`), `T(_:)` / `T(exactly:)` / `T(bitPattern:)`, `addingReportingOverflow` / `subtractingReportingOverflow`, `advanced(by:)`, and zero-axiom `T.random(in:)`. |
-| `Foundation.Data` | `SwiftData(bytes: seq<SwiftUInt8>, startIndex: int)` preserving Foundation slice-index soundness (`Data.==` compares `.bytes`). Supports `Data()`, `Data(count:)`, `Data([...])`, `+`, `append`, `append(contentsOf:)`, `removeFirst()`, `prefix`, `dropFirst`, `lastIndex(where:)`, slicing (inline or via `Range<Int>`/`ClosedRange<Int>` values), `zip(a, b).map { ... }`, and `for byte in data`. |
+| Fixed-width integers (`UInt8`, `UInt16`, `UInt32`, `UInt64`, `Int32`, `Int64`, `UInt`) | Checked subset types with exact bit-width bounds, `.min`/`.max`, checked arithmetic, bitwise/shift ops (`& \| ^ ~ << >>`), `T(_:)` / `T(exactly:)` / `T(bitPattern:)` / `T(truncatingIfNeeded:)`, `UInt8(ascii:)`, `isMultiple(of:)`, `.bigEndian`, `addingReportingOverflow` / `subtractingReportingOverflow`, `advanced(by:)`, and zero-axiom `T.random(in:)`. |
+| `Foundation.Data` | `SwiftData(bytes: seq<SwiftUInt8>, startIndex: int)` preserving Foundation slice-index soundness (`Data.==` compares `.bytes`). Supports `Data()`, `Data(count:)`, `Data(capacity:)`, `Data([...])`, `Data(data)`, `Data(arraySlice)`, `+`, `.startIndex`, `.endIndex`, `.first`, `.last`, `.starts(with:)`, `append`, `append(contentsOf:)`, `insert(_:at:)`, `removeFirst()`, `removeFirst(_:)`, `prefix`, `dropFirst`, `allSatisfy`, `contains(where:)`, `firstIndex(where:)`, `lastIndex(where:)`, slicing (inline or via `Range<Int>`/`ClosedRange<Int>` values), `zip(a, b).map { ... }`, `reduce`, `forEach`, and `for byte in data`. |
 | `Foundation.UUID` | Built-in `type SwiftUUID(==, !new)` emitted on demand (zero `dafny audit` findings). Supports value passing, struct/enum fields, `==`/`!=`, `Set<UUID>`, and `Dictionary<UUID, V>`. |
 | Opaque types (`//@ extern opaque(...)`) | Audited `type {:axiom} Name(!new)` (`opaque`) or `type {:axiom} Name(==, !new)` (`opaque(equatable)`, `opaque(hashable)`), with `swiftc`-checked protocol conformances and zero field/init/mutation leakage. |
-| `Range<T>` / `ClosedRange<T>` | `SwiftRange<T>` / `SwiftClosedRange<T>` (`..<` / `...`) for integer-like `T` with validity bounds, `.lowerBound`, `.upperBound`, `.contains(_:)`. |
+| `Range<T>` / `ClosedRange<T>` | `SwiftRange<T>` / `SwiftClosedRange<T>` (`..<` / `...`) for integer-like `T` with construction bounds, `.lowerBound`, `.upperBound`, `.isEmpty`, `.startIndex`/`.endIndex` (`Range`), `.contains(_:)`. |
 | `String` & `Character` | `SwiftText` under `textProfile = "asciiNoCR"` (ASCII without `\r`; supports `Character`, `Array(string)`, `String.append(Character)`) or `textProfile = "opaque"` (arbitrary Unicode, canonical NFC equality). |
 | Type parameter `T` | Dafny `T` (unconstrained) or `T(==)` (`T: Equatable` / `T: Hashable`). |
-| `[T]` / `Array<T>` & `ArraySlice<T>` | Dafny sequence `seq<T>`; partial-range slices (`a[i...]`, `a[..<i]`) produce fail-closed `ArraySlice` (usable via `Array(slice)` / concatenation; raw `slice[i]` is rejected to prevent 0-index slice bugs). |
-| `Set<T>` | Dafny finite `set<T>` for any modeled `Hashable` element type. |
-| `Dictionary<K, V>` | Dafny finite `map<K, V>` for any modeled `Hashable` key and modeled value type. |
-| Tuples `(A, B, ...)` | Dafny tuples with positional (`.0`, `.1`) and labeled (`.inserted`, `.partialValue`, `.overflow`) projection. |
+| `[T]` / `Array<T>` & `ArraySlice<T>` | `SwiftArray<T>` in checked mode (`seq<T>` in mathematical mode); slices (`a[i...]`, `a[..<i]`, `a[lo..<hi]`, `a[lo...hi]`, `a[...]`, `dropFirst`/`prefix`/`suffix`) produce fail-closed `ArraySlice` (usable via `Array(slice)`, `Data(slice)`, `.count`/`.isEmpty`/`.first`/`.last`, concatenation, `append(contentsOf:)`, and pure closures; raw `slice[i]` is rejected to prevent 0-index slice bugs). |
+| `Set<T>` | `SwiftSet<T>` in checked mode (`set<T>` in mathematical mode) for any modeled `Hashable` element type. |
+| `Dictionary<K, V>` | `SwiftMap<K, V>` in checked mode (`map<K, V>` in mathematical mode) for any modeled `Hashable` key and modeled value type. |
+| Tuples `(A, B, ...)` | Dafny tuples with positional (`.0`, `.1`) and arbitrary labeled (`.label`, `.inserted`, `.partialValue`, `.overflow`) projection. |
 | `T?` / `Swift.Optional<T>` | `Option<T> = None \| Some(value: T)` for any supported wrapped type, including nested optionals. |
 | `Result<T, E>` | `SwiftResult<T, E> = Ok(value: T) \| Err(error: E)` for any supported success and error value types. |
 | `any Error` / `Error` | On-demand zero-axiom `datatype SwiftAnyError = AnyError` (non-`Equatable`, non-`Hashable`; supports untyped `throws`, `Result<T, any Error>`, catch-all `do`/`catch`, typed→untyped widening, and `//@ extern` error initializers). |
 | Local stored `struct` (non-generic or generic) | Named Dafny value datatype with compiler-identified stored fields and `static let` constant inlining. |
-| Local `enum` (non-generic or generic) | Dafny datatype: associated-value sums, recursive `indirect` enums, and `Int`/`UInt*`/`Int*`/`String` raw-value enums. |
+| Local `enum` (non-generic or generic) | Dafny datatype: associated-value sums, recursive `indirect` enums, and raw-value enums (`Int`, `Int32`, `Int64`, `UInt`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `String`; `Int8`/`Int16` are rejected). |
 
 Unsupported types include floating point, first-class function values, mutable class instances, and actors. See [DESIGN_BROWNFIELD_IOS.md](DESIGN_BROWNFIELD_IOS.md) for the brownfield design decisions behind these models.
 
@@ -129,10 +129,13 @@ recursive enums, generic enums, and `Int`/`String` raw-value enums.
 - Compare enum values with synthesized `Equatable` (`==`/`!=`).
 - Exhaustive `switch` statements and `switch` expressions in Swift bodies and
   specifications, including tuple-pattern switches (`switch (a, b)`), literal
-  switches over integers, `Bool`, `Character`, and `String` (with multi-case
-  literal arms and `default`), grouped enum case patterns (`case .a, .b:`),
-  payload bindings (`let`/`var`), wildcards (`_`), `default`, unconditional
-  `fallthrough` into non-binding cases, and unlabeled tail `break` at the end
+  and integer range switches (`..<`, `...`, `..<hi`, `...hi`, `lo...`, `static let` /
+  `UInt8(ascii:)` / verified pure static properties) over integers, `Bool`, `Character`,
+  `String`, `Equatable` structs, and `opaque(equatable)` types, grouped enum case patterns
+  (`case .a, .b:`, including multi-case arms with matching payload bindings), single-level
+  nested enum/`Optional`/`Result` patterns on single-payload cases (`case .outer(.inner(let v)):`),
+  payload bindings (`let`/`var`), `case let x:` catch-alls, wildcards (`_`), `default`,
+  unconditional `fallthrough` into non-binding cases, and unlabeled tail `break` at the end
   of a switch arm (`default: break`).
 - `if case` and `guard case` pattern matching conditions.
 - Recursive value types (`indirect enum` / array-recursive structs) become
@@ -140,7 +143,7 @@ recursive enums, generic enums, and `Int`/`String` raw-value enums.
   datatype inhabitance with zero axioms.
 
 Custom `static func ==`, empty enums, defaulted payloads, `where` clauses,
-nested non-tuple patterns, `@unknown default` in verified bodies, conditional
+multi-level nested non-tuple patterns, `@unknown default` in verified bodies, conditional
 `fallthrough` (or `fallthrough` into a binding case), and non-tail or labeled
 switch `break` are rejected.
 
@@ -150,20 +153,21 @@ switch `break` are rejected.
 | --- | --- |
 | Integer and Boolean literals; parameter/local references | Integer separators and signed `Int.min` literal spelling are supported. |
 | `+ - * / %`, unary `-`, integer comparisons, `min`/`max` | Standard-library integer operations (`min`/`max` also supported on verified `Comparable` value types); see the integer model below. |
-| Custom binary operators (`<`, `-`, `+`) & `Comparable` | Verified `static func <`, `-`, `+` on value types, plus derived `Comparable` `<=`, `>`, `>=` lowered with left-to-right single evaluation. Custom `==`/`!=` remain rejected. |
+| Custom binary operators (`<`, `-`, `+`, `^`) & `Comparable` | Verified `static func <`, `-`, `+`, `^` on value types, plus SILGen-verified derived `Comparable` `<=`, `>`, `>=` lowered with left-to-right single evaluation. Custom `==`/`!=` remain rejected. |
 | `&&`, `||`, `!`, `condition ? a : b`, `if` / `if let` / `switch` expressions | Short-circuit evaluation is preserved. |
-| `==` / `!=` | `Int`, `Bool`, `String`, same-origin `String.Index` under `asciiNoCR`, `Foundation.Data`, `Foundation.UUID`, `//@ extern opaque(equatable)` / `opaque(hashable)` types, `Equatable`-constrained generics, synthesized-`Equatable` structs/enums, tuples, arrays, sets, dictionaries, and optionals. Custom `==` on modeled nominals is rejected. |
-| Calls | Compiler-bound free functions, instance/`static`/`mutating` methods, and verified computed properties (including contextual implicit-member `.staticProp` / `.staticLet` syntax). |
-| `Array` operations | Literals, `[T]()`, `Array<T>()`, `.count`, `.isEmpty`, `.first`, `.last`, subscripts, `+`, `append`, `insert(_:at:)`, `remove(at:)`, `reserveCapacity(_:)`, `Array(a.dropFirst(...))`, `Array(a.prefix(...))`, `Array(a.suffix(...))`, `Array(a[lo..<hi])`, `.contains(x)`. |
-| Collection closures | Pure `map`, `compactMap`, `filter`, `allSatisfy`, `contains(where:)`, `first(where:)`, `firstIndex(where:)` (on `[T]`, and `map`/`compactMap`/`filter`/`allSatisfy`/`contains` on `asciiNoCR` `String`) plus `reduce(_:_:)` (multi-statement checked inline closures). |
-| `Set<T>` operations | Literals, `Set()`, `Set(arr)`, `Set(dict.keys)`, `.count`, `.isEmpty`, `.contains`, `.union`, `.intersection`, `.subtracting`, `.isSubset(of:)`, `.isSuperset(of:)`, `.isStrictSubset(of:)`, `.isStrictSuperset(of:)`, `.isDisjoint(with:)`, `.formUnion` (accepting `Set<T>` or `[T]`), `.insert`, `.remove`. |
-| `Dictionary<K, V>` operations | `[:]`, `[K: V]()`, `Dictionary<K, V>()` (and typealiased empty initializers), `[k: v]` (large distinct literal dictionaries lowered via zero-axiom opaque `MapFromSeq`), `d[k]`, `d[k] = v`, `d[k] = optV`, `d[k] = nil`, `.removeValue(forKey:)`, `.count`, `.isEmpty`, `.keys.contains(k)`, `.merging(_:uniquingKeysWith:)` (inline total 2-arg closure). |
-| `String` (`opaque` / `asciiNoCR`) | Under `opaque`: any Unicode literal, `==`, `!=`, `.isEmpty`, `Set`/`Dictionary`/array membership. Under `asciiNoCR`: adds `.count`, `+`, lexicographic `<`/`<=`/`>`/`>=` (`AsciiLexLess` with zero-axiom strict total order lemma), `.hasPrefix`, `.starts(with:)`, `.hasSuffix`, `.uppercased()`, `.first`, `.prefix(_:)` / `.dropFirst(_:)` / `Substring` / `String(sub)`, function-local `String.Index` (`startIndex`, `endIndex`, `index(_:offsetBy:)`, `[...]`, `[..<n]`, `[n...]`, `[a..<b]`, `[n]`), `Character` (incl. 1-char literals), `String(Character)`, `Array(string)`, `String.append(Character)`, `for c in str`, `for c in str.reversed()`, and pure ASCII `Int(str)`/`T(str)`/`T(str, radix: r)` (`2...36`). |
-| Tuples | `(a, b, ...)` construction and `.0`, `.1`, ... projection. |
-| `Optional` operations | `nil`, `.none`, `.some(v)`, `Optional(v)`, implicit wrapping, `if let`/`guard let`/`while let`, `!`, `?.`/`?[]`, `??`, optional `switch`. |
+| `==` / `!=` | `Int`, fixed-width integers, `Bool`, `Character`, `String`, same-origin `String.Index` under `asciiNoCR`, `Range`/`ClosedRange`, `Foundation.Data`, `Foundation.UUID`, `//@ extern opaque(equatable)` / `opaque(hashable)` types, `Equatable`-constrained generics, synthesized-`Equatable` structs/enums, tuples, arrays, sets, dictionaries, `Optional`, and `Result`. Custom `==` on modeled nominals is rejected. |
+| Calls | Compiler-bound free functions, instance/`static`/`mutating` methods, and verified computed properties (including contextual implicit-member `.staticProp` / `.staticLet` syntax and omitted default arguments). |
+| `Array` operations | Literals, `[T]()`, `Array<T>()`, `Array(repeating:count:)`, `Array(data)`, `Array(arr)`, `.count`, `.isEmpty`, `.first`, `.last`, `.startIndex`, `.endIndex`, `.indices`, subscripts, `+`, `append`, `append(contentsOf:)`, `insert(_:at:)`, `remove(at:)`, `removeFirst(_:)`, `removeLast()`, `removeLast(_:)`, `swapAt(_:_:)`, `removeAll()`, `removeAll(where:)`, `reserveCapacity(_:)`, `firstIndex(of:)`, `lastIndex(where:)`, `distance(from:to:)`, `index(_:offsetBy:)`, `index(after:)`, `Array(a.dropFirst(...))`, `Array(a.prefix(...))`, `Array(a.suffix(...))`, `Array(a[lo..<hi])`, `.contains(x)`. |
+| Collection closures | Pure `map`, `compactMap`, `filter`, `allSatisfy`, `contains(where:)`, `first(where:)`, `firstIndex(where:)`, `lastIndex(where:)`, `zip(a, b).map` (on `[T]`, `ArraySlice<T>`, `Data`, and `asciiNoCR` `String` where supported), plus inline `reduce(_:_:)` (on `[T]`, `Range`, `ClosedRange`, `Data`, `String`), `forEach(_:)` (on `[T]`, `Data`), and immediately-invoked closures `{ ... }()`. |
+| `Set<T>` operations | Literals, `Set()`, `Set(arr)`, `Set(dict.keys)`, `.count`, `.isEmpty`, `.contains`, `.union`, `.intersection`, `.subtracting`, `.isSubset(of:)`, `.isSuperset(of:)`, `.isStrictSubset(of:)`, `.isStrictSuperset(of:)`, `.isDisjoint(with:)`, `.formUnion` (accepting `Set<T>` or `[T]`), `.insert`, `.remove`, `.removeAll()`. |
+| `Dictionary<K, V>` operations | `[:]`, `[K: V]()`, `Dictionary<K, V>()` (and typealiased empty initializers), `[k: v]` (large distinct literal dictionaries lowered via zero-axiom opaque `MapFromSeq`), `d[k]`, `d[k] = v`, `d[k] = optV`, `d[k] = nil`, `.updateValue(_:forKey:)`, `.removeValue(forKey:)`, `.removeAll()`, `.count`, `.isEmpty`, `.keys.contains(k)`, `.merging(_:uniquingKeysWith:)` (inline total 2-arg closure). |
+| `String` (`opaque` / `asciiNoCR`) | Under `opaque`: any Unicode literal, `==`, `!=`, `.isEmpty`, `Set`/`Dictionary`/array membership. Under `asciiNoCR`: adds `.count`, `+`, lexicographic `<`/`<=`/`>`/`>=` (`AsciiLexLess` with zero-axiom strict total order lemma), `.hasPrefix`, `.starts(with:)`, `.hasSuffix`, `.uppercased()`, `.lowercased()`, `.first`, `.last`, `.prefix(_:)` / `.dropFirst(_:)` / `.dropLast(_:)` / `Substring` / `String(sub)`, function-local `String.Index` (`startIndex`, `endIndex`, `index(_:offsetBy:)`, `[...]`, `[..<n]`, `[n...]`, `[a..<b]`, `[n]`), `Character` (incl. 1-char literals), `String(Character)`, `Array(string)`, `String.append(Character)`, `String.append(String)`, `for c in str`, `for c in str.reversed()`, and pure ASCII `Int(str)`/`T(str)`/`T(str, radix: r)` (`2...36`). |
+| Tuples | `(a, b, ...)` construction and positional (`.0`, `.1`, ...) or labeled (`.label`) projection. |
+| `Optional` operations | `nil`, `.none`, `.some(v)`, `Optional(v)`, implicit wrapping, `var x: T?` implicit `nil`, `if let`/`guard let`/`while let`, `!`, `?.`/`?[]`, `??`, optional `switch`. |
 | `Result`, typed `throws(E)` & untyped `throws` | `.success(v)`, `.failure(e)`, `Result.get()`, exhaustive `switch` on `Result`, `throw e` (evaluating modeled errors or audited `//@ extern` error initializers), `try expr` (including typed→untyped widening), `try? expr` (with optional flattening), `do { ... } catch ...` (catch-all, `catch let e`, implicit `error`; enum case patterns with automatic rethrow on typed `do`; downcast/pattern catches on untyped `do` rejected fail-closed). |
-| Bindings & mutation | `let`/`var` (including definite-init uninitialized locals, `let _ = ...`, and tuple destructuring `let (a, b) = ...`), reassignment (including mutating method calls, `try`/`try?` mutating calls, and collection mutations on the RHS), compound assignment (`+=`, `-=`, `*=`), local struct/array path updates. |
-| Control flow | `if`/`else if`/`else`, `guard`, `if case`/`guard case`, `switch` (enums, `Optional`, `Result`, tuples, and literal switches over integers/`Bool`/`Character`/`String`, including unconditional `fallthrough` and unlabeled tail `break`), `while`, `for i in lo..<hi`, `for i in lo...hi`, `for x in xs` (including `Data`, `String`, and `.reversed()`), unlabelled `break`/`continue`, `return` / implicit return. |
+| Runtime assertions | `assert`, `precondition`, `fatalError`, `preconditionFailure`, `assertionFailure` (lowered to Dafny proof obligations; message strings/interpolations are checked for safety and erased). |
+| Bindings & mutation | `let`/`var` (including definite-init uninitialized locals, `let _ = ...`, and tuple destructuring `let (a, b) = ...`), reassignment (including mutating method calls, `try`/`try?` mutating calls, and collection mutations on the RHS), compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `\|=`, `^=`, `<<=`, `>>=`), local struct/array path updates. |
+| Control flow | `if`/`else if`/`else`, `guard`, `if case`/`guard case`, `switch` (enums, `Optional`, `Result`, tuples, structs/`opaque(equatable)`, and literal/range switches over integers/`Bool`/`Character`/`String`, including unconditional `fallthrough` and unlabeled tail `break`), `while`, `for i in lo..<hi`, `for i in lo...hi`, `for (a, b) in zip(...)`, `for x in xs` (including `Data`, `String`, `.reversed()`, and `where` clauses), unlabelled `break`/`continue`, `return` / implicit return. |
 
 `repeat`, labelled loop control, `defer`, `try!`, throwing initializers, and escaping or mutating closures are rejected.
 
@@ -229,22 +233,22 @@ String interpolation is rejected under both profiles (`Character` is rejected un
 
 Supported directives:
 
-- Declaration directives: `//@ verify`, `//@ pure`, `//@ opaque` (on `//@ pure`), `//@ extern`,
+- Declaration directives: `//@ verify`, `//@ pure`, `//@ opaque` (on `//@ pure`), `//@ extern`, `//@ extern opaque(...)`, `//@ assume_final`,
   `//@ requires`, `//@ ensures`, `//@ decreases`, `//@ type`, `//@ contract`.
-- Loop directives (before `while` / `for` or at loop body prefix):
-  `//@ invariant`, `//@ decreases`.
+- Loop directives (before loop or at loop body prefix):
+  `//@ invariant` (`while` and `for`), `//@ decreases` (`while` loops only — rejected on `for` loops because the range supplies termination).
 - Statement directives (before a statement or at block end):
   `//@ assert`, `//@ assume` (emits `assume {:axiom}`),
-  `//@ ghost let x = expr`, `//@ ghost x = expr`.
+  `//@ ghost let/var x[: T] = expr`, `//@ ghost x = expr`.
 
-Specification expressions support:
+Specification expressions support (see [ANNOTATIONS.md](ANNOTATIONS.md) for the full specification dialect):
 
-- `\result` in postconditions, `==>` (implication), `<==>` (equivalence),
+- `\result` in postconditions, `\old(...)` in `mutating` methods, `\index` in `for` loops (sequence, range, and `zip`), `?:`, `==>` (implication), `<==>` (equivalence),
   `==`/`!=`, `nil`, `.length` (alias for `.count`);
 - `forall(i, p)` / `exists(i, p)` (`int` or `nat` binders);
 - `perm(a, b)` (multiset permutation `multiset(a) == multiset(b)`);
 - calls to `//@ pure` functions/methods/computed properties and pure collection
-  combinators (`map`/`filter`/`allSatisfy`/`contains`/`first`/`firstIndex`);
+  combinators (`map`/`compactMap`/`filter`/`allSatisfy`/`contains`/`first`/`firstIndex`/`lastIndex`/`zip.map`/`Dictionary.merging`);
 - exhaustive `switch` expressions.
 
 Configured workspaces (`lemmaswift.toml`, supporting both single-line and multi-line TOML arrays with `#` comments and trailing commas) support:
@@ -275,10 +279,12 @@ Configured workspaces (`lemmaswift.toml`, supporting both single-line and multi-
 
 ## Evidence and environment
 
-The verification gate is [tools/check.sh](../tools/check.sh), covering compiler
-bindings, positive/negative verification fixtures (including
-[value-core.swift](../tools/fixtures/value-core.swift)), naming, annotations,
-workspace planning/merge/freshness, compiler contexts, root proofs, nominals,
-structs, enums, optionals, `contains`, `allSatisfy`, and `asciiNoCR`/`opaque` text.
+The verification gate is [tools/check.sh](../tools/check.sh) (23 shell test suites covering compiler
+bindings, positive/negative verification fixtures including
+[value-core.swift](../tools/fixtures/value-core.swift), soundness regressions,
+differential conformance, naming, annotations, workspace planning/merge/freshness,
+compiler contexts, root proofs, tutorials, paired LemmaScript proofs, opaque types,
+untyped throws, radix/closures, nominals, structs, enums, optionals, `contains`,
+`allSatisfy`, and `asciiNoCR`/`opaque` text).
 Validated on 64-bit macOS with Xcode 26.5 / Apple Swift 6.3.2 (and exercised on
 Apple Swift 6.4.x), SwiftSyntax 603.0.2, and Dafny 4.11.0.

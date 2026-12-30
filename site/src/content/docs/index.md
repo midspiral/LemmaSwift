@@ -62,6 +62,7 @@ See the [verified Swift subset](/subset/) for the exact boundary.
 ## Where to start
 
 - [Installation](/installation/) — build the source toolchain and check the pinned dependencies
+- [Get Started](/get-started/) — set up an iOS repo, `lemmaswift.toml`, and `AGENTS.md` rules for coding agents
 - [How the loop works](/how-the-loop-works/) — contracts, generated proofs, and freshness
 - [Hello, LemmaSwift](/tutorials/hello-lemmaswift/) — verify a small Swift function
 - [Proving Binary Search](/tutorials/binary-search/) — prove overflow freedom, soundness, completeness, and an authored Dafny theorem end-to-end

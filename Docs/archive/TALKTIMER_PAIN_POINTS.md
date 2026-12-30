@@ -1,5 +1,12 @@
 # Talk Timer case-study pain points
 
+> **Historical Archive (Frozen):** This pain-point register is a frozen
+> pre-migration record from the earlier `toolchain/` verifier and is retained
+> for historical context only. For current language support, open issues, and
+> post-migration study findings, see [SUBSET.md](../SUBSET.md),
+> [ISSUES.md](../ISSUES.md), and
+> [ISSUES_FROM_STUDY.md](../ISSUES_FROM_STUDY.md).
+
 This register comes from the `talktimer-lemmaswift` port of the 17-action
 `talktimer-lemmascript` state machine. The consumer repository contains expanded diagnostics,
 consequences, and workarounds in `Docs/LEMMASWIFT_PAIN_POINTS.md`; this tool-facing copy keeps every

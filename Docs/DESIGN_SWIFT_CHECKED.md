@@ -58,15 +58,15 @@ even though Swift traps on the intermediate `value + 1` before subtracting `1`. 
 
 Fixed-width integer types are emitted **on demand** by [`dafny-support.swift`](../tools/src/Core/dafny-support.swift) (via `DafnySupportNeeds.fixedInts`) with exact bit-width bounds, `.min`/`.max` constants, and checked helpers:
 
-- **Arithmetic & division:** checked `+`, `-`, `*`, `/`, `%`, unary `-` (for signed types), and `advanced(by:)`. Division and remainder truncate toward zero (`JSTruncDiv` / `JSRem`), matching Swift rather than Dafny's Euclidean `/` and `%`.
-- **Conversions:** `T(_:)` (trapping range precondition), `T(exactly:)` (returns `Option<T>` with no trap), and `T(bitPattern:)` (exact two's-complement bit reinterpretation between equal-width signed/unsigned types with zero axioms).
+- **Arithmetic & division:** checked `+`, `-`, `*`, `/`, `%`, unary `-` (for signed types), `isMultiple(of:)`, `.bigEndian`, and `advanced(by:)`. Division and remainder truncate toward zero (`JSTruncDiv` / `JSRem`), matching Swift rather than Dafny's Euclidean `/` and `%`.
+- **Conversions:** `T(_:)` (trapping range precondition), `T(exactly:)` (returns `Option<T>` with no trap), `T(bitPattern:)` (exact two's-complement bit reinterpretation between equal-width signed/unsigned types with zero axioms), `T(truncatingIfNeeded:)` (zero-axiom Euclidean wraparound), and `UInt8(ascii:)`.
 - **Overflow-reporting ops:** `addingReportingOverflow(_:)` and `subtractingReportingOverflow(_:)` return `(partialValue: T, overflow: Bool)` with exact modular wraparound semantics and zero axioms.
 
 ---
 
 ## 3. Zero-Axiom Pure-Arithmetic Bitwise and Shift Model
 
-Fixed-width integers and `Int` support `&`, `|`, `^`, `<<`, and `>>` (plus compound assignments `&=`, `|=`, `^=`, `<<=`, `>>=`), requiring Swift's non-masking shift domain `0 <= shift < bitWidth` (masking shifts `&<<` / `&>>` remain outside the subset).
+Fixed-width integers and `Int` support `&`, `|`, `^`, unary `~`, `<<`, and `>>` (plus compound assignments `&=`, `|=`, `^=`, `<<=`, `>>=`); masking shifts `&<<` / `&>>` remain outside the subset.
 
 ### Rejected Alternative: Dafny `bvN` (`bv16` / `bv32` / `bv64`) Casts
 
@@ -76,9 +76,9 @@ Earlier prototypes lowered bitwise operations through Dafny's fixed-width bitvec
 
 [`dafny-support.swift`](../tools/src/Core/dafny-support.swift) emits pure recursive arithmetic helpers on demand (`DafnySupportNeeds.bitwiseWidths`):
 
-- `Pow2(n)` for exact powers of two,
-- `BitAndNat`, `BitOrBounded`, `BitXorBounded`, and `BitShrNat` defined by structural recursion over bit width / quotient-remainder by 2,
-- signed operands mapped explicitly through two's-complement unsigned representation (`v + Pow2(width)` when `v < 0`) and mapped back.
+- `Pow2(n)` for exact powers of two;
+- `BitAndNat`, `BitOrBounded`, `BitXorBounded`, and `BitShrNat` defined by structural recursion over bit width / quotient-remainder by 2, with `0 <= shift < bitWidth` and `~x == max - x` on unsigned types (`UInt8`..`UInt64`, `UInt`);
+- on signed `Int` / `Int64`, `BitOrInt`/`BitXorInt`/`BitShlInt`/`BitShrInt` require non-negative operands (`0 <= a <= Int64Max`, `0 <= b <= Int64Max`), `BitAndInt` requires `(a >= 0 || b >= 0)` (lowering negative masks via `a - BitAndNat(a, -b - 1)`), signed shifts require `0 <= s < 63` (with `BitShlInt` additionally requiring `a * Pow2(s) <= Int64Max`), and unary `~x` lowers to `-x - 1`.
 
 This gives exact bit semantics with **zero `{:axiom}` declarations** and verifies production bit-packing codecs in seconds.
 
@@ -86,13 +86,13 @@ This gives exact bit semantics with **zero `{:axiom}` declarations** and verifie
 
 ## 4. Recursive Structural Validity Invariants
 
-Under `swiftChecked` (and whenever any type carries a structural invariant such as `SwiftData` bounds, fixed-width fields, or `asciiNoCR` text), [`dafny.swift`](../tools/src/Core/dafny.swift) recursively propagates validity predicates through:
+Under `swiftChecked` (and whenever any type carries a structural invariant such as `SwiftData` bounds or fixed-width fields; `asciiNoCR` `SwiftText`/`SwiftCharacter` enforce their invariants directly via Dafny subset types), [`dafny.swift`](../tools/src/Core/dafny.swift) recursively propagates validity predicates through:
 
 - `Optional<T>` (`v.Some? ==> Valid(v.value)`),
 - `Result<T, E>` (validating `Ok.value` and `Err.error`),
 - tuples `(A, B, ...)`,
 - arrays, sets, and dictionaries (length `<= Int64Max` plus element/key/value validity),
-- `struct` stored fields and `enum` case payloads — including recursive and mutually recursive datatypes via cycle-safe least predicates,
+- `struct` stored fields and `enum` case payloads (using a compile-time `visited` cycle guard on recursive/mutually recursive datatypes, yielding one-level unfolding rather than a Dafny `least predicate`),
 - loop-carried mutable locals (automatically injected as loop invariants, skipping uninitialized definite-init locals until initialized).
 
 Parameters receive generated `requires`, results receive `ensures`, and calls transfer these facts without axioms.
@@ -107,11 +107,11 @@ Several non-integer traps share the same checked-model discipline and are emitte
    - Modeled as `datatype SwiftData = MakeSwiftData(bytes: seq<SwiftUInt8>, startIndex: int)` with structural invariant `0 <= startIndex && startIndex + |bytes| <= Int64Max`.
    - `a == b` compares `a.bytes == b.bytes` (ignoring `startIndex`), matching Foundation's `Data.==`.
    - `data[i]` asserts `data.startIndex <= i < data.startIndex + |data.bytes|` and reads `data.bytes[i - data.startIndex]`.
-   - Slicing (`data[lo..<hi]`, `data[..<hi]`, `data.dropFirst(k)`) preserves or advances `startIndex`, while fresh constructors (`Data()`, `Data(count:)`, `Data([...])`, `+`) reset `startIndex` to `0`.
+   - Slicing (`data[lo..<hi]`, `data[..<hi]`, `data.dropFirst(k)`) and `Data + Data` / `Data + [UInt8]` preserve or advance `startIndex` (`MakeSwiftData(a.bytes + b.bytes, a.startIndex)`), while fresh constructors (`Data()`, `Data(count:)`, `Data([...])`, `[UInt8] + Data`) produce `startIndex == 0`.
    - **Why:** Modeling `Data` as a 0-based `seq<UInt8>` would be unsound on sliced `Data` values — a real source of iOS runtime crashes. Explicit `startIndex` both rejects 0-index slice bugs and verifies slice-safe decoders.
 
 2. **Fail-Closed `ArraySlice<T>`**:
-   - Partial-range array slices (`a[i...]`, `a[..<i]`) produce a distinct `.arraySlice(T)` IR type supporting `Array(slice)` and concatenation, while rejecting direct `slice[idx]` subscripting fail-closed so LemmaSwift never assumes `ArraySlice` is 0-indexed.
+   - Array slices (`a[i...]`, `a[..<i]`, `a[lo..<hi]`, `a[lo...hi]`, `a[...]`, `dropFirst`/`prefix`/`suffix`) produce a distinct `.arraySlice(T)` IR type supporting `Array(slice)`, `Data(slice)`, `.count`/`.isEmpty`/`.first`/`.last`, concatenation, `Array.append(contentsOf:)`, `==`, and pure collection closures (`map`, `compactMap`, `filter`, `allSatisfy`, `contains(where:)`, `first(where:)`), while rejecting direct `slice[idx]` subscripting fail-closed so LemmaSwift never assumes `ArraySlice` is 0-indexed.
 
 3. **`Range<T>` and `ClosedRange<T>`** (`DafnySupportNeeds.ranges`):
    - Modeled as `SwiftRange<T>` / `SwiftClosedRange<T>` with explicit construction bounds (`lo <= hi`), `.lowerBound`, `.upperBound`, and `.contains(_:)`. Inverted ranges trap in Swift and fail their Dafny precondition.
