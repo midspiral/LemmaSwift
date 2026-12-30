@@ -38,7 +38,7 @@ export default defineConfig({
         {
           label: "Start here",
           items: [
-            { label: "What is LemmaSwift?", link: "/" },
+            { label: "What is LemmaSwift?", link: "/docs/" },
             { label: "Installation", link: "/installation/" },
             { label: "How the loop works", link: "/how-the-loop-works/" },
             { label: "Hello, LemmaSwift", link: "/tutorials/hello-lemmaswift/" },

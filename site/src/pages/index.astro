@@ -1,0 +1,445 @@
+---
+import "@fontsource/dm-sans/latin-400.css"
+import "@fontsource/dm-sans/latin-500.css"
+import "@fontsource/dm-sans/latin-600.css"
+import "@fontsource/dm-sans/latin-700.css"
+import "@fontsource/jetbrains-mono/latin-400.css"
+import "@fontsource/jetbrains-mono/latin-600.css"
+import "../styles/custom.css"
+import ThemeProvider from "@astrojs/starlight/components/ThemeProvider.astro"
+import SiteTitle from "../components/SiteTitle.astro"
+import SocialIcons from "../components/SocialIcons.astro"
+import ThemeSelect from "../components/ThemeSelect.astro"
+import ProofExample from "../components/ProofExample.astro"
+
+const title = "LemmaSwift — Formal verification for Swift"
+const description = "Write contracts in Swift comments and use LemmaSwift to prove they hold for every allowed input."
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={Astro.site} />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={Astro.site} />
+    <meta property="og:image" content={new URL("/screenshot.jpeg", Astro.site)} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="LemmaSwift homepage with an orange origami swift and the headline “Prove your Swift code.”" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <ThemeProvider />
+  </head>
+  <body>
+    <header>
+      <nav class="wrap" aria-label="Main">
+        <SiteTitle landing />
+        <a class="how" href="#how-it-works">How it works</a>
+        <a href="/docs/">Docs</a>
+        <SocialIcons />
+        <ThemeSelect />
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="wrap">
+          <div class="intro">
+            <h1>Prove your<br /><span>Swift</span> code.</h1>
+            <p>
+              Write contracts in Swift with <code>//@</code> comments.
+              LemmaSwift uses Dafny to prove they hold for every allowed input.
+            </p>
+            <div class="actions">
+              <a class="primary" href="/installation/">
+                Get started
+                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 12h16m-7-7 7 7-7 7" />
+                </svg>
+              </a>
+              <a href="/docs/">
+                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 6C9 4 6 4 2 5v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1v14" />
+                </svg>
+                Read the docs
+              </a>
+            </div>
+          </div>
+
+          <div class="flight" aria-hidden="true">
+            <svg viewBox="0 0 640 480" fill="none">
+              <path class="trail" d="M-46 433C20 435 108 398 90 341S-33 370 48 393Q119 414 279 307" />
+              <path class="guides" d="M-8 34H452M42 6V225M205 462 549 118M-16 411 630 151M407 172H656M578 75V356" />
+              <g class="points">
+                <path d="M36 34h12m-6-6v12M446 34h12m-6-6v12M572 304h12m-6-6v12M199 462h12m-6-6v12" />
+                <circle cx="578" cy="172" r="4" />
+                <circle cx="90" cy="341" r="4" />
+              </g>
+            </svg>
+            <img src="/swift.webp" width="1536" height="1024" alt="" fetchpriority="high" />
+          </div>
+        </div>
+      </section>
+
+      <section id="how-it-works" class="wrap" aria-labelledby="example-heading">
+        <ProofExample />
+      </section>
+    </main>
+
+    <footer class="wrap">
+      <span>LemmaSwift by <a href="https://midspiral.com">Midspiral</a></span>
+      <a href="/subset/">Supported Swift</a>
+      <a href="/reference/cli/">CLI reference</a>
+      <a href="https://github.com/midspiral/LemmaSwift/blob/main/LICENSE">MIT license</a>
+    </footer>
+  </body>
+</html>
+
+<style>
+  body {
+    --sl-text-xs: 0.75rem;
+    --sl-text-sm: 0.94rem;
+    --sl-text-h4: 1.42rem;
+    --orange: #ff7944;
+    --wash: #ff631a1a;
+    margin: 0;
+    background: var(--sl-color-black);
+    color: var(--sl-color-white);
+    font: 400 1rem/1.55 var(--sl-font);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :global([data-theme="light"]) body {
+    --orange: #f45213;
+    --wash: #ff751414;
+  }
+
+  body :global(:focus-visible) {
+    outline: 3px solid var(--ls-brand-accent);
+    outline-offset: 4px;
+  }
+
+  .wrap {
+    width: min(87%, 72rem);
+    margin-inline: auto;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  header {
+    border-bottom: 1px solid var(--sl-color-gray-6);
+  }
+
+  nav, footer {
+    display: flex;
+    align-items: center;
+    gap: 2rem;
+    color: var(--sl-color-gray-2);
+    font-weight: 500;
+    font-size: var(--sl-text-sm);
+  }
+
+  nav {
+    min-height: 5rem;
+    white-space: nowrap;
+  }
+
+  nav :global(.ls-site-title) {
+    order: -2;
+    letter-spacing: -0.045em;
+    --ls-brand-accent: var(--orange);
+  }
+
+  nav :global(.ls-version) {
+    order: -1;
+    margin-right: auto;
+    margin-left: -1.3rem;
+    padding: 0.12rem 0.42rem;
+    font-weight: 400;
+  }
+
+  nav :global(.ls-gh) {
+    padding: 0.55rem 0.9rem;
+    border-radius: 0.5rem;
+  }
+
+  nav :global(.ls-theme-toggle) {
+    position: static;
+    border: 0;
+    box-shadow: none;
+    margin-inline: -1.2rem -0.6rem;
+  }
+
+  nav :global(.ls-icon) {
+    width: 19px;
+    height: 19px;
+  }
+
+  :global(html:not([data-theme])) nav :global(.ls-theme-toggle) {
+    display: none;
+  }
+
+  nav > a:hover, footer a:hover {
+    color: var(--ls-brand-accent);
+  }
+
+  .hero {
+    overflow: clip;
+    border-bottom: 1px solid var(--sl-color-gray-6);
+  }
+
+  .hero .wrap {
+    display: grid;
+    grid-template-columns: 46% 54%;
+    align-items: center;
+    padding-block: clamp(4rem, 7.2vw, 6.5rem);
+  }
+
+  .intro {
+    z-index: 1;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: clamp(3.5rem, 6.85vw, 5.9rem);
+    line-height: 1.03;
+    letter-spacing: -0.055em;
+  }
+
+  h1 span {
+    color: var(--orange);
+  }
+
+  p {
+    max-width: 27rem;
+    margin: 1.6rem 0 2rem;
+    font-size: clamp(1.125rem, 1.5vw, 1.25rem);
+    color: var(--sl-color-gray-2);
+    letter-spacing: -0.015em;
+  }
+
+  code {
+    font: 600 0.87em var(--sl-font-mono);
+    color: var(--ls-brand-accent);
+  }
+
+  .actions, .actions a {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+  }
+
+  .actions a {
+    box-sizing: border-box;
+    padding: 0.88rem 1.35rem;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 0.6rem;
+    gap: 0.58rem;
+    font-weight: 600;
+    white-space: nowrap;
+    line-height: 1.25;
+  }
+
+  .actions a:hover {
+    border-color: var(--sl-color-gray-4);
+    background: var(--sl-color-gray-6);
+  }
+
+  .actions .primary {
+    color: var(--sl-color-black);
+    background: var(--ls-brand-accent);
+    border-color: transparent;
+  }
+
+  .actions .primary:hover {
+    background: color-mix(in srgb, var(--ls-brand-accent), var(--sl-color-white) 12%);
+    border-color: transparent;
+  }
+
+  .actions svg {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+
+  .flight {
+    position: relative;
+    aspect-ratio: 640 / 480;
+    margin: -6% -5% -6% 2%;
+  }
+
+  .flight::before {
+    content: "";
+    position: absolute;
+    inset: -35% -45% -35% -25%;
+    background:
+      radial-gradient(ellipse, var(--wash), transparent 65%),
+      linear-gradient(to right, currentColor 1px, transparent 1px) center / 40px 40px,
+      linear-gradient(to bottom, currentColor 1px, transparent 1px) center / 40px 40px;
+    color: color-mix(in srgb, var(--sl-color-gray-3) 13%, transparent);
+    mask-image: radial-gradient(ellipse, black 5%, transparent 69%);
+  }
+
+  .flight img, .flight svg {
+    position: absolute;
+    width: 100%;
+    height: auto;
+    top: 6.67%;
+  }
+
+  .flight svg {
+    overflow: visible;
+    top: 0;
+    stroke: var(--orange);
+  }
+
+  .flight img {
+    filter: drop-shadow(0 22px 18px #b339071a);
+  }
+
+  .trail {
+    stroke-dasharray: 5 6;
+    stroke-width: 1.4;
+    opacity: 0.7;
+  }
+
+  .guides {
+    stroke: var(--sl-color-gray-3);
+    opacity: 0.22;
+  }
+
+  .points {
+    stroke-width: 1.5;
+    fill: var(--sl-color-black);
+  }
+
+  #how-it-works {
+    padding-block: clamp(4rem, 6.5vw, 6rem);
+  }
+
+  footer {
+    border-top: 1px solid var(--sl-color-gray-5);
+    padding-block: 2rem;
+    color: var(--sl-color-gray-3);
+    font-size: 0.875rem;
+    flex-wrap: wrap;
+  }
+
+  footer span {
+    margin-right: auto;
+  }
+
+  @media (max-width: 65rem) {
+    .actions a {
+      padding-inline: 0.9rem;
+      font-size: 0.94rem;
+    }
+  }
+
+  @media (max-width: 56rem) {
+    .hero .wrap {
+      grid-template-columns: 1fr;
+      padding-block: 3.5rem 1.5rem;
+    }
+
+    .intro {
+      text-align: center;
+    }
+
+    h1 {
+      font-size: clamp(3.5rem, 12.5vw, 5rem);
+    }
+
+    p {
+      margin: 1.3rem auto 1.75rem;
+    }
+
+    .actions {
+      justify-content: center;
+    }
+
+    .flight {
+      width: min(95%, 30rem);
+      margin: 1.75rem auto 0;
+    }
+  }
+
+  @media (max-width: 52rem) {
+    .wrap {
+      width: 90%;
+    }
+
+    nav {
+      min-height: 4.25rem;
+      gap: 1rem;
+      --sl-text-h4: 1.22rem;
+    }
+
+    nav .how, nav :global(.ls-gh-label), nav :global(.ls-gh-stars) {
+      display: none;
+    }
+
+    nav :global(.ls-version) {
+      margin-left: -0.4rem;
+      border: 0;
+      padding: 0;
+    }
+
+    nav :global(.ls-gh) {
+      border: 0;
+      padding: 0.5rem;
+      margin-inline: -0.4rem 0.25rem;
+    }
+
+    nav :global(.ls-gh-mark) {
+      width: 20px;
+      height: 20px;
+    }
+
+    .actions {
+      gap: 0.6rem;
+      flex-wrap: wrap;
+    }
+
+    .actions a {
+      padding-block: 0.8rem;
+    }
+
+    footer {
+      gap: 0.75rem 1rem;
+      justify-content: center;
+    }
+
+    footer span {
+      width: 100%;
+      text-align: center;
+    }
+  }
+
+  @media (max-width: 24rem) {
+    nav :global(.ls-version) {
+      display: none;
+    }
+
+    nav :global(.ls-site-title) {
+      margin-right: auto;
+    }
+
+    .actions a {
+      padding-inline: 0.56rem;
+      gap: 0.35rem;
+      font-size: 0.875rem;
+    }
+  }
+</style>

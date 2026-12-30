@@ -1,5 +1,6 @@
 ---
 title: "What is LemmaSwift?"
+slug: docs
 description: "Swift functions with machine-checked contracts, translated to Dafny through a deliberately exact subset."
 ---
 

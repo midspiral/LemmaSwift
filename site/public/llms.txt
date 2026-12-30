@@ -20,6 +20,7 @@ Key facts:
 ## Start here
 
 - https://docs.lemmaswift.org/
+- https://docs.lemmaswift.org/docs/
 - https://docs.lemmaswift.org/installation/
 - https://docs.lemmaswift.org/how-the-loop-works/
 - https://docs.lemmaswift.org/tutorials/hello-lemmaswift/

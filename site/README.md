@@ -1,6 +1,9 @@
 # LemmaSwift website
 
-The LemmaSwift documentation site — Astro + Starlight.
+The landing page at `/` and the documentation at `/docs/` share one Astro build.
+Edit `src/pages/index.astro` for the landing page and `src/styles/custom.css` for
+the shared light and dark colors. For the social preview, capture the top of
+the light homepage at 1200 × 630 after a release and save it to `public/screenshot.jpeg`.
 
 ## Canonical docs stay in the repository
 
@@ -12,7 +15,7 @@ between surfaced documents to their site routes.
 
 Missing repository targets fail the site build in CI.
 
-Generated pages under `src/content/docs/` are git-ignored. The homepage, installation guide,
+Generated pages under `src/content/docs/` are git-ignored. The documentation intro, installation guide,
 workflow overview, CLI reference, and tutorials are site-owned pages and remain tracked.
 Keep these guides and `public/llms.txt` aligned with `tools/src/`, `tools/Package.swift`, and
 `.github/workflows/ci.yml`. Publish implemented behavior, supported commands, and tested
