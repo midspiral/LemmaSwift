@@ -32,7 +32,7 @@ const description = "Write contracts in Swift comments and use LemmaSwift to pro
     <meta property="og:image" content={new URL("/screenshot.jpeg", Astro.site)} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="LemmaSwift homepage with three keys spelling //@ and the headline “Prove your Swift code.”" />
+    <meta property="og:image:alt" content="LemmaSwift verifies a Swift function that keeps the volume between 0 and 100." />
     <meta name="twitter:card" content="summary_large_image" />
     <ThemeProvider />
   </head>
@@ -40,7 +40,7 @@ const description = "Write contracts in Swift comments and use LemmaSwift to pro
     <header>
       <nav class="wrap" aria-label="Main">
         <SiteTitle landing />
-        <a class="how" href="#how-it-works">How it works</a>
+        <a class="how" href="/how-the-loop-works/">How it works</a>
         <a href="/docs/">Docs</a>
         <SocialIcons />
         <ThemeSelect />
@@ -48,39 +48,22 @@ const description = "Write contracts in Swift comments and use LemmaSwift to pro
     </header>
 
     <main>
-      <section class="hero">
-        <div class="wrap">
-          <div class="intro">
-            <h1>Prove your<br /><span>Swift</span> code.</h1>
-            <p>
-              Write contracts in Swift with <code>//@</code> comments.
-              LemmaSwift uses Dafny to prove they hold for every allowed input.
-            </p>
-            <div class="actions">
-              <a class="primary" href="/installation/">
-                Get started
-                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M4 12h16m-7-7 7 7-7 7" />
-                </svg>
-              </a>
-              <a href="/docs/">
-                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M12 6C9 4 6 4 2 5v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1v14" />
-                </svg>
-                Read the docs
-              </a>
-            </div>
-          </div>
-
-          <div class="keys" aria-hidden="true">
-            <img src="/contract-keys.svg" width="640" height="480" alt="" fetchpriority="high" />
-          </div>
+      <div class="wrap">
+        <div class="intro">
+          <h1>Prove your<br /><span>Swift</span> code.</h1>
+          <p>
+            Write contracts in Swift with <code>//@</code> comments.
+            LemmaSwift uses Dafny to prove they hold for every allowed input.
+          </p>
+          <a class="primary" href="/installation/">
+            Get started
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 12h16m-7-7 7 7-7 7" />
+            </svg>
+          </a>
         </div>
-      </section>
-
-      <section id="how-it-works" class="wrap" aria-labelledby="example-heading">
         <ProofExample />
-      </section>
+      </div>
     </main>
 
     <footer class="wrap">
@@ -98,7 +81,9 @@ const description = "Write contracts in Swift comments and use LemmaSwift to pro
     --sl-text-sm: 0.94rem;
     --sl-text-h4: 1.42rem;
     --orange: #ff7944;
-    --wash: #ff631a1a;
+    display: flex;
+    flex-direction: column;
+    min-height: 100svh;
     margin: 0;
     background: var(--sl-color-black);
     color: var(--sl-color-white);
@@ -108,7 +93,6 @@ const description = "Write contracts in Swift comments and use LemmaSwift to pro
 
   :global([data-theme="light"]) body {
     --orange: #f45213;
-    --wash: #ff751414;
   }
 
   body :global(:focus-visible) {
@@ -154,13 +138,14 @@ const description = "Write contracts in Swift comments and use LemmaSwift to pro
     order: -1;
     margin-right: auto;
     margin-left: -1.3rem;
-    padding: 0.12rem 0.42rem;
+    border: 0;
+    padding: 0;
     font-weight: 400;
   }
 
   nav :global(.ls-gh) {
-    padding: 0.55rem 0.9rem;
-    border-radius: 0.5rem;
+    padding: 0.5rem 0;
+    border: 0;
   }
 
   nav :global(.ls-theme-toggle) {
@@ -183,20 +168,18 @@ const description = "Write contracts in Swift comments and use LemmaSwift to pro
     color: var(--ls-brand-accent);
   }
 
-  .hero {
-    overflow: clip;
-    border-bottom: 1px solid var(--sl-color-gray-6);
-  }
-
-  .hero .wrap {
+  main {
+    flex: 1;
     display: grid;
-    grid-template-columns: 46% 54%;
     align-items: center;
-    padding-block: clamp(4rem, 7.2vw, 6.5rem);
   }
 
-  .intro {
-    z-index: 1;
+  main .wrap {
+    display: grid;
+    grid-template-columns: 44% 50%;
+    gap: 6%;
+    align-items: center;
+    padding-block: clamp(3.5rem, 8svh, 6rem);
   }
 
   h1 {
@@ -223,74 +206,28 @@ const description = "Write contracts in Swift comments and use LemmaSwift to pro
     color: var(--ls-brand-accent);
   }
 
-  .actions, .actions a {
-    display: flex;
+  .primary {
+    display: inline-flex;
     align-items: center;
-    gap: 0.85rem;
-  }
-
-  .actions a {
-    box-sizing: border-box;
-    padding: 0.88rem 1.35rem;
-    border: 1px solid var(--sl-color-gray-5);
-    border-radius: 0.6rem;
-    gap: 0.58rem;
+    gap: 0.5rem;
+    padding: 0.75rem 1.15rem;
+    color: var(--sl-color-black);
+    background: var(--ls-brand-accent);
+    border-radius: 0.45rem;
     font-weight: 600;
-    white-space: nowrap;
     line-height: 1.25;
   }
 
-  .actions a:hover {
-    border-color: var(--sl-color-gray-4);
-    background: var(--sl-color-gray-6);
-  }
-
-  .actions .primary {
-    color: var(--sl-color-black);
-    background: var(--ls-brand-accent);
-    border-color: transparent;
-  }
-
-  .actions .primary:hover {
+  .primary:hover {
     background: color-mix(in srgb, var(--ls-brand-accent), var(--sl-color-white) 12%);
-    border-color: transparent;
   }
 
-  .actions svg {
+  .primary svg {
     fill: none;
     stroke: currentColor;
     stroke-width: 1.8;
     stroke-linejoin: round;
     stroke-linecap: round;
-  }
-
-  .keys {
-    position: relative;
-    aspect-ratio: 640 / 480;
-    margin: -6% -5% -6% 2%;
-  }
-
-  .keys::before {
-    content: "";
-    position: absolute;
-    inset: -35% -45% -35% -25%;
-    background:
-      radial-gradient(ellipse, var(--wash), transparent 65%),
-      linear-gradient(to right, currentColor 1px, transparent 1px) center / 40px 40px,
-      linear-gradient(to bottom, currentColor 1px, transparent 1px) center / 40px 40px;
-    color: color-mix(in srgb, var(--sl-color-gray-3) 13%, transparent);
-    mask-image: radial-gradient(ellipse, black 5%, transparent 69%);
-  }
-
-  .keys img {
-    position: relative;
-    width: 100%;
-    height: auto;
-    display: block;
-  }
-
-  #how-it-works {
-    padding-block: clamp(4rem, 6.5vw, 6rem);
   }
 
   footer {
@@ -305,17 +242,12 @@ const description = "Write contracts in Swift comments and use LemmaSwift to pro
     margin-right: auto;
   }
 
-  @media (max-width: 65rem) {
-    .actions a {
-      padding-inline: 0.9rem;
-      font-size: 0.94rem;
-    }
-  }
-
   @media (max-width: 56rem) {
-    .hero .wrap {
-      grid-template-columns: 1fr;
-      padding-block: 3.5rem 1.5rem;
+    main .wrap {
+      grid-template-columns: minmax(0, 37rem);
+      justify-content: center;
+      padding-block: 3.5rem;
+      gap: 3rem;
     }
 
     .intro {
@@ -328,15 +260,6 @@ const description = "Write contracts in Swift comments and use LemmaSwift to pro
 
     p {
       margin: 1.3rem auto 1.75rem;
-    }
-
-    .actions {
-      justify-content: center;
-    }
-
-    .keys {
-      width: min(95%, 30rem);
-      margin: 1.75rem auto 0;
     }
   }
 
@@ -357,12 +280,9 @@ const description = "Write contracts in Swift comments and use LemmaSwift to pro
 
     nav :global(.ls-version) {
       margin-left: -0.4rem;
-      border: 0;
-      padding: 0;
     }
 
     nav :global(.ls-gh) {
-      border: 0;
       padding: 0.5rem;
       margin-inline: -0.4rem 0.25rem;
     }
@@ -370,15 +290,6 @@ const description = "Write contracts in Swift comments and use LemmaSwift to pro
     nav :global(.ls-gh-mark) {
       width: 20px;
       height: 20px;
-    }
-
-    .actions {
-      gap: 0.6rem;
-      flex-wrap: wrap;
-    }
-
-    .actions a {
-      padding-block: 0.8rem;
     }
 
     footer {
@@ -399,12 +310,6 @@ const description = "Write contracts in Swift comments and use LemmaSwift to pro
 
     nav :global(.ls-site-title) {
       margin-right: auto;
-    }
-
-    .actions a {
-      padding-inline: 0.56rem;
-      gap: 0.35rem;
-      font-size: 0.875rem;
     }
   }
 </style>

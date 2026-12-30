@@ -1,26 +1,7 @@
-<div class="example">
-  <div class="explanation">
-    <h2 id="example-heading">How it works</h2>
-    <p>
-      The two <code>ensures</code> lines say that <code>volume</code> must
-      return a value between 0 and 100.
-    </p>
-    <p aria-live="polite">
-      <span class="passing">Run <code>lemmaswift check</code> to verify both bounds for every <code>Int</code>, including negative values.</span>
-      <span class="failing">Without the lower bound, <code>volume(-1)</code> returns <code>-1</code>. That breaks the first <code>ensures</code> clause.</span>
-    </p>
-    <button class="swap" type="button" hidden>
-      <span class="passing">Show a failing example</span>
-      <span class="failing">Show the fix</span>
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M4 12h16m-7-7 7 7-7 7" />
-      </svg>
-    </button>
-  </div>
-
+<section id="how-it-works" class="example" aria-label="Checking whether volume stays between 0 and 100">
   <div class="editor">
     <div class="file">
-      <img src="/favicon.svg" width="21" height="21" alt="" />
+      <span class="prompt" aria-hidden="true">//</span>
       Volume.swift
       <span class="feedback" role="status"></span>
       <button class="copy" type="button" aria-label="Copy Swift code" title="Copy Swift code" hidden>
@@ -38,17 +19,25 @@
 }</code></pre>
     <div class="output">
       <div><span class="prompt">$</span> lemmaswift check Volume.swift</div>
-      <div class="result passing">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>
-        Verified, 0 errors
-      </div>
-      <div class="result failing">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m9 9 6 6m0-6-6 6" /></svg>
-        1 error, could not prove \result &gt;= 0
+      <div class="summary">
+        <div role="status">
+          <span class="result passing">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>
+            Verified, 0 errors
+          </span>
+          <span class="result failing">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m9 9 6 6m0-6-6 6" /></svg>
+            1 error · volume(-1) = -1
+          </span>
+        </div>
+        <button class="swap" type="button" hidden>
+          <span class="passing">See it fail</span>
+          <span class="failing">Show the fix</span>
+        </button>
       </div>
     </div>
   </div>
-</div>
+</section>
 
 <script>
   const example = document.querySelector<HTMLElement>(".example")!
@@ -79,45 +68,20 @@
 
 <style>
   .example {
-    display: grid;
-    grid-template-columns: 1.13fr 1fr;
-    align-items: center;
-    gap: clamp(3rem, 7vw, 7rem);
-  }
-
-  .explanation {
-    max-width: 28rem;
-  }
-
-  h2 {
-    margin: 0;
-    font-size: clamp(2rem, 3.5vw, 2.8rem);
-    line-height: 1.12;
-    letter-spacing: -0.05em;
-  }
-
-  p {
-    margin: 1rem 0;
-    color: var(--sl-color-gray-2);
-    font-size: 1.125rem;
+    min-width: 0;
   }
 
   code {
-    font-family: var(--sl-font-mono);
-  }
-
-  p code {
-    font-size: 0.88em;
-    color: var(--sl-color-white);
+    font-family: inherit;
   }
 
   button {
     border: 0;
     padding: 0;
     background: none;
-    color: var(--ls-brand-accent);
+    color: #b5c0d0;
     cursor: pointer;
-    font: 600 1rem var(--sl-font);
+    font: 500 0.875rem var(--sl-font);
     align-items: center;
     justify-content: center;
     min-height: 42px;
@@ -128,9 +92,15 @@
     display: flex;
   }
 
-  .swap:hover {
+  .swap {
     text-decoration: underline;
     text-underline-offset: 0.25em;
+    text-decoration-color: #778496;
+    white-space: nowrap;
+  }
+
+  button:hover {
+    color: white;
   }
 
   svg {
@@ -145,14 +115,12 @@
   }
 
   .editor {
-    grid-area: 1 / 1;
-    min-width: 0;
     overflow: hidden;
     font: 400 clamp(0.82rem, 1.17vw, 1rem)/1.8 var(--sl-font-mono);
     background: #10151e;
     color: #e6edf3;
     border: 1px solid #29303d;
-    border-radius: 1rem;
+    border-radius: 0.8rem;
     box-shadow: 0 16px 40px -18px #0a0e143b;
   }
 
@@ -167,21 +135,14 @@
     border-bottom: 1px solid #29303d;
   }
 
-  .feedback, .copy {
-    color: #b5c0d0;
-  }
-
   .feedback {
+    color: #b5c0d0;
     margin-left: auto;
     font-size: 0.8rem;
   }
 
   .copy {
     width: 2.6rem;
-  }
-
-  .copy:hover {
-    color: white;
   }
 
   pre {
@@ -220,18 +181,25 @@
   }
 
   .output {
-    padding: 1.1em 1.65em;
+    padding: 1.1em 1.65em 0.65em;
     border-top: 1px solid #29303d;
     color: #c8d0dd;
     font-size: 0.9em;
     background: #0c1018;
   }
 
+  .summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-height: 42px;
+  }
+
   .result {
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    margin-top: 0.35rem;
     color: #91dfaf;
   }
 
@@ -244,21 +212,22 @@
   }
 
   @media (max-width: 56rem) {
-    .example {
-      grid-template-columns: minmax(0, 37rem);
-      justify-content: center;
-      gap: 1.5rem;
-    }
-
     .editor {
-      grid-area: auto;
       font-size: clamp(0.74rem, 3.1vw, 1rem);
     }
   }
 
   @media (max-width: 30rem) {
-    pre, .output {
+    pre {
       padding: 1.25em;
+    }
+
+    .output {
+      padding-inline: 1.25em;
+    }
+
+    .swap {
+      font-size: 0.8rem;
     }
 
     pre::before {
