@@ -266,6 +266,6 @@ swiftc Sources/SearchCore/BinarySearch.swift main.swift -o search-demo
   `invariant`, `decreases`, `pure`, `opaque`, and `extern`
 - [Verified Swift subset](/subset/) — structs, enums, `Data`, `UUID`, `Result`, typed `throws`,
   sets, dictionaries, and pure collection closures
-- [Diagnostics](/diagnostics/) — how to read staged proof failures and merge conflicts
+- [Diagnostics](/architecture/#diagnostics) — how to read staged proof failures and merge conflicts
 - [LemmaSwift Showcase](https://github.com/midspiral/lemmaswift-showcase) — 17 larger verified
   Swift apps using this exact loop

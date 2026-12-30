@@ -53,14 +53,13 @@ export default defineConfig({
             { label: "Verified Swift subset", link: "/subset/" },
             { label: "Annotations & contracts", link: "/annotations/" },
             { label: "Semantics & trust model", link: "/semantics/" },
-            { label: "Semantic translation", link: "/semantic-translation/" },
-            { label: "Diagnostics", link: "/diagnostics/" },
           ],
         },
         {
           label: "Under the hood",
           items: [
-            { label: "Toolchain architecture", link: "/codebase-map/" },
+            { label: "Architecture", link: "/architecture/" },
+            { label: "Design", link: "/design/" },
           ],
         },
       ],

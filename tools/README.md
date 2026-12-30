@@ -4,8 +4,8 @@ One SwiftPM executable target (`lemmaswift`), organized into five explicit
 dependency layers under `tools/src/` (`Core/` -> `Trust/` -> `Compiler/` ->
 `Frontend/` -> `CLI/`), paired with focused fixtures and shell test suites.
 See [SEMANTICS.md](../Docs/SEMANTICS.md) for the formal proof claim and trust
-model, and [CODEBASE_MAP.md](../Docs/CODEBASE_MAP.md) for the full architecture
-map.
+model, and [ARCHITECTURE.md](../Docs/ARCHITECTURE.md) for the full pipeline,
+codebase map, and diagnostics guide.
 
 ## Where the code lives
 
@@ -258,7 +258,7 @@ Tell LemmaSwift what to verify and what Swift needs to compile it:
 
 - `sources`: files containing the `//@ verify` functions you want to verify.
 - `compilationSources`: all Swift files needed to compile those files, including support code.
-- `stubModules`: optional `["ModuleName:relative/path/Stub.swift"]` entries for unreached third-party imports, compiled into isolated `.swiftmodule`s with fail-closed guardrails (see [DESIGN_STUB_MODULES.md](../Docs/DESIGN_STUB_MODULES.md)).
+- `stubModules`: optional `["ModuleName:relative/path/Stub.swift"]` entries for unreached third-party imports, compiled into isolated `.swiftmodule`s with fail-closed guardrails (see [DESIGN.md](../Docs/DESIGN.md#external-boundaries-opaque-types-and-stub-modules)).
 - `compilerArguments`: build settings such as the SDK, target, and library search paths.
 - `dependencies`: additional headers or generated files to track for freshness.
 

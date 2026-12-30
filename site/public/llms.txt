@@ -32,6 +32,5 @@ Key facts:
 - https://docs.lemmaswift.org/subset/
 - https://docs.lemmaswift.org/annotations/
 - https://docs.lemmaswift.org/semantics/
-- https://docs.lemmaswift.org/semantic-translation/
-- https://docs.lemmaswift.org/diagnostics/
-- https://docs.lemmaswift.org/codebase-map/
+- https://docs.lemmaswift.org/architecture/
+- https://docs.lemmaswift.org/design/

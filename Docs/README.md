@@ -1,69 +1,47 @@
-# LemmaSwift Documentation Index
+# LemmaSwift Documentation
 
-All repository documentation lives in `Docs/`. Documents are grouped by role: **Reference** docs describe what `tools/` accepts and does today; **Design** docs explain *why* each subsystem is modeled the way it is (with **Proposals** that are intentionally not yet implemented clearly marked with *Proposal*); and **Archive** holds frozen pre-migration documents from the removed `toolchain/` verifier.
+`Docs/` contains the reference, semantics, design, and architecture documentation for the `lemmaswift` verification toolchain. For installation, quickstart commands, and `lemmaswift.toml` configuration, start with the root [`README.md`](../README.md). For the `tools/` SwiftPM package layout, compilation context settings, and shell test suites, see [`tools/README.md`](../tools/README.md).
 
----
+## Documents
 
-## Reference (Current Behavior)
-
-| Document | Purpose |
+| Document | Scope |
 | --- | --- |
-| [SEMANTICS.md](SEMANTICS.md) | **Authoritative formal semantics, representation invariants, proof claim, and TCB boundaries (cross-linked to `tools/src/Core/` and `Trust/`).** |
-| [SUBSET.md](SUBSET.md) | Authoritative acceptance matrix for the Value-Semantics Core (types, expressions, statements, contracts, workspaces). |
-| [SUBSET_TSPL.md](SUBSET_TSPL.md) | Chapter-by-chapter mapping of *The Swift Programming Language* (TSPL) against LemmaSwift's verified core. |
-| [ANNOTATIONS.md](ANNOTATIONS.md) | `//@` directive placement, contract syntax, and specification dialect reference. |
-| [SEMANTIC_TRANSLATION.md](SEMANTIC_TRANSLATION.md) | High-level Swift-to-Dafny proof claim and lowering semantics. |
-| [DIAGNOSTICS.md](DIAGNOSTICS.md) | Interpreting Swift compiler, LemmaSwift frontend, and Dafny verification errors. |
-| [CODEBASE_MAP.md](CODEBASE_MAP.md) | File-by-file map of [`tools/src/`](../tools/src/) and translation flow. |
-| [PROOF_PATTERNS.md](PROOF_PATTERNS.md) | Practical Dafny proof and `swiftChecked` verification recipes. |
-| [ISSUES.md](ISSUES.md) | Catalogue of known soundness issues, trust boundaries, and resolved soundness fixes. |
-| [ISSUES_FROM_STUDY.md](ISSUES_FROM_STUDY.md) | Prioritized improvements (`KS-01`–`KS-11`) surfaced by the KitchenScale Plain Swift vs. LemmaSwift iOS case study. |
+| [`README.md`](README.md) | This documentation map and topic index. |
+| [`SUBSET.md`](SUBSET.md) | Accepted Swift declarations, types, expressions, statements, contracts, and workspace features, along with explicit fail-closed boundaries. |
+| [`ANNOTATIONS.md`](ANNOTATIONS.md) | `//@` directive placement rules, declaration and loop/statement contracts, specification expressions, `//@ pure` functions, and Dafny proof patterns. |
+| [`SEMANTICS.md`](SEMANTICS.md) | The formal proof claim, verification modes and value domains, representation invariants, operational lowering semantics, proof integrity and audit gate, and trusted computing base boundaries. |
+| [`DESIGN.md`](DESIGN.md) | How each subsystem is modeled and why it is sound: compiler-backed bindings and specs, value semantics and initializers, checked integers and slices, strings and indices, structural equality and collections, generics, error handling, external boundaries, zero-axiom builtins, and proof workspaces. |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | System boundaries (`swiftc`/SourceKit, `tools/src/` layers, Dafny/`dafny audit`), end-to-end translation pipeline, file-by-file codebase map, diagnostics guide, and build/test reference. |
+| [`../README.md`](../README.md) | Project overview, installation, CLI command summary, and `lemmaswift.toml` quickstart. |
+| [`../tools/README.md`](../tools/README.md) | `tools/` package overview, `compilationSources` / `stubModules` / `compilerArguments` configuration, differential conformance testing, and suite execution. |
 
----
+## Topic Guide
 
-## Design Docs
-
-### Implemented & Partially Implemented
-
-| Document | Status | Scope |
-| --- | --- | --- |
-| [DESIGN_ARCHITECTURE.md](DESIGN_ARCHITECTURE.md) | **Implemented** | Flat `tools/` pipeline, `dladdr`-paired `swiftc` + `sourcekitdInProc`, immutable source snapshots, compiler-checked `SpecificationSource`, and typed `BuiltinOp` IR. |
-| [DESIGN_WORKSPACE_AND_PROOFS.md](DESIGN_WORKSPACE_AND_PROOFS.md) | **Implemented** | `.dfy.gen` / `.dfy` additions-only `ProofMerge`, `proofFiles`, `proof-manifest.json` freshness, `//@ pure` / `//@ opaque`, and on-demand `__LemmaSwiftSupport.dfy`. |
-| [DESIGN_VALUE_SEMANTICS.md](DESIGN_VALUE_SEMANTICS.md) | **Implemented** | Struct/enum datatype lowering, `init`/`init?`, raw-value enums, `mutating` + `\old(...)`, single-eval `.optionalMatch`, `switch`, custom `<`/`-`/`+`, and `//@ extern` + `IgnoredExternArgValidator`. |
-| [DESIGN_SWIFT_CHECKED.md](DESIGN_SWIFT_CHECKED.md) | **Implemented** | `swiftChecked` vs `mathematical`, fixed-width integers, zero-axiom pure-arithmetic bitwise, recursive validity invariants, `Foundation.Data` `startIndex`, `ArraySlice`, and `T.random(in:)`. |
-| [DESIGN_SWIFT_STRINGS.md](DESIGN_SWIFT_STRINGS.md) | **Partially Implemented** | Named text profiles: implemented `opaque` (canonical NFC Unicode, zero axioms) and `asciiNoCR` (`String.Index`, `Character`, `<`, radix parsing); deferred `utf8Bytes`/`unicodeNFC`/`grapheme`. |
-| [DESIGN_SWIFT_HASHABLE.md](DESIGN_SWIFT_HASHABLE.md) | **Partially Implemented** | Synthesized `Equatable`/`Hashable` gate, `Set`/`Dictionary`/`MapFromSeq`, pure inline collection closures, `for-in` `\index`; custom `==`/`hash(into:)` proposed in [DESIGN_CUSTOM_EQUATABLE.md](proposals/DESIGN_CUSTOM_EQUATABLE.md). |
-| [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md) | **Partially Implemented** | Stages 0–3 implemented (generic free functions/calls, `Equatable`/`Hashable` bounds, `where` clauses, generic nominals, constrained extensions); Stage 4 protocols proposed in [DESIGN_PROTOCOLS.md](proposals/DESIGN_PROTOCOLS.md). |
-| [DESIGN_THROWS.md](DESIGN_THROWS.md) | **Implemented** | Typed `throws(E)` / `Result<T, E>` and untyped `throws` (`any Error` via zero-axiom `SwiftAnyError`). |
-| [DESIGN_OPAQUE_TYPES.md](DESIGN_OPAQUE_TYPES.md) | **Implemented** | Built-in `Foundation.UUID` and audited `//@ extern opaque(...)` types (`LS-B16`). |
-| [DESIGN_STUB_MODULES.md](DESIGN_STUB_MODULES.md) | **Implemented** | `stubModules` and fail-closed compilation-boundary isolation (`D1`). |
-| [DESIGN_BROWNFIELD_IOS.md](DESIGN_BROWNFIELD_IOS.md) | **Implemented** | Cross-cutting summary of comments-only in-place iOS verification invariants and features. |
-
-### Proposals (Intentionally Not Yet Implemented)
-
-These documents are forward-looking design proposals staged under [`Docs/proposals/`](proposals/) for review before implementation; none of them are implemented in `tools/` yet.
-
-| Document | Status | Scope |
-| --- | --- | --- |
-| [proposals/DESIGN_PROTOCOLS.md](proposals/DESIGN_PROTOCOLS.md) | ***Proposal*** | Static-dispatch value protocols, associated types, and zero-axiom Dafny witness-passing (Generics Stage 4). |
-| [proposals/DESIGN_COW_STORAGE.md](proposals/DESIGN_COW_STORAGE.md) | ***Proposal*** | Copy-on-Write (`_Storage` + `isKnownUniquelyReferenced`) structs lowered to value datatypes. |
-| [proposals/DESIGN_CUSTOM_EQUATABLE.md](proposals/DESIGN_CUSTOM_EQUATABLE.md) | ***Proposal*** | Verified custom `Equatable` (`static func ==`), expression-pattern `switch`, and `Equatable`/`Hashable` law checking. |
-| [proposals/DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md](proposals/DESIGN_INOUT_AND_WRAPPING_ARITHMETIC.md) | ***Proposal*** | Value-type `inout` parameters, wrapping modular arithmetic (`&+`, `&-`, `&*`), truncating conversions, and bit rotations. |
-| [proposals/DESIGN_MUTABLE_FINAL_CLASS.md](proposals/DESIGN_MUTABLE_FINAL_CLASS.md) | ***Proposal*** | Mutable value-field `final class` types under exclusive-ownership / value-state lowering. |
-| [proposals/DESIGN_SPAN_AND_BYTE_BUFFERS.md](proposals/DESIGN_SPAN_AND_BYTE_BUFFERS.md) | ***Proposal*** | `borrowing Span<UInt8>`, `String.utf8` byte views, and bounded scratch-buffer initializers. |
-| [proposals/DESIGN_STDLIB_EXTENSIONS.md](proposals/DESIGN_STDLIB_EXTENSIONS.md) | ***Proposal*** | Verified extensions on standard-library and external modeled types (`Array`, `Int`, `Data`, `String`, etc.). |
-| [proposals/DESIGN_TYPE_INVARIANTS.md](proposals/DESIGN_TYPE_INVARIANTS.md) | ***Proposal*** | Nominal `//@ invariant` encapsulation and SILGen-backed `Codable`/`Decodable` verified-factory delegation boundary ([§4](proposals/DESIGN_TYPE_INVARIANTS.md#4-codable-and-decodable-boundary-gate)). |
-
----
-
-## Archive (Historical / Pre-Migration)
-
-Frozen documents from the removed `toolchain/` verifier and early planning, retained under [`Docs/archive/`](archive/) for historical context only:
-
-- [archive/ARCHITECTURE1.md](archive/ARCHITECTURE1.md) — early one-page pipeline and seam-map draft (superseded by [DESIGN_ARCHITECTURE.md](DESIGN_ARCHITECTURE.md) and [CODEBASE_MAP.md](CODEBASE_MAP.md)).
-- [archive/DESIGN_PRE_MIGRATION.md](archive/DESIGN_PRE_MIGRATION.md) — pre-migration `toolchain/` architecture (replaced by [DESIGN_ARCHITECTURE.md](DESIGN_ARCHITECTURE.md)).
-- [archive/GEN_ROADMAP.md](archive/GEN_ROADMAP.md) — early Dafny generation roadmap.
-- [archive/DESIGN_GENERIC_FREE_FUNCTIONS.md](archive/DESIGN_GENERIC_FREE_FUNCTIONS.md) — historical Stage 0 standalone generics design (superseded by [DESIGN_SWIFT_GENERICS.md](DESIGN_SWIFT_GENERICS.md)).
-- [archive/LEMMA_SWIFT_DAFNY_PLAN.md](archive/LEMMA_SWIFT_DAFNY_PLAN.md) — initial pre-release engineering plan.
-- [archive/ARRAY_PREDICATES_ROADMAP.md](archive/ARRAY_PREDICATES_ROADMAP.md) — early array-predicate slice roadmap (superseded by [DESIGN_SWIFT_HASHABLE.md](DESIGN_SWIFT_HASHABLE.md)).
-- [archive/TALKTIMER_PAIN_POINTS.md](archive/TALKTIMER_PAIN_POINTS.md) — historical Talk Timer port pain-point register.
+- **Getting started and CLI usage**
+  - Building `lemmaswift` and installing Dafny 4.11.0: [`../README.md#install-and-try-it`](../README.md#install-and-try-it)
+  - Direct-file vs. configured-workspace commands: [`../README.md#commands`](../README.md#commands)
+  - `lemmaswift.toml` modules and compilation context: [`../README.md#project-configuration`](../README.md#project-configuration), [`../tools/README.md#compilation-context`](../tools/README.md#compilation-context)
+- **Writing verified Swift and contracts**
+  - Supported declarations, value types, structs, and enums: [`SUBSET.md#declarations-and-calls`](SUBSET.md#declarations-and-calls), [`SUBSET.md#types`](SUBSET.md#types), [`SUBSET.md#stored-structs-and-value-methods`](SUBSET.md#stored-structs-and-value-methods), [`SUBSET.md#enums-and-pattern-matching`](SUBSET.md#enums-and-pattern-matching)
+  - Expressions, statements, collection closures, integers, and strings: [`SUBSET.md#expressions-and-statements`](SUBSET.md#expressions-and-statements), [`SUBSET.md#pure-inline-collection-closures`](SUBSET.md#pure-inline-collection-closures), [`SUBSET.md#integer-model`](SUBSET.md#integer-model), [`SUBSET.md#strings`](SUBSET.md#strings)
+  - `//@` directive placement and contract syntax: [`ANNOTATIONS.md#placement-rules`](ANNOTATIONS.md#placement-rules), [`ANNOTATIONS.md#declaration-directives`](ANNOTATIONS.md#declaration-directives), [`ANNOTATIONS.md#loop-and-statement-directives`](ANNOTATIONS.md#loop-and-statement-directives), [`ANNOTATIONS.md#specification-expressions`](ANNOTATIONS.md#specification-expressions)
+  - `//@ pure` functions, loop invariants, and helper lemmas: [`ANNOTATIONS.md#pure-functions-and-proof-patterns`](ANNOTATIONS.md#pure-functions-and-proof-patterns), [`SUBSET.md#contracts-ghost-state-and-workspaces`](SUBSET.md#contracts-ghost-state-and-workspaces)
+- **Proof meaning, soundness, and trust boundaries**
+  - What a passing `lemmaswift check` proves: [`SEMANTICS.md#the-proof-claim`](SEMANTICS.md#the-proof-claim)
+  - `swiftChecked` vs. `mathematical` integers and `asciiNoCR` vs. `opaque` strings: [`SEMANTICS.md#verification-modes-and-value-domains`](SEMANTICS.md#verification-modes-and-value-domains)
+  - Representation invariants and lowering rules: [`SEMANTICS.md#representation-invariants`](SEMANTICS.md#representation-invariants), [`SEMANTICS.md#operational-lowering-semantics`](SEMANTICS.md#operational-lowering-semantics)
+  - Additions-only `.dfy` verification, `dafny audit`, and TCB boundaries: [`SEMANTICS.md#proof-integrity-and-audit-gate`](SEMANTICS.md#proof-integrity-and-audit-gate), [`SEMANTICS.md#trusted-computing-base-and-boundaries`](SEMANTICS.md#trusted-computing-base-and-boundaries)
+- **Subsystem design**
+  - Compiler-paired SourceKit session and shadow specification helpers: [`DESIGN.md#compiler-backed-frontend-and-specifications`](DESIGN.md#compiler-backed-frontend-and-specifications)
+  - Value datatypes, `mutating` methods, and per-field initializers: [`DESIGN.md#value-semantics-and-initializers`](DESIGN.md#value-semantics-and-initializers)
+  - Checked integers, pure-arithmetic bitwise ops, `Foundation.Data`, and `ArraySlice`: [`DESIGN.md#checked-integers-bitwise-operations-and-slices`](DESIGN.md#checked-integers-bitwise-operations-and-slices)
+  - Text profiles (`opaque`, `asciiNoCR`) and `String.Index` provenance: [`DESIGN.md#strings-and-string-indices`](DESIGN.md#strings-and-string-indices)
+  - SILGen structural `Equatable`/`Hashable` gate, collections, and closures: [`DESIGN.md#equality-hashing-collections-and-closures`](DESIGN.md#equality-hashing-collections-and-closures)
+  - Generics, extensions, and typed/untyped `throws`: [`DESIGN.md#generics-and-extensions`](DESIGN.md#generics-and-extensions), [`DESIGN.md#error-handling`](DESIGN.md#error-handling)
+  - `//@ extern`, `//@ extern opaque(...)`, `stubModules`, and zero-axiom builtins: [`DESIGN.md#external-boundaries-opaque-types-and-stub-modules`](DESIGN.md#external-boundaries-opaque-types-and-stub-modules), [`DESIGN.md#builtin-modeling-and-zero-hidden-axioms`](DESIGN.md#builtin-modeling-and-zero-hidden-axioms)
+  - Proof merging, freshness manifests, and audit reconciliation: [`DESIGN.md#workspaces-proof-merging-and-audit-reconciliation`](DESIGN.md#workspaces-proof-merging-and-audit-reconciliation)
+- **Codebase architecture, diagnostics, and tests**
+  - System boundaries and 5-stage pipeline: [`ARCHITECTURE.md#system-boundaries`](ARCHITECTURE.md#system-boundaries), [`ARCHITECTURE.md#pipeline`](ARCHITECTURE.md#pipeline)
+  - File-by-file map of `tools/src/`: [`ARCHITECTURE.md#codebase-map`](ARCHITECTURE.md#codebase-map)
+  - Reading Swift, frontend, and staged Dafny diagnostics: [`ARCHITECTURE.md#diagnostics`](ARCHITECTURE.md#diagnostics)
+  - Building `tools/` and running `./tools/check.sh`: [`ARCHITECTURE.md#building-and-testing`](ARCHITECTURE.md#building-and-testing), [`SUBSET.md#evidence-and-environment`](SUBSET.md#evidence-and-environment)

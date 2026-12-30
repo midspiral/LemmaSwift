@@ -8,6 +8,7 @@ src/content/docs/semantics.md
 src/content/docs/semantic-translation.md
 src/content/docs/diagnostics.md
 src/content/docs/codebase-map.md
+src/content/docs/architecture.md
 src/content/docs/design.md
 src/content/docs/design/swift-checked.md
 src/content/docs/design/generic-free-functions.md

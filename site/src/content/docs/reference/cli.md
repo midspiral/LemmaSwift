@@ -130,10 +130,10 @@ generated obligations, and bypass constructs such as `assume`, `expect`, `{:axio
 Success exits zero. Invalid commands, malformed inputs, unsupported syntax, stale workspaces,
 merge conflicts, and failed Dafny verification exit nonzero. Errors are printed to stderr with a
 `lemmaswift:` prefix; compiler and Dafny details are included where available. See
-[Diagnostic output](/diagnostics/).
+[Diagnostics](/architecture/#diagnostics).
 
 ## Next
 
 - [Installation](/installation/) — build the current CLI
 - [How the loop works](/how-the-loop-works/) — understand the generated/manual proof pair
-- [Toolchain architecture](/codebase-map/) — implementation and test locations
+- [Architecture](/architecture/) — implementation, pipeline, diagnostics, and test locations

@@ -25,16 +25,16 @@ const DOCS = [
     title: "Semantics & trust model",
   },
   {
-    src: "Docs/SEMANTIC_TRANSLATION.md",
-    out: "semantic-translation.md",
-    route: "/semantic-translation/",
+    src: "Docs/ARCHITECTURE.md",
+    out: "architecture.md",
+    route: "/architecture/",
+    title: "Architecture",
   },
-  { src: "Docs/DIAGNOSTICS.md", out: "diagnostics.md", route: "/diagnostics/" },
   {
-    src: "Docs/CODEBASE_MAP.md",
-    out: "codebase-map.md",
-    route: "/codebase-map/",
-    title: "Toolchain architecture",
+    src: "Docs/DESIGN.md",
+    out: "design.md",
+    route: "/design/",
+    title: "Design",
   },
 ]
 
@@ -44,9 +44,8 @@ const LINK_NAMES = new Map([
   ["/subset/", "Verified Swift subset"],
   ["/annotations/", "Annotations and contract language"],
   ["/semantics/", "Semantics & trust model"],
-  ["/semantic-translation/", "Semantic translation"],
-  ["/diagnostics/", "Diagnostic output"],
-  ["/codebase-map/", "Toolchain architecture"],
+  ["/architecture/", "Architecture"],
+  ["/design/", "Design"],
 ])
 
 function titleAndBody(markdown) {
@@ -63,19 +62,23 @@ function titleAndBody(markdown) {
   return { title: "LemmaSwift", body: markdown }
 }
 
-const REPO_LINK = /\]\((?!https?:|mailto:|tel:|#|\/)([^)\s]+)\)/g
-const ROUTED_BARE_LINK = /\[((?:Docs\/)?[A-Za-z0-9_]+\.md)\]\((\/[^)]+)\)/g
+const ROUTED_BARE_LINK = /\[`?((?:Docs\/)?[A-Za-z0-9_]+\.md)`?\]\((\/[^)]+)\)/g
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/
+const INLINE_CODE_OR_LINK = /(`+)([\s\S]*?)\1|\[((?:`+[^`]*`+|\\.|[^\]])*)\]\(([^)\s]+)\)/g
 const broken = []
 
-function rewriteLinks(sourcePath, markdown) {
-  const links = markdown.replace(REPO_LINK, (match, raw) => {
+function rewriteNonFencedChunk(sourcePath, chunk) {
+  const rewritten = chunk.replace(INLINE_CODE_OR_LINK, (match, ticks, _code, label, raw) => {
+    if (ticks) return match
+    if (/^(?:https?:|mailto:|tel:|#|\/)/.test(raw)) return match
+
     const hash = raw.indexOf("#")
     const rawPath = hash === -1 ? raw : raw.slice(0, hash)
     const anchor = hash === -1 ? "" : raw.slice(hash)
     const resolved = posix.normalize(posix.join(posix.dirname(sourcePath), rawPath))
 
     const route = ROUTES.get(resolved)
-    if (route) return `](${route}${anchor})`
+    if (route) return `[${label}](${route}${anchor})`
 
     const absolute = join(ROOT, resolved)
     if (!existsSync(absolute)) {
@@ -83,15 +86,52 @@ function rewriteLinks(sourcePath, markdown) {
       return match
     }
     const kind = statSync(absolute).isDirectory() ? "tree" : "blob"
-    return `](${GH}/${kind}/${BRANCH}/${resolved}${anchor})`
+    return `[${label}](${GH}/${kind}/${BRANCH}/${resolved}${anchor})`
   })
-  const namedLinks = links.replace(ROUTED_BARE_LINK, (match, _label, href) => {
+  return rewritten.replace(ROUTED_BARE_LINK, (match, _label, href) => {
     const name = LINK_NAMES.get(href.split("#")[0])
     return name ? `[${name}](${href})` : match
   })
-  // Expressive Code does not bundle a Dafny grammar. Its fallback is plain text, so make that
-  // fallback explicit and keep production builds free of one warning per Dafny example.
-  return namedLinks.replace(/^```dafny\s*$/gm, "```text")
+}
+
+function rewriteLinks(sourcePath, markdown) {
+  const lines = markdown.split("\n")
+  const out = []
+  let proseBuf = []
+  let fenceChar = ""
+  let fenceLen = 0
+
+  const flushProse = () => {
+    if (proseBuf.length) {
+      out.push(rewriteNonFencedChunk(sourcePath, proseBuf.join("\n")))
+      proseBuf = []
+    }
+  }
+
+  for (const line of lines) {
+    if (!fenceChar) {
+      const m = line.match(FENCE_OPEN)
+      if (m && (m[1][0] !== "`" || !m[2].includes("`"))) {
+        flushProse()
+        fenceChar = m[1][0]
+        fenceLen = m[1].length
+        // Expressive Code does not bundle a Dafny grammar. Make its plain-text fallback explicit
+        // so production builds stay free of warnings on Dafny examples.
+        out.push(/^```dafny\s*$/.test(line) ? "```text" : line)
+        continue
+      }
+      proseBuf.push(line)
+    } else {
+      out.push(line)
+      const closeRe = new RegExp(`^ {0,3}\\${fenceChar}{${fenceLen},}\\s*$`)
+      if (closeRe.test(line)) {
+        fenceChar = ""
+        fenceLen = 0
+      }
+    }
+  }
+  flushProse()
+  return out.join("\n")
 }
 
 const escapeTitle = (value) => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
@@ -99,7 +139,10 @@ const escapeTitle = (value) => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
 // Remove generated copies that are no longer published. Canonical repository
 // documents and hand-maintained site pages are not touched.
 const excludedPages = [
-  "design.md",
+  "codebase-map.md",
+  "diagnostics.md",
+  "semantic-translation.md",
+  "project/documentation-drift.md",
   "design/swift-checked.md",
   "design/generic-free-functions.md",
   "design/swift-generics.md",
