@@ -19,17 +19,17 @@ LemmaSwift targets Swift's pure value-semantics core (structs, enums, tuples, op
 
 `NominalCatalog` indexes local `struct`, `enum`, `extension`, and `typealias` declarations by compiler USR rather than syntactic name. `NominalModels` lowers each reachable nominal on demand to a Dafny `datatype`:
 
-- **`struct`:** One constructor whose fields match the compiler-ordered stored properties (preserving `static let` constant inlining and nested value types inside `struct`, `enum`, `extension SomeClass`, and `extension Foundation.Data`).
+- **`struct`:** One constructor whose fields match the compiler-ordered stored properties (preserving `static let` constant inlining and nested value types inside `struct`, `enum`, `extension SomeClass`, `extension Foundation.Data`, `extension Foundation.UUID`, `extension Swift.String`, and `extension <OpaqueType>`).
 - **`enum`:** One Dafny constructor per compiler-bound case (fieldless, associated-value, generic, and `indirect` recursive).
 - **Recursive datatypes:** While building a datatype whose fields or payloads mention itself (directly via `indirect enum` or through arrays/optionals), `NominalModels` emits a type-ID reference and leaves finiteness/inhabitance checking to Dafny's inductive datatype checker with zero axioms.
-- **Stateless `class` owners:** Verified `static func` and stateless (`self`-free) instance methods on fieldless non-generic `class` declarations are admitted without modeling heap objects or reference identity; any attempt to read/write mutable class storage (including stored properties with `willSet`/`didSet` observers) fails closed. Instance methods require `final`/`private` by default, or an explicit `//@ assume_final` annotation that emits a `dafny audit`-visible `lemma {:axiom}` marker recording the non-override assumption.
+- **Stateless `class` owners:** Verified `static func` and stateless (`self`-free) instance methods on non-generic `class` declarations are admitted without modeling heap objects or reference identity (`private` `self`-free methods are admitted even on stateful non-generic classes; `final` or `//@ assume_final` methods require a fieldless class without stored/observer properties). Any attempt to read/write mutable class storage fails closed. `//@ assume_final` emits a `dafny audit`-visible `lemma {:axiom}` marker recording the non-override assumption.
 
-### 2.2 Initializers (`init` / `init?`)
+### 2.2 Initializers (`init` / `init?` / `init!`)
 
-Verified initializers lower to factory methods returning `Self` (for `init`) or `Option<Self>` (for `init?`):
+Verified initializers lower to factory methods returning `Self` (for `init`) or `Option<Self>` (for `init?` / `init!`):
 
 - **Synthesized memberwise initializers:** Verified by `NominalCatalog.construction` using the compiler-selected initializer USR and parameter-to-field matching, evaluating arguments strictly left-to-right.
-- **Custom verified `init` / `init?`:** Supports stored-property default values, prelude bindings and assertions, branching / `guard let` field-local initialization, loops, `return nil`, `self = ...` (for enums/structs), and `self.init(...)` / `.init(...)` delegation.
+- **Custom verified `init` / `init?` / `init!`:** Supports stored-property default values, prelude bindings and assertions, branching / `guard let` field-local initialization, loops, `return nil`, `self = ...` (for enums/structs), and `self.init(...)` / `.init(...)` delegation. (Verified computed properties also support `get throws` / `get throws(E)`.)
 
 ### 2.3 Raw-Value Enums
 
@@ -68,25 +68,25 @@ Swift's value semantics guarantee that mutating a local `struct`, array, diction
 
 Swift `switch` statements and expressions (in both bodies and specifications) lower to Dafny `match` expressions/statements or chained equality conditionals:
 
-- **Enum & optional switches:** Grouped case patterns (`case .a, .b:`), payload bindings (`let`/`var`), wildcards (`_`), and `default`.
+- **Enum & optional switches:** Grouped case patterns (`case .a, .b:`, including multi-case matching payload bindings), single-level nested enum/`Optional`/`Result` patterns on single-payload cases (`case .outer(.inner(let v)):`), payload bindings (`let`/`var`), `case let x:` catch-alls, wildcards (`_`), and `default`.
 - **Tuple-pattern switches (`switch (a, b)`):** Evaluates each tuple element once left-to-right and lowers multi-element pattern arms cleanly.
-- **Scalar literal switches:** `switch` over integers, `Bool`, `Character`, and `String` (including multi-case literal arms and `default`).
+- **Scalar, range & struct/opaque switches:** `switch` over integers (including `..<`, `...`, `..<hi`, `...hi`, `lo...` range patterns), `Bool`, `Character`, `String`, and `Equatable` structs / `opaque(equatable)` types (via `static let` / `UInt8(ascii:)` / verified pure static properties; custom `~=` is rejected globally).
 - **`if case` / `guard case`:** Pattern-matching conditions over enums and payloads.
 - **Unconditional `fallthrough` & unlabeled tail `break`:** Unconditional `fallthrough` into a non-binding case lowers by duplicating/sequencing the target arm body; unlabeled tail `break` (`default: break`) is accepted as an arm terminator. Conditional `fallthrough`, `fallthrough` into binding cases, `@unknown default`, and labeled/non-tail switch `break` are rejected fail-closed.
 - **Non-capturing local `func` helpers:** Non-capturing, non-recursive local `func` declarations inside verified bodies are lowered inline without introducing closures or heap captures.
 
 ---
 
-## 6. Custom Binary Operators (`<`, `-`, `+`), `Comparable`, and `min`/`max`
+## 6. Custom Binary Operators (`<`, `-`, `+`, `^`), `Comparable`, and `min`/`max`
 
-Verified value types may declare `//@ verify` `static func <`, `static func -`, and `static func +` (custom `==`/`!=` remain rejected to preserve structural `Equatable` synthesis — see [DESIGN_SWIFT_HASHABLE.md](DESIGN_SWIFT_HASHABLE.md)).
+Verified value types may declare `//@ verify` `static func <`, `static func -`, `static func +`, and `static func ^` (custom `==`/`!=` remain rejected to preserve structural `Equatable` synthesis — see [DESIGN_STRUCTURAL_EQUALITY_GATE.md](DESIGN_STRUCTURAL_EQUALITY_GATE.md)).
 
-Derived `Comparable` operators (`<=`, `>`, `>=`) and `Swift.min` / `Swift.max` lower via left-to-right single-evaluation `.letIn` bindings matching Swift's exact standard-library definitions and tie-breaking semantics (e.g., `a <= b` lowers to `!(b < a)`, `min(a, b)` returns `a` on ties when `!(b < a)`) with zero axioms.
+Derived `Comparable` operators (`<=`, `>`, `>=`) and `Swift.min` / `Swift.max` are gated by SILGen witness-table verification (`verifyComparableDefaultWitnesses`, `SI-33`) and lower via left-to-right single-evaluation `.letIn` bindings matching Swift's exact standard-library definitions and tie-breaking semantics (e.g., `a <= b` lowers to `!(b < a)`, `min(a, b)` returns `a` on ties when `!(b < a)`) with zero axioms.
 
 ---
 
 ## 7. Runtime Traps and Audited `//@ extern` Boundaries
 
 - **Swift runtime traps:** `Swift.assert(cond, ...)` and `Swift.precondition(cond, ...)` lower directly to `assert cond;` (proving production runtime checks never trap); `fatalError`, `preconditionFailure`, and `assertionFailure` lower to `assert false;` (proving unreachability).
-- **Audited `//@ extern` declarations:** Functions, `static func`s, computed properties, stored `static let` constants, and `Error`-type initializers annotated `//@ extern` emit `function {:axiom}` / `method {:axiom}` / `const {:axiom}` declarations with their authored contracts and skip body translation. Every `//@ extern` stays explicitly visible to `dafny audit`.
-- **`IgnoredExternArgValidator` soundness guard (`expressions-stdlib.swift`):** Many production iOS wrappers take diagnostic `@autoclosure` or default `#fileID`/`#function`/`#line` arguments (`owsPrecondition(cond, "msg")`, `Logger.warn(...)`). When an `//@ extern` call skips unmodeled diagnostic arguments, `IgnoredExternArgValidator` walks the skipped argument AST and **rejects any potentially trapping or mutating expression** (subscripts, `!`, `try`, calls, closures, assignments, arithmetic/shift operators) so an ignored diagnostic expression can never silently hide a Swift runtime trap.
+- **Audited `//@ extern` declarations:** Functions, `static func`s, computed properties, stored `static let`/`static var` constants, and `Error`-type initializers annotated `//@ extern` emit `function {:axiom}` (when `//@ pure`) or `method {:axiom}` declarations with their authored contracts and skip body translation (stored `static let`/`static var` lower as 0-arg computed properties, never `const {:axiom}`). Every `//@ extern` stays explicitly visible to `dafny audit`.
+- **Compiler-checked ignored-argument allowlist (`expressions-stdlib.swift`):** Many production iOS wrappers take diagnostic `@autoclosure` or default `#fileID`/`#function`/`#line` arguments (`owsPrecondition(cond, "msg")`, `Logger.warn(...)`). When an `//@ extern` call skips unmodeled diagnostic arguments, `validateIgnoredExternArgument` / `validateIgnoredExternExpr` / `isSafeInterpolatedExpression` (`SI-19`, `SI-34`) enforces a strict compiler-checked allowlist of pure, total expressions so an ignored diagnostic or interpolated expression can never silently hide a Swift runtime trap or mutation.
