@@ -40,7 +40,7 @@ export default defineConfig({
           items: [
             { label: "What is LemmaSwift?", link: "/" },
             { label: "Installation", link: "/installation/" },
-            { label: "Get Started", link: "/get-started-ios/" },
+            { label: "Get Started", link: "/get-started/" },
             { label: "How the loop works", link: "/how-the-loop-works/" },
             { label: "Hello, LemmaSwift", link: "/tutorials/hello-lemmaswift/" },
             { label: "Proving Binary Search", link: "/tutorials/binary-search/" },

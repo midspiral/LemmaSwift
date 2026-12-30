@@ -15,4 +15,4 @@ Copy the files into the root of your Swift / iOS repository:
 cp -R /path/to/LemmaSwift/for-agents/{AGENTS.md,.agents} .
 ```
 
-If your repo already has an `AGENTS.md`, append the LemmaSwift sections rather than overwriting it. See the [Get Started guide](../Docs/GET_STARTED_IOS.md) for setting up `lemmaswift.toml` and verifying your first module.
+If your repo already has an `AGENTS.md`, append the LemmaSwift sections rather than overwriting it. See the [Get Started guide](../Docs/GET_STARTED.md) for setting up `lemmaswift.toml` and verifying your first module.

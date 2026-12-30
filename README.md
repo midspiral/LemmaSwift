@@ -170,7 +170,7 @@ and collections; use the fixture above for a first proof.
 
 ## Documentation and development
 
-- [Get Started with LemmaSwift](Docs/GET_STARTED_IOS.md) & [`for-agents/`](for-agents/README.md): quickstart guide plus drop-in `AGENTS.md` and a cross-agent `lemmaswift` skill (`SKILL.md`).
+- [Get Started with LemmaSwift](Docs/GET_STARTED.md) & [`for-agents/`](for-agents/README.md): quickstart guide plus drop-in `AGENTS.md` and a cross-agent `lemmaswift` skill (`SKILL.md`).
 - [Documentation index](Docs/README.md): full catalog of reference docs, implemented design docs, proposals, and historical archives.
 - [Semantics & trust model](Docs/SEMANTICS.md): the formal proof claim, value representations, operational semantics, and explicit TCB boundaries.
 - [Showcase repository (`lemmaswift-showcase`)](https://github.com/midspiral/lemmaswift-showcase): 17 end-to-end verified Swift 6 + Dafny 4.11 case studies (CRDTs, AVL Ropes, Raft, Double-Entry Ledger + Order Book, Bytecode Compiler, Binary Wire Codec, DPLL SAT, Brzozowski Regex, Red-Black Trees, Password Vault, Formula Spreadsheet, Decision Engine, TalkTimer, KitchenScale) with 0 `dafny audit` findings and native macOS/iOS apps.

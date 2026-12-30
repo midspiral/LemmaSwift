@@ -201,9 +201,9 @@ grep -Fq "Native Swift binary search checks passed." "$test_dir/bs-run.out" \
   || fail "binary-search native executable produced unexpected output"
 
 # ---------------------------------------------------------------------------
-# Tutorial 3: Get Started — Building an iOS App with an Agent
+# Tutorial 3: Get Started with LemmaSwift
 # ---------------------------------------------------------------------------
-ios_md="$repo_root/Docs/GET_STARTED_IOS.md"
+ios_md="$repo_root/Docs/GET_STARTED.md"
 ios_dir="$test_dir/ios-agent"
 mkdir -p "$ios_dir/Sources/Core"
 
@@ -211,15 +211,15 @@ extract_block "$ios_md" toml  0 "$ios_dir/lemmaswift.toml"
 extract_block "$ios_md" swift 0 "$ios_dir/Sources/Core/Budget.swift"
 
 (cd "$ios_dir" && "${cli[@]}" check >"$test_dir/ios-ws.out" 2>&1) \
-  || { cat "$test_dir/ios-ws.out" >&2; fail "get-started-ios workspace check failed"; }
+  || { cat "$test_dir/ios-ws.out" >&2; fail "get-started workspace check failed"; }
 grep -Fq "0 errors" "$test_dir/ios-ws.out" \
-  || fail "get-started-ios workspace check did not report 0 errors"
+  || fail "get-started workspace check did not report 0 errors"
 (cd "$ios_dir" && "${cli[@]}" freshness >"$test_dir/ios-fresh.out" 2>&1) \
-  || { cat "$test_dir/ios-fresh.out" >&2; fail "get-started-ios freshness failed"; }
+  || { cat "$test_dir/ios-fresh.out" >&2; fail "get-started freshness failed"; }
 (cd "$ios_dir" && "$dafny_bin" audit Proofs/Core/dfyconfig.toml >"$test_dir/ios-audit.out" 2>&1) \
-  || { cat "$test_dir/ios-audit.out" >&2; fail "get-started-ios dafny audit failed"; }
+  || { cat "$test_dir/ios-audit.out" >&2; fail "get-started dafny audit failed"; }
 grep -Fq "0 findings" "$test_dir/ios-audit.out" \
-  || { cat "$test_dir/ios-audit.out" >&2; fail "get-started-ios audit reported findings"; }
+  || { cat "$test_dir/ios-audit.out" >&2; fail "get-started audit reported findings"; }
 
 # Verify for-agents/ skill bundle files exist.
 [[ -f "$repo_root/for-agents/AGENTS.md" ]] \
@@ -227,4 +227,4 @@ grep -Fq "0 findings" "$test_dir/ios-audit.out" \
 [[ -f "$repo_root/for-agents/.agents/skills/lemmaswift/SKILL.md" ]] \
   || fail "for-agents missing .agents/skills/lemmaswift/SKILL.md"
 
-echo "Tutorial checks passed: hello-lemmaswift.md, binary-search.md, and GET_STARTED_IOS.md verified end-to-end (overflow catch, proof, audit, authored theorem preservation, native Swift run)."
+echo "Tutorial checks passed: hello-lemmaswift.md, binary-search.md, and GET_STARTED.md verified end-to-end (overflow catch, proof, audit, authored theorem preservation, native Swift run)."

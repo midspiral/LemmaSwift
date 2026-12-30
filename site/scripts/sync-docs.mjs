@@ -17,9 +17,9 @@ const BRANCH = "main"
 const DOCS = [
   { src: "README.md", out: "project-overview.md", route: "/project-overview/", title: "Project overview" },
   {
-    src: "Docs/GET_STARTED_IOS.md",
-    out: "get-started-ios.md",
-    route: "/get-started-ios/",
+    src: "Docs/GET_STARTED.md",
+    out: "get-started.md",
+    route: "/get-started/",
   },
   { src: "Docs/SUBSET.md", out: "subset.md", route: "/subset/" },
   { src: "Docs/ANNOTATIONS.md", out: "annotations.md", route: "/annotations/" },
@@ -46,7 +46,7 @@ const DOCS = [
 const ROUTES = new Map(DOCS.map(({ src, route }) => [src, route]))
 const LINK_NAMES = new Map([
   ["/project-overview/", "Project overview"],
-  ["/get-started-ios/", "Get Started"],
+  ["/get-started/", "Get Started"],
   ["/subset/", "Verified Swift subset"],
   ["/annotations/", "Annotations and contract language"],
   ["/semantics/", "Semantics & trust model"],
