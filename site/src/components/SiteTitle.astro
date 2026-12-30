@@ -3,7 +3,6 @@ const { landing = false } = Astro.props
 ---
 
 <a href="/" class="ls-site-title">
-  {landing && <img src="/favicon.svg" width="25" height="25" alt="" />}
   Lemma<span class="ls-swift">Swift</span>{!landing && <span class="ls-docs-tag">DOCS</span>}
 </a>
 
@@ -21,10 +20,6 @@ const { landing = false } = Astro.props
 
   .ls-swift {
     color: var(--ls-brand-accent);
-  }
-
-  img {
-    margin-right: 0.35em;
   }
 
   .ls-docs-tag {
