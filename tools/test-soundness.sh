@@ -1,16 +1,58 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+shard_index=1
+shard_total=1
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --shard)
+      if [[ $# -lt 2 || "$2" != */* ]]; then
+        echo "Usage: $0 [--shard K/N]" >&2
+        exit 2
+      fi
+      shard_index="${2%%/*}"
+      shard_total="${2##*/}"
+      if ! [[ "$shard_index" =~ ^[1-9][0-9]*$ && "$shard_total" =~ ^[1-9][0-9]*$ ]] \
+         || (( shard_index < 1 || shard_index > shard_total )); then
+        echo "ERROR: invalid shard '$2' (expected K/N with 1 <= K <= N)" >&2
+        exit 2
+      fi
+      shift 2
+      ;;
+    *)
+      echo "Usage: $0 [--shard K/N]" >&2
+      exit 2
+      ;;
+  esac
+done
+
 tools_dir="$(cd "$(dirname "$0")" && pwd)"
 export LEMMASWIFT_DAFNY="${LEMMASWIFT_DAFNY:-$(command -v dafny)}"
 if [[ -n "${LEMMASWIFT:-}" ]]; then
-  cli=("$LEMMASWIFT")
+  cli_bin="$LEMMASWIFT"
 else
-  cli=(swift run --package-path "$tools_dir" --quiet lemmaswift)
+  swift build --package-path "$tools_dir" >/dev/null
+  bin_dir="$(swift build --package-path "$tools_dir" --show-bin-path)"
+  cli_bin="$bin_dir/lemmaswift"
+fi
+cli=("$cli_bin")
+
+if [[ -n "${LEMMASWIFT_SOUNDNESS_JOBS:-}" ]]; then
+  soundness_jobs="$LEMMASWIFT_SOUNDNESS_JOBS"
+elif (( shard_total > 1 )); then
+  soundness_jobs=1
+else
+  ncpu="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
+  soundness_jobs=$(( ncpu < 8 ? ncpu : 8 ))
 fi
 
 tmp="$(mktemp -d /tmp/lemmaswift-soundness.XXXXXX)"
 trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/cases"
+: > "$tmp/queue.nul"
+case_seq=0
+queued_count=0
+sync_count=0
 
 check_failure_status() {
   local name="$1"
@@ -33,67 +75,45 @@ check_failure_status() {
   fi
 }
 
+enqueue_single_case() {
+  local kind="$1"
+  local name="$2"
+  local pattern="$3"
+  case_seq=$((case_seq + 1))
+  if (( (case_seq - 1) % shard_total != (shard_index - 1) )); then
+    cat >/dev/null
+    return 0
+  fi
+  local dir="$tmp/cases/$case_seq"
+  mkdir -p "$dir"
+  printf '%s' "$kind" > "$dir/kind"
+  printf '%s' "$name" > "$dir/name"
+  printf '%s' "$pattern" > "$dir/pattern"
+  cat > "$dir/input.swift"
+  printf '%s\0' "$dir" >> "$tmp/queue.nul"
+  queued_count=$((queued_count + 1))
+}
+
 # Expect a Swift program to pass swiftc + translation and fail during Dafny verification
 # with a specific proof-obligation diagnostic.
 expect_dafny_fail() {
-  local name="$1"
-  local pattern="$2"
-  local file="$tmp/$name.swift"
-  local out=""
-  local rc=0
-  cat > "$file"
-  out=$("${cli[@]}" check "$file" 2>&1) || rc=$?
-  check_failure_status "$name" "$rc" "$out"
-  if ! printf '%s\n' "$out" | grep -Fq "Dafny program verifier finished with"; then
-    echo "ERROR: '$name' did not reach Dafny verification (expected Dafny failure '$pattern'):" >&2
-    printf '%s\n' "$out" >&2
-    exit 1
-  fi
-  if ! printf '%s\n' "$out" | grep -Fq "$pattern"; then
-    echo "ERROR: '$name' failed in Dafny for unexpected reason (expected '$pattern'):" >&2
-    printf '%s\n' "$out" >&2
-    exit 1
-  fi
+  enqueue_single_case "dafny_fail" "$1" "$2"
 }
 
 # Expect a Swift program to be rejected before Dafny verification (CLI / translator / compiler gate)
 # with a specific diagnostic.
 expect_cli_fail() {
-  local name="$1"
-  local pattern="$2"
-  local file="$tmp/$name.swift"
-  local out=""
-  local rc=0
-  cat > "$file"
-  out=$("${cli[@]}" check "$file" 2>&1) || rc=$?
-  check_failure_status "$name" "$rc" "$out"
-  if printf '%s\n' "$out" | grep -Fq "Dafny program verifier finished with"; then
-    echo "ERROR: '$name' unexpectedly reached Dafny (expected pre-Dafny rejection '$pattern'):" >&2
-    printf '%s\n' "$out" >&2
-    exit 1
-  fi
-  if ! printf '%s\n' "$out" | grep -Fq "$pattern"; then
-    echo "ERROR: '$name' failed for unexpected reason (expected '$pattern'):" >&2
-    printf '%s\n' "$out" >&2
-    exit 1
-  fi
+  enqueue_single_case "cli_fail" "$1" "$2"
 }
 
 expect_pass() {
-  local name="$1"
-  local file="$tmp/$name.swift"
-  local out=""
-  local rc=0
-  cat > "$file"
-  out=$("${cli[@]}" check "$file" 2>&1) || rc=$?
-  if [[ "$rc" -ne 0 ]]; then
-    echo "ERROR: valid test '$name' failed to verify (exit code $rc):" >&2
-    printf '%s\n' "$out" >&2
-    exit 1
-  fi
+  enqueue_single_case "pass" "$1" ""
 }
 
 expect_ws_fail_matching() {
+  if (( shard_index != 1 )); then
+    return 0
+  fi
   local name="$1"
   local cfg="$2"
   local pattern="$3"
@@ -101,14 +121,18 @@ expect_ws_fail_matching() {
   local rc=0
   out=$("${cli[@]}" check --config "$cfg" 2>&1) || rc=$?
   check_failure_status "$name" "$rc" "$out"
-  if ! printf '%s\n' "$out" | grep -Fq "$pattern"; then
+  if ! printf '%s\n' "$out" | grep -Fq -- "$pattern"; then
     echo "ERROR: '$name' failed for unexpected reason (expected '$pattern'):" >&2
     printf '%s\n' "$out" >&2
     exit 1
   fi
+  sync_count=$((sync_count + 1))
 }
 
 expect_ws_pass() {
+  if (( shard_index != 1 )); then
+    return 0
+  fi
   local name="$1"
   local cfg="$2"
   local out=""
@@ -119,6 +143,7 @@ expect_ws_pass() {
     printf '%s\n' "$out" >&2
     exit 1
   fi
+  sync_count=$((sync_count + 1))
 }
 
 # 1. Trailing //@ assert false in function body must fail
@@ -930,6 +955,7 @@ EOF
 # 29b. SI-21 opt-in brownfield boundary: //@ assume_final on stateless non-final class method
 # passes verification and surfaces an explicit {:axiom} finding to dafny audit, while
 # rejecting misuse (without //@ verify, on already-final/stateful classes, or on free functions).
+if (( shard_index == 1 )); then
 cat > "$tmp/assume-final-pass.swift" <<'EOF'
 class TransitionManager {
   //@ verify
@@ -956,6 +982,8 @@ if ! printf '%s\n' "$audit_out" | grep -Fq "Dafny auditor completed with 1 findi
   echo "ERROR: assume-final-pass did not emit expected 1 dafny audit finding:" >&2
   printf '%s\n' "$audit_out" >&2
   exit 1
+fi
+sync_count=$((sync_count + 1))
 fi
 
 expect_cli_fail assume-final-without-verify \
@@ -1239,6 +1267,7 @@ func guardedFilterUInt8(_ bs: [UInt8]) -> [UInt8] {
 EOF
 
 # 33. SI-22: Authored .dfy proof additions, proofFiles, and dafny audit integrity
+if (( shard_index == 1 )); then
 si22_dir="$tmp/si22-ws"
 mkdir -p "$si22_dir/Sources" "$si22_dir/Proofs/Mod"
 cat > "$si22_dir/lemmaswift.toml" <<'TOML'
@@ -1347,6 +1376,7 @@ lemma KeepIdempotent(t: OpaqueToken)
 }
 DAFNY
 expect_ws_pass "si22-valid-opaque-and-lemma" "$si22_ok/lemmaswift.toml"
+fi
 
 # 34. SI-20 Rule 3: stubModules typealias extensions of modeled stdlib/Foundation types must be rejected
 si20_r3_case() {
@@ -1557,6 +1587,7 @@ func check() -> Bool { [Rec(a: 1, b: 1)] == [Rec(a: 1, b: 2)] }
 EOF
 
 # 35h. Imported .swiftmodule protocol extension overriding Equatable/Hashable on allowlisted Identifiable must be rejected
+if (( shard_index == 1 )); then
 si01_dep="$tmp/si01_imported_proto"
 mkdir -p "$si01_dep/Sources/Mod" "$si01_dep/Dep" "$si01_dep/Proofs/Mod"
 cat > "$si01_dep/Dep/Dep.swift" <<'EOF'
@@ -1594,6 +1625,7 @@ func check() -> Bool {
 }
 EOF
 expect_ws_fail_matching "si01-imported-proto-ext" "$si01_dep/lemmaswift.toml" "No verification model for operator '=='"
+fi
 
 # 35i. Decoy handwritten __derived_struct_equals must be rejected
 expect_cli_fail si01-decoy-derived-equals \
@@ -4566,4 +4598,105 @@ typealias MySet = Set<Int>
 func f() -> Set<Int> { MySet() }
 EOF
 
-echo "Soundness regression suite passed (282 checks)."
+cat > "$tmp/run_case.sh" <<'WORKER'
+#!/usr/bin/env bash
+set -euo pipefail
+
+dir="$1"
+if [[ -f "$SOUNDNESS_TMP/abort" ]]; then
+  exit 0
+fi
+
+kind="$(cat "$dir/kind")"
+name="$(cat "$dir/name")"
+pattern="$(cat "$dir/pattern")"
+file="$dir/input.swift"
+
+fail_case() {
+  touch "$SOUNDNESS_TMP/abort"
+  printf 'FAIL' > "$dir/fail"
+  exit 0
+}
+
+check_failure_status() {
+  local rc="$1"
+  local out="$2"
+  if [[ "$rc" -eq 0 ]]; then
+    echo "ERROR: soundness regression — '$name' unexpectedly verified!" >&2
+    printf '%s\n' "$out" >&2
+    fail_case
+  fi
+  if [[ "$rc" -ge 128 ]]; then
+    echo "ERROR: '$name' terminated abnormally with signal exit code $rc:" >&2
+    printf '%s\n' "$out" >&2
+    fail_case
+  fi
+  if [[ "$rc" -ne 1 ]]; then
+    echo "ERROR: '$name' exited with unexpected status $rc (expected 1):" >&2
+    printf '%s\n' "$out" >&2
+    fail_case
+  fi
+}
+
+out=""
+rc=0
+out=$("$SOUNDNESS_CLI" check "$file" 2>&1) || rc=$?
+
+case "$kind" in
+  dafny_fail)
+    check_failure_status "$rc" "$out"
+    if ! printf '%s\n' "$out" | grep -Fq "Dafny program verifier finished with"; then
+      echo "ERROR: '$name' did not reach Dafny verification (expected Dafny failure '$pattern'):" >&2
+      printf '%s\n' "$out" >&2
+      fail_case
+    fi
+    if ! printf '%s\n' "$out" | grep -Fq -- "$pattern"; then
+      echo "ERROR: '$name' failed in Dafny for unexpected reason (expected '$pattern'):" >&2
+      printf '%s\n' "$out" >&2
+      fail_case
+    fi
+    ;;
+  cli_fail)
+    check_failure_status "$rc" "$out"
+    if printf '%s\n' "$out" | grep -Fq "Dafny program verifier finished with"; then
+      echo "ERROR: '$name' unexpectedly reached Dafny (expected pre-Dafny rejection '$pattern'):" >&2
+      printf '%s\n' "$out" >&2
+      fail_case
+    fi
+    if ! printf '%s\n' "$out" | grep -Fq -- "$pattern"; then
+      echo "ERROR: '$name' failed for unexpected reason (expected '$pattern'):" >&2
+      printf '%s\n' "$out" >&2
+      fail_case
+    fi
+    ;;
+  pass)
+    if [[ "$rc" -ne 0 ]]; then
+      echo "ERROR: valid test '$name' failed to verify (exit code $rc):" >&2
+      printf '%s\n' "$out" >&2
+      fail_case
+    fi
+    ;;
+  *)
+    echo "ERROR: unknown soundness test kind '$kind' for '$name'" >&2
+    fail_case
+    ;;
+esac
+WORKER
+chmod +x "$tmp/run_case.sh"
+
+export SOUNDNESS_CLI="$cli_bin"
+export SOUNDNESS_TMP="$tmp"
+if [[ -s "$tmp/queue.nul" ]]; then
+  xargs -0 -P "$soundness_jobs" -n 1 "$tmp/run_case.sh" < "$tmp/queue.nul"
+fi
+
+if [[ -f "$tmp/abort" ]]; then
+  exit 1
+fi
+
+total_run=$((sync_count + queued_count))
+if (( shard_total > 1 )); then
+  echo "Soundness regression shard $shard_index/$shard_total passed ($total_run checks)."
+else
+  echo "Soundness regression suite passed ($total_run checks, jobs=$soundness_jobs)."
+fi

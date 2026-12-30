@@ -54,7 +54,7 @@ func witnessIntBoundaries() -> Bool {
 
 //@ verify
 //@ ensures \result == true
-func witnessFixedWidthAndBitwise() -> Bool {
+func witnessFixedWidthConversionsAndOverflow() -> Bool {
   let u64FromNeg = UInt64(bitPattern: Int64(-1))
   let i64FromMax = Int64(bitPattern: UInt64.max)
   let i32MinAsU32 = UInt32(bitPattern: Int32.min)
@@ -64,13 +64,6 @@ func witnessFixedWidthAndBitwise() -> Bool {
   let exactNil = UInt8(exactly: 256)
   let addOv = UInt8(250).addingReportingOverflow(10)
   let subOv = UInt8(3).subtractingReportingOverflow(5)
-  let be16 = UInt16(0x1234).bigEndian
-  let be32 = UInt32(0x01020304).bigEndian
-  let negAndPos = (-5) & 7
-  let posAndNeg = 15 & (-4)
-  let u8Ops = ((UInt8(0xAA) & UInt8(0x0F)) | UInt8(0x30)) ^ UInt8(0x05)
-  let shl8 = UInt8(0x03) << 4
-  let shr8 = UInt8(0xF0) >> 4
   return u64FromNeg == UInt64.max
     && i64FromMax == -1
     && i32MinAsU32 == 0x8000_0000
@@ -80,7 +73,19 @@ func witnessFixedWidthAndBitwise() -> Bool {
     && exactNil == nil
     && addOv.partialValue == 4 && addOv.overflow == true
     && subOv.partialValue == 254 && subOv.overflow == true
-    && be16 == 0x3412
+}
+
+//@ verify
+//@ ensures \result == true
+func witnessBitwiseAndEndianness() -> Bool {
+  let be16 = UInt16(0x1234).bigEndian
+  let be32 = UInt32(0x01020304).bigEndian
+  let negAndPos = (-5) & 7
+  let posAndNeg = 15 & (-4)
+  let u8Ops = ((UInt8(0xAA) & UInt8(0x0F)) | UInt8(0x30)) ^ UInt8(0x05)
+  let shl8 = UInt8(0x03) << 4
+  let shr8 = UInt8(0xF0) >> 4
+  return be16 == 0x3412
     && be32 == 0x04030201
     && negAndPos == 3
     && posAndNeg == 12
@@ -255,7 +260,7 @@ func witnessControlFlowAndEffects(_ zero: Int) -> Bool {
 //@ verify
 //@ requires zero == 0
 //@ ensures \result == true
-func witnessRepresentationAndEvalOrder(_ zero: Int) -> Bool {
+func witnessShortCircuitAndNegativeCapacity(_ zero: Int) -> Bool {
   // Short-circuit &&, ||, ternary, and optional chaining do not evaluate guarded trapping RHS
   let optArr: [Int]? = nil
   let okShortCircuit = !((zero != 0) && ((1 / zero) > 0))
@@ -270,6 +275,12 @@ func witnessRepresentationAndEvalOrder(_ zero: Int) -> Bool {
   capArr.reserveCapacity(-1)
   let okNegCap = negCapData.isEmpty && negCapData.startIndex == 0 && capArr.isEmpty
 
+  return okShortCircuit && okNegCap
+}
+
+//@ verify
+//@ ensures \result == true
+func witnessDataSliceRepresentation() -> Bool {
   // Sliced Data: empty slice, concatenation, draining, copying, closed range, lastIndex
   let base = Data([10, 20, 30, 40, 50])
   let s = base[1..<3] // [20, 30], startIndex=1, endIndex=3
@@ -285,7 +296,7 @@ func witnessRepresentationAndEvalOrder(_ zero: Int) -> Bool {
   drained.append(77)
   let closedSlice = base[1...3]
   let foundIdx = base[1..<4].lastIndex(where: { $0 == 30 })
-  let okDataRep = dfPast.startIndex == 3 && dfPast.isEmpty
+  return dfPast.startIndex == 3 && dfPast.isEmpty
     && prefPast.startIndex == 1 && prefPast.count == 2
     && plusData.startIndex == 1 && plusData.count == 3 && plusData[3] == 99
     && zeroPlusSlice.startIndex == 0 && zeroPlusSlice.count == 2 && zeroPlusSlice[0] == 20
@@ -294,7 +305,11 @@ func witnessRepresentationAndEvalOrder(_ zero: Int) -> Bool {
     && drainedByte == 30 && drained.startIndex == 3 && drained.count == 1 && drained[3] == 77
     && closedSlice.startIndex == 1 && closedSlice.endIndex == 4 && closedSlice.count == 3
     && foundIdx == 2
+}
 
+//@ verify
+//@ ensures \result == true
+func witnessDataCollectionKeys() -> Bool {
   // Set<Data> & Dictionary<Data, Int> with equal-bytes / different-startIndex keys
   let keyBase = Data([0, 7, 7, 9])
   let k1 = keyBase[1..<2] // [7], startIndex=1
@@ -311,20 +326,24 @@ func witnessRepresentationAndEvalOrder(_ zero: Int) -> Bool {
   let remMap = dMap.removeValue(forKey: kFresh)
   dMap[k1] = 99
   dMap[kFresh] = nil
-  let okDataCollections = !insExisting.inserted
+  return !insExisting.inserted
     && insExisting.memberAfterInsert == k2
     && insExisting.memberAfterInsert[insExisting.memberAfterInsert.startIndex] == 7
     && remExisting != nil
     && remExisting! == k2
     && insNew.inserted && insNew.memberAfterInsert.startIndex == 0
     && prevMap == 10 && remMap == 20 && dMap.isEmpty
+}
 
+//@ verify
+//@ ensures \result == true
+func witnessAsciiRadixAndSubstringIndices() -> Bool {
   // Extra ASCII radix parsing & Substring index checks
   let full = "xxabc"
   let i2 = full.index(full.startIndex, offsetBy: 2)
   let sub: Substring = full[i2...]
   let subNext = sub.index(sub.startIndex, offsetBy: 1)
-  let okText = UInt8("+0") == 0
+  return UInt8("+0") == 0
     && UInt8("+5") == 5
     && UInt8("-00") == 0
     && Int("z", radix: 36) == 35
@@ -333,8 +352,6 @@ func witnessRepresentationAndEvalOrder(_ zero: Int) -> Bool {
     && Int(" 5") == nil
     && sub[sub.startIndex] == "a"
     && sub[subNext] == "b"
-
-  return okShortCircuit && okNegCap && okDataRep && okDataCollections && okText
 }
 
 // MARK: - 7. Collections & Pure Inline Closures
@@ -378,13 +395,17 @@ func witnessCollectionsAndClosures() -> Bool {
   static func main() {
     precondition(witnessTruncatingDivRem(), "witnessTruncatingDivRem failed at Swift runtime")
     precondition(witnessIntBoundaries(), "witnessIntBoundaries failed at Swift runtime")
-    precondition(witnessFixedWidthAndBitwise(), "witnessFixedWidthAndBitwise failed at Swift runtime")
+    precondition(witnessFixedWidthConversionsAndOverflow(), "witnessFixedWidthConversionsAndOverflow failed at Swift runtime")
+    precondition(witnessBitwiseAndEndianness(), "witnessBitwiseAndEndianness failed at Swift runtime")
     precondition(witnessDataSliceSemantics(), "witnessDataSliceSemantics failed at Swift runtime")
     precondition(witnessAsciiStringAndParsing(), "witnessAsciiStringAndParsing failed at Swift runtime")
     precondition(witnessControlFlowAndEffects(0), "witnessControlFlowAndEffects failed at Swift runtime")
-    precondition(witnessRepresentationAndEvalOrder(0), "witnessRepresentationAndEvalOrder failed at Swift runtime")
+    precondition(witnessShortCircuitAndNegativeCapacity(0), "witnessShortCircuitAndNegativeCapacity failed at Swift runtime")
+    precondition(witnessDataSliceRepresentation(), "witnessDataSliceRepresentation failed at Swift runtime")
+    precondition(witnessDataCollectionKeys(), "witnessDataCollectionKeys failed at Swift runtime")
+    precondition(witnessAsciiRadixAndSubstringIndices(), "witnessAsciiRadixAndSubstringIndices failed at Swift runtime")
     precondition(witnessCollectionsAndClosures(), "witnessCollectionsAndClosures failed at Swift runtime")
-    print("SWIFT_RUNTIME_VALUE_CONFORMANCE_PASS (8/8 suites)")
+    print("SWIFT_RUNTIME_VALUE_CONFORMANCE_PASS (12/12 suites)")
   }
 }
 #endif
