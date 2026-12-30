@@ -88,12 +88,15 @@ Each contract, invariant, assertion, or ghost right-hand side is a single expres
 - **Mathematical integer arithmetic:** `+`, `-`, `*`, `/`, `%`, and unary `-` in specifications always operate over unbounded mathematical integers (`int`), even when the module's executable code uses `swiftChecked`. You can write `//@ requires a + b <= Int.max` directly without the specification itself overflowing.
 - **Logical operators and precedence:** Standard Swift operator precedences apply from tightest to loosest, with two right-associative proof operators inserted between ternary `?:` and function arrow `->`:
   1. Postfix projections/calls/subscripts, prefix `!` / `-` / `~`
-  2. Multiplicative (`*`, `/`, `%`), additive (`+`, `-`), shifts (`<<`, `>>`), ranges (`..<`, `...`), bitwise (`&`, `^`, `|`)
-  3. Non-chaining comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`)
-  4. Conjunction `&&`, then disjunction `||`
-  5. Ternary conditional `cond ? thenExpr : elseExpr` (right-associative)
-  6. Implication `==>` (right-associative: `p ==> q ==> r` means `p ==> (q ==> r)`)
-  7. Equivalence `<==>` (right-associative, `Bool` operands only)
+  2. Bitwise shifts (`<<`, `>>` — `BitwiseShiftPrecedence`)
+  3. Multiplicative and bitwise AND (`*`, `/`, `%`, `&` — `MultiplicationPrecedence`)
+  4. Additive and bitwise OR/XOR (`+`, `-`, `|`, `^` — `AdditionPrecedence`)
+  5. Range formation (`..<`, `...` — `RangeFormationPrecedence`)
+  6. Non-chaining comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=` — `ComparisonPrecedence`)
+  7. Conjunction `&&`, then disjunction `||`
+  8. Ternary conditional `cond ? thenExpr : elseExpr` (right-associative)
+  9. Implication `==>` (right-associative: `p ==> q ==> r` means `p ==> (q ==> r)`)
+  10. Equivalence `<==>` (right-associative, `Bool` operands only)
 
   Prefer separate `//@ requires`, `//@ ensures`, or `//@ invariant` lines over one large `&&` chain so Dafny reports pinpoint diagnostics per clause.
 
