@@ -1,6 +1,7 @@
 import { defineConfig } from "astro/config"
 import starlight from "@astrojs/starlight"
 import starlightLinksValidator from "starlight-links-validator"
+import googleTagManager from "./integrations/google-tag-manager.mjs"
 
 export default defineConfig({
   site: "https://docs.lemmaswift.org",
@@ -8,6 +9,7 @@ export default defineConfig({
     allowedHosts: ["localhost4321.metareflective.space"],
   },
   integrations: [
+    googleTagManager,
     starlight({
       components: {
         SiteTitle: "./src/components/SiteTitle.astro",

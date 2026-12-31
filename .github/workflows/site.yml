@@ -30,6 +30,8 @@ jobs:
         run: npm ci
       - name: Build
         working-directory: site
+        env:
+          GOOGLE_TAG_MANAGER_ID: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'GTM-KNS8CWF8' || '' }}
         run: npm run build
       - name: Upload Pages artifact
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

@@ -42,3 +42,7 @@ npm run build      # static site → dist/
 Pushes to `main`, pull requests, and manual dispatches run `.github/workflows/site.yml`, which
 builds the site and validates its links. Runs on `main` (pushes and manual dispatches) also upload
 `site/dist` and deploy to GitHub Pages (`docs.lemmaswift.org`, configured via `public/CNAME`).
+
+Deployment builds set `GOOGLE_TAG_MANAGER_ID` in `.github/workflows/site.yml` to load the
+LemmaSwift container on the landing page and docs. Manage the Google Analytics destination in
+Google Tag Manager.
