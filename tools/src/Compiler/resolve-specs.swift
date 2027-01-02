@@ -226,6 +226,8 @@ struct SpecificationSource {
   let helpers: [Helper]
   let opaqueProbes: [OpaqueProbe]
   let quantifierHelpers: [GeneratedQuantifier]
+  let impliesHelperOffset: Int
+  let iffHelperOffset: Int
   let permHelperOffset: Int
   let oldHelperOffset: Int
   let indexHelperOffset: Int
@@ -269,6 +271,8 @@ struct SpecificationSource {
     let helpersStartOffset = source.utf8.count
     let prelude = try Self.appendPreludeHelpers(to: &source, prefix: specPrefix)
     self.quantifierHelpers = prelude.quantifiers
+    self.impliesHelperOffset = prelude.impliesOffset
+    self.iffHelperOffset = prelude.iffOffset
     self.permHelperOffset = prelude.permOffset
     self.oldHelperOffset = prelude.oldOffset
     self.indexHelperOffset = prelude.indexOffset
@@ -324,6 +328,8 @@ struct SpecificationSource {
 
   private struct PreludeOffsets {
     let quantifiers: [GeneratedQuantifier]
+    let impliesOffset: Int
+    let iffOffset: Int
     let permOffset: Int
     let oldOffset: Int
     let indexOffset: Int
@@ -350,6 +356,12 @@ struct SpecificationSource {
         quantifierHelpers.append(GeneratedQuantifier(kind: kind, domain: domain.verificationType, nameOffset: nameOffset))
       }
     }
+    let impliesOffset = try appendFunction(
+      "\nfunc \(specPrefix)_implies(_ a: Swift.Bool, _ b: Swift.Bool) -> Swift.Bool { true }\n",
+      label: "implies")
+    let iffOffset = try appendFunction(
+      "\nfunc \(specPrefix)_iff(_ a: Swift.Bool, _ b: Swift.Bool) -> Swift.Bool { true }\n",
+      label: "iff")
     let permOffset = try appendFunction(
       "\nfunc \(specPrefix)_perm<__LemmaElem>(_ a: [__LemmaElem], _ b: [__LemmaElem]) -> Swift.Bool { true }\n",
       label: "perm")
@@ -375,7 +387,8 @@ struct SpecificationSource {
       }
       source += extDecl
     }
-    return PreludeOffsets(quantifiers: quantifierHelpers, permOffset: permOffset,
+    return PreludeOffsets(quantifiers: quantifierHelpers, impliesOffset: impliesOffset,
+      iffOffset: iffOffset, permOffset: permOffset,
       oldOffset: oldOffset, indexOffset: indexOffset, lengthOffsets: lengthOffsets)
   }
 

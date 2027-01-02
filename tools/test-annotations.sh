@@ -37,7 +37,15 @@ expect_failure "orphan specification" extract "$tools_dir/fixtures/annotation-de
 expect_failure "duplicate //@ pure" extract "$tools_dir/fixtures/annotation-duplicate.swift"
 expect_failure "Selected declaration is not yet supported" extract "$tools_dir/fixtures/annotation-unsupported-selection.swift"
 expect_failure "error:" gen "$tools_dir/fixtures/specification-invalid-iff.swift"
-"${cli[@]}" check "$tools_dir/fixtures/specification-dialect.swift"
+"${cli[@]}" check "$tools_dir/fixtures/specification-dialect.swift" --output "$fixture_dir/specification-dialect.dfy"
+grep -Fq "==>" "$fixture_dir/specification-dialect.dfy" || {
+  echo "ERROR: ==> did not lower to native Dafny ==>" >&2
+  exit 1
+}
+grep -Fq "<==>" "$fixture_dir/specification-dialect.dfy" || {
+  echo "ERROR: <==> did not lower to native Dafny <==>" >&2
+  exit 1
+}
 "${cli[@]}" check "$tools_dir/fixtures/quantifier-helpers.swift" --output "$fixture_dir/quantifiers.dfy"
 # Every generated helper keeps its distinct logical kind and domain. The Swift
 # fixture also covers non-ASCII source, nested shadowing, and a lookalike name.

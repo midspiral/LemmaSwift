@@ -142,11 +142,8 @@ final class SpecificationRewriter: SyntaxRewriter {
     let lhs = binary.leftOperand.trimmedDescription
     let rhs = binary.rightOperand.trimmedDescription
     switch operation.operator.text {
-    case "==>": return expression("(!\(parenthesized(lhs))) || \(parenthesized(rhs))", fallback: rewritten)
-    case "<==>":
-      // Double negation preserves iff's Bool requirement; plain == would also
-      // accept integers and silently change the specification language.
-      return expression("(!(!\(parenthesized(lhs)))) == (!(!\(parenthesized(rhs))))", fallback: rewritten)
+    case "==>": return expression("\(helperPrefix)_implies(\(lhs), \(rhs))", fallback: rewritten)
+    case "<==>": return expression("\(helperPrefix)_iff(\(lhs), \(rhs))", fallback: rewritten)
     default: return rewritten
     }
   }
@@ -182,8 +179,6 @@ final class SpecificationRewriter: SyntaxRewriter {
     let helper = quantifierHelperName(prefix: helperPrefix, kind: kind, domain: domain)
     return expression("\(helper)(\(closure))", fallback: rewritten)
   }
-
-  private func parenthesized(_ text: String) -> String { "(\(text))" }
 
   private func expression(_ text: String, fallback: ExprSyntax) -> ExprSyntax {
     do {
