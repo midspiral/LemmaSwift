@@ -16,6 +16,8 @@ struct TranslationModuleContext {
   let textProfile: String
   let displayPath: String
   let quantifiers: [String: GeneratedQuantifier]
+  let impliesHelperUSR: String?
+  let iffHelperUSR: String?
   let permHelperUSR: String?
   let oldHelperUSR: String?
   let indexHelperUSR: String?
@@ -120,6 +122,8 @@ struct ExpressionTranslator {
   var textProfile: String { module.textProfile }
   var displayPath: String { module.displayPath }
   var quantifiers: [String: GeneratedQuantifier] { module.quantifiers }
+  var impliesHelperUSR: String? { module.impliesHelperUSR }
+  var iffHelperUSR: String? { module.iffHelperUSR }
   var permHelperUSR: String? { module.permHelperUSR }
   var oldHelperUSR: String? { module.oldHelperUSR }
   var indexHelperUSR: String? { module.indexHelperUSR }
@@ -447,6 +451,19 @@ struct ExpressionTranslator {
     let binding = try session.symbol(at: callee.baseName.positionAfterSkippingLeadingTrivia.utf8Offset)
     if let quantifier = quantifiers[binding.usr], inSpecification {
       return try quantifiedExpression(call, kind: quantifier.kind, domain: quantifier.domain)
+    }
+    if (binding.usr == impliesHelperUSR || binding.usr == iffHelperUSR), inSpecification {
+      let op = binding.usr == impliesHelperUSR ? "==>" : "<==>"
+      guard call.arguments.count == 2, call.arguments.allSatisfy({ $0.label == nil }) else {
+        throw TranslationError("'\(op)' requires two Bool operands")
+      }
+      let args = Array(call.arguments)
+      let lhs = try expression(args[0].expression, expected: .bool)
+      let rhs = try expression(args[1].expression, expected: .bool)
+      guard lhs.type == .bool && rhs.type == .bool else {
+        throw TranslationError("'\(op)' requires two Bool operands")
+      }
+      return .binary(op, lhs, rhs, .bool)
     }
     if binding.usr == permHelperUSR, inSpecification {
       guard call.arguments.count == 2 else { throw TranslationError("perm requires two array arguments") }

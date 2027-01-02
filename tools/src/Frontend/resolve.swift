@@ -178,6 +178,8 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
     let symbol = try session.symbol(at: helper.nameOffset)
     quantifiers[symbol.usr] = helper
   }
+  let impliesHelperUSR = try session.symbol(at: specifications.impliesHelperOffset).usr
+  let iffHelperUSR = try session.symbol(at: specifications.iffHelperOffset).usr
   let permHelperUSR = try session.symbol(at: specifications.permHelperOffset).usr
   let oldHelperUSR = try session.symbol(at: specifications.oldHelperOffset).usr
   let indexHelperUSR = try session.symbol(at: specifications.indexHelperOffset).usr
@@ -198,6 +200,7 @@ func translateFunctions(raw: RawModule, specifications: SpecificationSource, ses
     nominals: nominals, functions: ids, signaturesByID: signaturesByID,
     pureFunctions: pureFunctions, implicitUnwraps: implicitUnwraps,
     textProfile: textProfile, displayPath: file, quantifiers: quantifiers,
+    impliesHelperUSR: impliesHelperUSR, iffHelperUSR: iffHelperUSR,
     permHelperUSR: permHelperUSR, oldHelperUSR: oldHelperUSR,
     indexHelperUSR: indexHelperUSR, specLengthUSRs: specLengthUSRs)
   let names = sourceFunctionNames(allSignatures)

@@ -42,7 +42,7 @@ Re-implementing any part of Swift's overload solver, contextual member lookup, `
 [`spec.swift`](../tools/src/Compiler/spec.swift) parses each specification with `SwiftParser`, folds right-associative `==>` and `<==>` above `FunctionArrowPrecedence` via `SwiftOperators`, rejects mutations, regexes, string interpolation, and general closures (admitting inline closures only on modeled pure collection combinators), and rewrites proof-dialect forms into valid Swift expressions:
 
 - `\result` → result parameter/binding; `\old(e)` → `<prefix>_old(e)`; `\index` → `<prefix>_index`.
-- `a ==> b` → `(!(a)) || (b)`; `a <==> b` → `(!(!(a))) == (!(!(b)))` (enforcing `Bool` operands).
+- `a ==> b` → `<prefix>_implies(a, b)`; `a <==> b` → `<prefix>_iff(a, b)` (enforcing `Bool` operands and lowering directly to Dafny `==>` and `<==>`).
 - `perm(a, b)` → `<prefix>_perm(a, b)`.
 - `forall(x: int|nat, body)` / `exists(x: int|nat, body)` → `<prefix>_(forall|exists)_(int|nat)({ (x: Swift.Int) -> Swift.Bool in return body })`.
 
